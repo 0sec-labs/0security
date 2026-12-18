@@ -6,8 +6,10 @@ replies with any assertion from the catalog, and assert on them in pytest.
 The package drives the `0security` CLI you have installed (`npm install -g 0security`) with `--format json`. It needs
 Python 3.10 or newer, has no dependencies and sends nothing itself.
 
+Not on PyPI yet; install it from the repository:
+
 ```sh
-pip install 0security
+pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
 ```
 
 ```python

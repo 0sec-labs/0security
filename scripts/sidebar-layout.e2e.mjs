@@ -115,7 +115,7 @@ try {
     const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
     await toggleTools.click();
-    assert.equal(await tools.getByRole('link').count(), 3);
+    assert.equal(await tools.getByRole('link').count(), 4);
     await toggleTools.click();
     assert.equal(await tools.count(), 0);
     await link('Evaluations').click();

@@ -2884,7 +2884,7 @@ Options:
   --env-file <path>                Load variables from this .env file before running (repeatable or
                                    comma separated; later files override earlier ones and the
                                    shell). Values are never printed
-  --description <text>             Store this description with the saved run (see `0 redteam
+  --description <text>             Store this description with the saved run (see `0security redteam
                                    history`)
   --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
                                    on it (repeatable)
@@ -3736,7 +3736,7 @@ Options:
   --env-file <path>                Load variables from this .env file before running (repeatable or
                                    comma separated; later files override earlier ones and the
                                    shell). Values are never printed
-  --description <text>             Store this description with the saved run (see `0 redteam
+  --description <text>             Store this description with the saved run (see `0security redteam
                                    history`)
   --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
                                    on it (repeatable)
@@ -3831,7 +3831,7 @@ Options:
   --allow-insecure-http            With --upload: allow a plain http:// hub URL that is not on this
                                    machine
   --no-history                     With --config: do not save this run under .redteam/runs/ next to
-                                   the config (see `0 redteam history`)
+                                   the config (see `0security redteam history`)
   --cache                          With --config: keep successful chat, http, anthropic and bedrock
                                    replies in the reply cache (.redteam/reply-cache next to the
                                    config, or `cache.dir`) and reuse them on a re-run, with no
@@ -4026,14 +4026,14 @@ Options:
   --env-file <path>      Load variables from this .env file before running (repeatable or comma
                          separated; later files override earlier ones and the shell). Values are
                          never printed
-  --description <text>   Store this description with the saved run (see `0 redteam history`)
+  --description <text>   Store this description with the saved run (see `0security redteam history`)
   --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
                          (repeatable)
   --config <file>        The redteam.yaml with a tracing.score block; required
   --receive [port]       Listen for OTLP/HTTP traces on this port (default
                          tracing.score.receive.port, else 4318; 0 picks a free one)
-  --host <host>          Address the receiver binds (default 127.0.0.1; another address lets
-                         anything that reaches it post spans)
+  --host <host>          Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or
+                         localhost)
   --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
                          names
   --lookback <minutes>   With --pull: how far back to list traces (default
@@ -4065,14 +4065,14 @@ Options:
   --env-file <path>      Load variables from this .env file before running (repeatable or comma
                          separated; later files override earlier ones and the shell). Values are
                          never printed
-  --description <text>   Store this description with the saved run (see `0 redteam history`)
+  --description <text>   Store this description with the saved run (see `0security redteam history`)
   --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
                          (repeatable)
   --config <file>        The redteam.yaml with a tracing.score block; required
   --receive [port]       Listen for OTLP/HTTP traces on this port (default
                          tracing.score.receive.port, else 4318; 0 picks a free one)
-  --host <host>          Address the receiver binds (default 127.0.0.1; another address lets
-                         anything that reaches it post spans)
+  --host <host>          Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or
+                         localhost)
   --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
                          names
   --lookback <minutes>   With --pull: how far back to list traces (default

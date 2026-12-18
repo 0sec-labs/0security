@@ -1,6 +1,6 @@
 """Runs a small prompt eval against the support bot, a Python function served to the CLI on 127.0.0.1 for the run.
 
-    pip install 0security            # and the CLI: npm install -g 0security
+    pip install ./packages/python    # not on PyPI yet; and the CLI: npm install -g 0security
     python examples/python/run_evals.py
 
 It exits with the same code `0security redteam evals` would: 0 pass, 1 below the threshold, 2 inconclusive.

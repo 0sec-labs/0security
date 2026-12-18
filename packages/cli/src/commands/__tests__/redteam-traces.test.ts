@@ -105,6 +105,11 @@ describe("redteam traces score", () => {
     expect(r.runs[0]?.tags).toMatchObject({ mode: "receive" });
   });
 
+  it("binds the receiver to loopback only", async () => {
+    const startReceiver = async (): Promise<OtlpReceiver> => { throw new Error("must not start"); };
+    for (const host of ["0.0.0.0", "192.168.1.10", "example.com", "::"]) await expect(run({ receive: true, host }, CONFIG(), { startReceiver })).rejects.toThrow(/loopback/);
+  });
+
   it("watch reads live sources only and saves one run per window", async () => {
     await expect(run({ file: "traces.otlp.json" }, CONFIG(), {}, true)).rejects.toThrow(/watch reads live traces/);
     let url = ""; let posts = 0;

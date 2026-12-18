@@ -65,7 +65,7 @@ export function proofActions(status: Pick<ProofStatus, "state" | "fixId">): { re
   return {
     reproduce: s === "reported" || s === "reproduced" || s === "not-reproduced",
     fix: s === "reproduced" || s === "regressed" || s === "fix-applied",
-    reattack: Boolean(status.fixId) && (s === "fix-applied" || s === "verified-fixed" || s === "regressed"),
+    reattack: Boolean(status.fixId) && (s === "fix-applied" || s === "verified-fixed"),
   };
 }
 

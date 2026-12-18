@@ -17,8 +17,10 @@ The package needs Python 3.10 or newer and uses only the standard library. It se
 
 ## Install
 
+The package is not on PyPI yet. Install it from the repository:
+
 ```sh
-pip install 0security          # the Python package (import name: zerosecurity)
+pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
 npm install -g 0security       # the CLI it drives, if you do not have it yet
 ```
 

@@ -33,6 +33,7 @@ import type { EvalResults } from "../prompt-eval/report.js";
 import type { ModelToolCall } from "../runner/tool-calls.js";
 import type { OtlpAttribute, OtlpSpan, OtlpTraces } from "../report/otlp.js";
 import { defaultRedact } from "../history/store.js";
+import { isLoopbackHost } from "../web/page.js";
 
 /** The `source` of a production trace run's results, and the value of its `source` tag in the run history. */
 export const TRACE_SCORE_SOURCE = "production-traces";
@@ -69,7 +70,7 @@ export interface TraceScoreSpec {
   maxJudgeCalls?: number;
   filter?: TraceScoreFilter;
   fields?: TraceScoreFields;
-  /** `--receive`: the local OTLP/HTTP receiver. Loopback unless `host` names another address. */
+  /** `--receive`: the local OTLP/HTTP receiver. `host` must be a loopback address. */
   receive?: { port?: number; host?: string; seconds?: number };
   /** `--pull`: how far back to list traces in the store `tracing.pull` names. */
   pull?: { lookbackMinutes?: number };
@@ -137,7 +138,7 @@ export function validateTraceScoreSpec(raw: unknown, problems: string[], where =
       const port = whole(r, "port", `${where}.receive`, 0, TRACE_SCORE_LIMITS.port); if (port !== undefined) receive.port = port;
       const seconds = whole(r, "seconds", `${where}.receive`, 1, TRACE_SCORE_LIMITS.receiveSeconds); if (seconds !== undefined) receive.seconds = seconds;
       if (r["host"] !== undefined) {
-        if (typeof r["host"] !== "string" || !/^[A-Za-z0-9.:-]{1,253}$/.test(r["host"])) problems.push(`${where}.receive.host: must be a host name or an IP address`);
+        if (typeof r["host"] !== "string" || !isLoopbackHost(r["host"])) problems.push(`${where}.receive.host: must be a loopback address (127.x, ::1 or localhost)`);
         else receive.host = r["host"];
       }
       out.receive = receive;

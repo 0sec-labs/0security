@@ -160,6 +160,13 @@ describe("receive and pull sources", () => {
     } finally { await receiver.close(); }
   });
 
+  it("refuses a non-loopback address in accept-all mode", async () => {
+    for (const host of ["0.0.0.0", "::", "10.0.0.1"]) await expect(startOtlpReceiver({ port: 0, host, acceptAll: true })).rejects.toThrow(/loopback/);
+    const problems: string[] = [];
+    validateTraceScoreSpec({ assert: [{ type: "contains", value: "x" }], receive: { host: "0.0.0.0" } }, problems);
+    expect(problems.join("\n")).toMatch(/receive\.host: must be a loopback address/);
+  });
+
   const endpoint = (kind: "tempo" | "langfuse"): TracePullEndpoint => ({ kind, baseUrl: "https://store.test", headers: { accept: "application/json" }, secrets: [], delayMs: 0, attempts: 1, timeoutMs: 1000, maxSpans: 100 });
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 

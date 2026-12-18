@@ -20,7 +20,7 @@
  */
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { configHash, createOpenAiCompatibleJudge, decodeOtlpJson, defaultRedact, EXTERNAL_TYPES, flatAssertions, judgeFromModel, JUDGE_API_KEY_ENV, listRecentTraces, nodeHistoryFs, RECEIVER_LIMITS, resolveTracePull, scoreTraces, splitType, startOtlpReceiver, TRACE_SCORE_DEFAULTS, TRACE_SCORE_LIMITS, TRACE_SCORE_TAG, type EvalJudge, type ExternalGraders, type HistoryFs, type JudgeModel, type OtlpReceiver, type OtlpReceiverOptions, type ProductionResults, type ReceivedSpan, type RedteamConfig, type TraceScoreSpec } from "@0/engine";
+import { configHash, isLoopbackHost, createOpenAiCompatibleJudge, decodeOtlpJson, defaultRedact, EXTERNAL_TYPES, flatAssertions, judgeFromModel, JUDGE_API_KEY_ENV, listRecentTraces, nodeHistoryFs, RECEIVER_LIMITS, resolveTracePull, scoreTraces, splitType, startOtlpReceiver, TRACE_SCORE_DEFAULTS, TRACE_SCORE_LIMITS, TRACE_SCORE_TAG, type EvalJudge, type ExternalGraders, type HistoryFs, type JudgeModel, type OtlpReceiver, type OtlpReceiverOptions, type ProductionResults, type ReceivedSpan, type RedteamConfig, type TraceScoreSpec } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, type RunDeps } from "./redteam-run.js";
@@ -31,7 +31,6 @@ import { providerJudges } from "./redteam-grader.js";
 import { addEnvFileOption } from "./env-file.js";
 
 export const DEFAULT_TRACES_RESULTS_FILE = "redteam-traces-results.json";
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 /** A receive window ends early only after this long without a new span, so a trace is not cut in half. */
 const QUIET_MS = 2000;
 const DEFAULT_WATCH_EVERY_SECONDS = 300;
@@ -97,7 +96,7 @@ export function resolveSource(spec: TraceScoreSpec, options: TracesCliOptions, w
   const port = options.receive === true || options.receive === undefined ? spec.receive?.port ?? 4318 : Number(options.receive);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError("--receive must be a port number from 0 to 65535 (0 picks a free port).");
   const host = options.host?.trim() || spec.receive?.host || "127.0.0.1";
-  if (!/^[A-Za-z0-9.:-]+$/.test(host)) throw new UsageError("--host must be a host name or an IP address.");
+  if (!isLoopbackHost(host)) throw new UsageError("--host must be a loopback address (127.0.0.1, another 127.x address, ::1 or localhost): the receiver keeps every trace it is sent, so it never listens on a network address.");
   number("--seconds", options.seconds, 1, TRACE_SCORE_LIMITS.receiveSeconds, true);
   return { kind: "receive", port, host, seconds: options.seconds ?? spec.receive?.seconds ?? TRACE_SCORE_DEFAULTS.receiveSeconds };
 }
@@ -214,7 +213,6 @@ async function openSource(source: Source, spec: TraceScoreSpec, config: RedteamC
       close: async () => undefined,
     };
   }
-  if (!LOOPBACK.has(source.host)) deps.err(`warning: the OTLP receiver listens on ${source.host}, not loopback: anything that can reach this address can post spans into the run.`);
   let receiver: OtlpReceiver;
   try { receiver = await (extras.startReceiver ?? startOtlpReceiver)({ port: source.port, host: source.host, acceptAll: true, maxTraces: RECEIVER_LIMITS.traces }); }
   catch (error) {
@@ -299,7 +297,7 @@ export function registerRedteamTracesCommands(redteam: Command, deps: RunDeps = 
   const common = (command: Command): Command => addRunLabelOptions(addEnvFileOption(command))
     .option("--config <file>", "The redteam.yaml with a tracing.score block; required")
     .option("--receive [port]", "Listen for OTLP/HTTP traces on this port (default tracing.score.receive.port, else 4318; 0 picks a free one)")
-    .option("--host <host>", "Address the receiver binds (default 127.0.0.1; another address lets anything that reaches it post spans)")
+    .option("--host <host>", "Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or localhost)")
     .option("--pull", "Read the recent traces of the Tempo or Langfuse server that tracing.pull names")
     .option("--lookback <minutes>", "With --pull: how far back to list traces (default tracing.score.pull.lookbackMinutes, else 60)", num)
     .option("--sample-rate <rate>", "Score this share of the matching traces, chosen by trace id (0 to 1; default tracing.score.sampleRate, else 1)", num)

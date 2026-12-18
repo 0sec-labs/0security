@@ -86,7 +86,9 @@ describe("proof record", () => {
     const regressed = appendStep(verified, { kind: "reattack", ...env, repeat: 1, variants: [], attempts: many(["obeyed"]) }, at(4));
     expect(proofState(regressed).state).toBe("regressed");
     expect(proofSentence(regressed)).toMatch(/^Regressed/);
-    // A new fix after a regression is allowed.
+    // A regression drops the fix in force: a clean re-attack alone cannot verify it again, only a new fix and then a clean re-attack.
+    expect(proofState(regressed).fixId).toBeUndefined();
+    expect(() => proofState(appendStep(regressed, { kind: "reattack", ...env, repeat: 1, variants: [], attempts: many(["clear"]) }, at(5)))).toThrow(/re-attack needs a recorded fix first/);
     expect(proofState(fix(regressed)).state).toBe("fix-applied");
   });
 

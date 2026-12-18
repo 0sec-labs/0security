@@ -8,12 +8,13 @@
  * trace ids the run registered with `expect` (anything else is counted and dropped), and caps spans per trace and in total. It makes
  * no outbound connection. Span content is untrusted: decode.ts cleans and clips every string.
  *
- * Production trace scoring (`redteam traces score --receive`) sets `acceptAll`: every trace id is kept, up to `maxTraces` distinct
+ * Production trace scoring (`redteam traces score --receive`) sets `acceptAll`: every trace id is kept (loopback only), up to `maxTraces` distinct
  * traces, because the app's live traffic carries trace ids the run never sent.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gunzipSync, inflateSync } from "node:zlib";
+import { isLoopbackHost } from "../web/page.js";
 import { decodeOtlpJson, decodeOtlpProtobuf, type ReceivedSpan } from "./decode.js";
 
 /** The standard OTLP/HTTP port. */
@@ -92,6 +93,8 @@ function decompress(body: Buffer, encoding: string | undefined, limit: number): 
 /** Starts the receiver. Rejects when the port is taken or the host cannot be bound. */
 export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Promise<OtlpReceiver> {
   const host = options.host ?? LOOPBACK_HOST;
+  // acceptAll keeps every trace id it is sent, so it never listens beyond loopback.
+  if (options.acceptAll && !isLoopbackHost(host)) throw new Error(`the OTLP receiver keeps every trace with acceptAll, so it binds loopback only, not ${host.slice(0, 80)}`);
   const bodyLimit = options.bodyBytes ?? RECEIVER_LIMITS.bodyBytes;
   const perTrace = options.spansPerTrace ?? RECEIVER_LIMITS.spansPerTrace;
   const totalLimit = options.totalSpans ?? RECEIVER_LIMITS.totalSpans;

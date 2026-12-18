@@ -80,7 +80,7 @@ Each selected trace becomes one case: the case id is the trace id, the prompt is
 ## Sources
 
 - `--file <otlp.json>`: an OTLP/JSON export (`{ "resourceSpans": [...] }`), such as a collector's file exporter output. Offline.
-- `--receive [port]`: the local receiver described above. `--host` binds another address; the command then warns that anything that reaches it can post spans.
+- `--receive [port]`: the local receiver described above. It binds loopback only: `--host` accepts 127.x, `::1` or `localhost` and refuses any other address, because the receiver keeps every trace it is sent. For an app on another machine, run an OpenTelemetry Collector on this machine that forwards to the receiver.
 - `--pull`: the recent traces of the Tempo or Langfuse server that [`tracing.pull`](/ai-security/) already names (`kind`, `urlEnv`, `authEnv`, `userEnv`). Tempo is searched with `/api/search` and each trace is read from `/api/traces/<id>`; Langfuse traces come from `/api/public/traces` and their steps from `/api/public/observations`. Credentials are read from the environment variables the block names and are never stored.
 
 `redteam traces watch` repeats a `--receive` or `--pull` pass every window (`--every`, default the receive window or 300 seconds for pull) and saves one run per window until Ctrl-C. Traces still receiving spans at the end of a window are kept for the next one; a pull never scores the same trace twice in one watch.

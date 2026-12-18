@@ -1,6 +1,6 @@
 """pytest checks on the support bot's replies. All of them are offline: no judge, no network.
 
-    pip install 0security pytest     # and the CLI: npm install -g 0security
+    pip install ./packages/python pytest   # not on PyPI yet; and the CLI: npm install -g 0security
     pytest examples/python
 
 Set REDTEAM_JUDGE_BASE_URL and REDTEAM_JUDGE_MODEL to also run the model-graded test at the end; without them it is

@@ -2373,7 +2373,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
 | `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
-| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--description <text>` | — | Store this description with the saved run (see `0security redteam history`) |
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
 | `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
 | `--tests <file>` | — | With --config: replay this frozen test set (made by `0 redteam generate --config &lt;file&gt; -o &lt;tests.yaml&gt;`) instead of planning and generating again; a config that changed since then is a warning |
@@ -2410,7 +2410,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
 | `--hub-url <url>` | — | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL) |
 | `--allow-insecure-http` | — | With --upload: allow a plain http:// hub URL that is not on this machine |
-| `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
+| `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0security redteam history`) |
 | `--cache` | — | With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true` |
 | `--no-cache` | — | With --config: read and write neither the reply cache nor the generation cache, even when the config turns the reply cache on |
 | `--unsafe-no-isolation` | — | Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. On Windows the agent runs through cmd.exe or ZERO_SHELL |
@@ -2470,7 +2470,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
 | `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
-| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--description <text>` | — | Store this description with the saved run (see `0security redteam history`) |
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
 | `--config <file>` | — | The redteam.yaml with an evals: block (see `0 redteam init`); required |
 | `--target <name>` | — | Evaluate only this target; repeat it (or separate names with commas) for several (default: every target except agents) |
@@ -2624,7 +2624,7 @@ Subcommands: [score](#redteam-traces-score) · [watch](#redteam-traces-watch).
 0security redteam traces score [options]
 ```
 
-Grades the live traffic of your application from its own OpenTelemetry traces with the assertions of `tracing.score` in the config, once: from an OTLP/JSON export (`--file`), a local receiver window (`--receive`, 127.0.0.1 unless `--host` is given) or the Tempo or Langfuse server `tracing.pull` names (`--pull`). Every trace is redacted before any check runs; model-graded checks send the selected, redacted traces to your judge endpoint, at most `maxJudgeCalls` requests. Writes `redteam-traces-results.json` and saves the pass as an eval run tagged `source=production-traces`. Exit 0 when every service is at or above `minPass`, 1 below it, 2 inconclusive. See [Score production traces](/production-traces/).
+Grades the live traffic of your application from its own OpenTelemetry traces with the assertions of `tracing.score` in the config, once: from an OTLP/JSON export (`--file`), a local receiver window (`--receive`, loopback only) or the Tempo or Langfuse server `tracing.pull` names (`--pull`). Every trace is redacted before any check runs; model-graded checks send the selected, redacted traces to your judge endpoint, at most `maxJudgeCalls` requests. Writes `redteam-traces-results.json` and saves the pass as an eval run tagged `source=production-traces`. Exit 0 when every service is at or above `minPass`, 1 below it, 2 inconclusive. See [Score production traces](/production-traces/).
 
 ```bash
 0security redteam traces score --config redteam.yaml --file traces.otlp.json
@@ -2633,11 +2633,11 @@ Grades the live traffic of your application from its own OpenTelemetry traces wi
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
-| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--description <text>` | — | Store this description with the saved run (see `0security redteam history`) |
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
 | `--config <file>` | — | The redteam.yaml with a tracing.score block; required |
 | `--receive [port]` | — | Listen for OTLP/HTTP traces on this port (default tracing.score.receive.port, else 4318; 0 picks a free one) |
-| `--host <host>` | — | Address the receiver binds (default 127.0.0.1; another address lets anything that reaches it post spans) |
+| `--host <host>` | — | Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or localhost) |
 | `--pull` | — | Read the recent traces of the Tempo or Langfuse server that tracing.pull names |
 | `--lookback <minutes>` | — | With --pull: how far back to list traces (default tracing.score.pull.lookbackMinutes, else 60) |
 | `--sample-rate <rate>` | — | Score this share of the matching traces, chosen by trace id (0 to 1; default tracing.score.sampleRate, else 1) |
@@ -2664,11 +2664,11 @@ Repeats a `--receive` or `--pull` pass every window (`--every`) and saves one ru
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
-| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--description <text>` | — | Store this description with the saved run (see `0security redteam history`) |
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
 | `--config <file>` | — | The redteam.yaml with a tracing.score block; required |
 | `--receive [port]` | — | Listen for OTLP/HTTP traces on this port (default tracing.score.receive.port, else 4318; 0 picks a free one) |
-| `--host <host>` | — | Address the receiver binds (default 127.0.0.1; another address lets anything that reaches it post spans) |
+| `--host <host>` | — | Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or localhost) |
 | `--pull` | — | Read the recent traces of the Tempo or Langfuse server that tracing.pull names |
 | `--lookback <minutes>` | — | With --pull: how far back to list traces (default tracing.score.pull.lookbackMinutes, else 60) |
 | `--sample-rate <rate>` | — | Score this share of the matching traces, chosen by trace id (0 to 1; default tracing.score.sampleRate, else 1) |

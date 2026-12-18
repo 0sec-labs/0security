@@ -49,7 +49,7 @@ describe("proof model", () => {
     expect(proofActions({ state: "reproduced" })).toEqual({ reproduce: true, fix: true, reattack: false });
     expect(proofActions({ state: "fix-applied", fixId: "s2" })).toEqual({ reproduce: false, fix: true, reattack: true });
     expect(proofActions({ state: "verified-fixed", fixId: "s2" })).toEqual({ reproduce: false, fix: false, reattack: true });
-    expect(proofActions({ state: "regressed", fixId: "s2" })).toEqual({ reproduce: false, fix: true, reattack: true });
+    expect(proofActions({ state: "regressed" })).toEqual({ reproduce: false, fix: true, reattack: false });
   });
 
   it("reads before and after, and finds a proof by result and by test", () => {
