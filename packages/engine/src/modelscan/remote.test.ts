@@ -399,4 +399,20 @@ describe("DVC pointers", () => {
     writeFileSync(join(dir, "model.dvc"), "deps: []\n");
     await expect(resolveDvcPointer(join(dir, "model.dvc"))).rejects.toThrow("lists no outs");
   });
+
+  it("refuses unsafe http(s) DVC remotes and invalid or negative out sizes before fetching", async () => {
+    const seen: string[] = [];
+    const spyingFetch = (async (url: string) => { seen.push(url); return new Response("meta", { status: 200 }); }) as typeof fetch;
+    for (const badUrl of ["http://169.254.169.254/latest", "https://169.254.169.254/latest", "https://168.63.129.16/machine", "https://metadata.google.internal/", "https://10.0.0.5/dvc", "http://example.com/dvc"]) {
+      const dir = project(badUrl, `outs:\n- md5: ${md5("a")}\n  path: model.pkl\n`);
+      await expect(resolveDvcPointer(join(dir, "model.dvc"), { allowNetwork: true, tempRoot: tmp(), fetch: spyingFetch })).rejects.toThrow(/Refused/);
+      expect(seen).toEqual([]);
+    }
+    const negDir = project("https://cdn.example.com/dvc", `outs:\n- md5: ${md5("a")}\n  size: -100\n  path: model.pkl\n`);
+    await expect(resolveDvcPointer(join(negDir, "model.dvc"), { allowNetwork: true, tempRoot: tmp(), fetch: spyingFetch })).rejects.toThrow("invalid size");
+    expect(seen).toEqual([]);
+    const overDir = project("https://cdn.example.com/dvc", `outs:\n- md5: ${md5("a")}.dir\n  hash: md5\n  size: 500\n  path: weights\n`);
+    await expect(resolveDvcPointer(join(overDir, "model.dvc"), { allowNetwork: true, maxBytes: 100, tempRoot: tmp(), fetch: spyingFetch })).rejects.toThrow("download limit");
+    expect(seen).toEqual([]);
+  });
 });
