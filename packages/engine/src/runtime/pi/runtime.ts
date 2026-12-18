@@ -58,16 +58,15 @@ import { noKeyError } from "../providers/diagnostics.js";
 import { planKeyRoute, sessionHeaders } from "./key-routes.js";
 import { boundedAnthropicMessagesPayload, boundedChatPayload, boundedGoogleFetch, boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
-import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
-import { providerAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
+import { providerAuthHeaders, planAuthRoute, usesAzureEntra, withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
 import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
-import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
+import { applyBedrockEgress } from "./bedrock-egress.js";
 import { listSiwcModels } from "../siwc-connection.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, CODEX_API_ENDPOINT, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, retainResponsesCompaction, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { PiRouteError, buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
@@ -852,7 +851,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const bedrockToken = bedrockChain && apiKey !== BEDROCK_CREDENTIAL_CHAIN_MARKER ? apiKey : undefined;
     const redact = (text: string): string => (apiKey.length >= 8 ? text.split(apiKey).join("[redacted]") : text);
     const state: PolicyState = {};
-    let keyReasoning = true;
+    let keyReasoning = true, releaseBedrock: (() => void) | undefined;
     try {
       const { models, model } = this.fixedModel
         ? { models: await this.getModels(), model: this.fixedModel }
@@ -982,7 +981,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         }
       }
       if (boundedGemini && !keyPlan?.transformsBody) options.fetch = boundedGoogleFetch(options.fetch ?? modelFetch, maxTokens);
-      else if (model.api === "bedrock-converse-stream") delete options.fetch; // The AWS SDK has no fetch hook: pi 1.8 ignored one, 1.10 refuses it.
+      else if (model.api === "bedrock-converse-stream") releaseBedrock = await applyBedrockEgress(options, this.env, this.route?.baseUrl ?? model.baseUrl, model.id, state); // No fetch hook: the egress guard rides the SDK's proxy setting.
 
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
@@ -1098,6 +1097,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       return this.errorResult(start, label, message, timeout.signal.aborted);
     } finally {
       clearTimeout(timer);
+      releaseBedrock?.();
       call.dispose();
     }
   }

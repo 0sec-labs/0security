@@ -3579,6 +3579,7 @@ What happens on a download:
 - Files go into a new temporary folder that is removed after the scan, also when the download fails. Ctrl-C cancels the download and removes it too.
 - `--max-download <megabytes>` (default 2048) caps the total. The listed sizes are checked before anything is downloaded and the bytes are counted again as they arrive, so a server that understates a size is stopped at the cap. At most 500 files are downloaded. When a cap is hit nothing is scanned and the command exits 3.
 - Remote file names are checked before they become paths: absolute names, `..` and backslashes are refused.
+- Each request, redirect and registry token request resolves its host once, checks every address and connects to an address it checked, so a DNS answer that changes in between is never used. Cloud metadata and link-local addresses are always refused. A private or loopback address is reached only when you named that host (the source, `HF_ENDPOINT`, an endpoint variable or the DVC remote), or a redirect or token service is reached from such an internal host.
 - OCI layers are checked against their sha256 digest. A layer with an `org.opencontainers.image.title` annotation (ORAS artifacts) keeps its name; other layers are scanned as tar archives. zstd-compressed layers are skipped.
 - Output names files under the source, for example `hf://org/model@main/model.bin`, in text, JSON and SARIF.
 

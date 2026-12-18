@@ -13,7 +13,7 @@ import { readFileSync, statSync } from "node:fs";
 import { parseScopeFile } from "../policy/scoped-target.js";
 import { resolveEgressProxyConfig } from "../policy/egress-config.js";
 import { diag } from "../diagnostics/channel.js";
-import { startEgressProxy, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
+import { startEgressProxy, type EgressDecision, type EgressProxy } from "../policy/egress-proxy.js";
 
 export interface EgressLeaseHost {
   target: string;

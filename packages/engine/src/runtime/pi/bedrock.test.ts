@@ -1,12 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { crc32 } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createNativeApiRuntime } from "../native-api.js";
 import { resolvePiRoute } from "./route.js";
 import { resolveFailoverProvider } from "../providers/fallback.js";
 import { detectProvider } from "../providers/provider-detect.js";
 import type { NativeMessage, NativeToolDef } from "../types.js";
+import { subscribeDiagnostics, type DiagnosticEvent } from "../../diagnostics/channel.js";
+import { bedrockEgressScope, resetBedrockEgressForTests } from "./bedrock-egress.js";
 
 // Amazon Bedrock through the AWS SDK (pi-ai bedrock-converse-stream). A loopback
 // server speaks the ConverseStream wire (AWS event-stream framing), so the real
@@ -61,12 +63,14 @@ const messages: NativeMessage[] = [{ role: "user", content: [{ type: "text", tex
 beforeEach(() => {
   requests = [];
   for (const key of Object.keys(process.env)) {
+    if (/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)) vi.stubEnv(key, undefined);
     if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_|AWS_|BEDROCK_)/.test(key)) vi.stubEnv(key, undefined);
   }
   vi.stubEnv("ZERO_CODEX_AUTH_JSON_PATH", "/nonexistent/0-test/auth.json");
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
+  await resetBedrockEgressForTests();
   await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve());
   server = undefined;
 });
@@ -135,5 +139,73 @@ describe("Amazon Bedrock provider", () => {
     const result = await runtime.executeNative("Review", messages, tools);
     expect(result.error).toBeUndefined();
     expect(String(requests[0].headers.authorization)).toBe("Bearer synthetic-bearer-token");
+  });
+});
+
+describe("Bedrock egress guard", () => {
+  const baseEnv = { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "", AWS_ACCESS_KEY_ID: "AKIATESTONLY", AWS_SECRET_ACCESS_KEY: "synthetic-secret", DO_NOT_TRACK: "1" };
+  function captureDiagnostics(): DiagnosticEvent[] {
+    const events: DiagnosticEvent[] = [];
+    const stop = subscribeDiagnostics({ emit: event => { events.push(event); } });
+    onTestFinished(stop);
+    return events;
+  }
+
+  it("allows only the route's endpoints, its regions' AWS services and the operator's additions", () => {
+    expect(bedrockEgressScope({ AWS_REGION: "eu-central-1" }, "https://bedrock-runtime.eu-central-1.amazonaws.com", MODEL)).toEqual(expect.arrayContaining([
+      "bedrock-runtime.eu-central-1.amazonaws.com:443", "sts.eu-central-1.amazonaws.com:443", "portal.sso.eu-central-1.amazonaws.com:443", "sts.amazonaws.com:443", "bedrock-runtime.us-east-1.amazonaws.com:443",
+    ]));
+    expect(bedrockEgressScope({ AWS_REGION: "eu-central-1" }, "https://bedrock-runtime.eu-central-1.amazonaws.com", MODEL)).not.toContain("*.amazonaws.com");
+    const scope = bedrockEgressScope({ ZERO_EGRESS_ALLOW_HOSTS: "proxy.corp.example:8443" }, "https://vpce-1.bedrock-runtime.eu-west-1.vpce.amazonaws.com", "arn:aws:bedrock:ap-south-1:123456789012:inference-profile/x");
+    expect(scope).toEqual(expect.arrayContaining(["vpce-1.bedrock-runtime.eu-west-1.vpce.amazonaws.com:443", "bedrock-runtime.ap-south-1.amazonaws.com:443", "proxy.corp.example:8443"]));
+    // A profile keeps its regions in the AWS config file: any AWS host, on a public address only.
+    expect(bedrockEgressScope({ AWS_PROFILE: "audit" }, "https://bedrock-runtime.us-east-1.amazonaws.com", MODEL)).toContain("*.amazonaws.com");
+  });
+
+  it("sends the SDK's requests through the guard and audits each allowed host", async () => {
+    const events = captureDiagnostics();
+    const endpoint = await mockBedrock();
+    const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+      ...baseEnv, BEDROCK_BASE_URL: endpoint, AWS_REGION: "eu-central-1", ZERO_EGRESS_AUDIT: "all" } });
+    const result = await runtime.executeNative("Review", messages, tools);
+    expect(result.error).toBeUndefined();
+    expect(requests).toHaveLength(1);
+    const port = Number(new URL(endpoint).port);
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ code: "egress_allowed", fields: expect.objectContaining({ host: "127.0.0.1", port, provider: "bedrock" }) })]));
+  });
+
+  it("refuses a Bedrock request to a host outside the allowlist, like any other provider, before it reaches the host", async () => {
+    const events = captureDiagnostics();
+    const elsewhere = await mockBedrock();
+    // An ambient SDK endpoint override sends the model traffic somewhere the route never named.
+    vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", elsewhere);
+    const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+      ...baseEnv, AWS_REGION: "eu-central-1", AWS_BEDROCK_FORCE_HTTP1: "1" } });
+    const result = await runtime.executeNative("Review", messages, tools);
+    const port = Number(new URL(elsewhere).port);
+    expect(result.stopReason).toBe("error");
+    expect(result.error).toContain(`Bedrock request to 127.0.0.1:${port} refused by the egress allowlist`);
+    expect(requests).toHaveLength(0);
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ level: "warn", code: "egress_blocked", fields: expect.objectContaining({ host: "127.0.0.1", port, provider: "bedrock" }) })]));
+  });
+
+  it("refuses Bedrock when an egress scope is declared but the operator's own proxy would carry the requests", async () => {
+    const endpoint = await mockBedrock();
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.corp.example:3128");
+    const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+      ...baseEnv, BEDROCK_BASE_URL: endpoint, AWS_REGION: "eu-central-1", ZERO_EGRESS_SCOPE: "app.example.com" } });
+    const result = await runtime.executeNative("Review", messages, tools);
+    expect(result.error).toContain("egress allowlist cannot be enforced");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("keeps a dropped connection a transport failure, not the guard's 502", async () => {
+    server = createServer((req) => { req.socket.destroy(); });
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+      ...baseEnv, BEDROCK_BASE_URL: endpoint, AWS_REGION: "eu-central-1" } });
+    const result = await runtime.executeNative("Review", messages, tools);
+    expect(result.error).toMatch(/Could not reach 127\.0\.0\.1:\d+: connection failed \(ECONNRESET\)/);
   });
 });

@@ -3,7 +3,7 @@
  * is recorded, then the 2nd, 4th, 8th and so on with a running `count`, so a build that makes thousands of registry requests
  * leaves a handful of records. `ZERO_EGRESS_AUDIT=all` records every decision.
  */
-import type { EgressDecision } from "./egress-proxy.js";
+import type { EgressDecision } from "../policy/egress-proxy.js";
 
 export type EgressAuditRecord = EgressDecision & { count?: number };
 
