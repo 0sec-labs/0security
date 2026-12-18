@@ -172,6 +172,23 @@ describe("red-team team ownership", () => {
     expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), force: true }) })).status).toBe(404);
     expect((await pay("/api/redteam/runs/import?config=search.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify(secretRun) }) })).status).toBe(404);
   });
+
+  it("still lets a member of payments label, delete, publish and import its own and shared runs", async () => {
+    const pay = as("payments");
+    const runsDir = join(root, ".redteam", "runs");
+    const ownId = "20261113T100000Z-0a0b0c0d";
+    const own = JSON.parse(readFileSync(join(runsDir, `${PAY}.json`), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(runsDir, `${ownId}.json`), JSON.stringify({ ...own, id: ownId, team: "payments" }));
+    expect((await pay(`/api/redteam/runs/${PAY}`, { method: "PATCH", body: JSON.stringify({ description: "payments run" }) })).status).toBe(200);
+    expect((await pay(`/api/redteam/runs/${SHARED}?config=pay.yaml`, { method: "PATCH", body: JSON.stringify({ description: "shared run" }) })).status).toBe(200);
+    expect((await pay(`/api/redteam/runs/${ownId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await pay("/api/redteam/library")).status).toBe(200);
+    const fresh = JSON.parse(readFileSync(join(runsDir, `${SHARED}.json`), "utf8")) as Record<string, unknown>;
+    const published = await pay("/api/redteam/runs/publish", { method: "POST", body: JSON.stringify({ run: { ...fresh, id: "20261114T100000Z-1a2b3c4d" } }) });
+    expect(published.status).toBe(201);
+    const imported = await pay("/api/redteam/runs/import?config=pay.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...fresh, id: "20261115T100000Z-2a3b4c5d" }) }) });
+    expect(imported.status).toBe(200);
+  });
 });
 
 describe("team membership of signed-in accounts", () => {
