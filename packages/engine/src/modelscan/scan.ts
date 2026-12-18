@@ -377,7 +377,7 @@ function scanSkopsMember(member: Backing, acc: Acc, label: string): boolean {
   if (!isSkopsSchema(parsed)) { acc.unscanned.push(`${label}: not a skops schema`); return false; }
   const scan = scanSkopsSchema(parsed, acc.options.skops ?? {});
   addContent(acc, scan.findings, label);
-  if (scan.truncated) acc.unscanned.push(`${label}: the skops schema has more nodes than the scan limit; the rest were not walked`);
+  if (scan.truncated) acc.unscanned.push(`${label}: the skops schema has more nodes or deeper nesting than the scan limits; the parts past them were not walked`);
   acc.examined = { verdict: "none-found", summary: `no code-running references or risky skops loaders found in ${scan.nodes} schema node${scan.nodes === 1 ? "" : "s"}${scan.version ? ` (written by skops ${scan.version})` : ""}` };
   return true;
 }
