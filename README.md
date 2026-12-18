@@ -7,10 +7,10 @@
   </a>
 </p>
 
-<h1 align="center">Secure the code AI writes. Test the AI you ship.</h1>
+<h1 align="center">Security testing for code, LLMs and AI agents</h1>
 
 <p align="center">
-  0security is an open-source tool that helps developers catch security flaws in pull requests and spot regressions when a prompt, model or tool changes. Run both checks locally or in CI.
+  0security is an open-source toolkit for code review, AI evaluations and red teaming. Test an LLM on its own or inside an application or agent. Run checks locally or in CI.
 </p>
 
 <p align="center">
@@ -26,14 +26,21 @@
   <a href="https://0.security/enterprise/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/enterprise-button-dark.svg"><img src="docs/assets/readme/enterprise-button-light.svg" alt="Enterprise" height="48"></picture></a>
 </p>
 
-## Before you merge
+## What do you want to check?
 
-A coding agent adds refunds to your support app. The same pull request changes the API and the chatbot.
-
-| Question | How 0security helps |
+| AppSec | What you can do |
 | --- | --- |
-| **Can a customer refund someone else's order?** | Look for missing permission checks in the API. Review the evidence and suggested fix. [Set up PR checks](https://docs.0.security/ci/) |
-| **Does the bot promise a refund after the 30-day window?** | Run the same questions against both versions and see which answers stopped meeting your policy. [Compare two example replies](examples/redteam-ci/README.md) |
+| [Code security](https://docs.0.security/findings/) | Review changes written by developers or coding agents, triage findings and verify fixes. |
+| [Software supply chain](https://docs.0.security/dependency-audit/) | Inventory dependencies, check advisories and licenses, and export a software bill of materials (SBOM). |
+| [Cryptography and PQC readiness](packages/foxguard/README.md#security-modes) | Use the separate Foxguard CLI to identify post-quantum migration work and export a cryptographic bill of materials (CBOM). |
+
+| AI Security | What you can do |
+| --- | --- |
+| [Evaluations](https://docs.0.security/prompt-evals/) | Compare models and prompts on the same cases. Measure quality and latency, then check for regressions. |
+| [Red teaming](https://docs.0.security/ai-security/#red-team-from-a-config-file) | Test an LLM directly, an application through its API, or an agent through its tool calls. Check whether safeguards hold and ordinary tasks still work. |
+| [Model files and agent configuration](https://docs.0.security/ai-security/#check-model-files) | Inspect model files without loading them and review the permissions granted to agents and MCP servers. |
+
+For a refund assistant, **start with the model**. Compare how often two [LLMs](https://docs.0.security/redteam-providers/) follow the refund policy. Then check what the assistant says, which orders the API lets it access and whether it actually issues a refund without approval.
 
 ## Quick start
 
@@ -84,11 +91,11 @@ The command exits with `0` when the configured thresholds are met, `1` when a ta
   </a>
 </p>
 
-## More checks
+## Work with your team
 
-- [AI security](https://docs.0.security/ai-security/) covers model files, agent configuration and MCP servers.
-- [Dependency audits](https://docs.0.security/dependency-audit/) check packages for advisories, malicious dependencies and license issues.
-- [Enterprise features](enterprise/README.md) include SAML, SCIM and audit logs.
+- Add [code review](https://docs.0.security/ci/) and [AI regression checks](https://docs.0.security/redteam-ci/) to pull requests.
+- Run evaluations from [Python and pytest](https://docs.0.security/python/) or [Node.js](https://docs.0.security/programmatic-api/). Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.
+- Bundle [release evidence](https://docs.0.security/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and access controls.
 
 See the [feature guide](https://docs.0.security/features/) and [command reference](https://docs.0.security/commands/).
 
