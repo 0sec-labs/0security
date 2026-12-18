@@ -5,6 +5,7 @@ import { runRedteamConfigured, type ConfiguredExtras, type ConfiguredRunOptions 
 import { resolveHubTarget } from "../redteam-hub-upload.js";
 import type { RunDeps } from "../redteam-run.js";
 import { UsageError } from "../output.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const CONFIG = `
 purpose: A support chatbot
@@ -40,8 +41,8 @@ async function run(options: Partial<ConfiguredRunOptions>, env: Record<string, s
   const appCalls: string[] = [];
   const deps: RunDeps = {
     out: () => {}, err: t => err.push(t), env, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent here"); },

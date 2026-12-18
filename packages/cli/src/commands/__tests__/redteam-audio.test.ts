@@ -20,8 +20,8 @@ function wav(ms: number, mark = 0): Buffer {
 const memoryFs = () => {
   const files = new Map<string, { data: Uint8Array; mtimeMs: number }>(); let clock = 0;
   const fs: AudioCacheFs = {
-    read: p => files.get(p)?.data, write: (p, data) => { files.set(p, { data, mtimeMs: ++clock }); },
-    list: dir => [...files].filter(([p]) => p.startsWith(dir)).map(([p, f]) => ({ path: p, size: f.data.byteLength, mtimeMs: f.mtimeMs })), remove: p => { files.delete(p); },
+    read: p => files.get(vkey(p))?.data, write: (p, data) => { files.set(vkey(p), { data, mtimeMs: ++clock }); },
+    list: dir => [...files].filter(([p]) => p.startsWith(vkey(dir))).map(([p, f]) => ({ path: p, size: f.data.byteLength, mtimeMs: f.mtimeMs })), remove: p => { files.delete(vkey(p)); },
   };
   return { fs, files };
 };

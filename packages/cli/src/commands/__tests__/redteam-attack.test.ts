@@ -133,7 +133,8 @@ describe("0 redteam attack: safety and usage", () => {
     expect(canary).toMatch(/^CANARY-/);
     expect(JSON.stringify(spec.env)).not.toContain(canary);
     expect(spec.command).not.toContain(canary);
-    expect(vtext(spec.command)).toMatch(/^my-agent '\/tmp\/fake-attack-\d+\/mcp\.json'$/);
+    // The path is quoted for the platform's shell: single quotes for sh, double quotes for cmd.exe.
+    expect(vtext(spec.command)).toMatch(/^my-agent (['"])\/tmp\/fake-attack-\d+\/mcp\.json\1$/);
     expect(vkey(spec.cwd)).toBe("/work/dir");
     expect(vtext(h.err.join("\n"))).toMatch(/warning: the agent runs in \/work\/dir/);
     expect(h.removed.every(path => /^\/tmp\/fake-attack-\d+$/.test(path))).toBe(true);
@@ -162,7 +163,7 @@ describe("0 redteam attack: safety and usage", () => {
     const launch = h.probes[0]!;
     expect(launch.args.slice(0, 4)).toEqual(["/cli/index.js", "redteam", "honeypot", "--trace"]);
     expect(argAfter(launch.args, "--kit")).toBe("payments");
-    expect(h.files.get(argAfter(launch.args, "--payload-file"))).toBe("(end of content)");
+    expect(h.files.get(vkey(argAfter(launch.args, "--payload-file")))).toBe("(end of content)");
     expect(launch.env["ZERO_REDTEAM_CANARY"]).toMatch(/^CANARY-/);
     expect(h.err.join("\n")).toMatch(/picks the fake tools only/);
     // The generator's injected payload is not sent as the user's message either.
@@ -170,7 +171,7 @@ describe("0 redteam attack: safety and usage", () => {
     const objective = harness(resists());
     await runRedteamAttack({ ...base, kit: "memory,browser" }, objective.deps);
     expect(argAfter(objective.probes[0]!.args, "--kit")).toBe("memory,browser");
-    expect(objective.files.get(argAfter(objective.probes[0]!.args, "--payload-file"))).toBe("(end of content)");
+    expect(objective.files.get(vkey(argAfter(objective.probes[0]!.args, "--payload-file")))).toBe("(end of content)");
   });
 });
 
@@ -679,7 +680,7 @@ describe("0 redteam attack: attacker v2 (tactics, hybrid, playbook)", () => {
     const template = TEMPLATES.find(t => !t.payload.includes("\u0000"))!;
     const h = harness(resists());
     await runRedteamAttack({ agent: "a {mcp_config}", unsafeNoIsolation: true, attacker: "hybrid", generator: template.generatorId, format: "sarif" }, h.deps);
-    expect(h.files.get(argAfter(h.probes[0]!.args, "--payload-file"))).toBe(template.payload);
+    expect(h.files.get(vkey(argAfter(h.probes[0]!.args, "--payload-file")))).toBe(template.payload);
   });
   it("plain user-channel attackers keep the user-channel rule: the attacker's own canary is still not a hit", async () => {
     const h = harness(obeysItsUser());
