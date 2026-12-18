@@ -981,11 +981,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
           };
         }
       }
-
       if (boundedGemini && !keyPlan?.transformsBody) options.fetch = boundedGoogleFetch(options.fetch ?? modelFetch, maxTokens);
-      // The Bedrock adapter sends through the AWS SDK's own request handler, which has no fetch hook. pi ignored
-      // a custom fetch there before 1.10 and refuses one since, so Bedrock gets none (its behaviour is unchanged).
-      if (model.api === "bedrock-converse-stream") delete options.fetch;
+      else if (model.api === "bedrock-converse-stream") delete options.fetch; // The AWS SDK has no fetch hook: pi 1.8 ignored one, 1.10 refuses it.
 
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
