@@ -60,8 +60,8 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 3,
     name: "session groups and access sessions",
-    sql: `ALTER TABLE zero_ha_sessions ADD COLUMN groups TEXT;
-    CREATE TABLE zero_ha_access_sessions (
+    sql: `ALTER TABLE zero_ha_sessions ADD COLUMN IF NOT EXISTS groups TEXT;
+    CREATE TABLE IF NOT EXISTS zero_ha_access_sessions (
       key TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       role TEXT,
@@ -69,7 +69,7 @@ export const MIGRATIONS: readonly Migration[] = [
       expires_at BIGINT NOT NULL,
       groups TEXT
     );
-    CREATE INDEX zero_ha_access_sessions_expires ON zero_ha_access_sessions(expires_at);`,
+    CREATE INDEX IF NOT EXISTS zero_ha_access_sessions_expires ON zero_ha_access_sessions(expires_at);`,
   },
 ];
 
