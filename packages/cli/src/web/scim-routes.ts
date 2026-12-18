@@ -46,21 +46,9 @@ export class FailureThrottle {
       return row;
     });
     await this.rows.touch("scim-failures", key, now);
-    // Drop windows that ended, oldest first, then the least recently failing addresses past the cap.
-    for (const _ of [0]) {
-      const rows = await this.rows.size("scim-failures");
-      if (rows <= 1) break;
-    }
-    await this.dropEnded(now);
-    const size = await this.rows.size("scim-failures");
-    if (size > this.maxEntries) await this.rows.trimOldest("scim-failures", this.maxEntries);
-  }
-  private async dropEnded(now: number): Promise<void> {
-    const size = await this.rows.size("scim-failures");
-    if (size <= 1) return;
-    // Keep at least one row, as the in-memory version did.
-    await this.rows.deleteEnded("scim-failures", now - 1);
-    if (await this.rows.size("scim-failures") === 0) return;
+    // Drop windows that ended, then the least recently failing addresses past the cap.
+    await this.rows.deleteEnded("scim-failures", now);
+    if (await this.rows.size("scim-failures") > this.maxEntries) await this.rows.trimOldest("scim-failures", this.maxEntries);
   }
   async clear(address: string): Promise<void> { await this.rows.update("scim-failures", throttleKey(address), () => null); }
 }

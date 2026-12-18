@@ -410,11 +410,17 @@ export class TeamAuth {
     const key = rateKey;
     const t = this.now();
     await this.attempts.deleteEnded("team-login", t);
-    const stored = await this.attempts.get("team-login", key);
-    const attempt = stored && stored.windowEnd > t ? stored : { count: 0, windowEnd: t + 60_000, lockedUntil: 0 };
-    if (attempt.count >= 10 || await this.attempts.size("team-login") >= 10000) throw new TeamAuthError("Too many sign-in attempts; try again shortly", 429);
-    attempt.count++;
-    await this.attempts.update("team-login", key, () => attempt);
+    // Check and count in one step on the store, so parallel attempts on any replica cannot pass the limit together.
+    let refused = await this.attempts.size("team-login") >= 10000;
+    if (!refused) {
+      await this.attempts.update("team-login", key, stored => {
+        const attempt = stored && stored.windowEnd > t ? { ...stored } : { count: 0, windowEnd: t + 60_000, lockedUntil: 0 };
+        if (attempt.count >= 10) { refused = true; return stored; }
+        attempt.count++;
+        return attempt;
+      });
+    }
+    if (refused) throw new TeamAuthError("Too many sign-in attempts; try again shortly", 429);
     const user = this.users.get(parsed.data.userId);
     const matches = await passwordMatches(parsed.data.password, user?.passwordHash ?? await this.dummyHash);
     if (!user?.passwordHash || !user.active || user.deleted || !matches) throw new TeamAuthError("Invalid user ID or password");

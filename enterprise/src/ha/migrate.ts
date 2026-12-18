@@ -74,7 +74,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 4,
     name: "sign-in state and counters",
-    sql: `CREATE TABLE zero_ha_auth_state (
+    sql: `CREATE TABLE IF NOT EXISTS zero_ha_auth_state (
       kind TEXT NOT NULL,
       key TEXT NOT NULL,
       value JSONB NOT NULL,
@@ -82,8 +82,8 @@ export const MIGRATIONS: readonly Migration[] = [
       expires_at BIGINT NOT NULL,
       PRIMARY KEY (kind, key)
     );
-    CREATE INDEX zero_ha_auth_state_expires ON zero_ha_auth_state(kind, expires_at);
-    CREATE TABLE zero_ha_counters (
+    CREATE INDEX IF NOT EXISTS zero_ha_auth_state_expires ON zero_ha_auth_state(kind, expires_at);
+    CREATE TABLE IF NOT EXISTS zero_ha_counters (
       kind TEXT NOT NULL,
       key TEXT NOT NULL,
       count INTEGER NOT NULL,

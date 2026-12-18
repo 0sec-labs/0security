@@ -103,6 +103,16 @@ for (const name of ["memory", ...(POSTGRES_URL ? ["Postgres"] : [])]) {
       expect((await b.login({ userId: "alex", password: "correct horse battery" }, "client-2")).user.userId).toBe("alex");
     });
 
+    it("admits at most ten team sign-in attempts per window when they arrive in parallel on two replicas", async () => {
+      const s = fresh();
+      const a = new TeamAuth({ origin, config: teamConfig(), counters: await s.counters() });
+      const b = shared ? new TeamAuth({ origin, config: teamConfig(), counters: await s.counters() }) : a;
+      const results = await Promise.allSettled(Array.from({ length: 30 }, (_, i) => (i % 2 ? b : a).login({ userId: "alex", password: "wrong" }, "client-3")));
+      const statuses = results.map(result => result.status === "rejected" ? (result.reason as { statusCode?: number }).statusCode : 200);
+      expect(statuses.filter(status => status === 401)).toHaveLength(10);
+      expect(statuses.filter(status => status === 429)).toHaveLength(20);
+    });
+
     it("locks out access-token guessing across replicas", async () => {
       const s = fresh();
       const guard = async () => new ServerModeGuard({ allowedHosts: ["0.example.com"], trustedProxies: [], accessToken: "right-token-0123456789abcdef", counters: await s.counters() });
