@@ -101,10 +101,10 @@ describe("authenticated shared resource rooms", () => {
     await expect(service.heartbeat("chat-a", "bob-session", { typing: false, clientId: "owner-session" })).rejects.toThrow("Invalid presence update");
     for (let index = 0; index < 512; index++) await service.heartbeat("chat-a", "bob-session", { typing: false, clientId: "00000000-0000-4000-8000-" + String(index).padStart(12, "0") });
     const tab = "00000000-0000-4000-8000-000000000000";
-    expect(async () => await service.heartbeat("chat-a", "bob-session", { typing: true, clientId: tab })).not.toThrow();
+    await expect(service.heartbeat("chat-a", "bob-session", { typing: true, clientId: tab })).resolves.toBeDefined();
     await expect(service.heartbeat("chat-a", "bob-session", { typing: false, clientId: "00000000-0000-4000-8000-999999999999" })).rejects.toThrow("active tab limit");
     await service.heartbeat("chat-a", "bob-session", { typing: false, viewing: false, clientId: tab });
-    expect(async () => await service.heartbeat("chat-a", "bob-session", { typing: false, clientId: "00000000-0000-4000-8000-999999999999" })).not.toThrow();
+    await expect(service.heartbeat("chat-a", "bob-session", { typing: false, clientId: "00000000-0000-4000-8000-999999999999" })).resolves.toBeDefined();
   // Exercise real durable writes for every tab; shared-runner fsync can exceed 20s.
   }, 60_000);
   it("migrates prior joined rooms and removes obsolete controller/proposal state", async () => {
