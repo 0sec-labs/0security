@@ -334,12 +334,21 @@ def test_jsonrpc_stub_rejects_non_dict_requests_and_params() -> None:
             }
         ),
         json.dumps({"jsonrpc": "2.0", "id": 12, "method": "ping"}),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "tools/call",
+                "params": {"name": "list_bug_classes", "arguments": None},
+            }
+        ),
     ]
     stdout = io.StringIO()
     mcp.serve_stub(stdin=io.StringIO("\n".join(lines) + "\n"), stdout=stdout)
     responses = [json.loads(ln) for ln in stdout.getvalue().splitlines() if ln.strip()]
-    assert len(responses) == 6
+    assert len(responses) == 7
     assert [r["error"]["code"] for r in responses[:3]] == [-32600, -32600, -32600]
     assert responses[3]["id"] == 10 and responses[3]["error"]["code"] == -32602
     assert responses[4]["id"] == 11 and responses[4]["error"]["code"] == -32602
     assert responses[5] == {"jsonrpc": "2.0", "id": 12, "result": {}}
+    assert responses[6]["id"] == 13 and responses[6]["result"]["isError"] is False

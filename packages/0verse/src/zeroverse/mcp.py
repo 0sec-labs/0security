@@ -581,7 +581,10 @@ def handle_rpc(engine: Engine, request: object) -> dict[str, Any] | None:
         return _rpc_result(req_id, {"tools": active_tools()})
     if method == "tools/call":
         name = params.get("name", "")
-        arguments = params.get("arguments", {})
+        # ``arguments`` is optional in MCP; treat an explicit null like an omitted one.
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
         if not isinstance(name, str) or not isinstance(arguments, dict):
             return _rpc_error(
                 req_id,
