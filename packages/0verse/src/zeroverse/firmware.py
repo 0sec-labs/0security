@@ -130,13 +130,18 @@ def unpack_firmware(
         for cand in work.glob(f"_{blob.name}.extracted"):
             root = str(cand)
         search_root = Path(root) if root else work
+        resolved_root = search_root.resolve()
         for f in search_root.rglob("*"):
-            if f.is_file():
-                try:
-                    if f.open("rb").read(4) == b"\x7fELF":
-                        elf_files.append(str(f))
-                except OSError:
+            if f.is_symlink() or not f.is_file():
+                continue
+            try:
+                if not f.resolve().is_relative_to(resolved_root):
                     continue
+                with f.open("rb") as fh:
+                    if fh.read(4) == b"\x7fELF":
+                        elf_files.append(str(f))
+            except OSError:
+                continue
 
     note = f"binwalk: {len(signatures)} signature(s)"
     if extract:
@@ -164,8 +169,14 @@ def elf_function_addr(path: str | Path, name: str) -> int | None:
         e_shoff = struct.unpack_from(end + "I", data, 32)[0]
         e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(end + "HHH", data, 46)
 
-    def _sh(i: int) -> tuple[int, int, int, int]:
+    min_shentsize = 64 if is64 else 40
+    if e_shentsize < min_shentsize or e_shnum == 0:
+        return None
+
+    def _sh(i: int) -> tuple[int, int, int, int] | None:
         base = e_shoff + i * e_shentsize
+        if base < 0 or base + e_shentsize > len(data):
+            return None
         name_off = struct.unpack_from(end + "I", data, base)[0]
         if is64:
             sh_off = struct.unpack_from(end + "Q", data, base + 24)[0]
@@ -179,32 +190,51 @@ def elf_function_addr(path: str | Path, name: str) -> int | None:
 
     if e_shstrndx >= e_shnum:
         return None
-    _, shstr_off, _, _ = _sh(e_shstrndx)
+    shstr = _sh(e_shstrndx)
+    if shstr is None:
+        return None
+    _, shstr_off, shstr_size, _ = shstr
 
-    def _str(table_off: int, idx: int) -> str:
+    def _str(table_off: int, table_size: int, idx: int) -> str:
+        if table_off < 0 or table_size < 0 or idx < 0:
+            return ""
         start = table_off + idx
-        nul = data.find(b"\x00", start)
+        limit = min(len(data), table_off + table_size)
+        if start >= limit:
+            return ""
+        nul = data.find(b"\x00", start, limit)
         return data[start:nul].decode("utf-8", "replace") if nul != -1 else ""
 
     symtab: tuple[int, int, int] | None = None
     for i in range(e_shnum):
-        name_off, sh_off, sh_size, sh_link = _sh(i)
-        if _str(shstr_off, name_off) == ".symtab":
+        sec = _sh(i)
+        if sec is None:
+            continue
+        name_off, sh_off, sh_size, sh_link = sec
+        if _str(shstr_off, shstr_size, name_off) == ".symtab":
             symtab = (sh_off, sh_size, sh_link)
             break
     if symtab is None:
         return None
     sym_off, sym_size, str_link = symtab
-    _, strtab_off, _, _ = _sh(str_link)
+    if str_link >= e_shnum:
+        return None
+    strtab = _sh(str_link)
+    if strtab is None:
+        return None
+    _, strtab_off, strtab_size, _ = strtab
 
     entsize = 24 if is64 else 16
-    for off in range(sym_off, sym_off + sym_size, entsize):
+    if sym_off < 0 or sym_size < 0:
+        return None
+    sym_end = min(len(data), sym_off + sym_size)
+    for off in range(sym_off, sym_end - entsize + 1, entsize):
         st_name = struct.unpack_from(end + "I", data, off)[0]
         if is64:
             st_value = struct.unpack_from(end + "Q", data, off + 8)[0]
         else:
             st_value = struct.unpack_from(end + "I", data, off + 4)[0]
-        if _str(strtab_off, st_name) == name:
+        if _str(strtab_off, strtab_size, st_name) == name:
             return int(st_value)
     return None
 

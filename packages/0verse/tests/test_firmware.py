@@ -217,3 +217,55 @@ def test_unpack_firmware_honest_when_binwalk_missing(monkeypatch) -> None:  # ty
         res = firmware.unpack_firmware(MIPS_FIXTURE, td)
     assert not res.ok
     assert "binwalk" in res.note
+
+
+def test_elf_function_addr_handles_corrupt_section_bounds(tmp_path: Path) -> None:
+    import struct
+
+    # Valid ELF64 header with out-of-bounds e_shoff and invalid e_shentsize = 0.
+    bad_shoff = bytearray(64)
+    bad_shoff[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<Q", bad_shoff, 40, 4096)
+    struct.pack_into("<HHH", bad_shoff, 58, 64, 2, 1)
+    p1 = tmp_path / "bad_shoff.elf"
+    p1.write_bytes(bad_shoff)
+    assert firmware.elf_function_addr(p1, "main") is None
+
+    bad_ent = bytearray(bad_shoff)
+    struct.pack_into("<Q", bad_ent, 40, 64)
+    struct.pack_into("<HHH", bad_ent, 58, 0, 2, 1)
+    p2 = tmp_path / "bad_ent.elf"
+    p2.write_bytes(bad_ent)
+    assert firmware.elf_function_addr(p2, "main") is None
+
+
+def test_unpack_firmware_skips_symlinks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    blob = tmp_path / "fw.bin"
+    blob.write_bytes(b"FW")
+    outside_elf = tmp_path / "secret.elf"
+    outside_elf.write_bytes(b"\x7fELF" + b"\x00" * 60)
+    work = tmp_path / "work"
+    extracted = work / "_fw.bin.extracted"
+    extracted.mkdir(parents=True)
+    inside_elf = extracted / "legit.elf"
+    inside_elf.write_bytes(b"\x7fELF" + b"\x00" * 60)
+    escape = extracted / "escape.elf"
+    try:
+        escape.symlink_to(outside_elf)
+    except OSError:
+        pytest.skip("symlinks not permitted on host")
+
+    monkeypatch.setattr(firmware, "binwalk_available", lambda: True)
+    monkeypatch.setattr(
+        firmware.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    )
+    res = firmware.unpack_firmware(blob, work, extract=True)
+    assert res.ok
+    assert res.elf_files == [str(inside_elf)]
