@@ -137,9 +137,15 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "PUT", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1", engine: false, why: "writes a red-team review into .redteam/reviews" },
   { method: "POST", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1/comments", engine: false, why: "adds a red-team review comment" },
   { method: "POST", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/findings", engine: false, why: "imports red-team results into the findings database" },
+  { method: "POST", path: "/api/redteam/proofs/pf-0123456789abcdef/fix", engine: false, why: "records the fix of a red-team proof in .redteam/proofs" },
   { method: "PATCH", path: "/api/redteam/runs/20261201T000000Z-aaaaaaaa", engine: false, why: "renames or tags a saved red-team run in .redteam/runs" },
   { method: "DELETE", path: "/api/redteam/runs/20261201T000000Z-aaaaaaaa", engine: false, why: "deletes a saved red-team run and its triage" },
   { method: "POST", path: "/api/redteam/runs/import", engine: false, why: "writes an uploaded run file into .redteam/runs" },
+  { method: "POST", path: "/api/redteam/datasets", engine: false, why: "creates a dataset file in .redteam/datasets" },
+  { method: "PUT", path: "/api/redteam/datasets/regression", engine: false, why: "rewrites a dataset file in .redteam/datasets" },
+  { method: "DELETE", path: "/api/redteam/datasets/regression", engine: false, why: "deletes a dataset file and its history" },
+  { method: "POST", path: "/api/redteam/datasets/import", engine: false, why: "writes an imported dataset file into .redteam/datasets" },
+  { method: "POST", path: "/api/redteam/datasets/regression/from-result", engine: false, why: "adds a regression case from a saved run to a dataset file" },
   { method: "POST", path: "/api/control/repair-worker", engine: false, why: "ssh reconnect/redeploy" },
   { method: "POST", path: "/api/workers/deploy", engine: false, why: "ssh/lima deployment executes remote commands" },
   { method: "POST", path: "/api/workers/b1/stop", engine: false, why: "stops a managed worker" },
@@ -165,7 +171,7 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/team/conversations/c1/title", engine: false, why: "team state" },
   { method: "POST", path: "/api/some-future-route", engine: false, why: "unclassified mutating routes default to browser-only" },
 ];
-const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access", "/api/redteam/runs", "/api/redteam/compare", "/api/redteam/setup/options", "/api/redteam/setup/load", "/api/redteam/jobs", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa/events", "/api/redteam/reviews/20261201T000000Z-aaaaaaaa", "/api/redteam/media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"];
+const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access", "/api/redteam/runs", "/api/redteam/compare", "/api/redteam/setup/options", "/api/redteam/setup/load", "/api/redteam/jobs", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa/events", "/api/redteam/reviews/20261201T000000Z-aaaaaaaa", "/api/redteam/datasets", "/api/redteam/datasets/regression/history", "/api/redteam/proofs", "/api/redteam/proofs/pf-0123456789abcdef", "/api/redteam/media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"];
 
 describe("engine bearer on routes outside /api/console", () => {
   it("is default-deny for every mutating /api route except the justified allowlist", () => {

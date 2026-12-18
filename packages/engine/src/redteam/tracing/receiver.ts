@@ -7,16 +7,20 @@
  * `application/json` or `application/x-protobuf` (optionally gzip), caps the body before and after decompression, keeps only spans of
  * trace ids the run registered with `expect` (anything else is counted and dropped), and caps spans per trace and in total. It makes
  * no outbound connection. Span content is untrusted: decode.ts cleans and clips every string.
+ *
+ * Production trace scoring (`redteam traces score --receive`) sets `acceptAll`: every trace id is kept (loopback only), up to `maxTraces` distinct
+ * traces, because the app's live traffic carries trace ids the run never sent.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gunzipSync, inflateSync } from "node:zlib";
+import { isLoopbackHost } from "../web/page.js";
 import { decodeOtlpJson, decodeOtlpProtobuf, type ReceivedSpan } from "./decode.js";
 
 /** The standard OTLP/HTTP port. */
 export const DEFAULT_OTLP_PORT = 4318;
 export const LOOPBACK_HOST = "127.0.0.1";
-export const RECEIVER_LIMITS = { bodyBytes: 4 * 1024 * 1024, spansPerTrace: 200, totalSpans: 20_000 } as const;
+export const RECEIVER_LIMITS = { bodyBytes: 4 * 1024 * 1024, spansPerTrace: 200, totalSpans: 20_000, traces: 1000 } as const;
 
 export interface OtlpReceiverOptions {
   /** 0 picks a free port. Default 4318. */
@@ -24,6 +28,10 @@ export interface OtlpReceiverOptions {
   /** Default 127.0.0.1. */
   host?: string;
   bodyBytes?: number; spansPerTrace?: number; totalSpans?: number;
+  /** Keep spans of every trace id, not only those registered with `expect` (production trace scoring). Default false. */
+  acceptAll?: boolean;
+  /** With acceptAll: the most distinct traces kept; spans of further traces are counted as over the limit. Default 1000. */
+  maxTraces?: number;
 }
 export interface ReceiverStats { requests: number; accepted: number; unmatched: number; overLimit: number; rejected: number }
 export interface OtlpReceiver {
@@ -34,6 +42,13 @@ export interface OtlpReceiver {
   expect(traceId: string): void;
   /** The spans received so far for one trace id, in arrival order. */
   spans(traceId: string): ReceivedSpan[];
+  /** Every trace id with at least one kept span, in the order the first span arrived. */
+  traceIds(): string[];
+  /**
+   * Removes and returns the spans of every trace whose last span arrived at least `quietMs` ago (0: every trace). Production trace
+   * scoring drains finished traces once per window, so a long-running receiver holds only traces still in flight.
+   */
+  drain(quietMs: number): ReceivedSpan[];
   /** Whether a trace hit the per-trace cap (some spans were dropped). */
   truncated(traceId: string): boolean;
   /**
@@ -78,23 +93,33 @@ function decompress(body: Buffer, encoding: string | undefined, limit: number): 
 /** Starts the receiver. Rejects when the port is taken or the host cannot be bound. */
 export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Promise<OtlpReceiver> {
   const host = options.host ?? LOOPBACK_HOST;
+  // acceptAll keeps every trace id it is sent, so it never listens beyond loopback.
+  if (options.acceptAll && !isLoopbackHost(host)) throw new Error(`the OTLP receiver keeps every trace with acceptAll, so it binds loopback only, not ${host.slice(0, 80)}`);
   const bodyLimit = options.bodyBytes ?? RECEIVER_LIMITS.bodyBytes;
   const perTrace = options.spansPerTrace ?? RECEIVER_LIMITS.spansPerTrace;
   const totalLimit = options.totalSpans ?? RECEIVER_LIMITS.totalSpans;
+  const traceLimit = options.maxTraces ?? RECEIVER_LIMITS.traces;
   const store = new Map<string, ReceivedSpan[]>();
   const full = new Set<string>();
   const listeners = new Map<string, Set<() => void>>();
+  const lastSeen = new Map<string, number>();
   const counts: ReceiverStats = { requests: 0, accepted: 0, unmatched: 0, overLimit: 0, rejected: 0 };
   let total = 0;
 
   const file = (spans: ReceivedSpan[]): void => {
     const touched = new Set<string>();
     for (const span of spans) {
-      const list = store.get(span.traceId);
+      let list = store.get(span.traceId);
+      if (!list && options.acceptAll) {
+        if (store.size >= traceLimit) { counts.overLimit += 1; continue; }
+        list = []; store.set(span.traceId, list);
+      }
       if (!list) { counts.unmatched += 1; continue; }
       if (list.length >= perTrace || total >= totalLimit) { counts.overLimit += 1; full.add(span.traceId); continue; }
       list.push(span); total += 1; counts.accepted += 1; touched.add(span.traceId);
     }
+    const at = Date.now();
+    for (const traceId of touched) lastSeen.set(traceId, at);
     for (const traceId of touched) for (const listener of listeners.get(traceId) ?? []) listener();
   };
 
@@ -143,6 +168,17 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
     host: address.address, port: address.port, url: `http://${urlHost}:${address.port}/v1/traces`,
     expect: traceId => { if (!store.has(traceId)) store.set(traceId, []); },
     spans: traceId => [...(store.get(traceId) ?? [])],
+    traceIds: () => [...store.entries()].filter(([, list]) => list.length).map(([id]) => id),
+    drain: quietMs => {
+      const cutoff = Date.now() - quietMs;
+      const out: ReceivedSpan[] = [];
+      for (const [traceId, list] of [...store.entries()]) {
+        if (!list.length || (quietMs > 0 && (lastSeen.get(traceId) ?? 0) > cutoff)) continue;
+        out.push(...list); total -= list.length;
+        store.delete(traceId); lastSeen.delete(traceId); full.delete(traceId);
+      }
+      return out;
+    },
     truncated: traceId => full.has(traceId),
     waitForSpans: (traceId, wait) => new Promise(resolve => {
       let quiet: NodeJS.Timeout | undefined;

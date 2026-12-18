@@ -33,6 +33,7 @@ import {
   SETTABLE_STATUSES, REVIEW_LOCK_NOTE, statusLockedByReview, SEVERITY_LABELS, STATUS_LABEL, buildActivity, findingCode, findingStatus, normalizeSeverity, type FindingStatus,
 } from "./findings-model";
 import type { useFindingMutations } from "./use-finding-mutations";
+import { FindingProofLinks } from "@/redteam/proof";
 
 export type FindingDetailProps = {
   fingerprint: string;
@@ -101,6 +102,7 @@ export function FindingDetail(props: FindingDetailProps) {
           <ProofSection reproduction={latest.reproduction ?? null} />
 
           <ExecutedPocSection executedPoc={latest.executedPoc} />
+          <FindingProofLinks fingerprint={fingerprint} />
           <LiveVerdictSection live={latest.live} />
 
           <FixSection fix={family?.fix} findingId={latest.id} onRefresh={() => void familyQuery.refetch()} refreshing={familyQuery.isFetching} />

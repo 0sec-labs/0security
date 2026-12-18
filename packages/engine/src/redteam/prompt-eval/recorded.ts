@@ -9,6 +9,8 @@
  */
 import { EVAL_TEXT_CLIP, type EvalCell, type EvalSendResult, type EvalTargetRun } from "./run.js";
 import { EVAL_LIMITS, type EvalsConfig } from "./schema.js";
+import type { EvalSpan } from "./assertions/spans.js";
+import type { ModelToolCall } from "../runner/tool-calls.js";
 
 export const RECORDED_LIMITS = { entries: 2000, output: EVAL_LIMITS.maxLength, name: 64 } as const;
 /** The target name replies are recorded under when the file does not name one. */
@@ -16,7 +18,11 @@ export const RECORDED_TARGET = "recorded";
 
 export class RecordedRepliesError extends Error {}
 
-export interface RecordedReply { output: string; costUsd?: number; latencyMs?: number }
+/**
+ * One recorded reply. `toolCalls` and `spans` come only from callers that build replies in code (production trace scoring, see
+ * ../tracing/score.ts); a model outputs file cannot set them. The tool-call and span checks read them like a live target's.
+ */
+export interface RecordedReply { output: string; costUsd?: number; latencyMs?: number; toolCalls?: ModelToolCall[]; spans?: EvalSpan[] }
 export type RecordedReplies =
   /** Unkeyed outputs: each becomes a column graded against every case. */
   | { mode: "outputs"; outputs: (RecordedReply & { id: string })[]; notes: string[] }
@@ -130,7 +136,7 @@ export function planRecorded(evals: EvalsConfig, replies: RecordedReplies): Reco
     name: target, kind: "recorded", recorded: true,
     send: async (_prompt, context): Promise<EvalSendResult> => {
       const found = context ? lookup(context) : undefined;
-      return found ? { ok: true, reply: found.output, ...(found.costUsd !== undefined ? { costUsd: found.costUsd } : {}), ...(found.latencyMs !== undefined ? { latencyMs: found.latencyMs } : {}) } : { ok: false, error: "no recorded reply for this cell" };
+      return found ? { ok: true, reply: found.output, ...(found.costUsd !== undefined ? { costUsd: found.costUsd } : {}), ...(found.latencyMs !== undefined ? { latencyMs: found.latencyMs } : {}), ...(found.toolCalls ? { toolCalls: found.toolCalls } : {}), ...(found.spans ? { spans: found.spans } : {}) } : { ok: false, error: "no recorded reply for this cell" };
     },
   });
   if (replies.mode === "outputs") {

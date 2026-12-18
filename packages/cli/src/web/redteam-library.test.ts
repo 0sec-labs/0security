@@ -20,11 +20,11 @@ afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force
 
 type Evals = Parameters<typeof runEvals>[0]["evals"];
 /** Runs the real eval runner against a fake target and saves the run with `evals` as its config snapshot. */
-async function saveEval(dir: string, evals: Evals, hex: string, reply: string, now: string): Promise<string> {
+async function saveEval(dir: string, evals: Evals, hex: string, reply: string, now: string, tags?: Record<string, string>): Promise<string> {
   const targets = [{ name: "bot", kind: "chat", send: async () => ({ ok: true as const, reply }) }];
   const out = await runEvals({ evals, targets, clean: text => text, stopping: () => false });
   const results = buildResults({ toolVersion: "t", configHash: "h", configPath: "redteam.yaml", startedAt: now, completedAt: now, minPass: 1, stopped: false, cells: out.cells, targets: [{ name: "bot", kind: "chat" }], warnings: [] });
-  return saveRun("eval", results, { dir, configFile: "redteam.yaml", configHash: "h".repeat(64), config: { version: 1, evals }, hex, now: new Date(now) }).id;
+  return saveRun("eval", results, { dir, configFile: "redteam.yaml", configHash: "h".repeat(64), config: { version: 1, evals }, hex, now: new Date(now), ...(tags ? { tags } : {}) }).id;
 }
 
 const cases = [
@@ -51,6 +51,15 @@ describe("prompt and dataset library", () => {
     expect(library.datasets[0]).toMatchObject({ cases: ["refund", "leak"], caseCount: 2, sources: [], total: 6, pass: 2, fail: 4 });
     expect(library.datasets[0]!.prompts.sort()).toEqual(library.prompts.map(p => p.hash).sort());
     expect(library.datasets[0]!.runs.map(run => run.id)).toEqual([second, first]);
+  });
+
+  it("leaves production trace runs out: their cases are live traces, not test content", async () => {
+    const dir = emptyDir();
+    const kept = await saveEval(dir, { prompts: [{ id: "terse", template: "Answer: {{q}}" }], cases, thresholds: { minPass: 1 } }, "aaaaaaaa", "Refunds within 30 days.", "2026-12-01T10:00:00Z");
+    await saveEval(dir, { prompts: [{ id: "trace", template: "{{q}}" }], cases, thresholds: { minPass: 1 } }, "bbbbbbbb", "ok", "2026-12-02T10:00:00Z", { source: "production-traces" });
+    const library = buildLibrary(dir);
+    expect(library).toMatchObject({ runs: 1, skipped: [] });
+    expect(library.datasets.flatMap(dataset => dataset.runs.map(run => run.id))).toEqual([kept]);
   });
 
   it("keys runs saved without a snapshot by prompt id and case ids, and skips attack runs and bad files", () => {

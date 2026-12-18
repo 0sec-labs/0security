@@ -107,7 +107,7 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
 
 function EvaluationNavigation({ currentPath, config, search }: { currentPath: string; config: string | null; search: URLSearchParams }) {
   const evaluationForm = currentPath === "/redteam/setup" && search.get("mode") === "eval" && Boolean(search.get("output")?.trim() || config?.trim());
-  const childActive = /^\/(?:prompts|redteam\/prompts)(?:\/|$)/.test(currentPath) || (currentPath === "/redteam/setup" && !evaluationForm);
+  const childActive = /^\/(?:prompts|redteam\/prompts|redteam\/traces)(?:\/|$)/.test(currentPath) || (currentPath === "/redteam/setup" && !evaluationForm);
   const [expanded, setExpanded] = useState(childActive);
   const id = useId();
   useEffect(() => {
@@ -130,6 +130,7 @@ function EvaluationNavigation({ currentPath, config, search }: { currentPath: st
     <div id={id} hidden={!expanded} role="group" aria-label="Evaluation tools" className="ml-[15px] space-y-0.5 border-l border-border-1 pl-1.5">
       <NavLink className={sidebarItemClasses} to="/prompts">Prompt files</NavLink>
       <NavLink className={sidebarItemClasses} to={withConfig("/redteam/prompts", config)}>Prompt library</NavLink>
+      <NavLink className={sidebarItemClasses} to={withConfig("/redteam/traces", config)}>Production traces</NavLink>
       <Link className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}
         aria-current={currentPath === "/redteam/setup" && !evaluationForm ? "page" : undefined}>Red teaming setup</Link>
     </div>

@@ -21,6 +21,7 @@ import { loadFrameworkPacks } from "./redteam-packs.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamCacheCommands } from "./redteam-cache.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
+import { registerRedteamTracesCommands } from "./redteam-traces.js";
 import { registerRedteamJudgeCalibrateCommand } from "./redteam-judge-calibrate.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
 import { registerRedteamPrCommentCommand } from "./redteam-pr-comment.js";
@@ -31,6 +32,7 @@ import { applyEnvProxyForCommand } from "../env-proxy.js";
 import { registerRedteamTargetsCommand as registerRedteamTargetsTestCommand } from "./redteam-targets-test.js";
 import { registerRedteamPoisonCommands } from "./redteam-poison.js";
 import { registerRedteamHardenCommand } from "./redteam-harden.js";
+import { registerRedteamProofCommands } from "./redteam-proof.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -382,6 +384,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
   registerRedteamRunCommand(redteam);
   registerRedteamEvalsCommand(redteam);
+  registerRedteamTracesCommands(redteam);
   registerRedteamJudgeCalibrateCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
@@ -398,4 +401,5 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamTargetsTestCommand(redteam);
   registerRedteamPoisonCommands(redteam);
   registerRedteamHardenCommand(redteam);
+  registerRedteamProofCommands(redteam);
 }

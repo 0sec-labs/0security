@@ -13,7 +13,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { burpPayloads, ConfigError, labelRowsFromAttack, labelRowsFromEval, renderLabelsCsv, renderLabelsYaml, estimateRun, newCanary, samplePayload, dpoRowsFromEval, evalResultsToOtlp, evalResultsToSuites, parseConfigText, pickTrace, renderDpo, renderEvalOtlp, parseResults, planRunsStrategyOn, planTests, plannedCount, resultsToOtlp, type OtlpTraces, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults, deleteRun, HistoryError, importRun, MAX_RUN_BYTES, LabelError, labelRun, nodeHistoryFs } from "@0/engine";
+import { burpPayloads, ConfigError, labelRowsFromAttack, labelRowsFromEval, renderLabelsCsv, renderLabelsYaml, estimateRun, newCanary, samplePayload, dpoRowsFromEval, evalResultsToOtlp, evalResultsToSuites, parseConfigText, pickTrace, renderDpo, renderEvalOtlp, parseResults, planRunsStrategyOn, planTests, plannedCount, resultsToOtlp, type OtlpTraces, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults, deleteRun, HistoryError, importRun, isProductionResults, productionTrace, MAX_RUN_BYTES, LabelError, labelRun, nodeHistoryFs } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { compareRuns, listRuns, loadRun, rawResults, RUN_ID, runLabels, type RunView } from "./redteam-store.js";
 import { redact } from "../commands/redteam-run.js";
@@ -165,6 +165,8 @@ export function runTrace(dir: string, run: RunView, traceId: string): OtlpTraces
   let traces: OtlpTraces;
   if (run.kind === "eval") {
     if (!raw || typeof raw !== "object" || !Array.isArray((raw as Partial<EvalResults>).cells)) return undefined;
+    // A production trace run keeps the application's own spans for each scored trace: the timeline shows those, with real timing.
+    if (isProductionResults(raw)) return productionTrace(raw, traceId);
     traces = evalResultsToOtlp(raw as EvalResults);
   } else {
     try { traces = resultsToOtlp(parseResults(JSON.stringify(raw))); } catch { return undefined; }
@@ -239,6 +241,14 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
   if (route === "model-scans" || route.startsWith("model-scans/")) {
     const { handleModelScanRequest } = await import("./model-scan-routes.js");
     if (await handleModelScanRequest(req, res, url, context)) return true;
+  }
+  if (route === "datasets" || route.startsWith("datasets/")) {
+    const { handleRedteamDatasetRequest } = await import("./redteam-dataset-routes.js");
+    if (await handleRedteamDatasetRequest(req, res, url, context)) return true;
+  }
+  if (route === "proofs" || route.startsWith("proofs/")) {
+    const { handleRedteamProofRequest } = await import("./redteam-proof-routes.js");
+    if (await handleRedteamProofRequest(req, res, url, context)) return true;
   }
   if (route === "reviews" || route.startsWith("reviews/")) {
     const { handleRedteamReviewRequest } = await import("./redteam-review-routes.js");

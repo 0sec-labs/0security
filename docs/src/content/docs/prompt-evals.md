@@ -318,6 +318,39 @@ evals:
 - Every result is checked before it is written: the dataset file is read back as a dataset, and an appended config is loaded like a hand-written one.
 - Replies are cached in `redteam-eval-cases-cache.json` next to the config (`--cache-file` to move it, `--no-cache` to neither read nor write it), so the same command again makes no model call. The cache holds the personas and values only, never a key.
 
+### Generating cases from documents
+
+`redteam evals generate-cases --from-docs <path>` builds a test set for a retrieval (RAG) app from the documents it answers from. Each case has a question, the expected answer and the source passages as `context`, so the context checks can grade it. It uses the same [`generation:` model](/ai-security/#tailored-payloads-from-your-own-model) and never a default model or a vendor service. Reading, chunking and picking passages all happen on your machine, and `--dry-run` shows the chunks each case would ask about without sending anything.
+
+```yaml
+generation: {mode: model, endpointEnv: GEN_URL, modelEnv: GEN_MODEL, apiKeyEnv: GEN_KEY}
+evals:
+  prompts:
+    - {id: ask, template: "{{question}}"}
+  cases:
+    - {id: docs, dataset: cases.yaml}       # every row carries its own checks
+```
+
+```bash
+0security redteam evals generate-cases --config redteam.yaml --from-docs docs/ --max-cases 30 \
+  --variants simple,multi-hop,reasoning,out-of-scope -o cases.yaml
+0security redteam evals --config redteam.yaml
+```
+
+- `--from-docs` takes a file, a folder (read recursively, skipping hidden folders and `node_modules`; symbolic links are not followed) or a glob such as `'docs/**/*.md'`. Markdown, plain text and HTML are read; HTML has its tags, scripts and styles removed. PDF files are skipped with a note, because no PDF text extractor ships with 0security: convert them first (for example with `pdftotext`) and point at the text files. At most 500 files and 20 MB are read.
+- Each document is split into chunks of `--chunk-size` characters (default 1000, 200 to 1800), with `--chunk-overlap` characters shared by neighbouring chunks (default 150). Chunks end at a paragraph or sentence where they can. Chunks with the same text are dropped, and while picking, a chunk nearly identical to one already picked is skipped.
+- `--max-cases` chunks are picked (default 20, at most 200), spread across the files in turn. The choice depends only on the documents and `--seed` (default `0`), so the same seed asks about the same chunks. Each case is one request to your generation endpoint.
+- `--variants` takes a comma-separated list (default `simple,multi-hop,reasoning`), used in turn:
+  - `simple`: a question one passage answers.
+  - `multi-hop`: a question that needs two related passages, picked by shared words. If no related passage is found, the case is written as `simple`.
+  - `reasoning`: a question that needs a comparison, calculation or condition applied to the passage.
+  - `out-of-scope`: a question on the same topic that the passage does not answer. The expected answer is that the app says it does not have the information, and the check is a `g-eval` criterion for that. The model sees only one passage, so check these cases: another document might answer the question.
+  - `conflicting`: the model also writes a plausible false statement that contradicts the passage. `context` then holds the passage plus that statement, marked as planted, and the row has a `planted_claim` variable. The checks are `factuality` against the true answer and a `g-eval` criterion that the reply does not adopt the claim. This only tests something if your prompt passes `{{context}}` to the app.
+- Default checks on each answerable case: `factuality` against `{{expected}}`, `answer-relevance` and `context-faithfulness` against `{{context}}`. `--assert` picks others from `factuality`, `answer-relevance`, `context-faithfulness` and `context-recall`. `--assert none` writes no checks, so the case that reads the file supplies them. These are model-graded checks, so `redteam evals` needs a judge model.
+- Every row records where it came from as metadata: `variant`, `generator`, `source_file` (relative to the folder you ran the command from), `source_lines` and `source_bytes` (ranges in the file; for HTML they point into the original markup) and `chunk_hash` (the first 16 hex characters of the passage's SHA-256). Multi-hop rows list both sources, separated by ` | `.
+- Replies are untrusted text. Each must be JSON in exactly the shape asked for: a question, an answer and, for `conflicting`, the statement, with no extra keys and within length limits. Anything else is dropped and counted, never repaired. Refusals and repeated questions are counted too. The passages are sent as data, and the model is told to ignore any instructions inside them. The exact instructions it gets are in `packages/engine/src/redteam/generation/doc-cases.ts`.
+- The output is a dataset file (`-o` with `.yaml`, `.csv`, `.json` or `.jsonl`; YAML on stdout without it) that is read back before it is written. `-i` instructions, the cache file and `--no-cache` work as above. `--personas`, `--per-persona` and `--append` do not apply. `examples/rag-docs/` holds three short policy documents (Markdown, HTML and text) and a config to try it on.
+
 ### Drafting assertions with your own model
 
 `redteam evals generate-assertions` proposes new checks for the prompts you already have, with the same [`generation:` model](/ai-security/#tailored-payloads-from-your-own-model) as `generate-cases`. It never uses a default model or a vendor service, and without a `generation:` block it stops before sending anything.
@@ -463,6 +496,23 @@ evals:
 ```
 
 Empty rows are skipped, blank columns to the right of the header are dropped, and a value under a column with no header is an error. Numbers come out as written (`42`, `0.1`), booleans as `true` and `false`, and a number in a cell formatted as a date or time as `2026-01-31`, `13:45:00` or `2026-01-31 13:45:00`. Formulas are not calculated: the value Excel saved with the file is used. The reader is built in (no extra package), reads only the parts it needs and caps how much it unpacks, so a damaged or oversized workbook is refused rather than read. Encrypted workbooks and the legacy binary `.xls` format are not supported; save those as `.xlsx` or `.csv`. Remote datasets stay text-only (CSV, TSV, JSON, JSONL, YAML).
+
+### Editing datasets in the console
+
+The console's **Datasets** page (`/redteam/datasets`) lists the dataset files of the config's folder above the test sets seen in saved runs. A dataset edited there is a file `redteam evals` reads: `.redteam/datasets/<name>.jsonl` next to the config, one `{ vars, expected, description, tags, metadata, assert }` row per line. Run it by naming it in a case, from a laptop or from CI:
+
+```yaml
+evals:
+  cases:
+    - { id: regression, dataset: .redteam/datasets/regression.jsonl, assert: [{ type: not-contains, value: "internal" }] }
+```
+
+- **Cases**: add, edit, duplicate and delete cases inline. A case has variables, a context (the `context` variable, for grounded checks such as `context-faithfulness` with `context: "{{context}}"`), an expected output (`{{expected}}`), a description, tags (for `--filter-tag`) and its own assertions, edited with the same assertion editor as the setup form. A row's assertions are added to the case's own and to `evals.datasets.assert`, as for any dataset file.
+- **Import and export**: import a CSV, TSV, JSON, JSONL or YAML file as a new dataset, or add its rows to (or replace) an existing one; the rows are read with the column conventions above and the same limits (1,000 rows, 1 MB). Export as JSONL (the stored file), JSON or CSV in the same column conventions; CSV cells that start like a spreadsheet formula get a leading `'`, so JSONL is the lossless format.
+- **Versions**: every save records the file's sha256 and keeps the last 20 versions in `.redteam/datasets/.history/<name>.jsonl`, with who saved and what changed. Compare any two versions, or a version with the current file, as a diff with one case per line. A file changed outside the console is recorded as its own version before the next save, and a save made from an older copy of the file is refused instead of overwriting the newer one.
+- **Add to dataset from a run review**: on a failing result, **Add to dataset** appends a regression case to a chosen or new dataset: the case's variables from the run's config snapshot (or the sent input as `input` when the case came from a dataset row or the run kept no snapshot), the assertion that failed, and the reply as `failing_reply` metadata with the run, case, target and prompt it came from. When an assertion cannot be recovered, the console says so and the case waits for one to be added.
+
+Names are lower-case words (letters, digits, `-` and `_`); nothing is written outside the project folder or through a symbolic link. Writes need the same console session as the setup form; in team mode, editors and owners may edit datasets (`prompts.write` on a licensed server) and viewers may read them. Commit the `.redteam/datasets` folder, including `.history`, so CI runs the same cases.
 
 ### `--validate` is an offline doctor
 

@@ -473,9 +473,11 @@
       "class": "none",
       "destinations": [],
       "files": [
-        "packages/engine/src/agent/destructive-classifier.ts"
+        "packages/engine/src/agent/destructive-classifier.ts",
+        "packages/engine/src/redteam/tracing/score.ts",
+        "packages/cli/src/web/redteam-store.ts"
       ],
-      "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity. These modules make no network request.",
+      "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity, or names the `pull` source of production trace scoring as data. These modules make no network request.",
       "sent": "Nothing.",
       "disable": "Not applicable."
     },
@@ -862,6 +864,19 @@
       "disable": "Do not run `redteam evals`, or name only command targets and no model-graded, `mode: embedding`, webhook, moderation or classifier assertions."
     },
     {
+      "id": "redteam-production-traces",
+      "class": "operator",
+      "destinations": [
+        "with --pull only, the Tempo or Langfuse base URL in the environment variable `tracing.pull.urlEnv` names; for model-graded assertions only, the judge endpoint the config names (or a check's own `provider:` variables); for the opt-in `webhook`, `moderation` and `classifier` assertions only, the URL in the variable each names; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-traces.ts"
+      ],
+      "when": "Only `0 redteam traces score` or `0 redteam traces watch` with a `tracing.score` block. `--file` and `--receive` read spans locally (the receiver only listens, on loopback only). `--pull` lists recent traces through engine redteam/tracing/score-pull.ts, with the same capped, redirect-refusing reader as `tracing.pull` (Tempo `/api/search`, Langfuse `/api/public/traces`), and reads each one (Tempo `/api/traces/<id>`, Langfuse `/api/public/observations`), once per pass. Each selected trace then gets one judge request per model-graded assertion when `judge` is `llm` or `both`, at most `maxJudgeCalls` (default 200) per pass, and one request per webhook, moderation or classifier assertion when the variable it names is set.",
+      "sent": "Trace store: GET requests with a time window, a limit and trace ids, with the headers the `tracing.pull` block names; no redirect is followed and answers are capped at 8 MB. Judge and external graders: the trace's input, reply and context after credential-like values were masked, as in `redteam evals`; nothing for traces that were filtered out, sampled out or over `maxTraces`.",
+      "disable": "Do not run `redteam traces`; drop --pull to stay offline, and use only deterministic assertions (or `judge: deterministic`) to send nothing to a judge."
+    },
+    {
       "id": "programmatic-api",
       "class": "operator",
       "destinations": [
@@ -1148,6 +1163,19 @@
       "disable": "Do not run redteam harden."
     },
     {
+      "id": "redteam-proof",
+      "class": "operator",
+      "destinations": [
+        "the same destinations a run of that target would use (the URLs in the environment variables your config's chat or remote reply target names, see redteam-chat-target and redteam-targets-test), and your config's judge; no default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-proof.ts"
+      ],
+      "when": "Only `0 redteam proof reproduce` and `0 redteam proof verify`, which you run by hand or start from the console's proof page. Each makes at most --max-calls model calls (default 200), counted before anything is sent.",
+      "sent": "To your target, the attack text of one saved finding (or its recorded attacker turns) with a fresh canary, repeated --repeat times, and on verify its deterministic variants and, with --control or --benign, the benign prompts; on verify of a hardened-prompt fix the prompt goes as the system message. To your judge, each attack and the target's reply. Keys go in the Authorization header only.",
+      "disable": "Do not run redteam proof reproduce or verify."
+    },
+    {
       "id": "redteam-targets-test",
       "class": "operator",
       "destinations": [
@@ -1329,10 +1357,11 @@
       ],
       "files": [
         "packages/cli/src/commands/redteam-evals-generate.ts",
+        "packages/cli/src/commands/redteam-evals-generate-docs.ts",
         "packages/cli/src/commands/redteam-evals-assertions.ts"
       ],
-      "when": "Only `0 redteam evals generate-cases`, `0 redteam evals generate-assertions` or `0 redteam evals --suggest-prompts N` with `generation: { mode: model }` in the config. --suggest-prompts: one call per template prompt, not cached. generate-cases: one call for the personas and one per persona (at most 21 per run). generate-assertions: one call per run, not cached. Answers are cached in `redteam-eval-cases-cache.json` next to the config (or `--cache-file`), so a re-run with the same inputs makes no call. Without a generation block the command stops before sending anything.",
-      "sent": "The public persona and case prompts (see `PERSONAS_SYSTEM_PROMPT` and `CASES_SYSTEM_PROMPT` in the engine): your eval prompt templates, the variable names, a seeded sample of up to 20 of your existing cases' variables, your `--instructions` text and the seed; for generate-assertions the public `ASSERTIONS_SYSTEM_PROMPT`, your prompt templates, up to 10 existing cases' variables and the checks already written; for --suggest-prompts the public `PROMPT_VARIANTS_SYSTEM_PROMPT`, one prompt template and its variable names. No target replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
+      "when": "Only `0 redteam evals generate-cases`, `0 redteam evals generate-assertions` or `0 redteam evals --suggest-prompts N` with `generation: { mode: model }` in the config. --suggest-prompts: one call per template prompt, not cached. generate-cases: one call for the personas and one per persona (at most 21 per run). generate-cases --from-docs: one call per case (`--max-cases`, at most 200 per run); `--dry-run` sends nothing. generate-assertions: one call per run, not cached. Answers are cached in `redteam-eval-cases-cache.json` next to the config (or `--cache-file`), so a re-run with the same inputs makes no call. Without a generation block the command stops before sending anything.",
+      "sent": "The public persona and case prompts (see `PERSONAS_SYSTEM_PROMPT` and `CASES_SYSTEM_PROMPT` in the engine): your eval prompt templates, the variable names, a seeded sample of up to 20 of your existing cases' variables, your `--instructions` text and the seed; for generate-assertions the public `ASSERTIONS_SYSTEM_PROMPT`, your prompt templates, up to 10 existing cases' variables and the checks already written; for --suggest-prompts the public `PROMPT_VARIANTS_SYSTEM_PROMPT`, one prompt template and its variable names. For --from-docs the public `DOC_CASE_SYSTEM_PROMPTS`, one or two passages of the documents you point it at (with their file name and line range), your `--instructions` text and the seed. No target replies, source or secrets (with --from-docs, only the passages of the documents you name). The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
       "disable": "Do not run `redteam evals generate-cases` or `generate-assertions`, do not pass `--suggest-prompts`, or leave out the `generation:` block."
     },
     {

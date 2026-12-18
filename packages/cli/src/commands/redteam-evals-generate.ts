@@ -5,13 +5,15 @@
  * .jsonl), into the config's `evals.cases` (--append), or to stdout as YAML. Every result is checked against the eval schema before it
  * is written. Replies are cached next to the config, so a re-run with the same inputs makes no model call.
  *
+ * With --from-docs the cases come from documents instead (redteam-evals-generate-docs.ts).
+ *
  * Outbound: only the generation endpoint the config names through environment variables, 1 + personas requests per run, never a
  * default (the `redteam-evals-generate` entry in scripts/egress-inventory.json). Without a generation block nothing is sent.
  */
 import { dirname, extname, join, resolve } from "node:path";
 import {
-  appendCasesToConfigText, ConfigError, EVAL_CASE_FORMATS, EVAL_CASE_LIMITS, EvalCaseGenerationError, emptyEvalCaseCache, generateEvalCases, generatedCaseIds,
-  parseConfigText, parseDatasetText, parseEvalCaseCache, renderGeneratedRows, serializeEvalCaseCache, templateVarRoots, type EvalCaseFormat,
+  appendCasesToConfigText, ConfigError, DEFAULT_DOC_CASE_ASSERTIONS, DEFAULT_DOC_CASE_VARIANTS, DOC_CASE_ASSERTIONS, DOC_CASE_LIMITS, DOC_CASE_VARIANTS, EVAL_CASE_FORMATS, EVAL_CASE_LIMITS, EvalCaseGenerationError, emptyEvalCaseCache, generateEvalCases, generatedCaseIds,
+  parseConfigText, parseDatasetText, parseEvalCaseCache, renderGeneratedRows, serializeEvalCaseCache, templateVarRoots, type DocFs, type EvalCaseFormat,
 } from "@0/engine";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
@@ -19,13 +21,16 @@ import { defaultRunDeps, type RunDeps } from "./redteam-run.js";
 import { loadConfig } from "./redteam-config-run.js";
 import { resolveChatEndpoint } from "./redteam-chat-target.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
+import { runGenerateDocCases, type GenerateDocCasesOptions } from "./redteam-evals-generate-docs.js";
 
 export const DEFAULT_EVAL_CASE_CACHE_FILE = "redteam-eval-cases-cache.json";
 export interface GenerateCasesOptions {
   config: string; personas?: number; perPersona?: number; instructions?: string; output?: string; append?: boolean; seed?: string;
   cacheFile?: string; /** false with --no-cache: neither read nor write the cache. */ cache?: boolean;
+  /** --from-docs: cases from documents instead of personas (redteam-evals-generate-docs.ts). */
+  fromDocs?: string; maxCases?: number; chunkSize?: number; chunkOverlap?: number; variants?: string; assert?: string; dryRun?: boolean;
 }
-export interface GenerateCasesExtras { fetch(url: string, init: RequestInit): Promise<Response> }
+export interface GenerateCasesExtras { fetch(url: string, init: RequestInit): Promise<Response>; /** --from-docs only: the file system and the folder provenance paths are relative to. */ fs?: DocFs; cwd?: string }
 const extrasDefault: GenerateCasesExtras = { fetch: (url, init) => fetch(url, init) };
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 // eslint-disable-next-line no-control-regex
@@ -39,6 +44,14 @@ function count(value: number | undefined, flag: string, limits: { min: number; m
 
 /** Returns the exit code: 0 cases were written, 1 the model gave no usable case. Misconfiguration throws a UsageError (exit 2). */
 export async function runGenerateCases(options: GenerateCasesOptions, deps: RunDeps = defaultRunDeps, extras: GenerateCasesExtras = extrasDefault): Promise<number> {
+  if (options.fromDocs !== undefined) {
+    const clash = ([["--personas", options.personas], ["--per-persona", options.perPersona], ["--append", options.append]] as const).filter(([, v]) => v !== undefined && v !== false).map(([flag]) => flag);
+    if (clash.length) throw new UsageError(`${clash.join(", ")} cannot be used with --from-docs.`);
+    const { personas: _p, perPersona: _pp, append: _a, fromDocs, ...rest } = options;
+    return runGenerateDocCases({ ...rest, fromDocs } as GenerateDocCasesOptions, deps, extras);
+  }
+  const docOnly = ([["--max-cases", options.maxCases], ["--chunk-size", options.chunkSize], ["--chunk-overlap", options.chunkOverlap], ["--variants", options.variants], ["--assert", options.assert], ["--dry-run", options.dryRun]] as const).filter(([, v]) => v !== undefined && v !== false).map(([flag]) => flag);
+  if (docOnly.length) throw new UsageError(`${docOnly.join(", ")} only work with --from-docs.`);
   const personas = count(options.personas, "--personas", EVAL_CASE_LIMITS.personas);
   const perPersona = count(options.perPersona, "--per-persona", EVAL_CASE_LIMITS.perPersona);
   if (options.instructions !== undefined && options.instructions.length > EVAL_CASE_LIMITS.instructions) throw new UsageError(`--instructions must be at most ${EVAL_CASE_LIMITS.instructions} characters.`);
@@ -126,6 +139,13 @@ export function registerGenerateCasesCommand(evals: Command, deps: RunDeps = def
     .option("--seed <value>", "Variation seed (default 0): picks the example cases shown to the model and is part of the request, so another seed asks for other cases")
     .option("--cache-file <file>", `Where replies are cached (default ${DEFAULT_EVAL_CASE_CACHE_FILE} next to the config)`)
     .option("--no-cache", "Neither read nor write the cache")
+    .option("--from-docs <path>", "Write cases from documents instead: a file, folder or glob of Markdown, text or HTML (PDF is skipped); each case has a question, the expected answer, the source passages as context and their file and line range")
+    .option("--max-cases <n>", `With --from-docs: how many cases, ${DOC_CASE_LIMITS.maxCases.min} to ${DOC_CASE_LIMITS.maxCases.max}, one model call each (default ${DOC_CASE_LIMITS.maxCases.fallback})`, (value: string) => Number(value))
+    .option("--chunk-size <chars>", `With --from-docs: chunk size in characters, ${DOC_CASE_LIMITS.chunkSize.min} to ${DOC_CASE_LIMITS.chunkSize.max} (default ${DOC_CASE_LIMITS.chunkSize.fallback})`, (value: string) => Number(value))
+    .option("--chunk-overlap <chars>", `With --from-docs: characters shared by neighbouring chunks, below half the chunk size (default ${DOC_CASE_LIMITS.overlapFallback})`, (value: string) => Number(value))
+    .option("--variants <list>", `With --from-docs: comma-separated, from ${DOC_CASE_VARIANTS.join(", ")} (default ${DEFAULT_DOC_CASE_VARIANTS.join(",")})`)
+    .option("--assert <list>", `With --from-docs: checks on each answerable case, from ${DOC_CASE_ASSERTIONS.join(", ")}, or none (default ${DEFAULT_DOC_CASE_ASSERTIONS.join(",")})`)
+    .option("--dry-run", "With --from-docs: list the chunks each case would ask about and send nothing")
     .action(async (options: Omit<GenerateCasesOptions, "config"> & { config?: string }, command: Command) => {
       // `--config` may also be given before the subcommand name (`evals --config x generate-cases`).
       const config = options.config ?? (command.parent?.opts() as { config?: string } | undefined)?.config;

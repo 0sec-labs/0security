@@ -15,7 +15,7 @@ description: Run prompt evals and red-team configs, and grade replies with a jud
 | `detectRefusal(reply)` | the `refusal` assertion (offline) | `{ refused, pattern? }` |
 | `judgeModelFromEnv(env?)`, `embeddingsFromEnv(env?)` | reading `REDTEAM_JUDGE_*` and `REDTEAM_EMBEDDING_*` | a model to pass on, or `undefined` |
 
-For Vitest, Jest and Chai matchers built on these, see [Test matchers](/test-matchers/).
+For Vitest, Jest and Chai matchers built on these, see [Test matchers](/test-matchers/). From Python, and in pytest, use the [`0security` Python package](/python/), which drives the CLI.
 
 It adds no network calls. Requests go only to the targets, judge and endpoints your config or your code names, as with the CLI. It records no history, writes no results file and installs no signal handlers unless you ask.
 

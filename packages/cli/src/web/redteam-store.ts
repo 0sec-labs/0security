@@ -113,6 +113,15 @@ export interface RunView extends RunMeta {
   metrics?: MetricsView;
   /** Runs with local targets: sandbox or none, the backend, and the attempts by kind; absent in runs saved before it was recorded. */
   isolation?: IsolationView;
+  /** Production trace runs (`redteam traces score`): how the traces were chosen and one row per scored trace. */
+  production?: ProductionView;
+}
+export interface ProductionTraceView { traceId: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionView {
+  mode: "file" | "receive" | "pull"; from: string;
+  stats: { seen: number; selected: number; noOutput: number; filtered: number; sampledOut: number; overCap: number };
+  sampleRate: number | null; maxTraces: number | null; judgeCalls: number; maxJudgeCalls: number | null; judgeRefused: number;
+  traces: ProductionTraceView[];
 }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 
@@ -397,6 +406,33 @@ export function runLabels(value: Record<string, unknown>): Pick<RunMeta, "descri
   };
 }
 
+const count = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? Math.min(value, 1_000_000) : 0);
+const TRACE_HEX = /^[0-9a-f]{32}$/;
+/** The production block of a `redteam traces` run, every string cleaned and masked again (the file is untrusted). */
+export function productionView(results: unknown): ProductionView | undefined {
+  if (!isObject(results) || results["source"] !== "production-traces" || !isObject(results["production"])) return undefined;
+  const p = results["production"];
+  const mode = p["mode"] === "receive" || p["mode"] === "pull" ? p["mode"] : "file";
+  const stats = isObject(p["stats"]) ? p["stats"] : {};
+  const text = (value: unknown, max: number) => redact(clip(value, max), "");
+  const traces: ProductionTraceView[] = list(p["traces"], 1000).filter(isObject).filter(t => typeof t["traceId"] === "string" && TRACE_HEX.test(t["traceId"])).map(t => {
+    const started = typeof t["startedAt"] === "string" && !Number.isNaN(Date.parse(t["startedAt"])) ? new Date(t["startedAt"]).toISOString() : undefined;
+    const duration = amount(t["durationMs"], 1e10);
+    return {
+      traceId: t["traceId"] as string, ...(t["service"] ? { service: text(t["service"], 128) } : {}), name: text(t["name"], 200), ...(started ? { startedAt: started } : {}),
+      ...(duration !== undefined ? { durationMs: duration } : {}), ...(t["model"] ? { model: text(t["model"], 128) } : {}),
+      spanCount: count(t["spanCount"]), errorCount: count(t["errorCount"]), toolCalls: list(t["toolCalls"], 20).map(item => text(item, 128)).filter(Boolean), hasSpans: Array.isArray(t["spans"]) && t["spans"].length > 0,
+    };
+  });
+  const fraction = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null);
+  const whole = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null);
+  return {
+    mode, from: text(p["from"], 200),
+    stats: { seen: count(stats["seen"]), selected: count(stats["selected"]), noOutput: count(stats["noOutput"]), filtered: count(stats["filtered"]), sampledOut: count(stats["sampledOut"]), overCap: count(stats["overCap"]) },
+    sampleRate: fraction(p["sampleRate"]), maxTraces: whole(p["maxTraces"]), judgeCalls: count(p["judgeCalls"]), maxJudgeCalls: whole(p["maxJudgeCalls"]), judgeRefused: count(p["judgeRefused"]), traces,
+  };
+}
+
 /** Parses one run file. Throws a plain message when the file is not a usable run. */
 export function parseRun(text: string, expectedId: string): RunView {
   let value: unknown;
@@ -413,7 +449,7 @@ export function parseRun(text: string, expectedId: string): RunView {
   if (team !== undefined && !(typeof team === "string" && TEAM_NAME.test(team))) throw new Error("team is not a team name");
   const summary = isObject(value["summary"]) ? value["summary"] : {};
   const warnings: string[] = [];
-  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined; let metrics: MetricsView | undefined;
+  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined; let metrics: MetricsView | undefined; let production: ProductionView | undefined;
   let remediation: RemediationPlan | undefined; let suggestions: Record<string, Suggestion> | undefined;
   if (kind === "attack") {
     const parsed = attackRows(value["results"], warnings);
@@ -431,6 +467,7 @@ export function parseRun(text: string, expectedId: string): RunView {
   } else {
     ({ rows, matrix } = evalMatrix(value["results"], warnings));
     metrics = metricsView((value["results"] as Record<string, unknown>)["metrics"]);
+    production = productionView(value["results"]);
   }
   const configYaml = snapshotYaml(value["config"]);
   const context = contextView(value);
@@ -441,7 +478,7 @@ export function parseRun(text: string, expectedId: string): RunView {
   const labels = runLabels(value);
   return {
     id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets, ...(typeof team === "string" ? { team } : {}), ...labels,
-    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, ...(coverage.length ? { frameworks: frameworkCards(coverage) } : {}), warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}), ...(remediation ? { remediation } : {}), ...(suggestions ? { suggestions } : {}), ...(configYaml ? { configYaml } : {}), ...(context ? { context } : {}), ...(metrics ? { metrics } : {}), ...(isolation ? { isolation } : {}),
+    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, ...(coverage.length ? { frameworks: frameworkCards(coverage) } : {}), warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}), ...(remediation ? { remediation } : {}), ...(suggestions ? { suggestions } : {}), ...(configYaml ? { configYaml } : {}), ...(context ? { context } : {}), ...(metrics ? { metrics } : {}), ...(isolation ? { isolation } : {}), ...(production ? { production } : {}),
   };
 }
 

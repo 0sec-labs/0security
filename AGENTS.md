@@ -4,6 +4,7 @@
 - `packages/cli` (`@0/cli`) — CLI (`0` / `0security`), command tree (`src/commands/tree.ts`), local server, `dist/0.js` bundle.
 - `packages/web` (`@0/web`) — Vite + React 19 browser console (built assets copied to `packages/cli`).
 - `packages/0verse` — Independent Python binary-native CRS (`pyproject.toml`, `uv.lock`).
+- `packages/python` — The `0security` Python package (import `zerosecurity`): evals, one-reply checks and a pytest plugin that drive the CLI (`pyproject.toml`, `uv.lock`).
 - `enterprise/` (`@0/enterprise`) — License checks, free roles and the feature registry; source-available under `enterprise/LICENSE`, so outside PRs to it are closed unless discussed first.
 - `packages/foxguard/` — Rust SAST pre-pass engine (`foxguard`, `foxguard-mcp`, `foxguard-adapter`), spawned as a binary. It is its own Cargo project (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml` live inside it; there is no root `Cargo.toml`).
 - `docs/` (`@0/docs`) — Astro documentation site, `docs/design/architecture.md`, `docs/legal/`.

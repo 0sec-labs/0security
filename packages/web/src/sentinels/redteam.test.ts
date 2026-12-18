@@ -5,7 +5,14 @@ describe("red team watch form", () => {
   it("builds a request: schedule, fail conditions, unsafe off by default, no alert", () => {
     const draft = { ...blankWatchDraft(), schedule: { ...blankWatchDraft().schedule, timezone: "UTC" } };
     const parsed = watchRequestFromDraft(draft);
-    expect(parsed).toEqual({ ok: true, request: { config: "redteam.yaml", kind: "run", schedule: { frequency: "daily", time: "02:00", timezone: "UTC" }, failOn: { regressions: true, maxHitRate: null, minPass: null }, unsafeNoIsolation: false, alertUrl: null } });
+    expect(parsed).toEqual({ ok: true, request: { config: "redteam.yaml", kind: "run", schedule: { frequency: "daily", time: "02:00", timezone: "UTC" }, failOn: { regressions: true, maxHitRate: null, minPass: null, maxPassDrop: null }, unsafeNoIsolation: false, alertUrl: null } });
+  });
+
+  it("takes a pass rate drop as the only condition, for a production traces watch", () => {
+    const parsed = watchRequestFromDraft({ ...blankWatchDraft(), kind: "traces", regressions: false, maxPassDrop: "10" });
+    expect(parsed).toMatchObject({ ok: true, request: { kind: "traces", failOn: { regressions: false, maxPassDrop: 10 } } });
+    expect(watchRequestFromDraft({ ...blankWatchDraft(), maxPassDrop: "-1" })).toMatchObject({ ok: false, error: "Max pass drop must be 0 to 100." });
+    expect(describeFailOn({ regressions: false, maxHitRate: null, minPass: null, maxPassDrop: 10 })).toBe("Pass drop > 10 pts");
   });
 
   it("refuses bad input and keeps a stored alert URL when editing", () => {

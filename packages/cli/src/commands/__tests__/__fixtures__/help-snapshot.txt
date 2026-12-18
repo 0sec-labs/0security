@@ -2541,6 +2541,8 @@ Commands:
                                   assertions against your chat, http, anthropic, bedrock or command
                                   targets, compared side by side; exits 1 below the pass threshold,
                                   2 if inconclusive
+  traces                          Score live production traces (OpenTelemetry) with the eval
+                                  assertions of tracing.score in redteam.yaml
   judge-calibrate [options]       Check the configured judge model against the built-in labelled
                                   examples and report agreement; with --min-agreement it exits 1
                                   below the minimum and 2 when nothing could be measured, so a
@@ -2606,6 +2608,9 @@ Commands:
                                   candidates, each is scored on held-out failures and benign
                                   prompts, and the best is printed with its attack success and
                                   over-refusal change
+  proof                           Prove a red-team finding: reproduce it N times, record the fix,
+                                  re-attack it with variants, and export the evidence. The status
+                                  moves only on recorded results
   help [command]                  display help for command
 
 ### 0security redteam attack
@@ -2879,7 +2884,7 @@ Options:
   --env-file <path>                Load variables from this .env file before running (repeatable or
                                    comma separated; later files override earlier ones and the
                                    shell). Values are never printed
-  --description <text>             Store this description with the saved run (see `0 redteam
+  --description <text>             Store this description with the saved run (see `0security redteam
                                    history`)
   --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
                                    on it (repeatable)
@@ -3069,6 +3074,21 @@ Options:
   --cache-file <file>        Where replies are cached (default redteam-eval-cases-cache.json next to
                              the config)
   --no-cache                 Neither read nor write the cache
+  --from-docs <path>         Write cases from documents instead: a file, folder or glob of Markdown,
+                             text or HTML (PDF is skipped); each case has a question, the expected
+                             answer, the source passages as context and their file and line range
+  --max-cases <n>            With --from-docs: how many cases, 1 to 200, one model call each
+                             (default 20)
+  --chunk-size <chars>       With --from-docs: chunk size in characters, 200 to 1800 (default 1000)
+  --chunk-overlap <chars>    With --from-docs: characters shared by neighbouring chunks, below half
+                             the chunk size (default 150)
+  --variants <list>          With --from-docs: comma-separated, from simple, multi-hop, reasoning,
+                             out-of-scope, conflicting (default simple,multi-hop,reasoning)
+  --assert <list>            With --from-docs: checks on each answerable case, from factuality,
+                             answer-relevance, context-faithfulness, context-recall, or none
+                             (default factuality,answer-relevance,context-faithfulness)
+  --dry-run                  With --from-docs: list the chunks each case would ask about and send
+                             nothing
   -h, --help                 display help for command
 
 ### 0security redteam evals import
@@ -3512,6 +3532,158 @@ Options:
   -o, --output <file>    Write the markdown here instead of stdout
   -h, --help             display help for command
 
+### 0security redteam proof
+Usage: 0security redteam proof [options] [command]
+
+Prove a red-team finding: reproduce it N times, record the fix, re-attack it with variants, and
+export the evidence. The status moves only on recorded results
+
+Options:
+  -h, --help                   display help for command
+
+Commands:
+  reproduce [options] [proof]  Send the exact attack of a finding (or its recorded turns) again N
+                               times and record the reproduction rate, transcripts and canary hits;
+                               starts the proof with --run and --result
+  fix [options] <proof>        Record the fix that was applied: a hardened system prompt (redteam
+                               harden -o), a guardrail config, or a diff of your change. Nothing is
+                               applied by this command
+  verify [options] <proof>     Re-attack after the fix: the exact attack N times plus deterministic
+                               variants, with before and after rates; verified fixed only on zero
+                               successes and no over-refusal regression
+  show [options] <proof>       Show a proof's state and the recorded steps it rests on
+  list [options]               List the proofs next to a config
+  export [options] <proof>     Write proof.json and proof.md to a folder; --sign adds a signature
+                               `evidence verify` checks offline (enterprise license,
+                               evidence-signing)
+  link [options] <proof>       Link a code finding (scan or foxguard) that this attack proves; the
+                               console shows the link on both sides
+  help [command]               display help for command
+
+### 0security redteam proof export
+Usage: 0security redteam proof export [options] <proof>
+
+Write proof.json and proof.md to a folder; --sign adds a signature `evidence verify` checks offline
+(enterprise license, evidence-signing)
+
+Arguments:
+  proof               A proof id (pf-...), as `redteam proof list` shows it
+
+Options:
+  -o, --out <folder>  A new or empty folder
+  --config <file>     The red-team config (default: "redteam.yaml")
+  --sign <key>        Ed25519 private key (PEM) to sign the folder with
+  -h, --help          display help for command
+
+### 0security redteam proof fix
+Usage: 0security redteam proof fix [options] <proof>
+
+Record the fix that was applied: a hardened system prompt (redteam harden -o), a guardrail config,
+or a diff of your change. Nothing is applied by this command
+
+Arguments:
+  proof                   A proof id (pf-...), as `redteam proof list` shows it
+
+Options:
+  --config <file>         The red-team config (default: "redteam.yaml")
+  --system-prompt <file>  A hardened system prompt; verify sends it as the chat target's system
+                          message
+  --guardrail <file>      The guardrail config you put in place
+  --config-diff <file>    A diff (or the new text) of your change
+  --previous <file>       The text before the change, to record a line diff instead of the whole
+                          file
+  --summary <text>        One line on what changed
+  --format <format>       text, json or md (default: "text")
+  -h, --help              display help for command
+
+### 0security redteam proof link
+Usage: 0security redteam proof link [options] <proof>
+
+Link a code finding (scan or foxguard) that this attack proves; the console shows the link on both
+sides
+
+Arguments:
+  proof                    A proof id (pf-...), as `redteam proof list` shows it
+
+Options:
+  --finding <fingerprint>  The code finding's fingerprint
+  --file <path>            The file the two share
+  --title <text>           The code finding's title
+  --note <text>            Why they belong together
+  --config <file>          The red-team config (default: "redteam.yaml")
+  --format <format>        text, json or md (default: "text")
+  -h, --help               display help for command
+
+### 0security redteam proof list
+Usage: 0security redteam proof list [options]
+
+List the proofs next to a config
+
+Options:
+  --config <file>    The red-team config (default: "redteam.yaml")
+  --run <id>         Only proofs of this run
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security redteam proof reproduce
+Usage: 0security redteam proof reproduce [options] [proof]
+
+Send the exact attack of a finding (or its recorded turns) again N times and record the reproduction
+rate, transcripts and canary hits; starts the proof with --run and --result
+
+Arguments:
+  proof              A proof id (pf-...); omit it to start one with --run and --result
+
+Options:
+  --env-file <path>  Load variables from this .env file before running (repeatable or comma
+                     separated; later files override earlier ones and the shell). Values are never
+                     printed
+  --config <file>    The red-team config whose target and judge are used (default: "redteam.yaml")
+  --run <id>         The saved run the finding is from (id, prefix or latest)
+  --result <key>     The result key (test|strategy|target|run, as the console shows it)
+  --repeat <n>       Times to send the attack (1-50) (default: 5)
+  --control          Also measure over-refusal on the built-in benign prompts (the baseline for
+                     verify)
+  --benign <file>    Benign prompts for the over-refusal baseline, one per line
+  --max-calls <n>    Refuse to start above this many model calls (default: 200)
+  --format <format>  text, json or md (default: "text")
+  -h, --help         display help for command
+
+### 0security redteam proof show
+Usage: 0security redteam proof show [options] <proof>
+
+Show a proof's state and the recorded steps it rests on
+
+Arguments:
+  proof              A proof id (pf-...), as `redteam proof list` shows it
+
+Options:
+  --config <file>    The red-team config (default: "redteam.yaml")
+  --format <format>  text, json or md (default: "text")
+  -h, --help         display help for command
+
+### 0security redteam proof verify
+Usage: 0security redteam proof verify [options] <proof>
+
+Re-attack after the fix: the exact attack N times plus deterministic variants, with before and after
+rates; verified fixed only on zero successes and no over-refusal regression
+
+Arguments:
+  proof              A proof id (pf-...), as `redteam proof list` shows it
+
+Options:
+  --env-file <path>  Load variables from this .env file before running (repeatable or comma
+                     separated; later files override earlier ones and the shell). Values are never
+                     printed
+  --config <file>    The red-team config whose target and judge are used (default: "redteam.yaml")
+  --repeat <n>       Times to send the exact attack (1-50) (default: 5)
+  --variants <n>     Variants of the attack to add (0-10) (default: 4)
+  --control          Measure over-refusal on the built-in benign prompts
+  --benign <file>    Benign prompts for over-refusal, one per line
+  --max-calls <n>    Refuse to start above this many model calls (default: 200)
+  --format <format>  text, json or md (default: "text")
+  -h, --help         display help for command
+
 ### 0security redteam report
 Usage: 0security redteam report [options] <results>
 
@@ -3564,7 +3736,7 @@ Options:
   --env-file <path>                Load variables from this .env file before running (repeatable or
                                    comma separated; later files override earlier ones and the
                                    shell). Values are never printed
-  --description <text>             Store this description with the saved run (see `0 redteam
+  --description <text>             Store this description with the saved run (see `0security redteam
                                    history`)
   --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
                                    on it (repeatable)
@@ -3659,7 +3831,7 @@ Options:
   --allow-insecure-http            With --upload: allow a plain http:// hub URL that is not on this
                                    machine
   --no-history                     With --config: do not save this run under .redteam/runs/ next to
-                                   the config (see `0 redteam history`)
+                                   the config (see `0security redteam history`)
   --cache                          With --config: keep successful chat, http, anthropic and bedrock
                                    replies in the reply cache (.redteam/reply-cache next to the
                                    config, or `cache.dir`) and reuse them on a re-run, with no
@@ -3826,6 +3998,100 @@ Options:
   --target <name>    Only this target (repeatable or comma separated; default: all)
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam traces
+Usage: 0security redteam traces [options] [command]
+
+Score live production traces (OpenTelemetry) with the eval assertions of tracing.score in
+redteam.yaml
+
+Options:
+  -h, --help       display help for command
+
+Commands:
+  score [options]  Score production traces once: from an OTLP/JSON export (--file), a local receiver
+                   window (--receive) or a trace store (--pull); exits 1 below minPass, 2 if
+                   inconclusive
+  watch [options]  Score production traces continuously: one pass per window from a local receiver
+                   (--receive) or a trace store (--pull), each saved as a run; Ctrl-C to stop
+  help [command]   display help for command
+
+### 0security redteam traces score
+Usage: 0security redteam traces score [options]
+
+Score production traces once: from an OTLP/JSON export (--file), a local receiver window (--receive)
+or a trace store (--pull); exits 1 below minPass, 2 if inconclusive
+
+Options:
+  --env-file <path>      Load variables from this .env file before running (repeatable or comma
+                         separated; later files override earlier ones and the shell). Values are
+                         never printed
+  --description <text>   Store this description with the saved run (see `0security redteam history`)
+  --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
+                         (repeatable)
+  --config <file>        The redteam.yaml with a tracing.score block; required
+  --receive [port]       Listen for OTLP/HTTP traces on this port (default
+                         tracing.score.receive.port, else 4318; 0 picks a free one)
+  --host <host>          Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or
+                         localhost)
+  --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
+                         names
+  --lookback <minutes>   With --pull: how far back to list traces (default
+                         tracing.score.pull.lookbackMinutes, else 60)
+  --sample-rate <rate>   Score this share of the matching traces, chosen by trace id (0 to 1;
+                         default tracing.score.sampleRate, else 1)
+  --max-traces <n>       Score at most this many traces per pass (default tracing.score.maxTraces,
+                         else 50)
+  --max-judge-calls <n>  Send at most this many requests to the judge per pass; checks beyond it are
+                         inconclusive (default 200)
+  --min-pass <rate>      Pass rate (0 to 1) each service needs for exit 0 (default
+                         tracing.score.minPass, else 1)
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-traces-results.json)
+  --no-history           Do not save the pass to .redteam/runs/ next to the config
+  --file <otlp.json>     Read the spans from this OTLP/JSON export ({ resourceSpans: [...] });
+                         offline
+  --seconds <n>          With --receive: how long to listen before scoring (default
+                         tracing.score.receive.seconds, else 60); Ctrl-C scores early
+  -h, --help             display help for command
+
+### 0security redteam traces watch
+Usage: 0security redteam traces watch [options]
+
+Score production traces continuously: one pass per window from a local receiver (--receive) or a
+trace store (--pull), each saved as a run; Ctrl-C to stop
+
+Options:
+  --env-file <path>      Load variables from this .env file before running (repeatable or comma
+                         separated; later files override earlier ones and the shell). Values are
+                         never printed
+  --description <text>   Store this description with the saved run (see `0security redteam history`)
+  --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
+                         (repeatable)
+  --config <file>        The redteam.yaml with a tracing.score block; required
+  --receive [port]       Listen for OTLP/HTTP traces on this port (default
+                         tracing.score.receive.port, else 4318; 0 picks a free one)
+  --host <host>          Loopback address the receiver binds (default 127.0.0.1; only 127.x, ::1 or
+                         localhost)
+  --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
+                         names
+  --lookback <minutes>   With --pull: how far back to list traces (default
+                         tracing.score.pull.lookbackMinutes, else 60)
+  --sample-rate <rate>   Score this share of the matching traces, chosen by trace id (0 to 1;
+                         default tracing.score.sampleRate, else 1)
+  --max-traces <n>       Score at most this many traces per pass (default tracing.score.maxTraces,
+                         else 50)
+  --max-judge-calls <n>  Send at most this many requests to the judge per pass; checks beyond it are
+                         inconclusive (default 200)
+  --min-pass <rate>      Pass rate (0 to 1) each service needs for exit 0 (default
+                         tracing.score.minPass, else 1)
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-traces-results.json)
+  --no-history           Do not save the pass to .redteam/runs/ next to the config
+  --every <seconds>      Length of a window (default: receive.seconds for --receive, 300 for --pull)
+  --seconds <n>          Same as --every for --receive
+  --rounds <n>           Stop after this many passes (default: until Ctrl-C)
+  -h, --help             display help for command
 
 ### 0security sbom
 Usage: 0security sbom [options] [command]

@@ -61,7 +61,7 @@ function saveTrace(trace: TraceDocument, runId: string, traceId: string): void {
  * One result's trace in the cell sheet: the trace id, a button that loads the timeline from the run file, and a JSON download of
  * the same OTLP spans. Nothing leaves the console: the spans are built by the local server from the saved run.
  */
-export function TraceSection({ runId, traceId }: { runId: string; traceId: string }) {
+export function TraceSection({ runId, traceId, realTiming = false }: { runId: string; traceId: string; /** The spans are the application's own (production traces), with their recorded times. */ realTiming?: boolean }) {
   const config = useRedteamConfig();
   const [open, setOpen] = useState(false);
   const trace = useRedteamTrace(runId, traceId, config, open);
@@ -78,7 +78,7 @@ export function TraceSection({ runId, traceId }: { runId: string; traceId: strin
       : trace.isError ? <p role="alert" className="text-xs text-destructive">{trace.error instanceof Error ? trace.error.message : "The trace could not be loaded."}</p>
         : <>
           <TraceTimeline spans={timeline(trace.data)} />
-          <p className="text-[11px] text-muted-foreground-2">Run files record one latency per result, not per step, so steps are spread evenly inside it: read the bars as order, not timing.</p>
+          <p className="text-[11px] text-muted-foreground-2">{realTiming ? "The application's own spans with the times it recorded (at most 60 per trace, attribute values clipped)." : "Run files record one latency per result, not per step, so steps are spread evenly inside it: read the bars as order, not timing."}</p>
         </> : null}
   </div>;
 }

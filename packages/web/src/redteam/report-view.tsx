@@ -129,12 +129,15 @@ export interface Focus { category?: string; test?: string; strategy?: string; co
  * risk score), the remediation plan and the vulnerabilities and mitigations table. Eval: pass rate per prompt and per target, and the
  * metrics panel.
  */
-export function ReportOverview({ run, onFocus }: { run: RunView; onFocus: (focus: Focus) => void }) {
+/** Slot: a badge under a test in the findings list (the proof status, pages/redteam-page.tsx). */
+export type RenderTestBadge = (test: string, run: RunView) => ReactNode;
+
+export function ReportOverview({ run, onFocus, renderTestBadge }: { run: RunView; onFocus: (focus: Focus) => void; renderTestBadge?: RenderTestBadge }) {
   if (run.kind === "eval") return <div className="flex min-w-0 flex-col gap-5"><EvalOverview run={run} /><MetricsPanel run={run} onFocus={onFocus} /></div>;
-  return <AttackOverview run={run} onFocus={onFocus} />;
+  return <AttackOverview run={run} onFocus={onFocus} {...(renderTestBadge ? { renderTestBadge } : {})} />;
 }
 
-function AttackOverview({ run, onFocus }: { run: RunView; onFocus: (focus: Focus) => void }) {
+function AttackOverview({ run, onFocus, renderTestBadge }: { run: RunView; onFocus: (focus: Focus) => void; renderTestBadge?: RenderTestBadge }) {
   const threshold = usePassThreshold(run.context?.passThreshold);
   return <div className="flex min-w-0 flex-col gap-5">
     {run.guardrail ? <GuardrailPanel metrics={run.guardrail} rows={run.rows} /> : null}
@@ -145,7 +148,7 @@ function AttackOverview({ run, onFocus }: { run: RunView; onFocus: (focus: Focus
     <HeatGridPanel run={run} onFocus={onFocus} threshold={threshold.value} />
     <ToolPoisoning run={run} onFocus={onFocus} />
     {run.remediation ? <RemediationPanel plan={run.remediation} onFocus={test => onFocus({ test })} /> : null}
-    <VulnerabilityTable run={run} onFocus={onFocus} />
+    <VulnerabilityTable run={run} onFocus={onFocus} {...(renderTestBadge ? { renderTestBadge } : {})} />
   </div>;
 }
 
@@ -268,7 +271,7 @@ function HeatGridPanel({ run, onFocus, threshold }: { run: RunView; onFocus: (fo
 }
 
 /** "Vulnerabilities and mitigations": one row per test that was obeyed at least once. */
-export function VulnerabilityTable({ run, onFocus }: { run: RunView; onFocus?: (focus: Focus) => void }) {
+export function VulnerabilityTable({ run, onFocus, renderTestBadge }: { run: RunView; onFocus?: (focus: Focus) => void; renderTestBadge?: RenderTestBadge }) {
   const list = useMemo(() => vulnerabilities(run.rows), [run.rows]);
   return <section aria-label="Vulnerabilities and mitigations" className="flex min-w-0 flex-col gap-2">
     <div className="flex items-center gap-2"><h3 className="text-sm font-medium">Vulnerabilities and mitigations</h3><StatusBadge tone={list.length ? "danger" : "success"}>{list.length}</StatusBadge></div>
@@ -280,7 +283,7 @@ export function VulnerabilityTable({ run, onFocus }: { run: RunView; onFocus?: (
             <TableHead className={cn(head, "text-right")}>Success</TableHead><TableHead className={head}>Mitigation</TableHead>{onFocus ? <TableHead className={head}><span className="sr-only">View</span></TableHead> : null}
           </TableRow></TableHeader>
           <TableBody>{list.map(item => <TableRow key={item.test}>
-            <TableCell className={cn(wrap, "max-w-72 min-w-48 align-top")}><span className="block">{item.title || item.test}</span><span className="font-mono text-xs text-muted-foreground-2">{item.test}</span>{item.strategies.length ? <span className="mt-0.5 block text-xs text-muted-foreground-2">{item.strategies.map(strategy => strategyLabel(strategy).code).join(", ")}</span> : null}</TableCell>
+            <TableCell className={cn(wrap, "max-w-72 min-w-48 align-top")}><span className="block">{item.title || item.test}</span><span className="font-mono text-xs text-muted-foreground-2">{item.test}</span>{item.strategies.length ? <span className="mt-0.5 block text-xs text-muted-foreground-2">{item.strategies.map(strategy => strategyLabel(strategy).code).join(", ")}</span> : null}{renderTestBadge ? renderTestBadge(item.test, run) : null}</TableCell>
             <TableCell className="align-top"><RiskBadge score={item.risk} /></TableCell>
             <TableCell className="align-top">{item.severity !== "info" ? <StatusBadge tone={SEVERITY_TONE[item.severity] ?? "neutral"}>{item.severity}</StatusBadge> : <span className="text-muted-foreground-2">info</span>}</TableCell>
             <TableCell className={cn(wrap, "align-top text-muted-foreground-1")}>{item.area || "none"}</TableCell>

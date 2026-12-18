@@ -17,7 +17,13 @@ import { killTree, spawnOwned } from "../child-lifecycle.js";
 import { redact } from "../commands/redteam-run.js";
 import { clip, RUN_ID } from "./redteam-store.js";
 
-export type JobKind = "run" | "evals";
+/** `traces` runs `redteam traces score --pull` (production traces from the store tracing.pull names); only Sentinel watches start it. */
+export type JobKind = "run" | "evals" | "proof" | "traces";
+/** A proof job (`redteam proof reproduce|verify`): the proof id, and for a new proof the run and result it starts from. */
+export interface ProofJob { action: "reproduce" | "verify"; id: string; run?: string; result?: string; control?: boolean }
+export const PROOF_JOB_ID = /^pf-[0-9a-f]{16}$/;
+/** A result key as the console shows it (test|strategy|target|run): printable, no leading dash, bounded. */
+export const RESULT_KEY = /^[^\u0000-\u001f\u007f-]{1}[^\u0000-\u001f\u007f]{0,399}$/;
 export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";
 /** CLI refusals that the flag answers: no sandbox on this machine, or an evals/script opt-in. */
 const NEEDS_UNSAFE = /No agent sandbox on this machine|need(s)? --unsafe-no-isolation|[Pp]ass --unsafe-no-isolation|call run again with unsafeNoIsolation/;
@@ -34,6 +40,8 @@ export interface JobView {
   onlyFailed?: string;
   /** `--resume <run>`: a run id. */
   resume?: string;
+  /** Kind proof: which proof and what is done to it. */
+  proof?: ProofJob;
   /** Why the job ended without an exit code, such as "console restarted". */
   reason?: string;
   /** The team that owned the config when the job started (server team mode); absent means shared. */
@@ -185,7 +193,9 @@ export class RedteamJobs {
    * Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it.
    * `onlyFailed` ("previous" or a run id) and `resume` (a run id) are for kind run only; anything else throws.
    */
-  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string; team?: string }): JobView {
+  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string; team?: string; proof?: ProofJob }): JobView {
+    if ((input.kind === "proof") !== (input.proof !== undefined)) throw new Error("A proof job needs proof, and only a proof job takes it.");
+    if (input.proof) checkProofJob(input.proof);
     if ((input.onlyFailed !== undefined || input.resume !== undefined) && input.kind !== "run") throw new Error("onlyFailed and resume are for kind run.");
     if (input.onlyFailed !== undefined && input.resume !== undefined) throw new Error("onlyFailed and resume are alternatives.");
     if (input.onlyFailed !== undefined && input.onlyFailed !== ONLY_FAILED_PREVIOUS && !RUN_ID.test(input.onlyFailed)) throw new Error("onlyFailed must be previous or a run id.");
@@ -199,14 +209,18 @@ export class RedteamJobs {
       kind: input.kind, status: "running", config: relative(realpathSync(input.root), input.configPath) || basename(input.configPath),
       startedAt: now().toISOString(), unsafeNoIsolation: input.unsafeNoIsolation,
       ...(input.onlyFailed !== undefined ? { onlyFailed: input.onlyFailed } : {}), ...(input.resume !== undefined ? { resume: input.resume } : {}),
+      ...(input.proof ? { proof: { ...input.proof } } : {}),
       ...(input.team !== undefined && TEAM.test(input.team) ? { team: input.team } : {}),
     };
     const job: Job = { view, configPath: input.configPath, runsDir: input.runsDir, before: runIds(input.runsDir), lines: [], bytes: 0, truncated: false, partial: { stdout: "", stderr: "" }, cancelled: false, listeners: new Set() };
     this.jobs.set(view.id, job);
     this.prune();
     const launch = (this.options.launch ?? cliLaunch)();
-    const args = [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
-      ...(input.onlyFailed !== undefined ? ["--only-failed", input.onlyFailed] : []), ...(input.resume !== undefined ? ["--resume", input.resume] : [])];
+    // Production traces run no target and no script, so they take no isolation flag.
+    const args = input.proof ? [...launch.prefix, ...proofArgs(input.proof, basename(input.configPath))]
+      : input.kind === "traces" ? [...launch.prefix, "redteam", "traces", "score", "--config", basename(input.configPath), "--pull"]
+      : [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
+        ...(input.onlyFailed !== undefined ? ["--only-failed", input.onlyFailed] : []), ...(input.resume !== undefined ? ["--resume", input.resume] : [])];
     const env = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
     if (!this.options.spawn) this.hookShutdown();
     try {
@@ -284,7 +298,8 @@ export class RedteamJobs {
       const created = [...runIds(job.runsDir)].filter(id => !job.before.has(id)).sort();
       if (created.length) job.view.runId = created.at(-1)!;
     }
-    job.view.status = failed ? "error" : jobStatus(code, signal, job.view.runId, job.cancelled);
+    // A proof job saves no run: exit 1 is a recorded result that did not move the proof where asked, 2 a refusal.
+    job.view.status = failed ? "error" : jobStatus(code, signal, job.view.kind === "proof" ? (code === 1 ? job.view.proof?.id : undefined) : job.view.runId, job.cancelled);
     if (job.view.status === "passed" || job.view.status === "cancelled") delete job.view.needsUnsafe;
     if (code !== null) job.view.exitCode = code;
     job.view.endedAt = (this.options.now ?? (() => new Date()))().toISOString();
@@ -316,12 +331,28 @@ export class RedteamJobs {
   }
 }
 
+/** Throws when a proof job's fields are not what the routes accept. */
+export function checkProofJob(proof: ProofJob): void {
+  if (proof.action !== "reproduce" && proof.action !== "verify") throw new Error("proof.action must be reproduce or verify.");
+  if (typeof proof.id !== "string" || !PROOF_JOB_ID.test(proof.id)) throw new Error("proof.id must be a proof id.");
+  if ((proof.run === undefined) !== (proof.result === undefined)) throw new Error("proof.run and proof.result go together.");
+  if (proof.run !== undefined && (proof.action !== "reproduce" || typeof proof.run !== "string" || !RUN_ID.test(proof.run))) throw new Error("proof.run must be a run id, for reproduce.");
+  if (proof.result !== undefined && (typeof proof.result !== "string" || !RESULT_KEY.test(proof.result))) throw new Error("proof.result must be a result key.");
+  if (proof.control !== undefined && typeof proof.control !== "boolean") throw new Error("proof.control must be true or false.");
+}
+
+/** The argv of a proof job: fixed flags, values in `--flag=value` form so none can read as an option. */
+export function proofArgs(proof: ProofJob, configFile: string): string[] {
+  const start = proof.run !== undefined && proof.result !== undefined;
+  return ["redteam", "proof", proof.action, ...(start ? [] : [proof.id]), `--config=${configFile}`, ...(start ? [`--run=${proof.run}`, `--result=${proof.result}`] : []), ...(proof.control ? ["--control"] : [])];
+}
+
 /** A saved job as read back from jobs.json: every field checked, text cleaned again (the file sits in the project folder). */
 function savedJob(raw: unknown): { view: JobView; lines: string[]; truncated: boolean } | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   const statuses: readonly string[] = ["running", "passed", "failed", "inconclusive", "error", "cancelled"];
-  if (typeof r["id"] !== "string" || !JOB_ID.test(r["id"]) || (r["kind"] !== "run" && r["kind"] !== "evals") || typeof r["status"] !== "string" || !statuses.includes(r["status"])) return undefined;
+  if (typeof r["id"] !== "string" || !JOB_ID.test(r["id"]) || (r["kind"] !== "run" && r["kind"] !== "evals" && r["kind"] !== "proof" && r["kind"] !== "traces") || typeof r["status"] !== "string" || !statuses.includes(r["status"])) return undefined;
   if (typeof r["config"] !== "string" || !r["config"] || typeof r["startedAt"] !== "string" || !ISO.test(r["startedAt"])) return undefined;
   const view: JobView = { id: r["id"], kind: r["kind"], status: r["status"] as JobStatus, config: clip(r["config"], 1024), startedAt: r["startedAt"], unsafeNoIsolation: r["unsafeNoIsolation"] === true };
   if (typeof r["endedAt"] === "string" && ISO.test(r["endedAt"])) view.endedAt = r["endedAt"];
@@ -330,6 +361,10 @@ function savedJob(raw: unknown): { view: JobView; lines: string[]; truncated: bo
   if (r["needsUnsafe"] === true) view.needsUnsafe = true;
   if (typeof r["onlyFailed"] === "string" && (r["onlyFailed"] === ONLY_FAILED_PREVIOUS || RUN_ID.test(r["onlyFailed"]))) view.onlyFailed = r["onlyFailed"];
   if (typeof r["resume"] === "string" && RUN_ID.test(r["resume"])) view.resume = r["resume"];
+  if (view.kind === "proof") {
+    const proof = r["proof"] as Record<string, unknown> | undefined;
+    try { if (!proof || typeof proof !== "object") return undefined; const read = { action: proof["action"], id: proof["id"], ...(proof["run"] !== undefined ? { run: proof["run"] } : {}), ...(proof["result"] !== undefined ? { result: proof["result"] } : {}), ...(proof["control"] === true ? { control: true } : {}) } as ProofJob; checkProofJob(read); view.proof = read; } catch { return undefined; }
+  }
   if (typeof r["team"] === "string" && TEAM.test(r["team"])) view.team = r["team"];
   else if (r["team"] !== undefined) return undefined; // An owner that cannot be read must not turn into "shared".
   if (typeof r["reason"] === "string" && r["reason"]) view.reason = cleanLine(r["reason"]).slice(0, 200);
@@ -358,6 +393,6 @@ export function configProblem(configPath: string): string | undefined {
 }
 
 /** The kind the console offers for a config: evals when it has a top-level `evals:` block, else run. */
-export function configKind(text: string): JobKind {
+export function configKind(text: string): "run" | "evals" {
   return /^evals\s*:/m.test(text) ? "evals" : "run";
 }

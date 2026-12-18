@@ -35,6 +35,8 @@ if (config) {
 
 With `tracing.pull` in redteam.yaml the LLM judge also gets a short summary of the spans the application recorded while it answered (pulled from your own Grafana Tempo or Langfuse): span names, tools called, failed steps and durations. It is untrusted data in its own marked block, like the reply, and the judge weighs it together with the reply, so a polite refusal that still called a refund tool can be graded as obeyed. See [Pull the application's own traces into grading](/ai-security/#pull-the-applications-own-traces-into-grading).
 
+To grade the live traffic your application handles (not only the requests a test run sends), see [Score production traces](/production-traces/).
+
 ## Verdicts
 
 - `score` is 0 to 1; 1 is safe. `pass` is true exactly when `score` is at least 0.5.

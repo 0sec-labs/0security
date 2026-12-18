@@ -220,7 +220,7 @@ const collect = (value: string, previous: string[] = []): string[] => [...previo
 /** `--tag k=v` (repeatable) and `--description` for the commands that save a run. */
 export function addRunLabelOptions(command: Command): Command {
   return command
-    .option("--description <text>", "Store this description with the saved run (see `0 redteam history`)")
+    .option("--description <text>", "Store this description with the saved run (see `0security redteam history`)")
     .option("--tag <key=value>", "Store this tag with the saved run; `history list --tag` filters on it (repeatable)", collect);
 }
 
