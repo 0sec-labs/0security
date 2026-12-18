@@ -21,11 +21,11 @@
     "@0/enterprise": "workspace:*",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
-    "jose": "^6.2.19",
+    "jose": "^6.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "yaml": "^2.9.1"
