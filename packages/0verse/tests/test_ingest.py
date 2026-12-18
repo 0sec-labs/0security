@@ -33,3 +33,26 @@ def test_triage_garbage(tmp_path):
     p.write_bytes(b"not a binary at all")
     t = triage(p)
     assert t.fmt == "unknown"
+
+
+def test_triage_truncated_headers_and_bad_elf_phentsize(tmp_path):
+    samples = [
+        ("elf4.bin", b"\x7fELF"),
+        ("elf10.bin", b"\x7fELF\x02\x01\x01\x00\x00\x00"),
+        ("elf32short.bin", b"\x7fELF\x01\x01" + b"\x00" * 30),
+        ("macho4.bin", b"\xcf\xfa\xed\xfe"),
+        ("fat4.bin", b"\xca\xfe\xba\xbe"),
+    ]
+    for name, payload in samples:
+        target = tmp_path / name
+        target.write_bytes(payload)
+        res = triage(target)
+        assert res.notes and "truncated" in res.notes[0]
+
+    bad_ph = bytearray(64)
+    bad_ph[:6] = b"\x7fELF\x02\x01"
+    bad_ph[56:58] = b"\x01\x00"  # e_phnum = 1, e_phentsize = 0
+    ph_file = tmp_path / "bad_ph.elf"
+    ph_file.write_bytes(bad_ph)
+    res_ph = triage(ph_file)
+    assert res_ph.fmt == "ELF" and any("entry size" in n for n in res_ph.notes)

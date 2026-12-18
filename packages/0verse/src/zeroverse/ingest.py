@@ -138,9 +138,19 @@ def triage(path: str | Path) -> Triage:
 
 def _triage_elf(data: bytes, t: Triage) -> None:
     t.fmt = "ELF"
+    if len(data) < 6:
+        t.notes.append("truncated ELF header (< 6 bytes)")
+        return
     ei_class, ei_data = data[4], data[5]
     t.bits = {1: 32, 2: 64}.get(ei_class, 0)
     t.endian = {1: "little", 2: "big"}.get(ei_data, "unknown")
+    if t.bits == 0:
+        t.notes.append(f"unknown ELF class: {ei_class}")
+        return
+    min_header = 64 if t.bits == 64 else 52
+    if len(data) < min_header:
+        t.notes.append(f"truncated ELF{t.bits} header ({len(data)} < {min_header} bytes)")
+        return
     end = "<" if ei_data == 1 else ">"
 
     e_type = struct.unpack_from(end + "H", data, 16)[0]
@@ -152,27 +162,30 @@ def _triage_elf(data: bytes, t: Triage) -> None:
     if t.bits == 64:
         e_phoff = struct.unpack_from(end + "Q", data, 32)[0]
         e_phentsize, e_phnum = struct.unpack_from(end + "HH", data, 54)
-        ptype_off, pflags_off = 0, 4
+        ptype_off, pflags_off, min_phent = 0, 4, 8
     else:
         e_phoff = struct.unpack_from(end + "I", data, 28)[0]
         e_phentsize, e_phnum = struct.unpack_from(end + "HH", data, 42)
-        ptype_off, pflags_off = 0, 24  # ELF32 p_flags sits after p_offset/vaddr/...
+        ptype_off, pflags_off, min_phent = 0, 24, 28  # ELF32 p_flags sits after p_offset/vaddr/...
 
     nx = None
     relro = "none"
     has_interp = False
-    for i in range(e_phnum):
-        base = e_phoff + i * e_phentsize
-        if base + e_phentsize > len(data):
-            break
-        p_type = struct.unpack_from(end + "I", data, base + ptype_off)[0]
-        p_flags = struct.unpack_from(end + "I", data, base + pflags_off)[0]
-        if p_type == _PT_GNU_STACK:
-            nx = not (p_flags & _PF_X)
-        elif p_type == _PT_GNU_RELRO:
-            relro = "partial"  # full RELRO needs BIND_NOW in .dynamic; refine later
-        elif p_type == _PT_INTERP:
-            has_interp = True
+    if e_phnum > 0 and e_phentsize < min_phent:
+        t.notes.append(f"invalid ELF program header entry size: {e_phentsize}")
+    else:
+        for i in range(e_phnum):
+            base = e_phoff + i * e_phentsize
+            if base + e_phentsize > len(data) or base + pflags_off + 4 > len(data):
+                break
+            p_type = struct.unpack_from(end + "I", data, base + ptype_off)[0]
+            p_flags = struct.unpack_from(end + "I", data, base + pflags_off)[0]
+            if p_type == _PT_GNU_STACK:
+                nx = not (p_flags & _PF_X)
+            elif p_type == _PT_GNU_RELRO:
+                relro = "partial"  # full RELRO needs BIND_NOW in .dynamic; refine later
+            elif p_type == _PT_INTERP:
+                has_interp = True
 
     # PIE: ET_DYN with an interpreter is a position-independent executable.
     pie = (e_type == 3 and has_interp)
@@ -266,6 +279,9 @@ def _triage_macho(data: bytes, t: Triage) -> None:
     executables, objects (``.o``), dylibs, and kernel-extension bundles (kexts) —
     the last is the IOKit hunting surface (see ``seedbugs.py``)."""
     t.fmt = "Mach-O"
+    if len(data) < 28:
+        t.notes.append(f"truncated Mach-O header ({len(data)} < 28 bytes)")
+        return
     magic = data[:4]
     # Byte-swapped (CIGAM) magics start with 0xfe; native (MAGIC) with 0xc[ef].
     big = magic[0] == 0xFE
@@ -302,6 +318,9 @@ def _triage_macho_fat(data: bytes, t: Triage) -> None:
     t.fmt = "Mach-O"
     t.kind = "FAT"
     t.endian = "big" if data[:4] == b"\xca\xfe\xba\xbe" else "little"
+    if len(data) < 8:
+        t.notes.append(f"truncated universal Mach-O header ({len(data)} < 8 bytes)")
+        return
     end = ">" if data[:4] == b"\xca\xfe\xba\xbe" else "<"
     nfat = struct.unpack_from(end + "I", data, 4)[0]
     arches: list[str] = []
