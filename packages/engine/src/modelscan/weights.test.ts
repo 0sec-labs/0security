@@ -108,6 +108,20 @@ describe("safetensors weight statistics", () => {
     expect(safetensorsWeightStats(bufferBacking(truncated)).note).toContain("run past the file");
     expect(safetensorsWeightStats(bufferBacking(safetensors([{ name: "bias", rows: 1, columns: 4, value: () => 1 }]))).note).toContain("no 2-D");
   });
+  it("ignores Object.prototype property names in tensor dtype metadata", () => {
+    const base = model({ outlierRows: [5] });
+    const headerLen = Number(base.readBigUInt64LE(0));
+    const header = JSON.parse(base.subarray(8, 8 + headerLen).toString("utf8")) as Record<string, unknown>;
+    const cls = header["classifier.weight"] as { data_offsets: [number, number] };
+    header["lm_head.weight"] = { dtype: "constructor", shape: [8, 8], data_offsets: [cls.data_offsets[1], cls.data_offsets[1] + 256] };
+    const nextHeader = Buffer.from(JSON.stringify(header));
+    const nextLen = Buffer.alloc(8);
+    nextLen.writeBigUInt64LE(BigInt(nextHeader.length));
+    const forged = Buffer.concat([nextLen, nextHeader, base.subarray(8 + headerLen), Buffer.alloc(256)]);
+    const stats = safetensorsWeightStats(bufferBacking(forged));
+    expect(stats.tensor).toBe("classifier.weight");
+    expect(stats.outliers.map(item => item.row)).toEqual([5]);
+  });
   it("still finds a lone outlier when most rows share a norm", () => {
     const norms = Float64Array.from({ length: 10 }, (_, row) => (row === 4 ? 9 : row < 7 ? 1 : 1.2));
     expect(normOutliers(norms, 3.5).outliers.map(item => item.row)).toEqual([4]);

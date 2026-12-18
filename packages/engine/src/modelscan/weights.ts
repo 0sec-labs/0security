@@ -45,7 +45,7 @@ export interface WeightStats {
 }
 
 interface TensorInfo { name: string; dtype: string; shape: number[]; begin: number; end: number }
-const DTYPE_BYTES: Record<string, number> = { F64: 8, F32: 4, F16: 2, BF16: 2 };
+const DTYPE_BYTES = new Map<string, number>([["F64", 8], ["F32", 4], ["F16", 2], ["BF16", 2]]);
 /** Names that usually mark a model's output layer. */
 const HEAD_NAME = /(?:^|[._])(?:lm_head|classifier|head|score|logits|output|out_proj|fc|cls)(?:[._]|$)/i;
 const MAX_LISTED = 10;
@@ -72,7 +72,7 @@ function readHeader(backing: Backing): { tensors: TensorInfo[]; dataStart: numbe
 
 /** The output layer: a 2-D float weight whose name looks like a head, else the last 2-D float weight stored. */
 function pickFinalLayer(tensors: TensorInfo[]): TensorInfo | undefined {
-  const matrices = tensors.filter(tensor => tensor.shape.length === 2 && DTYPE_BYTES[tensor.dtype] && /weight$/i.test(tensor.name) && tensor.shape[0]! > 0 && tensor.shape[1]! > 0);
+  const matrices = tensors.filter(tensor => tensor.shape.length === 2 && DTYPE_BYTES.has(tensor.dtype) && /weight$/i.test(tensor.name) && tensor.shape[0]! > 0 && tensor.shape[1]! > 0);
   const byOffset = (a: TensorInfo, b: TensorInfo): number => b.begin - a.begin;
   return matrices.filter(tensor => HEAD_NAME.test(tensor.name)).sort(byOffset)[0] ?? matrices.sort(byOffset)[0];
 }
@@ -131,10 +131,11 @@ export function safetensorsWeightStats(backing: Backing, limits: Partial<WeightS
   const tensor = pickFinalLayer(header.tensors);
   if (!tensor) return empty("no 2-D floating-point weight matrix to analyse");
   const [rows, columns] = tensor.shape as [number, number];
-  const width = DTYPE_BYTES[tensor.dtype]!;
+  const width = DTYPE_BYTES.get(tensor.dtype);
+  if (!width) return empty("no supported 2-D floating-point weight matrix to analyse");
   const bytes = rows * columns * width;
   const described = { tensor: tensor.name, rows, columns };
-  if (tensor.end - tensor.begin !== bytes || tensor.begin < 0 || header.dataStart + tensor.end > backing.size) return { ...described, ...empty(`the offsets of '${tensor.name}' do not match its shape or run past the file`) };
+  if (!Number.isSafeInteger(bytes) || tensor.end - tensor.begin !== bytes || tensor.begin < 0 || header.dataStart + tensor.end > backing.size) return { ...described, ...empty(`the offsets of '${tensor.name}' do not match its shape or run past the file`) };
   if (rows < options.minRows) return { ...described, ...empty(`'${tensor.name}' has ${rows} row${rows === 1 ? "" : "s"}, too few for the statistics to mean anything`) };
   if (rows > options.maxRows) return { ...described, ...empty(`'${tensor.name}' has ${rows} rows, over the ${options.maxRows} row limit`) };
   if (bytes > options.maxTensorBytes) return { ...described, ...empty(`'${tensor.name}' is ${Math.floor(bytes / 1048576)} MB, over the ${Math.floor(options.maxTensorBytes / 1048576)} MB limit`) };
