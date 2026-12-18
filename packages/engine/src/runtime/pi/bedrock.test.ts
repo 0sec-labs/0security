@@ -198,4 +198,14 @@ describe("Bedrock egress guard", () => {
     expect(result.error).toContain("egress allowlist cannot be enforced");
     expect(requests).toHaveLength(0);
   });
+
+  it("keeps a dropped connection a transport failure, not the guard's 502", async () => {
+    server = createServer((req) => { req.socket.destroy(); });
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+      ...baseEnv, BEDROCK_BASE_URL: endpoint, AWS_REGION: "eu-central-1" } });
+    const result = await runtime.executeNative("Review", messages, tools);
+    expect(result.error).toMatch(/Could not reach 127\.0\.0\.1:\d+: connection failed \(ECONNRESET\)/);
+  });
 });

@@ -45,6 +45,8 @@ export interface EgressProxyOptions {
   /** Replaces DNS, for tests. Called once per request. */
   resolve?: EgressResolver;
   connectTimeoutMs?: number;
+  /** An allowed destination failed before it answered (the client gets a 502). `code` is the socket error code, if any. */
+  onUpstreamFailure?: (failure: { host: string; port: number; code?: string }) => void;
   /** Do not keep the process alive for the listener alone (a long-lived, process-wide proxy). */
   unref?: boolean;
 }
@@ -112,17 +114,23 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
   /** Connect to the first address that accepts, trying only addresses that passed the policy. */
   const connectChecked = (addresses: readonly string[], port: number): Promise<net.Socket> => new Promise((resolveSocket, reject) => {
     let index = 0;
+    let lastCode: string | undefined;
     const attempt = () => {
       const address = addresses[index++];
-      if (address === undefined) { reject(new Error("could not connect")); return; }
+      if (address === undefined) { reject(Object.assign(new Error("could not connect"), { code: lastCode })); return; }
       const socket = net.connect({ host: address, port });
       track(socket);
       socket.setTimeout(connectTimeout, () => socket.destroy(new Error("connect timeout")));
       socket.once("connect", () => { socket.setTimeout(0); socket.removeAllListeners("error"); resolveSocket(socket); });
-      socket.once("error", () => { socket.destroy(); attempt(); });
+      socket.once("error", (error: NodeJS.ErrnoException) => { lastCode = error.code ?? (error.message === "connect timeout" ? "ETIMEDOUT" : lastCode); socket.destroy(); attempt(); });
     };
     attempt();
   });
+
+  const upstreamFailed = (host: string, port: number, error: unknown) => {
+    const code = (error as { code?: unknown } | undefined)?.code;
+    try { options.onUpstreamFailure?.({ host: host.toLowerCase().replace(/^\[|\]$/g, ""), port, ...(typeof code === "string" ? { code } : {}) }); } catch { /* a hook must not break the proxy */ }
+  };
 
   const server = http.createServer();
   server.on("connection", socket => track(socket));
@@ -137,7 +145,7 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
     const verdict = await authorise("http", host, port);
     if (!verdict.ok) { res.writeHead(403, { "content-type": "text/plain", "x-egress-denied": "1", connection: "close" }).end(denialMessage(host.replace(/^\[|\]$/g, ""), verdict.reason)); return; }
     let upstreamSocket: net.Socket;
-    try { upstreamSocket = await connectChecked(verdict.addresses, port); } catch { res.writeHead(502, { "content-type": "text/plain", connection: "close" }).end(`egress proxy could not connect to ${host}\n`); return; }
+    try { upstreamSocket = await connectChecked(verdict.addresses, port); } catch (error) { upstreamFailed(host, port, error); res.writeHead(502, { "content-type": "text/plain", connection: "close" }).end(`egress proxy could not connect to ${host}\n`); return; }
     allowed("http", host, port, upstreamSocket.remoteAddress ?? verdict.addresses[0]!, "allowed");
     const headers: http.OutgoingHttpHeaders = {};
     for (const [name, value] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(name) && value !== undefined) headers[name] = value;
@@ -151,7 +159,7 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
       upstreamRes.pipe(res);
       upstreamRes.on("error", () => res.destroy());
     });
-    upstream.on("error", () => { if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain", connection: "close" }).end(`egress proxy: upstream error from ${host}\n`); else res.destroy(); });
+    upstream.on("error", (error) => { if (!res.headersSent) { upstreamFailed(host, port, error); res.writeHead(502, { "content-type": "text/plain", connection: "close" }).end(`egress proxy: upstream error from ${host}\n`); } else res.destroy(); });
     res.on("close", () => upstream.destroy());
     req.pipe(upstream);
   });
@@ -168,7 +176,7 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
       return;
     }
     let upstream: net.Socket;
-    try { upstream = await connectChecked(verdict.addresses, target.port); } catch { clientSocket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
+    try { upstream = await connectChecked(verdict.addresses, target.port); } catch (error) { upstreamFailed(target.host, target.port, error); clientSocket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
     allowed("connect", target.host, target.port, upstream.remoteAddress ?? verdict.addresses[0]!, "allowed");
     upstream.on("error", () => clientSocket.destroy());
     if (clientSocket.destroyed) { upstream.destroy(); return; }

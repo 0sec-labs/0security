@@ -38,7 +38,8 @@ const PROXY_KEYS = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "a
 const NO_BYPASS = "0security-bedrock-egress-guard.invalid";
 
 const guards = new Map<string, Promise<EgressProxy>>();
-const listeners = new Set<(decision: EgressDecision) => void>();
+type GuardEvent = { kind: "decision"; decision: EgressDecision } | { kind: "upstream"; host: string; port: number; code?: string };
+const listeners = new Set<(event: GuardEvent) => void>();
 const reported = new Set<string>();
 
 function regionsInPlay(env: Readonly<NodeJS.ProcessEnv>, baseUrl: string, modelId: string): Set<string> {
@@ -89,7 +90,11 @@ function onDecision(decision: EgressDecision, auditAll: boolean): void {
   } else if (auditAll) {
     diag.info("egress_allowed", `Bedrock egress guard allowed ${decision.host}:${decision.port}`, { host: decision.host, port: decision.port, provider: "bedrock" });
   }
-  for (const listener of listeners) { try { listener(decision); } catch { /* a listener never breaks the proxy */ } }
+  notify({ kind: "decision", decision });
+}
+
+function notify(event: GuardEvent): void {
+  for (const listener of listeners) { try { listener(event); } catch { /* a listener never breaks the proxy */ } }
 }
 
 export interface BedrockEgressCall {
@@ -101,7 +106,8 @@ export interface BedrockEgressCall {
 
 /**
  * Prepare one Bedrock call. Throws `BedrockEgressError` when a declared egress scope cannot be enforced. `onRefused` receives
- * the typed error for a host the guard refused while the call is open (the SDK only sees the proxy's 403).
+ * the typed error for a host the guard refused, or one that failed before answering, while the call is open (the SDK only
+ * sees the proxy's 403 or 502).
  */
 export async function guardBedrockCall(input: {
   env: Readonly<NodeJS.ProcessEnv>; baseUrl: string; modelId: string; onRefused?: (error: BedrockEgressError) => void;
@@ -124,7 +130,10 @@ export async function guardBedrockCall(input: {
   const key = JSON.stringify([scope, auditAll]);
   let guard = guards.get(key);
   if (!guard) {
-    guard = startEgressProxy({ scope, unref: true, onDecision: (decision) => onDecision(decision, auditAll) });
+    guard = startEgressProxy({
+      scope, unref: true, onDecision: (decision) => onDecision(decision, auditAll),
+      onUpstreamFailure: (failure) => notify({ kind: "upstream", ...failure }),
+    });
     guards.set(key, guard);
     guard.catch(() => guards.delete(key));
   }
@@ -132,11 +141,17 @@ export async function guardBedrockCall(input: {
   try { proxy = await guard; } catch (error) {
     throw new BedrockEgressError(`The Bedrock egress guard could not start, so no request was sent: ${error instanceof Error ? error.message : String(error)}`);
   }
-  let listener: ((decision: EgressDecision) => void) | undefined;
+  let listener: ((event: GuardEvent) => void) | undefined;
   if (input.onRefused) {
     const onRefused = input.onRefused;
-    listener = (decision) => {
-      if (decision.decision === "deny") onRefused(new BedrockEgressError(`Bedrock request to ${decision.host}:${decision.port} refused by the egress allowlist (${decision.reason}). Set BEDROCK_BASE_URL or AWS_REGION to the endpoint you use, or add the host to ZERO_EGRESS_ALLOW_HOSTS.`));
+    listener = (event) => {
+      if (event.kind === "upstream") {
+        // The SDK only sees the guard's 502; keep the transport failure a direct connection would have shown.
+        onRefused(new BedrockEgressError(`Could not reach ${event.host}:${event.port}: connection failed (${event.code ?? "ECONNRESET"}) before any response.`));
+      } else if (event.decision.decision === "deny") {
+        const { decision } = event;
+        onRefused(new BedrockEgressError(`Bedrock request to ${decision.host}:${decision.port} refused by the egress allowlist (${decision.reason}). Set BEDROCK_BASE_URL or AWS_REGION to the endpoint you use, or add the host to ZERO_EGRESS_ALLOW_HOSTS.`));
+      }
     };
     listeners.add(listener);
   }
