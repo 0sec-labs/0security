@@ -88,22 +88,17 @@ function isSafeHop(target: URL, from: URL): boolean {
   return !isInternalHost(target) || isInternalHost(from);
 }
 
-/** Validate an explicit http(s) remote URL before fetching (allows http:// only on localhost; blocks metadata and internal hosts). */
+/**
+ * Check an http(s) remote named by a scanned project (a DVC remote url) before the first request. Metadata and link-local
+ * targets are always refused, as for redirects. Internal hosts and plain http stay allowed: DVC remotes on a company
+ * server (http://dvc.corp:8080, an address on the private network) are the normal setup.
+ */
 export function assertSafeHttpRemoteUrl(rawUrl: string): URL {
   let parsed: URL;
   try { parsed = new URL(rawUrl); } catch (error) { throw new RemoteSourceError(`Invalid remote URL '${rawUrl}': ${(error as Error).message}`); }
-  if (parsed.protocol === "http:") {
-    if (!LOCAL_HOST.test(parsed.host)) throw new RemoteSourceError(`Refused insecure http:// remote ${parsed.origin}; use https:// (http is allowed only on localhost).`);
-  } else if (parsed.protocol !== "https:") {
-    throw new RemoteSourceError(`Refused unsupported remote protocol ${parsed.protocol}`);
-  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new RemoteSourceError(`Refused unsupported remote protocol ${parsed.protocol}`);
   const host = bareHost(parsed);
-  if (METADATA_HOSTS.has(host) || (isIP(host) && classifyAddress(host) === "blocked")) {
-    throw new RemoteSourceError(`Refused unsafe remote destination ${parsed.origin}.`);
-  }
-  if (isInternalHost(parsed) && !LOCAL_HOST.test(parsed.host)) {
-    throw new RemoteSourceError(`Refused internal remote destination ${parsed.origin}.`);
-  }
+  if (METADATA_HOSTS.has(host) || (isIP(host) && classifyAddress(host) === "blocked")) throw new RemoteSourceError(`Refused unsafe remote destination ${parsed.origin}: metadata and link-local addresses are never fetched.`);
   return parsed;
 }
 

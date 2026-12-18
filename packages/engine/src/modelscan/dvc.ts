@@ -47,7 +47,7 @@ export function readDvcPointer(path: string): DvcOut[] {
     const md5 = typeof out.md5 === "string" ? out.md5.toLowerCase() : "";
     if (typeof out.path !== "string" || !safeRelativePath(out.path) || !MD5.test(md5)) throw new RemoteSourceError(`${path} has an out without a plain relative path and an md5 hash.`);
     let size: number | undefined;
-    if (out.size !== undefined) {
+    if (out.size !== undefined && out.size !== null) {
       if (typeof out.size !== "number" || !Number.isSafeInteger(out.size) || out.size < 0) throw new RemoteSourceError(`${path} has an out with an invalid size.`);
       size = out.size;
     }

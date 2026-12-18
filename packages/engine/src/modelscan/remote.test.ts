@@ -403,7 +403,7 @@ describe("DVC pointers", () => {
   it("refuses unsafe http(s) DVC remotes and invalid or negative out sizes before fetching", async () => {
     const seen: string[] = [];
     const spyingFetch = (async (url: string) => { seen.push(url); return new Response("meta", { status: 200 }); }) as typeof fetch;
-    for (const badUrl of ["http://169.254.169.254/latest", "https://169.254.169.254/latest", "https://168.63.129.16/machine", "https://metadata.google.internal/", "https://10.0.0.5/dvc", "http://example.com/dvc"]) {
+    for (const badUrl of ["http://169.254.169.254/latest", "https://169.254.169.254/latest", "http://2852039166/latest", "http://[::ffff:169.254.169.254]/latest", "https://168.63.129.16/machine", "https://metadata.google.internal/", "http://metadata.google.internal./x", "http://0.0.0.0:8080/dvc"]) {
       const dir = project(badUrl, `outs:\n- md5: ${md5("a")}\n  path: model.pkl\n`);
       await expect(resolveDvcPointer(join(dir, "model.dvc"), { allowNetwork: true, tempRoot: tmp(), fetch: spyingFetch })).rejects.toThrow(/Refused/);
       expect(seen).toEqual([]);
@@ -414,5 +414,26 @@ describe("DVC pointers", () => {
     const overDir = project("https://cdn.example.com/dvc", `outs:\n- md5: ${md5("a")}.dir\n  hash: md5\n  size: 500\n  path: weights\n`);
     await expect(resolveDvcPointer(join(overDir, "model.dvc"), { allowNetwork: true, maxBytes: 100, tempRoot: tmp(), fetch: spyingFetch })).rejects.toThrow("download limit");
     expect(seen).toEqual([]);
+  });
+
+  it("still fetches from DVC remotes on an internal server over plain http", async () => {
+    const seen: string[] = [];
+    const serving = (async (url: string) => { seen.push(url); return new Response(evilPickle, { status: 200, headers: { "content-length": String(evilPickle.length) } }); }) as typeof fetch;
+    for (const remote of ["http://10.0.0.5:8080/dvc", "http://dvc-cache/store", "https://dvc.corp.internal/store", "http://dvc.example.com/store"]) {
+      const dir = project(remote, `outs:\n- md5: ${md5(evilPickle)}\n  size: ${evilPickle.length}\n  hash: md5\n  path: model.pkl\n`);
+      const result = await resolveDvcPointer(join(dir, "model.dvc"), { allowNetwork: true, tempRoot: tmp(), fetch: serving });
+      if (result.kind === "download") result.download.cleanup();
+      expect(result.kind).toBe("download");
+    }
+    expect(seen).toHaveLength(4);
+    expect(seen[0]).toBe(`http://10.0.0.5:8080/dvc/files/md5/${md5(evilPickle).slice(0, 2)}/${md5(evilPickle).slice(2)}`);
+  });
+
+  it("treats an empty size as absent and refuses fractional sizes", async () => {
+    const empty = project("/nowhere", `outs:\n- md5: ${md5("a")}\n  size:\n  path: model.pkl\n`);
+    writeFileSync(join(empty, "model.pkl"), "a");
+    expect((await resolveDvcPointer(join(empty, "model.dvc"))).kind).toBe("local");
+    const fractional = project("/nowhere", `outs:\n- md5: ${md5("a")}\n  size: 1.5\n  path: model.pkl\n`);
+    await expect(resolveDvcPointer(join(fractional, "model.dvc"))).rejects.toThrow("invalid size");
   });
 });
