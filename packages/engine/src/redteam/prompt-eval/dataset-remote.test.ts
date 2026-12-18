@@ -89,6 +89,7 @@ describe("url rules", () => {
   it("isPrivateAddress knows public from private", () => {
     expect(isPrivateAddress("8.8.8.8")).toBe(false); expect(isPrivateAddress("2606:4700::1111")).toBe(false);
     expect(isPrivateAddress("172.32.0.1")).toBe(false); expect(isPrivateAddress("172.31.255.1")).toBe(true);
+    for (const address of ["168.63.129.16", "192.0.0.192", "::a9fe:a9fe", "2002:a9fe:a9fe::", "64:ff9b::a83f:8110", "::ffff:a83f:8110"]) expect(isPrivateAddress(address), address).toBe(true);
   });
   it("maps hf:// to one resolve URL and refuses odd forms", () => {
     expect(huggingFaceUrl("hf://datasets/org/name@abc123/data/train.csv")).toBe("https://huggingface.co/datasets/org/name/resolve/abc123/data/train.csv");

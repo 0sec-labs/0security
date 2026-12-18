@@ -24,6 +24,7 @@ import { isIP } from "node:net";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { isPrivateAddress as isPrivateNetworkAddress } from "../../http.js";
 import { DATASET_LIMITS, DatasetError } from "../history/dataset.js";
 import { isSharePointDataset, sharePointFile, type SharePointTokenFn } from "./dataset-sharepoint.js";
 import { HF_ROWS_PAGE, huggingFaceRowsToJsonl, huggingFaceRowsUrl, remoteExt, resolveRemoteSource, type RemoteSource } from "./dataset-remote-source.js";
@@ -88,6 +89,8 @@ function privateV4(parts: number[]): boolean {
 /** True for an address that is loopback, private, link-local, unspecified, multicast or reserved. */
 export function isPrivateAddress(address: string): boolean {
   const host = address.replace(/^\[|\]$/g, "").split("%")[0]!.toLowerCase();
+  // The shared network guard also knows the cloud metadata hosts and IPv4 tunnelled in IPv6 (compatible, NAT64, 6to4).
+  if (isPrivateNetworkAddress(host)) return true;
   if (isIP(host) === 4) return privateV4(host.split(".").map(Number));
   if (isIP(host) === 6) {
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
