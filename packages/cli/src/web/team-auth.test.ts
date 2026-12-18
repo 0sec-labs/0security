@@ -11,9 +11,9 @@ const request = (cookie?: string) => ({ headers: { cookie } });
 function config(): TeamConfig { return { workspace: { id: "team", name: "Team" }, users: [{ id: "alex", name: "Alex", role: "viewer", passwordHash }] }; }
 function cookieHeader(setCookie: string): string { return setCookie.split(";")[0]!; }
 describe("optional workspace sign-in", () => {
-  it("leaves an unconfigured local engine account-free", () => {
-    const auth = new TeamAuth({ origin }); expect(auth.status(request())).toEqual({ enabled: false, user: null, sso: false });
-    expect(auth.resolveSessionId("forged")).toBeNull();
+  it("leaves an unconfigured local engine account-free", async () => {
+    const auth = new TeamAuth({ origin }); expect(await auth.status(request())).toEqual({ enabled: false, user: null, sso: false });
+    expect(await auth.resolveSessionId("forged")).toBeNull();
   });
   it("issues opaque sessions and trusts configured roles only", async () => {
     const auth = new TeamAuth({ origin, config: config() });
@@ -21,17 +21,17 @@ describe("optional workspace sign-in", () => {
     expect(signedIn.setCookie).toContain("HttpOnly; SameSite=Lax; Max-Age=28800");
     const req = request(cookieHeader(signedIn.setCookie));
     expect(getSessionId(req)).toBe(signedIn.sessionId);
-    expect(auth.resolveSession(req)).toEqual({ workspaceId: "team", userId: "alex", displayName: "Alex", role: "viewer", roleName: "viewer", permissions: ["workspace.read", "findings.read", "prompts.read"], scope: null });
-    expect(auth.status(req)).not.toHaveProperty("passwordHash");
+    expect(await auth.resolveSession(req)).toEqual({ workspaceId: "team", userId: "alex", displayName: "Alex", role: "viewer", roleName: "viewer", permissions: ["workspace.read", "findings.read", "prompts.read"], scope: null });
+    expect(await auth.status(req)).not.toHaveProperty("passwordHash");
     await expect(auth.login({ userId: "alex", password: "correct horse battery", role: "owner" })).rejects.toMatchObject({ statusCode: 400 });
-    expect(auth.resolveSessionId(JSON.stringify({ userId: "alex", role: "owner" }))).toBeNull();
-    auth.logout(req); expect(auth.resolveSession(req)).toBeNull();
+    expect(await auth.resolveSessionId(JSON.stringify({ userId: "alex", role: "owner" }))).toBeNull();
+    await auth.logout(req); expect(await auth.resolveSession(req)).toBeNull();
   });
   it("expires sessions and uses Secure on HTTPS", async () => {
     let now = 100; const auth = new TeamAuth({ origin: "https://localhost:48123", config: config(), now: () => now });
     const session = await auth.login({ userId: "alex", password: "correct horse battery" });
     expect(session.setCookie).toContain("; Secure"); now += 8 * 60 * 60 * 1000;
-    expect(auth.resolveSessionId(session.sessionId)).toBeNull();
+    expect(await auth.resolveSessionId(session.sessionId)).toBeNull();
   });
   it("rejects wrong/unknown credentials and throttles server-derived origin", async () => {
     const auth = new TeamAuth({ origin, config: config() });
@@ -117,14 +117,14 @@ describe("OIDC authorization code sign-in", () => {
     if (field === "nonce") mock.setNonce("wrong"); if (field === "issuer") mock.setIssuer("https://other.example");
     if (field === "audience") mock.setAudience("different-client"); if (field === "subject") mock.setSubject("not-a-member");
     await expect(auth.callback(params, req)).rejects.toMatchObject({ statusCode: field === "subject" ? 403 : 401 });
-    expect(auth.resolveSession(req)).toBeNull();
+    expect(await auth.resolveSession(req)).toBeNull();
     await expect(auth.callback(params, req)).rejects.toThrow("Invalid or expired");
   });
   it.each(["tampered", "expired", "none", "hs256", "foreign-key", "no-nonce", "multi-aud"] as const)("rejects a %s ID token without granting a session", async (mode) => {
     const { auth, mock, params, req } = await ssoFixture();
     mock.setMode(mode);
     await expect(auth.callback(params, req)).rejects.toMatchObject({ statusCode: 401 });
-    expect(auth.resolveSession(req)).toBeNull();
+    expect(await auth.resolveSession(req)).toBeNull();
     await expect(auth.callback(params, req)).rejects.toThrow("Invalid or expired"); // the state is spent: no retry with the same code
   });
   it("asks for openid, profile and email, plus configured scopes", async () => {

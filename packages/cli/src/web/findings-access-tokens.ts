@@ -154,7 +154,7 @@ export async function handleFindingsAccessTokenRequest(
   if (!match) return;
   let owner = "local-owner";
   if (auth.enabled) {
-    const actor = auth.resolveSession(req);
+    const actor = await auth.resolveSession(req);
     if (!actor) throw new TeamAuthError("Sign in to this workspace.");
     if (actor.role !== "owner" || actor.workspaceId !== store.workspaceId) throw new TeamAuthError("Only workspace owners can manage findings API credentials.", 403);
     owner = actor.userId;

@@ -50,7 +50,7 @@ async function workspace(count: number, jit = true) {
     users: Array.from({ length: count }, (_, i) => ({ id: `user-${i}`, name: `User ${i}`, role: i === 0 ? "owner" as const : "viewer" as const, oidcSub: `sub-${i}` })),
     oidc: { issuer: mock.issuer, clientId: "client", redirectUri: `${origin}/api/team/auth/callback`, ...(jit ? { jit: { role: "viewer" as const } } : {}) },
   };
-  const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth); auth.attachStore(new TeamUserTable(join(dir, "data.db")));
+  const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth); await auth.attachStore(new TeamUserTable(join(dir, "data.db")));
   const signIn = async (subject: string) => {
     mock.subject(subject);
     const begin = await auth.beginSSO(); const url = new URL(begin.url); mock.nonce(url.searchParams.get("nonce")!);

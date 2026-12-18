@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #476 (R61). Status: design, with phase 1 built and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: design, with phase 1 built and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 

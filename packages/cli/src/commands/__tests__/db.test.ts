@@ -79,7 +79,7 @@ const dbState: {
 const resetOsecDatabaseMock = vi.fn();
 const repairOsecDatabaseMock = vi.fn();
 
-vi.mock("@0/engine/storage", () => {
+vi.mock("@0/engine/storage", async () => {
   class FakeOsecDB {
     constructor(dbPath?: string) {
       dbState.instances += 1;
@@ -144,6 +144,8 @@ vi.mock("@0/engine/storage", () => {
     }
   }
   return {
+    // Sessions stay real: the team sign-in code keeps them in this in-memory store.
+    MemorySessionStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemorySessionStore,
     osecDB: FakeOsecDB,
     repairOsecDatabase: repairOsecDatabaseMock,
     resetOsecDatabase: resetOsecDatabaseMock,

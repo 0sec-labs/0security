@@ -16,9 +16,9 @@ function auditSignIn(user: TeamIdentity, kind: "password" | "sso" | "saml", clie
 }
 
 /** The browser control token authorizes the transport, never a team identity. */
-export function authorizeTeamApi(auth: TeamAuth, req: IncomingMessage, path: string): TeamIdentity | null {
+export async function authorizeTeamApi(auth: TeamAuth, req: IncomingMessage, path: string): Promise<TeamIdentity | null> {
   if (!auth.enabled) return null;
-  const actor = auth.resolveSession(req);
+  const actor = await auth.resolveSession(req);
   if (!actor) throw new TeamAuthError("Sign in to this workspace.");
   const method = req.method ?? "GET";
   if (hasFeature("rbac")) {
@@ -48,7 +48,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   if (!url.pathname.startsWith("/api/team/")) return;
   const method = req.method ?? "GET";
   const path = url.pathname.slice("/api/team/".length);
-  if (path === "session" && method === "GET") return { status: 200, data: auth.status(req) };
+  if (path === "session" && method === "GET") return { status: 200, data: await auth.status(req) };
   if (!auth.enabled) throw new TeamAuthError("Team mode is not configured.", 404);
   if (path === "auth/login" && method === "POST") {
     const client = req.socket.remoteAddress ?? "loopback";
@@ -75,23 +75,23 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   }
   if (path.startsWith("auth/saml/")) return handleSamlRequest(req, url, path.slice("auth/saml/".length), method, auth, readForm);
   if (path === "auth/logout" && method === "POST") {
-    const user = auth.resolveSession(req); // resolve before the session is destroyed
-    const reply = { status: 200, data: { ok: true }, headers: { "Set-Cookie": auth.logout(req).setCookie } };
+    const user = await auth.resolveSession(req); // resolve before the session is destroyed
+    const reply = { status: 200, data: { ok: true }, headers: { "Set-Cookie": (await auth.logout(req)).setCookie } };
     if (user) audit({ actor: auditActor({ engineRequest: false, teamEnabled: true, displayName: user.displayName }), action: "access.logout", subject: "console", detail: { id: user.userId, kind: "team", role: user.role } });
     return reply;
   }
-  if (!auth.resolveSession(req)) throw new TeamAuthError("Sign in to this workspace.");
+  if (!(await auth.resolveSession(req))) throw new TeamAuthError("Sign in to this workspace.");
   if (path === "roles" && method === "GET") return { status: 200, data: { roles: auth.roleList(), licensed: hasFeature("rbac") } };
   const accountRoute = /^users\/([^/]+)$/.exec(path);
   if (accountRoute && method === "PATCH") {
-    const actor = auth.resolveSession(req)!;
+    const actor = (await auth.resolveSession(req))!;
     const unavailable = requireFeature("rbac");
     if (unavailable) throw new TeamAuthError(unavailable, 403);
     if (!actor.permissions.includes("users.manage")) throw new TeamAuthError("Your role does not include the users.manage permission.", 403);
     const parsed = z.object({ role: z.string().min(1).max(64).optional(), scope: z.unknown().optional() }).strict().safeParse(await readBody());
     if (!parsed.success || (parsed.data.role === undefined && parsed.data.scope === undefined)) throw new TeamAuthError("Send a role, a scope, or both.", 400);
     const userId = decodeURIComponent(accountRoute[1]!);
-    const change = auth.setAccess(userId, parsed.data, actor);
+    const change = await auth.setAccess(userId, parsed.data, actor);
     const who = auditActor({ engineRequest: false, teamEnabled: true, displayName: actor.displayName });
     if (change.before.role !== change.after.role) audit({ actor: who, action: "user.role_changed", subject: userId, detail: { id: userId, old: change.before.role, new: change.after.role, source: "admin" } });
     const describe = (scope: { repos?: string[]; businessUnits?: string[] } | null) => scope ? [...(scope.repos ?? []), ...(scope.businessUnits ?? []).map(unit => `unit:${unit}`)].join(", ") || "none" : "none";
@@ -100,7 +100,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   }
   const tokenRoute = /^scim-tokens(?:\/([^/]+))?$/.exec(path);
   if (tokenRoute) {
-    const actor = auth.resolveSession(req)!;
+    const actor = (await auth.resolveSession(req))!;
     // A SCIM token provisions accounts and sets their roles, so only the workspace owner may make, list or revoke one.
     // No other role is enough, whatever permissions it holds (users.manage included).
     if (actor.role !== "owner") throw new TeamAuthError("Only workspace owners can manage SCIM tokens.", 403);
@@ -129,7 +129,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   }
   if (!collaboration) throw new TeamAuthError("Team resource not found.", 404);
   const session = getSessionId(req)!;
-  if (path === "presence" && method === "GET") return { status: 200, data: collaboration.overview(session) };
+  if (path === "presence" && method === "GET") return { status: 200, data: await collaboration.overview(session) };
   const resource = /^rooms\/(conversation|report|workflow)\/([A-Za-z0-9_.:-]+)\/presence$/.exec(path);
   if (resource) {
     if (method !== "POST") throw new TeamAuthError("Method not allowed.", 405);
@@ -137,16 +137,16 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
     if (kind === "conversation") gateway.get(id);
     else if (validateResource) await validateResource(kind, id);
     else throw new TeamAuthError("Resource presence is not configured for this engine.", 404);
-    collaboration.registerRoom(kind, id, session);
-    return { status: 200, data: collaboration.heartbeatRoom(kind, id, session, await readBody()) };
+    await collaboration.registerRoom(kind, id, session);
+    return { status: 200, data: await collaboration.heartbeatRoom(kind, id, session, await readBody()) };
   }
   const match = /^conversations\/([A-Za-z0-9_.:-]+)(?:\/(presence))?$/.exec(path);
   if (!match) throw new TeamAuthError("Team resource not found.", 404);
   const id = match[1]!;
   gateway.get(id);
-  if (!collaboration.hasConversation(id)) collaboration.register(id, session);
-  if (!match[2] && method === "GET") return { status: 200, data: collaboration.snapshot(id, session) };
-  if (match[2] === "presence" && method === "POST") return { status: 200, data: collaboration.heartbeat(id, session, await readBody()) };
+  if (!collaboration.hasConversation(id)) await collaboration.register(id, session);
+  if (!match[2] && method === "GET") return { status: 200, data: await collaboration.snapshot(id, session) };
+  if (match[2] === "presence" && method === "POST") return { status: 200, data: await collaboration.heartbeat(id, session, await readBody()) };
   throw new TeamAuthError("Method not allowed.", 405);
 }
 
@@ -167,7 +167,7 @@ async function handleSamlRequest(req: IncomingMessage, url: URL, route: string, 
   }
   if (route === "complete" && method === "GET") {
     try {
-      const login = auth.samlComplete(url.searchParams.get("ticket"), req);
+      const login = await auth.samlComplete(url.searchParams.get("ticket"), req);
       auditSignIn(login.user, "saml", client);
       return { status: 302, redirect: login.redirect, headers: { "Set-Cookie": login.setCookies } };
     } catch (error) { return denied(error); }
@@ -175,11 +175,11 @@ async function handleSamlRequest(req: IncomingMessage, url: URL, route: string, 
   throw new TeamAuthError("Team resource not found.", 404);
 }
 
-export function assertTeamConsoleMutation(req: IncomingMessage, id: string, auth: TeamAuth, collaboration: CollaborationService | undefined, gateway: ConsoleGateway): void {
+export async function assertTeamConsoleMutation(req: IncomingMessage, id: string, auth: TeamAuth, collaboration: CollaborationService | undefined, gateway: ConsoleGateway): Promise<void> {
   if (!auth.enabled) return;
   gateway.get(id);
   const session = getSessionId(req);
   if (!session || !collaboration) throw new TeamAuthError("Sign in to this workspace.");
-  if (!collaboration.hasConversation(id)) collaboration.register(id, session);
-  collaboration.assertWriter(id, session);
+  if (!collaboration.hasConversation(id)) await collaboration.register(id, session);
+  await collaboration.assertWriter(id, session);
 }

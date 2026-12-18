@@ -97,9 +97,9 @@ describe("server mode sign-in", () => {
     expect(cookie).toMatch(new RegExp(`^${ACCESS_COOKIE}=[\\w-]{43};`));
     expect(cookie).toMatch(/HttpOnly/); expect(cookie).toMatch(/SameSite=Strict/); expect(cookie).not.toMatch(/Secure/);
     expect(cookie).not.toContain(TOKEN);
-    expect(g.isAuthenticated(fakeReq({ headers: { cookie: cookie.split(";")[0]! } }), noTeam())).toBe(true);
-    expect(g.isAuthenticated(fakeReq({ headers: { cookie: `${ACCESS_COOKIE}=${"a".repeat(43)}` } }), noTeam())).toBe(false);
-    expect(g.isAuthenticated(fakeReq({}), noTeam())).toBe(false);
+    expect(await g.isAuthenticated(fakeReq({ headers: { cookie: cookie.split(";")[0]! } }), noTeam())).toBe(true);
+    expect(await g.isAuthenticated(fakeReq({ headers: { cookie: `${ACCESS_COOKIE}=${"a".repeat(43)}` } }), noTeam())).toBe(false);
+    expect(await g.isAuthenticated(fakeReq({}), noTeam())).toBe(false);
   });
 
   it("adds Secure when the request arrived over https", async () => {
@@ -157,7 +157,7 @@ describe("server mode sign-in", () => {
     const { res, state } = fakeRes();
     await g.handleAccessRoute(fakeReq({ method: "POST", url: "/_access/logout", headers: { origin: "http://0.example.com", cookie } }), res, "/_access/logout", ctx, noTeam(), body({}));
     expect(state.status).toBe(200);
-    expect(g.isAuthenticated(fakeReq({ headers: { cookie } }), noTeam())).toBe(false);
+    expect(await g.isAuthenticated(fakeReq({ headers: { cookie } }), noTeam())).toBe(false);
   });
 
   it("expires sessions", async () => {
@@ -165,7 +165,7 @@ describe("server mode sign-in", () => {
     const g = new ServerModeGuard({ allowedHosts: ["0.example.com"], trustedProxies: [], accessToken: TOKEN, now: () => now });
     const cookie = String((await login(g, TOKEN)).headers["set-cookie"]).split(";")[0]!;
     now += 13 * 60 * 60 * 1000;
-    expect(g.isAuthenticated(fakeReq({ headers: { cookie } }), noTeam())).toBe(false);
+    expect(await g.isAuthenticated(fakeReq({ headers: { cookie } }), noTeam())).toBe(false);
   });
 
   it("requires same-origin evidence on mutating API calls from a cookie session (CSRF)", () => {

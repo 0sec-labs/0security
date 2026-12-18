@@ -22,7 +22,7 @@ beforeEach(async () => {
   auth = new TeamAuth({ origin, config: { workspace: { id: "shared-team", name: "Test team" }, users: [
     { id: "owner", name: "Owner", role: "owner", passwordHash: hash }, { id: "editor", name: "Editor", role: "editor", passwordHash: hash }, { id: "viewer", name: "Viewer", role: "viewer", passwordHash: hash },
   ] } });
-  collaboration = new CollaborationService({ workspaceId: auth.workspaceId!, stateDir: directory, resolveSession: id => auth.resolveSessionId(id) });
+  collaboration = new CollaborationService({ workspaceId: auth.workspaceId!, stateDir: directory, resolveSession: async id => await auth.resolveSessionId(id) });
   cookies = {};
   for (const id of ["owner", "editor", "viewer"]) cookies[id] = (await auth.login({ userId: id, password: "test-only-password" }, id)).setCookie.split(";")[0]!;
   gateway = { get: (id: string) => { if (id !== "chat-a") throw new Error("No such gateway conversation"); return { session: { id } }; } } as unknown as ConsoleGateway;
@@ -39,66 +39,66 @@ describe("password sign-in rate limit", () => {
 });
 
 describe("shared room HTTP authorization", () => {
-  it("allows authenticated viewers to inspect unified work without granting execution rights", () => {
+  it("allows authenticated viewers to inspect unified work without granting execution rights", async () => {
     for (const path of ["/api/work", "/api/work/workflow%3Arun-1"]) {
-      expect(authorizeTeamApi(auth, request("GET", cookies.viewer), path)?.role).toBe("viewer");
-      expect(() => authorizeTeamApi(auth, request(), path)).toThrow("Sign in");
-      expect(() => authorizeTeamApi(auth, request("POST", cookies.viewer), path)).toThrow("read-only");
+      expect((await authorizeTeamApi(auth, request("GET", cookies.viewer), path))?.role).toBe("viewer");
+      await expect(authorizeTeamApi(auth, request(), path)).rejects.toThrow("Sign in");
+      await expect(authorizeTeamApi(auth, request("POST", cookies.viewer), path)).rejects.toThrow("read-only");
     }
-    expect(() => authorizeTeamApi(auth, request("POST", cookies.viewer), "/api/workflow-engine/call")).toThrow("read-only");
+    await expect(authorizeTeamApi(auth, request("POST", cookies.viewer), "/api/workflow-engine/call")).rejects.toThrow("read-only");
   });
   it("requires authenticated accounts for shared reads/writes and ordinary API reads/writes", async () => {
     await expect(route("conversations/chat-a")).rejects.toThrow("Sign in");
     await expect(route("presence")).rejects.toThrow("Sign in");
     await expect(route("conversations/chat-a/presence", "POST", undefined, { typing: false })).rejects.toThrow("Sign in");
-    expect(() => authorizeTeamApi(auth, request(), "/api/dashboard")).toThrow("Sign in");
-    expect(() => authorizeTeamApi(auth, request("POST"), "/api/console/sessions")).toThrow("Sign in");
+    await expect(authorizeTeamApi(auth, request(), "/api/dashboard")).rejects.toThrow("Sign in");
+    await expect(authorizeTeamApi(auth, request("POST"), "/api/console/sessions")).rejects.toThrow("Sign in");
     expect((await route("session"))?.data).toMatchObject({ enabled: true, user: null });
     expect(collaboration.hasConversation("chat-a")).toBe(false);
   });
   it("lets viewers browse and send presence without granting chat mutation permissions", async () => {
     expect((await route("conversations/chat-a/presence", "POST", "viewer", { typing: false }))?.data).toMatchObject({ viewer: { role: "viewer" }, canWrite: false });
-    expect(authorizeTeamApi(auth, request("GET", cookies.viewer), "/api/console/sessions")?.role).toBe("viewer");
-    expect(() => authorizeTeamApi(auth, request("POST", cookies.viewer), "/api/console/sessions")).toThrow("read-only");
-    expect(() => assertTeamConsoleMutation(request("POST", cookies.viewer), "chat-a", auth, collaboration, gateway)).toThrow("viewers");
+    expect((await authorizeTeamApi(auth, request("GET", cookies.viewer), "/api/console/sessions"))?.role).toBe("viewer");
+    await expect(authorizeTeamApi(auth, request("POST", cookies.viewer), "/api/console/sessions")).rejects.toThrow("read-only");
+    await expect(assertTeamConsoleMutation(request("POST", cookies.viewer), "chat-a", auth, collaboration, gateway)).rejects.toThrow("viewers");
   });
-  it("keeps engine settings and computer bridge restricted to owners", () => {
+  it("keeps engine settings and computer bridge restricted to owners", async () => {
     for (const path of ["/api/control/reset-database", "/api/workflow-engine/call", "/api/console/settings", "/api/console/connections", "/api/console/plugins/install", "/api/console/github/connect", "/api/console/checks"]) {
-      expect(() => authorizeTeamApi(auth, request("POST", cookies.editor), path), path).toThrow();
-      expect(authorizeTeamApi(auth, request("POST", cookies.owner), path)?.role).toBe("owner");
+      await expect(authorizeTeamApi(auth, request("POST", cookies.editor), path), path).rejects.toThrow();
+      expect((await authorizeTeamApi(auth, request("POST", cookies.owner), path))?.role).toBe("owner");
     }
-    expect(() => authorizeTeamApi(auth, request("GET", cookies.editor), "/api/backends/remote/proxy/api/dashboard")).toThrow("workspace owner");
+    await expect(authorizeTeamApi(auth, request("GET", cookies.editor), "/api/backends/remote/proxy/api/dashboard")).rejects.toThrow("workspace owner");
   });
-  it("restricts connected-host folder enumeration to an authenticated workspace owner", () => {
+  it("restricts connected-host folder enumeration to an authenticated workspace owner", async () => {
     const path = "/api/console/project/directories";
-    expect(() => authorizeTeamApi(auth, request("POST", ""), path)).toThrow("Sign in");
-    for (const role of ["editor", "viewer"]) expect(() => authorizeTeamApi(auth, request("POST", cookies[role]), path)).toThrow();
-    expect(authorizeTeamApi(auth, request("POST", cookies.owner), path)?.role).toBe("owner");
+    await expect(authorizeTeamApi(auth, request("POST", ""), path)).rejects.toThrow("Sign in");
+    for (const role of ["editor", "viewer"]) await expect(authorizeTeamApi(auth, request("POST", cookies[role]), path)).rejects.toThrow();
+    expect((await authorizeTeamApi(auth, request("POST", cookies.owner), path))?.role).toBe("owner");
   });
-  it("lets editors share skills while reserving host mounts for owners", () => {
+  it("lets editors share skills while reserving host mounts for owners", async () => {
     for (const [method, path] of [["GET", "/api/skills"], ["POST", "/api/skills"], ["POST", "/api/skills/import"], ["PUT", "/api/skills/mount%2Fworkspace%2Ftest-review"]]) {
-      expect(authorizeTeamApi(auth, request(method, cookies.editor), path)?.role).toBe("editor");
-      if (method !== "GET") expect(() => authorizeTeamApi(auth, request(method, cookies.viewer), path)).toThrow("read-only");
+      expect((await authorizeTeamApi(auth, request(method, cookies.editor), path))?.role).toBe("editor");
+      if (method !== "GET") await expect(authorizeTeamApi(auth, request(method, cookies.viewer), path)).rejects.toThrow("read-only");
     }
     for (const [method, path] of [["POST", "/api/skills/mounts"], ["DELETE", "/api/skills/mounts/example"]]) {
-      expect(() => authorizeTeamApi(auth, request(method, cookies.editor), path)).toThrow("owners");
-      expect(authorizeTeamApi(auth, request(method, cookies.owner), path)?.role).toBe("owner");
+      await expect(authorizeTeamApi(auth, request(method, cookies.editor), path)).rejects.toThrow("owners");
+      expect((await authorizeTeamApi(auth, request(method, cookies.owner), path))?.role).toBe("owner");
     }
-    expect(() => authorizeTeamApi(auth, request("GET"), "/api/skills")).toThrow("Sign in");
+    await expect(authorizeTeamApi(auth, request("GET"), "/api/skills")).rejects.toThrow("Sign in");
   });
   it("allows independently authenticated writers to mutate any shared conversation with no exclusive lease", async () => {
     await route("conversations/chat-a", "GET", "owner");
     const mutations: Array<[string, string]> = [["POST", "messages"], ["PATCH", "configuration"], ["POST", "cancel"], ["POST", "clear"], ["POST", "continue"], ["POST", "harness"], ["POST", "save"], ["POST", "archive"], ["POST", "delete"], ["DELETE", "queue"], ["POST", "decisions/decision-a"], ["POST", "workers/stop"], ["POST", "workers/worker-a/messages"], ["DELETE", ""]];
     for (const [method, action] of mutations) {
       const path = "/api/console/sessions/chat-a/" + action;
-      expect(authorizeTeamApi(auth, request(method, cookies.editor), path)?.role).toBe("editor");
-      expect(() => assertTeamConsoleMutation(request(method, cookies.editor), "chat-a", auth, collaboration, gateway)).not.toThrow();
-      expect(() => assertTeamConsoleMutation(request(method, cookies.owner), "chat-a", auth, collaboration, gateway)).not.toThrow();
+      expect((await authorizeTeamApi(auth, request(method, cookies.editor), path))?.role).toBe("editor");
+      await expect(assertTeamConsoleMutation(request(method, cookies.editor), "chat-a", auth, collaboration, gateway)).resolves.toBeUndefined();
+      await expect(assertTeamConsoleMutation(request(method, cookies.owner), "chat-a", auth, collaboration, gateway)).resolves.toBeUndefined();
     }
     const otherSession = (await auth.login({ userId: "owner", password: "test-only-password" }, "owner-again")).setCookie.split(";")[0]!;
-    expect(() => assertTeamConsoleMutation(request("POST", otherSession), "chat-a", auth, collaboration, gateway)).not.toThrow();
-    auth.logout(request("POST", cookies.editor));
-    expect(() => assertTeamConsoleMutation(request("POST", cookies.editor), "chat-a", auth, collaboration, gateway)).toThrow("authenticated");
+    await expect(assertTeamConsoleMutation(request("POST", otherSession), "chat-a", auth, collaboration, gateway)).resolves.toBeUndefined();
+    await auth.logout(request("POST", cookies.editor));
+    await expect(assertTeamConsoleMutation(request("POST", cookies.editor), "chat-a", auth, collaboration, gateway)).rejects.toThrow("authenticated");
     expect((await route("conversations/chat-a", "GET", "owner"))?.data).not.toHaveProperty("controller");
   });
   it("rejects spoofed identities, missing resources and removed control/proposal endpoints", async () => {
@@ -122,8 +122,8 @@ describe("shared room HTTP authorization", () => {
   });
   it("keeps local account-free operation unchanged when team mode is disabled", async () => {
     const localAuth = new TeamAuth({ origin });
-    expect(authorizeTeamApi(localAuth, request("POST"), "/api/console/sessions")).toBeNull();
-    expect(() => assertTeamConsoleMutation(request("POST"), "chat-a", localAuth, undefined, gateway)).not.toThrow();
+    expect(await authorizeTeamApi(localAuth, request("POST"), "/api/console/sessions")).toBeNull();
+    await expect(assertTeamConsoleMutation(request("POST"), "chat-a", localAuth, undefined, gateway)).resolves.toBeUndefined();
     await expect(handleTeamRequest(request(), new URL("/api/team/presence", origin), localAuth, undefined, gateway, async () => undefined)).rejects.toThrow("not configured");
   });
 });

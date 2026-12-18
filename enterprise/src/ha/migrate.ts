@@ -57,6 +57,20 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX zero_ha_jobs_finished ON zero_ha_jobs (finished_at) WHERE finished_at IS NOT NULL;
     CREATE UNIQUE INDEX zero_ha_jobs_open_dedupe ON zero_ha_jobs (kind, dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running');`,
   },
+  {
+    version: 3,
+    name: "session groups and access sessions",
+    sql: `ALTER TABLE zero_ha_sessions ADD COLUMN IF NOT EXISTS groups TEXT;
+    CREATE TABLE IF NOT EXISTS zero_ha_access_sessions (
+      key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      role TEXT,
+      created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      groups TEXT
+    );
+    CREATE INDEX IF NOT EXISTS zero_ha_access_sessions_expires ON zero_ha_access_sessions(expires_at);`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

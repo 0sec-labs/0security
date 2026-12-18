@@ -124,18 +124,18 @@ export async function handleWebConsoleApiRequest(
   if (method !== "GET" && method !== "HEAD") invalidateReadCache();
   const path = requestUrl.pathname.slice("/api/console/".length);
   const input = method === "GET" || method === "HEAD" ? undefined : await readJson(req);
-  const member = team?.auth.resolveSession(req);
+  const member = await team?.auth.resolveSession(req);
   const author = member ? { userId: member.userId, displayName: member.displayName } : undefined;
   auditConsoleRequest(res, path, method, input, { engineRequest: !team, teamEnabled: team?.auth.enabled === true, ...(member ? { displayName: member.displayName } : {}) });
   if (team?.auth.enabled && method !== "GET" && method !== "HEAD") {
     const readResume = /^saved\/[^/]+\/resume$/.test(path) && input !== null && typeof input === "object" && Object.keys(input).length === 0;
-    if (/^saved\/[^/]+\/resume$/.test(path) && team.auth.resolveSession(req)?.role !== "owner" && !readResume) throw new WebRequestError("Only workspace owners can override a saved conversation's configuration.", 403);
+    if (/^saved\/[^/]+\/resume$/.test(path) && (await team.auth.resolveSession(req))?.role !== "owner" && !readResume) throw new WebRequestError("Only workspace owners can override a saved conversation's configuration.", 403);
     const liveId = /^sessions\/([^/]+)/.exec(path)?.[1];
     const bodyId = input && typeof input === "object" && "sessionId" in input && typeof input.sessionId === "string" ? input.sessionId : undefined;
     const savedId = /^saved\/([^/]+)/.exec(path)?.[1];
     const savedLiveId = savedId ? gateway.list().find(item => item.id === savedId || item.savedId === savedId)?.id : undefined;
     const id = liveId ?? bodyId ?? savedLiveId;
-    if (id && !readResume) assertTeamConsoleMutation(req, id, team.auth, team.collaboration, gateway);
+    if (id && !readResume) await assertTeamConsoleMutation(req, id, team.auth, team.collaboration, gateway);
   }
   try {
     const refreshMetrics = await handleMetricHostRefreshRequest(path, method, input, Boolean(team) && (!team!.auth.enabled || member?.role === "owner"));
@@ -201,7 +201,7 @@ export async function handleWebConsoleApiRequest(
       if (method === "GET") json(res, 200, { sessions: gateway.list() }, { conditional: true });
       else if (method === "POST") {
         const session = gateway.create(input);
-        if (team?.auth.enabled && team.collaboration) team.collaboration.register(session.id, getSessionId(req)!);
+        if (team?.auth.enabled && team.collaboration) await team.collaboration.register(session.id, getSessionId(req)!);
         json(res, 201, { session });
       }
       else json(res, 405, { error: "Method not allowed." });

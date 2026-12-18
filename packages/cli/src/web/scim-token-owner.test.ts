@@ -31,7 +31,7 @@ const config = (): TeamConfig => ({
 });
 async function start() {
   const auth = new TeamAuth({ origin, config: config() }); opened.push(auth);
-  auth.attachStore(new TeamUserTable(dbPath));
+  await auth.attachStore(new TeamUserTable(dbPath));
   const cookies: Record<string, string> = {};
   for (const id of ["owner", "manager", "almost", "editor"]) cookies[id] = (await auth.login({ userId: id, password: "test-only-password" }, id)).setCookie.split(";")[0]!;
   const call = (who: string, method: string, path: string, body?: unknown) =>

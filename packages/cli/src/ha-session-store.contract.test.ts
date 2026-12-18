@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { SqliteSessionStore } from "@0/engine/storage";
+import { MemorySessionStore, SqliteSessionStore } from "@0/engine/storage";
 import { dropTestSchema, openHaSessionStore } from "./ha-bridge.js";
 import { applyTestLicense } from "./web/__fixtures__/test-license.js";
 import { sessionStoreContract, type SessionStoreHarness } from "./web/__fixtures__/session-store-contract.js";
@@ -93,4 +93,9 @@ describe("shared database gate", () => {
     restores.push(applyTestLicense(["ha"]));
     await expect(openHaSessionStore({ ...process.env, ZERO_HA_DATABASE_URL: url })).rejects.toThrow();
   });
+});
+
+sessionStoreContract("memory", async () => {
+  const store = new MemorySessionStore();
+  return { open: async () => store };
 });

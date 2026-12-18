@@ -123,7 +123,7 @@ export { AUDIT_GENESIS_HASH, auditRowHash, checkAuditChain, type AuditChainBreak
 export { AUDIT_EXPORT_FORMATS, AUDIT_EXPORT_SCHEMA, SYSLOG_SD_ID, formatAuditEvent, parseAuditTime, toExportEvent, type AuditExportEvent, type AuditExportFormat, type AuditFormatContext } from "./audit-format.js";
 export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditSinkConfigError, createAuditSink, parseAuditSinkConfig, startAuditSinkFromEnv, type AuditSink, type AuditSinkConfig, type AuditSinkOptions, type AuditSinkStatus } from "./audit-sink.js";
 export { SIEM_QUEUE_TABLES, closeSiemQueue, openSiemQueue, type SiemQueueRow, type SiemQueueStore } from "./siem-queue.js";
-export { SessionConflictError, SqliteSessionStore, sessionKey, type NewSession, type SessionRecord, type SessionStore } from "./session-store.js";
+export { MemorySessionStore, SessionConflictError, SqliteSessionStore, sessionKey, type NewSession, type SessionRecord, type SessionStore } from "./session-store.js";
 export { AGENT_ACTIONS, AGENT_EVENT_SCHEMA, AGENT_TRACE_MAX_LINES, agentEventFromTraceLine, hashPayload, ingestAgentTrace, recordAgentEvent, type AgentAction, type AgentEvent, type AgentTraceOptions, type AgentTraceReport, type RecordedAgentEvent } from "./agent-events.js";
 export { ANCHOR_RESPONSE_MAX_BYTES, AUDIT_ANCHOR_SCHEMA, anchorDigest, buildTimestampQuery, checkTsaUrl, parseTimestampResponse, requestAnchor, verifyAnchorReceipt, verifyTokenSignature, type AnchorCheck, type AnchorReceipt, type RequestAnchorOptions, type TimestampInfo, type TokenTrust, type TsaSigner } from "./audit-anchor.js";
 export {

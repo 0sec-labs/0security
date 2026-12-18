@@ -31,9 +31,9 @@ function config(extra: Partial<TeamConfig> = {}, roles: string[] = ["owner", "ed
     ...extra,
   };
 }
-function start(cfg: TeamConfig = config()) {
+async function start(cfg: TeamConfig = config()) {
   const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth);
-  auth.attachStore(new TeamUserTable(join(dir, "data.db")));
+  await auth.attachStore(new TeamUserTable(join(dir, "data.db")));
   return auth;
 }
 function req(method: string, cookie?: string): IncomingMessage { return { method, headers: { ...(cookie ? { cookie } : {}) }, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage; }
@@ -42,8 +42,8 @@ async function cookiesFor(auth: TeamAuth, ids: string[]): Promise<Record<string,
   for (const id of ids) out[id] = (await auth.login({ userId: id, password: "test-only-password" }, id)).setCookie.split(";")[0]!;
   return out;
 }
-function decision(auth: TeamAuth, cookie: string, method: string, path: string): "allow" | number {
-  try { authorizeTeamApi(auth, req(method, cookie), path); return "allow"; } catch (error) { return (error as { statusCode: number }).statusCode; }
+async function decision(auth: TeamAuth, cookie: string, method: string, path: string): Promise<"allow" | number> {
+  try { await authorizeTeamApi(auth, req(method, cookie), path); return "allow"; } catch (error) { return (error as { statusCode: number }).statusCode; }
 }
 
 // Routes the three-role table in team-web.ts has an opinion about, plus neighbours. The audit log is judged by its handler.
@@ -77,14 +77,14 @@ const SAMPLE_ROUTES: Array<[string, string]> = [
 
 describe("permission table matches the three fixed roles", () => {
   it("decides every sample route the same way the regex table does", async () => {
-    const free = start();
+    const free = await start();
     const cookies = await cookiesFor(free, ["owner", "editor", "viewer"]);
     const before = new Map<string, "allow" | number>();
-    for (const role of ["owner", "editor", "viewer"]) for (const [method, path] of SAMPLE_ROUTES) before.set(`${role} ${method} ${path}`, decision(free, cookies[role]!, method, path));
+    for (const role of ["owner", "editor", "viewer"]) for (const [method, path] of SAMPLE_ROUTES) before.set(`${role} ${method} ${path}`, await decision(free, cookies[role]!, method, path));
     restore = applyTestLicense(["rbac"]);
     const different: string[] = [];
     for (const role of ["owner", "editor", "viewer"]) for (const [method, path] of SAMPLE_ROUTES) {
-      const key = `${role} ${method} ${path}`; const now = decision(free, cookies[role]!, method, path);
+      const key = `${role} ${method} ${path}`; const now = await decision(free, cookies[role]!, method, path);
       if (now !== before.get(key)) different.push(`${key}: regex ${String(before.get(key))}, table ${String(now)}`);
     }
     expect(different).toEqual([]);
@@ -94,8 +94,8 @@ describe("permission table matches the three fixed roles", () => {
   });
 
   it("keeps the audit log owner-only for the three fixed roles", async () => {
-    const free = start(); restore = applyTestLicense(["rbac"]);
-    const identities = await Promise.all(["owner", "editor", "viewer"].map(async id => { const c = await cookiesFor(free, [id]); return free.resolveSession(req("GET", c[id])!)!; }));
+    const free = await start(); restore = applyTestLicense(["rbac"]);
+    const identities = await Promise.all(["owner", "editor", "viewer"].map(async id => { const c = await cookiesFor(free, [id]); return (await free.resolveSession(req("GET", c[id])!))!; }));
     const status = identities.map(user => handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: user.role, permissions: user.permissions })!.status);
     expect(status).toEqual([200, 403, 403]);
   });
@@ -104,34 +104,34 @@ describe("permission table matches the three fixed roles", () => {
 describe("licensed roles", () => {
   it("lets a triager triage but not run threads, and an auditor read findings and the audit log only", async () => {
     restore = applyTestLicense(["rbac"]);
-    const auth = start(); const c = await cookiesFor(auth, ["triager", "auditor", "viewer"]);
-    expect(decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe("allow");
-    expect(decision(auth, c.triager!, "POST", "/api/console/sessions")).toBe(403);
-    expect(decision(auth, c.triager!, "GET", "/api/console/sessions")).toBe("allow");
-    expect(decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe(403);
-    expect(decision(auth, c.auditor!, "GET", "/api/dashboard")).toBe("allow");
-    expect(decision(auth, c.auditor!, "GET", "/api/console/audit-log")).toBe("allow");
-    for (const [method, path] of [["GET", "/api/console/sessions"], ["GET", "/api/console/settings"], ["POST", "/api/finding-family/x/triage"], ["POST", "/api/console/sessions"], ["GET", "/api/skills"]] as const) expect(decision(auth, c.auditor!, method, path), `${method} ${path}`).toBe(403);
-    const auditor = auth.resolveSession(req("GET", c.auditor))!;
+    const auth = await start(); const c = await cookiesFor(auth, ["triager", "auditor", "viewer"]);
+    expect(await decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe("allow");
+    expect(await decision(auth, c.triager!, "POST", "/api/console/sessions")).toBe(403);
+    expect(await decision(auth, c.triager!, "GET", "/api/console/sessions")).toBe("allow");
+    expect(await decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe(403);
+    expect(await decision(auth, c.auditor!, "GET", "/api/dashboard")).toBe("allow");
+    expect(await decision(auth, c.auditor!, "GET", "/api/console/audit-log")).toBe("allow");
+    for (const [method, path] of [["GET", "/api/console/sessions"], ["GET", "/api/console/settings"], ["POST", "/api/finding-family/x/triage"], ["POST", "/api/console/sessions"], ["GET", "/api/skills"]] as const) expect(await decision(auth, c.auditor!, method, path), `${method} ${path}`).toBe(403);
+    const auditor = (await auth.resolveSession(req("GET", c.auditor)))!;
     expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: auditor.role, permissions: auditor.permissions })!.status).toBe(200);
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "viewer", permissions: auth.resolveSession(req("GET", c.viewer))!.permissions })!.status).toBe(403);
+    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "viewer", permissions: (await auth.resolveSession(req("GET", c.viewer)))!.permissions })!.status).toBe(403);
   });
 
   it("refuses a route that has no permission rule, for every role including the owner", async () => {
     restore = applyTestLicense(["rbac"]);
-    const auth = start(); const c = await cookiesFor(auth, ["owner"]);
-    expect(decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe(403);
-    expect(decision(auth, c.owner!, "POST", "/api/console/brand-new-area")).toBe(403);
-    expect(() => authorizeTeamApi(auth, req("GET", c.owner), "/api/brand-new-route")).toThrow("no permission rule");
+    const auth = await start(); const c = await cookiesFor(auth, ["owner"]);
+    expect(await decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe(403);
+    expect(await decision(auth, c.owner!, "POST", "/api/console/brand-new-area")).toBe(403);
+    await expect(authorizeTeamApi(auth, req("GET", c.owner), "/api/brand-new-route")).rejects.toThrow("no permission rule");
   });
 
   it("applies a custom role and its business-unit scope", async () => {
     restore = applyTestLicense(["rbac"]);
-    const auth = start(); const c = await cookiesFor(auth, ["payments-lead"]);
-    const identity = auth.resolveSession(req("GET", c["payments-lead"]))!;
+    const auth = await start(); const c = await cookiesFor(auth, ["payments-lead"]);
+    const identity = (await auth.resolveSession(req("GET", c["payments-lead"])))!;
     expect(identity).toMatchObject({ roleName: "payments-lead", role: "viewer", scope: ["acme/pay-*"] });
-    expect(decision(auth, c["payments-lead"]!, "POST", "/api/finding-family/x/triage")).toBe("allow");
-    expect(decision(auth, c["payments-lead"]!, "PATCH", "/api/console/settings")).toBe(403);
+    expect(await decision(auth, c["payments-lead"]!, "POST", "/api/finding-family/x/triage")).toBe("allow");
+    expect(await decision(auth, c["payments-lead"]!, "PATCH", "/api/console/settings")).toBe(403);
     const filter = scopeFilterFor(identity)!;
     expect(filter("https://github.com/acme/pay-api")).toBe(true);
     expect(filter("https://github.com/acme/web")).toBe(false);
@@ -149,48 +149,48 @@ describe("licensed roles", () => {
     expect(body.scans.map(scan => scan.id)).toEqual(["a"]); expect(body.cases).toHaveLength(1); expect(body.groups).toHaveLength(1); expect(body.workers).toEqual([]);
   });
 
-  it("rejects roles and groups that do not exist when the configuration is read", () => {
-    expect(() => start(config({ roles: { owner: { permissions: [] } } }))).toThrow("built-in");
-    expect(() => start(config({ users: [{ id: "x", name: "x", role: "nope", passwordHash: hash }] }))).toThrow("unknown role");
-    expect(() => start(config({ oidc: { issuer: "https://idp.example", clientId: "c", redirectUri: `${origin}/api/team/auth/callback`, groupRoles: { g: "nope" } } }))).toThrow("unknown role");
+  it("rejects roles and groups that do not exist when the configuration is read", async () => {
+    await expect(start(config({ roles: { owner: { permissions: [] } } }))).rejects.toThrow("built-in");
+    await expect(start(config({ users: [{ id: "x", name: "x", role: "nope", passwordHash: hash }] }))).rejects.toThrow("unknown role");
+    await expect(start(config({ oidc: { issuer: "https://idp.example", clientId: "c", redirectUri: `${origin}/api/team/auth/callback`, groupRoles: { g: "nope" } } }))).rejects.toThrow("unknown role");
   });
 });
 
 describe("without a license", () => {
   it("treats other roles as the nearest of the three, never as owner, and keeps the scope", async () => {
-    const auth = start(); const c = await cookiesFor(auth, ["triager", "auditor", "payments-lead", "legacy-power"]);
-    const who = (id: string) => auth.resolveSession(req("GET", c[id]))!;
-    expect(who("triager")).toMatchObject({ roleName: "triager", role: "viewer" });
-    expect(who("auditor")).toMatchObject({ roleName: "auditor", role: "viewer" });
-    expect(who("legacy-power")).toMatchObject({ roleName: "legacy-power", role: "editor" });
-    expect(who("legacy-power").permissions).not.toContain("settings.write");
-    expect(who("payments-lead").scope).toEqual(["acme/pay-*"]);
-    expect(decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe(403);
-    expect(decision(auth, c["legacy-power"]!, "PATCH", "/api/console/settings")).toBe(403);
-    expect(decision(auth, c.auditor!, "GET", "/api/console/sessions")).toBe("allow");
+    const auth = await start(); const c = await cookiesFor(auth, ["triager", "auditor", "payments-lead", "legacy-power"]);
+    const who = async (id: string) => (await auth.resolveSession(req("GET", c[id])))!;
+    expect(await who("triager")).toMatchObject({ roleName: "triager", role: "viewer" });
+    expect(await who("auditor")).toMatchObject({ roleName: "auditor", role: "viewer" });
+    expect(await who("legacy-power")).toMatchObject({ roleName: "legacy-power", role: "editor" });
+    expect((await who("legacy-power")).permissions).not.toContain("settings.write");
+    expect((await who("payments-lead")).scope).toEqual(["acme/pay-*"]);
+    expect(await decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe(403);
+    expect(await decision(auth, c["legacy-power"]!, "PATCH", "/api/console/settings")).toBe(403);
+    expect(await decision(auth, c.auditor!, "GET", "/api/console/sessions")).toBe("allow");
     expect(() => auth.addMember({ id: "n", name: "n", role: "triager", passwordHash: hash })).toThrow("enterprise license");
   });
 
   it("falls back after the grace period ends and never raises anyone", async () => {
     const day = 86_400_000; const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
     restore = applyTestLicense(["rbac"], { issuedAt: iso(Date.now() - 100 * day), expires: iso(Date.now() - 40 * day) });
-    const auth = start(); const c = await cookiesFor(auth, ["triager", "owner"]);
-    expect(auth.resolveSession(req("GET", c.triager))).toMatchObject({ role: "viewer" });
-    expect(decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe(403);
-    expect(decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe("allow");
+    const auth = await start(); const c = await cookiesFor(auth, ["triager", "owner"]);
+    expect(await auth.resolveSession(req("GET", c.triager))).toMatchObject({ role: "viewer" });
+    expect(await decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe(403);
+    expect(await decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe("allow");
   });
 
   it("keeps the table in force during the 30 days of grace", async () => {
     const day = 86_400_000; const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
     restore = applyTestLicense(["rbac"], { issuedAt: iso(Date.now() - 100 * day), expires: iso(Date.now() - 5 * day) });
-    const auth = start(); const c = await cookiesFor(auth, ["owner"]);
-    expect(decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe(403);
+    const auth = await start(); const c = await cookiesFor(auth, ["owner"]);
+    expect(await decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe(403);
   });
 
   it("is not unlocked by a license for another feature", async () => {
     restore = applyTestLicense(["scim"]);
-    const auth = start(); const c = await cookiesFor(auth, ["owner"]);
-    expect(decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe("allow");
+    const auth = await start(); const c = await cookiesFor(auth, ["owner"]);
+    expect(await decision(auth, c.owner!, "GET", "/api/brand-new-route")).toBe("allow");
   });
 });
 
@@ -203,13 +203,13 @@ describe("role and scope changes", () => {
   it("lets an owner change a role, takes effect at once, and writes an audit entry", async () => {
     restore = applyTestLicense(["rbac"]);
     const dbPath = join(dir, "data.db"); configureAudit(dbPath);
-    const auth = start(); const c = await cookiesFor(auth, ["owner", "viewer"]);
-    expect(decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe(403);
+    const auth = await start(); const c = await cookiesFor(auth, ["owner", "viewer"]);
+    expect(await decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe(403);
     const reply = await patch(auth, c.owner!, "viewer", { role: "triager" });
     expect(reply).toMatchObject({ status: 200, data: { user: { userId: "viewer", role: "triager" } } });
-    expect(decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe("allow");
+    expect(await decision(auth, c.viewer!, "POST", "/api/finding-family/x/triage")).toBe("allow");
     auth.closeStore();
-    expect(start().lookupUser("viewer")?.roleName).toBe("triager");
+    expect((await start()).lookupUser("viewer")?.roleName).toBe("triager");
     const events = listAudit({}, { dbPath }).events.filter(event => event.action === "user.role_changed");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ subject: "viewer", actor: "operator owner (browser)", detail: { id: "viewer", old: "viewer", new: "triager", source: "admin" } });
@@ -218,21 +218,21 @@ describe("role and scope changes", () => {
   it("sets and clears a scope, with audit entries", async () => {
     restore = applyTestLicense(["rbac"]);
     const dbPath = join(dir, "data.db"); configureAudit(dbPath);
-    const auth = start(); const c = await cookiesFor(auth, ["owner", "triager"]);
+    const auth = await start(); const c = await cookiesFor(auth, ["owner", "triager"]);
     await patch(auth, c.owner!, "triager", { scope: { repos: ["acme/web"] } });
-    expect(auth.resolveSession(req("GET", c.triager))!.scope).toEqual(["acme/web"]);
+    expect((await auth.resolveSession(req("GET", c.triager)))!.scope).toEqual(["acme/web"]);
     await patch(auth, c.owner!, "triager", { scope: { businessUnits: ["payments"] } });
-    expect(auth.resolveSession(req("GET", c.triager))!.scope).toEqual(["acme/pay-*"]);
+    expect((await auth.resolveSession(req("GET", c.triager)))!.scope).toEqual(["acme/pay-*"]);
     await expect(patch(auth, c.owner!, "triager", { scope: { businessUnits: ["ghost"] } })).rejects.toMatchObject({ statusCode: 400 });
     await patch(auth, c.owner!, "triager", { scope: null });
-    expect(auth.resolveSession(req("GET", c.triager))!.scope).toBeNull();
+    expect((await auth.resolveSession(req("GET", c.triager)))!.scope).toBeNull();
     const events = listAudit({}, { dbPath }).events.filter(event => event.action === "user.scope_changed").map(event => event.detail);
     expect(events.map(detail => detail.new)).toEqual(["none", "unit:payments", "acme/web"]);
   });
 
   it("refuses everyone without users.manage, unknown accounts and roles, and removing the last manager", async () => {
     restore = applyTestLicense(["rbac"]);
-    const auth = start(config({}, ["owner", "editor", "viewer"])); const c = await cookiesFor(auth, ["owner", "editor"]);
+    const auth = await start(config({}, ["owner", "editor", "viewer"])); const c = await cookiesFor(auth, ["owner", "editor"]);
     await expect(patch(auth, c.editor!, "editor", { role: "owner" })).rejects.toMatchObject({ statusCode: 403 });
     await expect(patch(auth, c.owner!, "ghost", { role: "viewer" })).rejects.toMatchObject({ statusCode: 404 });
     await expect(patch(auth, c.owner!, "editor", { role: "wizard" })).rejects.toMatchObject({ statusCode: 400 });
@@ -252,7 +252,7 @@ describe("role and scope changes", () => {
         "payments-viewer": { permissions: ["workspace.read", "findings.read"], scope: { businessUnits: ["payments"] } },
       },
     }, ["owner", "viewer", "auditor", "legacy-power", "payments-admin", "payments-viewer"]);
-    const auth = start(cfg);
+    const auth = await start(cfg);
     const c = await cookiesFor(auth, ["owner", "legacy-power", "payments-admin"]);
 
     // Non-owner with users.manage cannot escalate self or others to owner.
@@ -282,13 +282,13 @@ describe("role and scope changes", () => {
   });
 
   it("is a paid feature: no license, no change", async () => {
-    const auth = start(); const c = await cookiesFor(auth, ["owner", "viewer"]);
+    const auth = await start(); const c = await cookiesFor(auth, ["owner", "viewer"]);
     await expect(patch(auth, c.owner!, "viewer", { role: "editor" })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("enterprise license") });
     expect(auth.lookupUser("viewer")?.role).toBe("viewer");
   });
 
   it("lists roles and tells the browser whether they can be used", async () => {
-    const auth = start(); const c = await cookiesFor(auth, ["viewer"]);
+    const auth = await start(); const c = await cookiesFor(auth, ["viewer"]);
     const list = async () => (await handleTeamRequest(req("GET", c.viewer), new URL("/api/team/roles", origin), auth, collaboration, gateway, async () => undefined))!.data as { licensed: boolean; roles: Array<{ name: string; assignable: boolean }> };
     const free = await list();
     expect(free.licensed).toBe(false);

@@ -23,27 +23,27 @@ function config(users?: TeamConfig["users"]): TeamConfig {
   return { workspace: { id: "team", name: "Team" }, users: users ?? [{ id: "ada", name: "Ada", role: "owner", passwordHash: hash }, { id: "alex", name: "Alex", role: "viewer", passwordHash: hash }] };
 }
 /** One "server start": a fresh TeamAuth over the same database file. */
-function start(cfg: TeamConfig = config()) {
+async function start(cfg: TeamConfig = config()) {
   const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth);
-  const result = auth.attachStore(new TeamUserTable(dbPath));
+  const result = await auth.attachStore(new TeamUserTable(dbPath));
   return { auth, ...result };
 }
 
 describe("team user store", () => {
   it("imports the users of the team file once and keeps them across restarts", async () => {
-    const first = start();
+    const first = await start();
     expect(first.imported).toBe(2); expect(first.total).toBe(2);
     expect((await first.auth.login({ userId: "ada", password: "correct horse battery" })).user.role).toBe("owner");
     first.auth.closeStore();
-    const second = start();
+    const second = await start();
     expect(second.imported).toBe(0); expect(second.total).toBe(2);
     expect(second.auth.members().map(user => user.userId).sort()).toEqual(["ada", "alex"]);
   });
 
-  it("lets the database win over the file, and adds users that are new in the file", () => {
-    start().auth.closeStore();
+  it("lets the database win over the file, and adds users that are new in the file", async () => {
+    ((await start())).auth.closeStore();
     const edited = config([{ id: "ada", name: "Ada", role: "viewer", passwordHash: hash }, { id: "alex", name: "Alex", role: "viewer", passwordHash: hash }, { id: "bo", name: "Bo", role: "editor", passwordHash: hash }]);
-    const { auth, imported } = start(edited);
+    const { auth, imported } = await start(edited);
     expect(imported).toBe(1);
     expect(auth.lookupUser("ada")?.role).toBe("owner");
     expect(auth.lookupUser("bo")?.role).toBe("editor");
@@ -51,20 +51,20 @@ describe("team user store", () => {
 
   it("stores a teammate added at run time, so it survives a restart", async () => {
     const restore = applyTestLicense(["rbac"]); onTestFinished(restore);
-    const { auth } = start();
+    const { auth } = await start();
     auth.addMember({ id: "cy", name: "Cy", role: "editor", passwordHash: hash });
     auth.closeStore();
-    const again = start().auth;
+    const again = ((await start())).auth;
     expect(again.lookupUser("cy")).toMatchObject({ displayName: "Cy", role: "editor" });
     expect((await again.login({ userId: "cy", password: "correct horse battery" })).user.userId).toBe("cy");
     expect(() => again.addMember({ id: "cy", name: "Other", role: "viewer", passwordHash: hash })).toThrow("already exists");
   });
 
-  it("holds up to five accounts on the free tier and refuses a sixth with a message that names the number, the feature and the docs page", () => {
+  it("holds up to five accounts on the free tier and refuses a sixth with a message that names the number, the feature and the docs page", async () => {
     const table = new TeamUserTable(dbPath);
     table.importMissing(Array.from({ length: 3 }, (_, i) => ({ id: `bulk-${i}`, name: `Bulk ${i}`, role: "viewer", passwordHash: null, oidcSub: null, source: "local" as const })));
     table.close();
-    const { auth } = start();
+    const { auth } = await start();
     expect(auth.memberCount()).toBe(5); expect(auth.atMemberLimit()).toBe(true);
     expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow(/up to 5 accounts.*`rbac`.*docs\.0\.security\/server-mode/);
     const restore = applyTestLicense(["rbac"], { seats: 6 });
@@ -84,7 +84,7 @@ describe("team user store", () => {
     table.importMissing(rows);
     table.close();
     // Start with no license at all, as an install upgraded to the five-account free tier would.
-    const { auth } = start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }]));
+    const { auth } = await start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }]));
     expect(auth.memberCount()).toBe(5);
     for (const [i, role] of roles.entries()) {
       const { user } = await auth.login({ userId: `old-${i}`, password: "correct horse battery" });
@@ -95,7 +95,7 @@ describe("team user store", () => {
     expect(auth.memberCount()).toBe(5);
     // Refusing the sixth changed nothing for the others: no account was disabled, removed or re-roled, also after a restart.
     auth.closeStore();
-    const again = start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }])).auth;
+    const again = (await start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }]))).auth;
     expect(again.memberCount()).toBe(5);
     for (const [i, role] of roles.entries()) expect(again.lookupUser(`old-${i}`)?.role).toBe(role);
   });
@@ -110,7 +110,7 @@ describe("team user store", () => {
       const insertMs = performance.now() - loadStart;
       table.close();
       const bootStart = performance.now();
-      const { auth, total } = start();
+      const { auth, total } = await start();
       const bootMs = performance.now() - bootStart;
       expect(total).toBe(3002);
       expect(auth.atMemberLimit()).toBe(false);
@@ -157,13 +157,13 @@ describe("OIDC sign-in creates accounts on first use (jit)", () => {
 
   it("keeps working for a pre-linked user with no license and no jit setting", async () => {
     const { mock, cfg } = await setup(false); mock.setSubject("known-sub");
-    const { auth } = start(cfg);
+    const { auth } = await start(cfg);
     expect((await ssoSignIn(auth, mock)).user).toMatchObject({ userId: "alex", role: "viewer" });
   });
 
   it("refuses an unknown user without a license, even when jit is set, and stores nothing", async () => {
     const { mock, cfg } = await setup(true);
-    const { auth } = start(cfg);
+    const { auth } = await start(cfg);
     await expect(ssoSignIn(auth, mock)).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("enterprise license") });
     expect(auth.memberCount()).toBe(2);
   });
@@ -172,7 +172,7 @@ describe("OIDC sign-in creates accounts on first use (jit)", () => {
     const restore = applyTestLicense(["rbac"]);
     try {
       const { mock, cfg } = await setup(false);
-      const { auth } = start(cfg);
+      const { auth } = await start(cfg);
       await expect(ssoSignIn(auth, mock)).rejects.toMatchObject({ statusCode: 403, message: "This SSO account is not a workspace member" });
     } finally { restore(); }
   });
@@ -181,7 +181,7 @@ describe("OIDC sign-in creates accounts on first use (jit)", () => {
     const restore = applyTestLicense(["rbac"]);
     try {
       const { mock, cfg } = await setup(true, { name: "New\u0007comer", email: "n@example.com" });
-      const { auth } = start(cfg);
+      const { auth } = await start(cfg);
       const first = await ssoSignIn(auth, mock);
       expect(first.provisioned).toBe(true);
       expect(first.user).toMatchObject({ userId: "oidc:new-person", displayName: "Newcomer", role: "viewer" });
@@ -189,7 +189,7 @@ describe("OIDC sign-in creates accounts on first use (jit)", () => {
       expect(second.provisioned).toBe(false); expect(second.user.userId).toBe("oidc:new-person");
       expect(auth.memberCount()).toBe(3);
       auth.closeStore();
-      const again = start(cfg).auth;
+      const again = (await start(cfg)).auth;
       expect(again.lookupUser("oidc:new-person")?.role).toBe("viewer");
       // No password: the account can only sign in through SSO.
       await expect(again.login({ userId: "oidc:new-person", password: "x" })).rejects.toMatchObject({ statusCode: 401 });
@@ -200,7 +200,7 @@ describe("OIDC sign-in creates accounts on first use (jit)", () => {
     const restore = applyTestLicense(["rbac"]);
     try {
       const { mock, cfg } = await setup(true); mock.setSubject("ada");
-      const { auth } = start(cfg);
+      const { auth } = await start(cfg);
       const result = await ssoSignIn(auth, mock);
       expect(result.user.userId).toBe("oidc:ada"); expect(result.user.role).toBe("viewer");
       expect(auth.lookupUser("ada")?.role).toBe("owner");

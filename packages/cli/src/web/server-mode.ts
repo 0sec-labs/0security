@@ -20,6 +20,7 @@ import { throttleKey } from "./client-key.js";
 import { htmlSecurityHeaders } from "./dashboard-csp.js";
 import { WebRequestError, json } from "./dashboard-http.js";
 import { TeamAuth, TeamAuthError, parseCookies } from "./team-auth.js";
+import { MemorySessionStore, type SessionStore } from "@0/engine/storage";
 import { loginPageHtml } from "./standalone-page.js";
 import { isCrossSiteSignInReturn, isSamlAcsPost } from "./team-sso-routes.js";
 
@@ -157,6 +158,8 @@ export interface ServerGuardOptions {
   /** Shared access secret; absent when team accounts are the only credential. */
   accessToken?: string;
   now?: () => number;
+  /** Where gate sessions live. Memory by default; the shared database when one is named. */
+  sessions?: SessionStore;
 }
 
 const same = (a: string, b: string): boolean => {
@@ -170,7 +173,7 @@ export class ServerModeGuard {
   private readonly proxies: BlockList;
   readonly trustsProxy: boolean;
   private readonly publicHttps: boolean;
-  private readonly sessions = new Map<string, number>();
+  private readonly sessions: SessionStore;
   private readonly throttle: LoginThrottle;
   private readonly now: () => number;
   private readonly accessToken?: string;
@@ -189,6 +192,7 @@ export class ServerModeGuard {
     this.trustsProxy = options.trustedProxies.some(entry => entry.trim() !== "");
     this.accessToken = options.accessToken;
     this.throttle = new LoginThrottle(this.now);
+    this.sessions = options.sessions ?? new MemorySessionStore();
   }
 
   get hasAccessToken(): boolean { return this.accessToken !== undefined; }
@@ -231,17 +235,14 @@ export class ServerModeGuard {
     const id = parseCookies(req.headers.cookie)[ACCESS_COOKIE];
     return id && /^[\w-]{43}$/.test(id) ? id : undefined;
   }
-  private sessionValid(req: Pick<IncomingMessage, "headers">): boolean {
+  private async sessionValid(req: Pick<IncomingMessage, "headers">): Promise<boolean> {
     const id = this.sessionOf(req); if (!id) return false;
-    const expires = this.sessions.get(id);
-    if (expires === undefined) return false;
-    if (expires <= this.now()) { this.sessions.delete(id); return false; }
-    return true;
+    return (await this.sessions.get(id, this.now())) !== null;
   }
 
   /** A browser is authenticated by a team session (team mode) or a gate session (access-token mode). */
-  isAuthenticated(req: Pick<IncomingMessage, "headers">, team: TeamAuth): boolean {
-    return team.enabled ? Boolean(team.resolveSession(req)) : this.sessionValid(req);
+  async isAuthenticated(req: Pick<IncomingMessage, "headers">, team: TeamAuth): Promise<boolean> {
+    return team.enabled ? Boolean(await team.resolveSession(req)) : this.sessionValid(req);
   }
 
   private cookie(value: string, seconds: number, https: boolean): string {
@@ -276,9 +277,9 @@ export class ServerModeGuard {
     if (req.method !== "POST" || (route !== "login" && route !== "logout")) { json(res, route === "login" || route === "logout" ? 405 : 404, { error: "Not found." }); return true; }
     if (req.headers.origin === undefined && req.headers["sec-fetch-site"] !== "same-origin") { this.fail(req, ctx, "access.csrf", "origin_missing", 403); json(res, 403, { error: "Cross-site request refused." }); return true; }
     if (route === "logout") {
-      const id = this.sessionOf(req); if (id) this.sessions.delete(id);
+      const id = this.sessionOf(req); if (id) await this.sessions.delete(id);
       const headers: string[] = [this.cookie("", 0, ctx.https)];
-      if (team.enabled) headers.push(team.logout(req).setCookie);
+      if (team.enabled) headers.push((await team.logout(req)).setCookie);
       audit({ actor: "browser", action: "access.logout", subject: "console", outcome: "ok", detail: { client: ctx.clientIp } });
       res.setHeader("Set-Cookie", headers); json(res, 200, { ok: true }); return true;
     }
@@ -311,19 +312,19 @@ export class ServerModeGuard {
     }
     this.throttle.success(rateKey);
     const t = this.now();
-    for (const [id, expires] of this.sessions) if (expires <= t) this.sessions.delete(id);
-    if (this.sessions.size >= MAX_SESSIONS) { json(res, 503, { error: "Too many active sessions." }); return true; }
+    await this.sessions.deleteExpired(t);
+    if (await this.sessions.count(t) >= MAX_SESSIONS) { json(res, 503, { error: "Too many active sessions." }); return true; }
     const sessionId = randomBytes(32).toString("base64url");
-    this.sessions.set(sessionId, t + SESSION_MS);
+    await this.sessions.create({ id: sessionId, userId: "access", expiresAt: t + SESSION_MS }, t);
     audit({ actor: "browser", action: "access.login", subject: "console", outcome: "ok", detail: { kind: "access-token", client: ctx.clientIp } });
     res.setHeader("Set-Cookie", this.cookie(sessionId, SESSION_MS / 1000, ctx.https)); json(res, 200, { ok: true });
     return true;
   }
 
   /** The page an anonymous visitor gets instead of the console: no control token, no application code. */
-  sendLoginPage(req: IncomingMessage, res: ServerResponse, ctx: ServerRequestContext, team: TeamAuth): void {
+  async sendLoginPage(req: IncomingMessage, res: ServerResponse, ctx: ServerRequestContext, team: TeamAuth): Promise<void> {
     const teamMode = team.enabled;
-    const status = teamMode ? team.status({ headers: {} }) : undefined;
+    const status = teamMode ? await team.status({ headers: {} }) : undefined;
     const html = loginPageHtml({ teamMode, sso: Boolean(status?.sso), saml: "saml" in (status ?? {}) });
     const headers: Record<string, string> = { ...htmlSecurityHeaders(html), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" };
     if (ctx.https) headers["Strict-Transport-Security"] = "max-age=31536000";

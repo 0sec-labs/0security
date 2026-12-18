@@ -34,7 +34,7 @@ interface CollaborationOverview {
 interface CollaborationOptions {
   workspaceId: string; stateDir: string;
   /** Trusted authentication adapter only. Never derive identity from a request body. */
-  resolveSession: (serverSessionId: string) => CollaborationIdentity | null | undefined;
+  resolveSession: (serverSessionId: string) => CollaborationIdentity | null | undefined | Promise<CollaborationIdentity | null | undefined>;
   now?: () => number; presenceMs?: number;
 }
 type PresenceEntry = CollaborationPresence & { sessionId: string };
@@ -64,7 +64,7 @@ export class CollaborationService {
     if (!this.#expiryTimer) {
       this.#expiryTimer = setInterval(() => {
         for (const key of this.#presence.keys()) {
-          const at = key.indexOf(":"); this.#presenceFor(key.slice(0, at) as CollaborationResourceKind, key.slice(at + 1));
+          const at = key.indexOf(":"); void this.#presenceFor(key.slice(0, at) as CollaborationResourceKind, key.slice(at + 1));
         }
       }, 1000);
       this.#expiryTimer.unref?.();
@@ -85,9 +85,9 @@ export class CollaborationService {
     if (!z.object({ kind: resourceKindSchema, id: z.string().min(1).max(160) }).safeParse({ kind, id }).success) throw new CollaborationError("Invalid changed resource.");
     this.#publish({ type: "changed", kind, id });
   }
-  #actor(sessionId: string): CollaborationIdentity {
+  async #actor(sessionId: string): Promise<CollaborationIdentity> {
     if (typeof sessionId !== "string" || !sessionId || sessionId.length > 4096) throw new CollaborationError("An authenticated team session is required.", 401);
-    const parsed = identitySchema.safeParse(this.#options.resolveSession(sessionId));
+    const parsed = identitySchema.safeParse(await this.#options.resolveSession(sessionId));
     if (!parsed.success) throw new CollaborationError("An authenticated team session is required.", 401);
     if (parsed.data.workspaceId !== this.#options.workspaceId) throw new CollaborationError("Session does not belong to this workspace.", 403);
     return parsed.data;
@@ -162,13 +162,13 @@ export class CollaborationService {
   }
   #attribution(actor: CollaborationIdentity) { return { userId: actor.userId, displayName: actor.displayName }; }
   #viewer(actor: CollaborationIdentity): Omit<CollaborationIdentity, "workspaceId"> { const { workspaceId: _workspace, ...viewer } = actor; return viewer; }
-  #presenceFor(kind: CollaborationResourceKind, id: string): CollaborationPresence[] {
+  async #presenceFor(kind: CollaborationResourceKind, id: string): Promise<CollaborationPresence[]> {
     const entries = this.#presence.get(this.#roomKey(kind, id));
     const presence = new Map<string, CollaborationPresence>();
     for (const [key, entry] of entries ?? []) {
       if (!entry.viewing || entry.updatedAt + this.#presenceMs <= this.#now()) { entries?.delete(key); this.#notifyPresence(); continue; }
       let authenticated: CollaborationIdentity;
-      try { authenticated = this.#actor(entry.sessionId); } catch { entries?.delete(key); this.#notifyPresence(); continue; }
+      try { authenticated = await this.#actor(entry.sessionId); } catch { entries?.delete(key); this.#notifyPresence(); continue; }
       if (authenticated.userId !== entry.userId) { entries?.delete(key); this.#notifyPresence(); continue; }
       const old = presence.get(entry.userId);
       presence.set(entry.userId, { userId: entry.userId, displayName: authenticated.displayName, viewing: true, typing: Boolean(old?.typing || entry.typing), updatedAt: Math.max(old?.updatedAt ?? 0, entry.updatedAt) });
@@ -176,8 +176,8 @@ export class CollaborationService {
     return [...presence.values()];
   }
   /** Routing must validate that the underlying resource exists before registration. */
-  registerRoom(kind: CollaborationResourceKind, id: string, sessionId: string): CollaborationRoomSnapshot {
-    const actor = this.#actor(sessionId);
+  async registerRoom(kind: CollaborationResourceKind, id: string, sessionId: string): Promise<CollaborationRoomSnapshot> {
+    const actor = await this.#actor(sessionId);
     const valid = z.object({ kind: resourceKindSchema, id: z.string().min(1).max(160) }).safeParse({ kind, id });
     if (!valid.success) throw new CollaborationError("Invalid resource room.");
     let joined = false;
@@ -189,33 +189,34 @@ export class CollaborationService {
     if (joined) this.#notifyPresence();
     return this.roomSnapshot(kind, id, sessionId);
   }
-  register(conversationId: string, sessionId: string): CollaborationSnapshot {
-    this.registerRoom("conversation", conversationId, sessionId);
+  async register(conversationId: string, sessionId: string): Promise<CollaborationSnapshot> {
+    await this.registerRoom("conversation", conversationId, sessionId);
     return this.snapshot(conversationId, sessionId);
   }
   hasConversation(conversationId: string): boolean { return this.#read().some(row => row.kind === "conversation" && row.id === conversationId); }
-  roomSnapshot(kind: CollaborationResourceKind, id: string, sessionId: string): CollaborationRoomSnapshot {
-    const actor = this.#actor(sessionId);
+  async roomSnapshot(kind: CollaborationResourceKind, id: string, sessionId: string): Promise<CollaborationRoomSnapshot> {
+    const actor = await this.#actor(sessionId);
     const row = this.#room(this.#read(), kind, id);
-    return { kind, id, workspaceId: this.#options.workspaceId, revision: row.revision, viewer: this.#viewer(actor), canWrite: actor.role !== "viewer", members: structuredClone(row.members), presence: this.#presenceFor(kind, id) };
+    return { kind, id, workspaceId: this.#options.workspaceId, revision: row.revision, viewer: this.#viewer(actor), canWrite: actor.role !== "viewer", members: structuredClone(row.members), presence: await this.#presenceFor(kind, id) };
   }
-  snapshot(conversationId: string, sessionId: string): CollaborationSnapshot {
-    const { kind: _kind, id: _id, ...snapshot } = this.roomSnapshot("conversation", conversationId, sessionId);
+  async snapshot(conversationId: string, sessionId: string): Promise<CollaborationSnapshot> {
+    const { kind: _kind, id: _id, ...snapshot } = await this.roomSnapshot("conversation", conversationId, sessionId);
     return { conversationId, ...snapshot };
   }
-  overview(sessionId: string): CollaborationOverview {
-    const actor = this.#actor(sessionId);
-    const rooms = this.#read().flatMap(room => {
-      const presence = this.#presenceFor(room.kind, room.id);
-      return presence.length ? [{ kind: room.kind, id: room.id, presence }] : [];
-    });
+  async overview(sessionId: string): Promise<CollaborationOverview> {
+    const actor = await this.#actor(sessionId);
+    const rooms: CollaborationOverview["rooms"] = [];
+    for (const room of this.#read()) {
+      const presence = await this.#presenceFor(room.kind, room.id);
+      if (presence.length) rooms.push({ kind: room.kind, id: room.id, presence });
+    }
     return { workspaceId: this.#options.workspaceId, viewer: this.#viewer(actor), rooms };
   }
-  heartbeatRoom(kind: CollaborationResourceKind, id: string, sessionId: string, input: unknown): CollaborationRoomSnapshot {
-    const actor = this.#actor(sessionId);
+  async heartbeatRoom(kind: CollaborationResourceKind, id: string, sessionId: string, input: unknown): Promise<CollaborationRoomSnapshot> {
+    const actor = await this.#actor(sessionId);
     const parsed = z.object({ typing: z.boolean(), viewing: z.boolean().default(true), clientId: z.string().uuid().optional() }).strict().safeParse(input);
     if (!parsed.success) throw new CollaborationError("Invalid presence update.");
-    this.#presenceFor(kind, id); // Expired or revoked tabs do not consume the room limit.
+    await this.#presenceFor(kind, id); // Expired or revoked tabs do not consume the room limit.
     let joined = false;
     this.#transaction(rows => { const row = this.#room(rows, kind, id); const revision = row.revision; this.#join(row, actor); joined = row.revision !== revision; });
     const key = this.#roomKey(kind, id);
@@ -229,13 +230,13 @@ export class CollaborationService {
     if (joined || previous?.typing !== (parsed.data.viewing ? parsed.data.typing : undefined) || previous?.displayName !== (parsed.data.viewing ? actor.displayName : undefined)) this.#notifyPresence();
     return this.roomSnapshot(kind, id, sessionId);
   }
-  heartbeat(conversationId: string, sessionId: string, input: unknown): CollaborationSnapshot {
-    this.heartbeatRoom("conversation", conversationId, sessionId, input);
+  async heartbeat(conversationId: string, sessionId: string, input: unknown): Promise<CollaborationSnapshot> {
+    await this.heartbeatRoom("conversation", conversationId, sessionId, input);
     return this.snapshot(conversationId, sessionId);
   }
   /** Any authenticated workspace owner/editor may write directly to shared chats. */
-  assertWriter(conversationId: string, sessionId: string): CollaborationIdentity {
-    const actor = this.#actor(sessionId);
+  async assertWriter(conversationId: string, sessionId: string): Promise<CollaborationIdentity> {
+    const actor = await this.#actor(sessionId);
     this.#editor(actor);
     this.#room(this.#read(), "conversation", conversationId);
     return actor;

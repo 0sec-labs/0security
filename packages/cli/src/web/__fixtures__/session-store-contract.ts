@@ -88,6 +88,25 @@ export function sessionStoreContract(name: string, harness: () => Promise<Sessio
       expect(await a.count(NOW + 30)).toBe(1);
     });
 
+    it("keeps sign-in groups with the session", async () => {
+      const { a } = await fresh();
+      await a.create({ id: "grouped", userId: "alex", role: "viewer", groups: ["sec-triage", "everyone"], expiresAt: NOW + HOUR }, NOW);
+      expect((await a.get("grouped", NOW))?.groups).toEqual(["sec-triage", "everyone"]);
+      await a.create({ id: "plain", userId: "alex", groups: [], expiresAt: NOW + HOUR }, NOW);
+      expect((await a.get("plain", NOW))?.groups).toBeUndefined();
+    });
+
+    it("removes sessions whose account is gone and keeps the rest", async () => {
+      const { a } = await fresh();
+      await a.create({ id: "kept", userId: "alex", expiresAt: NOW + HOUR }, NOW);
+      await a.create({ id: "dropped", userId: "gone", expiresAt: NOW + HOUR }, NOW);
+      expect(await a.deleteUsersNotIn(["alex"])).toBe(1);
+      expect(await a.get("dropped", NOW)).toBeNull();
+      expect((await a.get("kept", NOW))?.userId).toBe("alex");
+      expect(await a.deleteUsersNotIn([])).toBe(1);
+      expect(await a.count(NOW)).toBe(0);
+    });
+
     it("shares sessions between two handles, like two replicas", async () => {
       const { h, a } = await fresh();
       const b = await open(h);

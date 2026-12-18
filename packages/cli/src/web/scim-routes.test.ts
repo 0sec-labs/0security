@@ -32,7 +32,7 @@ async function fixture(extra: Partial<TeamConfig> = {}) {
   const hash = await hashTeamPassword("owner-password");
   const config: TeamConfig = { workspace: { id: "scim-team", name: "SCIM" }, users: [{ id: "owner", name: "Owner", role: "owner", passwordHash: hash }], scim: { defaultRole: "viewer", groupRoles: { "sec-triage": "triager", "sec-admins": "owner" } }, ...extra };
   const auth = new TeamAuth({ origin, config }); opened.push(auth);
-  auth.attachStore(new TeamUserTable(dbPath));
+  await auth.attachStore(new TeamUserTable(dbPath));
   const keys = new FindingsAccessTokenStore({ workspaceId: "scim-team", stateDir: join(dir, "keys") });
   const server = createServer((req, res) => { void handleScimRequest(req, res, new URL(req.url ?? "/", origin), { auth, revokeApiKeys: id => keys.revokeCreatedBy(id), clientIp: "127.0.0.1", baseUrl: "https://0.example.com" }); });
   servers.push(server);
@@ -164,12 +164,12 @@ describe("SCIM with the scim license", () => {
     const { call, auth, keys } = await fixture();
     const id = (await call("POST", "/Users", user("leaver"))).json.id as string;
     // The person signed in through OIDC and made an API key.
-    const session = (auth as unknown as { issueSession(id: string): { sessionId: string } }).issueSession(id);
+    const session = await (auth as unknown as { issueSession(id: string): Promise<{ sessionId: string }> }).issueSession(id);
     keys.create({ name: "ci key" }, id); keys.create({ name: "other" }, "owner");
-    expect(auth.resolveSessionId(session.sessionId)).not.toBeNull();
+    expect(await auth.resolveSessionId(session.sessionId)).not.toBeNull();
     const patched = await call("PATCH", `/Users/${id}`, OKTA.deactivateUser);
     expect(patched.status).toBe(200); expect(patched.json.active).toBe(false);
-    expect(auth.resolveSessionId(session.sessionId)).toBeNull();
+    expect(await auth.resolveSessionId(session.sessionId)).toBeNull();
     expect(auth.lookupUser(id)).toBeNull();
     expect(keys.list().filter(key => key.revokedAt).map(key => key.name)).toEqual(["ci key"]);
     expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
@@ -246,7 +246,7 @@ describe("SCIM with the scim license", () => {
   it("does not change a role an owner set by hand", async () => {
     const { call, auth } = await fixture();
     const a = (await call("POST", "/Users", user("pinned"))).json.id as string;
-    auth.setAccess(a, { role: "auditor" });
+    await auth.setAccess(a, { role: "auditor" });
     await call("POST", "/Groups", { displayName: "sec-triage", members: [{ value: a }] });
     expect(auth.lookupUser(a)?.roleName).toBe("auditor");
   });
@@ -276,13 +276,13 @@ describe("SCIM with the scim license", () => {
     await new Promise<void>(resolve => idp.listen(0, "127.0.0.1", resolve)); state.issuer = `http://127.0.0.1:${(idp.address() as AddressInfo).port}`;
     void issuerOverride;
     const configured = new TeamAuth({ origin, config: { ...f.auth.snapshotConfig(), oidc: { issuer: state.issuer, clientId: "client", redirectUri: `${origin}/api/team/auth/callback` } } }); opened.push(configured);
-    configured.attachStore(new TeamUserTable(dbPath));
+    await configured.attachStore(new TeamUserTable(dbPath));
     const signIn = async (sub: string, claims: Record<string, unknown>) => {
       state.sub = sub; state.claims = claims;
       const begin = await configured.beginSSO(); const u = new URL(begin.url); state.nonce = u.searchParams.get("nonce")!;
       return configured.callback(new URLSearchParams({ state: u.searchParams.get("state")!, code: "c" }), { headers: { cookie: begin.setCookie.split(";")[0]! } });
     };
-    return { configured, signIn, state, reload: () => { configured.attachStore(new TeamUserTable(dbPath)); } };
+    return { configured, signIn, state, reload: async () => { await configured.attachStore(new TeamUserTable(dbPath)); } };
   }
   const refused = { statusCode: 403, message: expect.stringContaining("not a workspace member") };
 
@@ -371,7 +371,7 @@ describe("SCIM with the scim license", () => {
       const boss = (await f.call("POST", "/Users", user("boss"))).json.id as string;
       const gid = (await f.call("POST", "/Groups", { displayName: "sec-admins", members: [{ value: boss }] })).json.id as string;
       expect(f.auth.lookupUser(boss)?.roleName).toBe("owner");
-      f.auth.setAccess("owner", { role: "viewer" }); // the group now holds the only manager
+      await f.auth.setAccess("owner", { role: "viewer" }); // the group now holds the only manager
       return { ...f, boss, gid };
     }
 
@@ -392,7 +392,7 @@ describe("SCIM with the scim license", () => {
 
     it("allows it when another account can still manage users", async () => {
       const f = await sole();
-      f.auth.setAccess("owner", { role: "owner" });
+      await f.auth.setAccess("owner", { role: "owner" });
       expect((await f.call("PATCH", `/Groups/${f.gid}`, { Operations: [{ op: "Remove", path: "members", value: [{ value: f.boss }] }] })).status).toBe(200);
       expect(f.auth.lookupUser(f.boss)?.roleName).toBe("viewer");
     });
@@ -405,7 +405,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 /** A person with a session and an API key, set up while the license is valid. */
 async function leaver(f: Awaited<ReturnType<typeof fixture>>, name = "leaver") {
   const id = (await f.call("POST", "/Users", user(name))).json.id as string;
-  const session = (f.auth as unknown as { issueSession(id: string): { sessionId: string } }).issueSession(id);
+  const session = await (f.auth as unknown as { issueSession(id: string): Promise<{ sessionId: string }> }).issueSession(id);
   f.keys.create({ name: `${name} key` }, id);
   return { id, session: session.sessionId };
 }
@@ -460,7 +460,7 @@ describe("SCIM past the license grace period", () => {
     expect(put.status).toBe(200); expect(put.json.active).toBe(false);
     expect((await f.call("DELETE", `/Users/${c.id}`)).status).toBe(204);
     for (const person of [a, b, c]) {
-      expect(f.auth.resolveSessionId(person.session), person.id).toBeNull();
+      expect(await f.auth.resolveSessionId(person.session), person.id).toBeNull();
       expect(f.auth.lookupUser(person.id)).toBeNull();
     }
     expect(f.keys.list().filter(key => key.revokedAt)).toHaveLength(3);
@@ -499,7 +499,7 @@ describe("SCIM without a license for scim", () => {
       // A fresh folder per round: the first round must not leave accounts behind for the second.
       expect((await f.call("PATCH", `/Users/${f.people[0]!.id}`, ENTRA.disableUserWithStringBoolean)).json.active).toBe(false);
       expect((await f.call("DELETE", `/Users/${f.people[1]!.id}`)).status).toBe(204);
-      for (const person of f.people) { expect(f.auth.resolveSessionId(person.session)).toBeNull(); expect(f.auth.lookupUser(person.id)).toBeNull(); }
+      for (const person of f.people) { expect(await f.auth.resolveSessionId(person.session)).toBeNull(); expect(f.auth.lookupUser(person.id)).toBeNull(); }
       expect(f.keys.list().every(key => key.revokedAt)).toBe(true);
       f.auth.closeStore();
     }
@@ -526,8 +526,8 @@ describe("SCIM without a license for scim", () => {
     const f = await fixture({ scim: { groupRoles: { "sec-admins": "owner" } } });
     const boss = await leaver(f, "boss");
     // Make the SCIM account the only manager: the file owner is demoted by an owner action first.
-    f.auth.setAccess(boss.id, { role: "owner" });
-    f.auth.setAccess("owner", { role: "viewer" });
+    await f.auth.setAccess(boss.id, { role: "owner" });
+    await f.auth.setAccess("owner", { role: "viewer" });
     restore(); restore = undefined;
     const reply = await f.call("PATCH", `/Users/${boss.id}`, disable);
     expect(reply.status).toBe(409);

@@ -191,7 +191,7 @@ describe("agent API", () => {
     expect((await f.call("POST", `${P}/${sentinel.id}/run`, { approval: "launch-authorized-run", version: 1 }, viewer)).status).toBe(403);
     expect((await f.call("DELETE", `${P}/${sentinel.id}?version=1`, undefined, other)).status).toBe(403);
     const registered: string[] = [];
-    const run = await f.call("POST", `${P}/${sentinel.id}/run`, { approval: "launch-authorized-run", version: 1 }, { ...editor, onMissionCreated: id => registered.push(id) });
+    const run = await f.call("POST", `${P}/${sentinel.id}/run`, { approval: "launch-authorized-run", version: 1 }, { ...editor, onMissionCreated: id => { registered.push(id); } });
     expect(run.status).toBe(202);
     expect(registered).toEqual(["mission-1", "mission-2"]);
     expect(f.missions.send.mock.calls[0]![2]).toEqual({ userId: "e", displayName: "E" });

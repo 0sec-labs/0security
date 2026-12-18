@@ -76,13 +76,13 @@ export class TeamSetupService {
     this.configPath = options.configPath ? resolve(options.configPath) : defaultTeamConfigPath(options.workspacePath, this.stateRoot);
   }
   status() { return { available: !this.options.currentAuth().enabled && !existsSync(this.configPath), pending: this.busy }; }
-  members(req: Pick<IncomingMessage, "headers">) {
+  async members(req: Pick<IncomingMessage, "headers">) {
     const auth = this.options.currentAuth();
-    if (!auth.resolveSession(req)) throw new TeamAuthError("Sign in to this workspace");
+    if (!(await auth.resolveSession(req))) throw new TeamAuthError("Sign in to this workspace");
     return { users: auth.members(), seats: auth.seatUsage() };
   }
   async addMember(req: Pick<IncomingMessage, "headers">, input: unknown) {
-    const auth = this.options.currentAuth(); const actor = auth.resolveSession(req);
+    const auth = this.options.currentAuth(); const actor = await auth.resolveSession(req);
     if (!actor) throw new TeamAuthError("Sign in to this workspace");
     if (!actor.permissions.includes("users.manage")) throw new TeamAuthError("Only workspace owners can add teammates", 403);
     if (this.busy) throw new TeamAuthError("Workspace configuration is being updated", 409);
@@ -137,7 +137,8 @@ export class TeamSetupService {
         workspace: { id: randomUUID(), name: data.workspaceName },
         users: [{ id: data.userId, name: data.displayName, role: "owner", passwordHash: await hashTeamPassword(data.password) }],
       };
-      const auth = new TeamAuth({ config, origin: this.options.origin() });
+      const sessions = this.options.currentAuth().sessionStoreFactory?.();
+      const auth = new TeamAuth({ config, origin: this.options.origin(), ...(sessions ? { sessions } : {}) });
       const session = await auth.login({ userId: data.userId, password: data.password });
       const paths = isolatedTeamPaths(config.workspace.id, this.stateRoot);
       mkdirSync(dirname(this.configPath), { recursive: true, mode: 0o700 });
@@ -150,7 +151,7 @@ export class TeamSetupService {
       reserved = true;
       writeFileSync(fd, `${JSON.stringify(config, null, 2)}\n`, "utf8"); fsyncSync(fd); closeSync(fd); fd = undefined;
       mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
-      auth.attachStore(new TeamUserTable(paths.dbPath));
+      await auth.attachStore(new TeamUserTable(paths.dbPath));
       await this.options.activate({ auth, configPath: this.configPath, ...paths, workspaceId: config.workspace.id, name: config.workspace.name });
       // The active bundle uses this exact auth object, so this owner session works immediately.
       reserved = false;
@@ -171,7 +172,7 @@ export async function handleTeamSetupRequest(
 ): Promise<{ status: number; data: unknown; headers?: Record<string, string> } | undefined> {
   if (url.pathname === "/api/team/users") {
     const request = { headers: req.headers ?? {} };
-    if (req.method === "GET") return { status: 200, data: setup.members(request) };
+    if (req.method === "GET") return { status: 200, data: await setup.members(request) };
     if (req.method === "POST") return { status: 201, data: await setup.addMember(request, await readBody()) };
     throw new TeamAuthError("Method not allowed", 405);
   }
