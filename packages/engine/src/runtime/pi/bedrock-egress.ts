@@ -23,6 +23,11 @@
  * 169.254.170.2), as listed under bedrock-aws-credentials in the egress inventory. A strict policy cannot be enforced when
  * the operator routes through their own HTTP(S) proxy (the guard cannot chain to it): then Bedrock is refused while an egress
  * scope is declared, and otherwise the operator's proxy is used as before.
+ *
+ * The operator contracts `ZERO_REQUIRE_REQUEST_ADMISSION=1` and `ZERO_REQUIRE_RETRY_SAFE_RECEIPT=1` live in the policy
+ * fetch, which Bedrock never goes through, and pi does not expose the SDK client's retry config (`maxAttempts`). So a
+ * Bedrock route cannot honour either flag: while one is set, the call is refused before dispatch with an error naming
+ * the flag, instead of silently ignoring the contract (and letting the SDK retry outside our rules).
  */
 import { diag } from "../../diagnostics/channel.js";
 import { resolveEgressProxyConfig } from "../../policy/egress-config.js";
@@ -32,6 +37,16 @@ import { bedrockRegion } from "../providers/provider-config.js";
 export class BedrockEgressError extends Error {
   override readonly name = "BedrockEgressError";
 }
+
+/** A Bedrock route was refused because an operator contract flag is set that the AWS SDK path cannot honour. */
+export class BedrockOperatorContractError extends Error {
+  override readonly name = "BedrockOperatorContractError";
+  constructor(readonly flags: readonly string[]) {
+    super(`Bedrock cannot honour ${flags.join(" and ")}: those contracts are enforced in the policy fetch, which the AWS SDK path bypasses, and the SDK would retry outside our rules. No request was sent. Unset the flag for Bedrock, or use a provider that sends through the policy fetch.`);
+  }
+}
+
+const OPERATOR_CONTRACT_FLAGS = ["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const;
 
 const PROXY_KEYS = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] as const;
 /** A no_proxy value that matches nothing, so an ambient NO_PROXY cannot route Bedrock around the guard. */
@@ -114,6 +129,8 @@ export async function guardBedrockCall(input: {
 }): Promise<BedrockEgressCall> {
   const { env } = input;
   const none: BedrockEgressCall = { env: {}, release: () => undefined };
+  const contractFlags = OPERATOR_CONTRACT_FLAGS.filter((flag) => env[flag] === "1");
+  if (contractFlags.length > 0) throw new BedrockOperatorContractError(contractFlags);
   if (!resolveEgressProxyConfig({ env }).enabled) return none;
   if (operatorProxy(env)) {
     if (strictScopeDeclared(env)) {
