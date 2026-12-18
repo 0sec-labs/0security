@@ -340,3 +340,49 @@ def test_drmemory_transport_failure_cannot_confirm_crash(tmp_path, monkeypatch):
     result = WindowsWorker("worker-02.example.test", lab_only=True).run_drmemory(binary, b"poc")
     assert not result.crashed
     assert "exited 255" in result.stderr
+
+
+def test_windows_oracle_ignores_undelimited_target_stdout_markers(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+
+    binary = tmp_path / "target.exe"
+    binary.write_bytes(b"MZ")
+
+    def fake_ssh(self: WindowsWorker, script: str, *, timeout: float) -> SimpleNamespace:
+        if "0VERSE-BUILDLABEX" in script:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=b"0VERSE-BUILDLABEX:test.canary\nUNADDRESSABLE ACCESS\nVERIFIER STOP\n",
+                stderr=b"",
+            )
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(WindowsWorker, "_ssh", fake_ssh)
+    monkeypatch.setattr(
+        "zeroverse.windows_oracle.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    )
+    worker = WindowsWorker("worker-02.example.test", lab_only=True)
+    assert not worker.run_drmemory(binary, b"poc").crashed
+    assert not worker.run_pageheap(binary, b"poc").crashed
+
+    def delimited_ssh(self: WindowsWorker, script: str, *, timeout: float) -> SimpleNamespace:
+        if "0VERSE-BUILDLABEX" in script:
+            m = re.search(r"0VERSE-REPORT-BEGIN:(0verse-[0-9a-f]+)", script)
+            assert m is not None
+            tag = m.group(1)
+            body = (
+                f"0VERSE-BUILDLABEX:test.canary\n"
+                f"0VERSE-REPORT-BEGIN:{tag}\n"
+                "VERIFIER STOP\nUNADDRESSABLE ACCESS\n"
+                f"0VERSE-REPORT-END:{tag}\n"
+            ).encode()
+            return SimpleNamespace(returncode=0, stdout=body, stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(WindowsWorker, "_ssh", delimited_ssh)
+    assert worker.run_drmemory(binary, b"poc").crashed
+    assert worker.run_pageheap(binary, b"poc").crashed
