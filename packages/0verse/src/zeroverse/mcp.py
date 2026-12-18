@@ -553,12 +553,17 @@ def _rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def handle_rpc(engine: Engine, request: dict[str, Any]) -> dict[str, Any] | None:
+def handle_rpc(engine: Engine, request: object) -> dict[str, Any] | None:
     """Handle one JSON-RPC request object, return the response object (or None for
     a notification). Conforms to the MCP method set."""
+    if not isinstance(request, dict):
+        return _rpc_error(None, -32600, "invalid request: expected JSON object")
     method = request.get("method")
     req_id = request.get("id")
-    params = request.get("params") or {}
+    raw_params = request.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return _rpc_error(req_id, -32602, "invalid params: expected JSON object")
+    params: dict[str, Any] = raw_params or {}
 
     if method == "initialize":
         return _rpc_result(
@@ -576,7 +581,16 @@ def handle_rpc(engine: Engine, request: dict[str, Any]) -> dict[str, Any] | None
         return _rpc_result(req_id, {"tools": active_tools()})
     if method == "tools/call":
         name = params.get("name", "")
-        arguments = params.get("arguments", {})
+        # ``arguments`` is optional in MCP; treat an explicit null like an omitted one.
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(name, str) or not isinstance(arguments, dict):
+            return _rpc_error(
+                req_id,
+                -32602,
+                "invalid params: expected string name and object arguments",
+            )
         try:
             text = dispatch(engine, name, arguments)
             return _rpc_result(
