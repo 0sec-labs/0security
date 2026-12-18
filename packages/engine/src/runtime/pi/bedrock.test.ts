@@ -199,6 +199,18 @@ describe("Bedrock egress guard", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it.each(["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const)(
+    "refuses Bedrock before dispatch while %s=1, naming the flag", async (flag) => {
+      const endpoint = await mockBedrock();
+      const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
+        ...baseEnv, BEDROCK_BASE_URL: endpoint, AWS_REGION: "eu-central-1", [flag]: "1" } });
+      const result = await runtime.executeNative("Review", messages, tools);
+      expect(result.stopReason).toBe("error");
+      expect(result.error).toContain(`Bedrock cannot honour ${flag}`);
+      expect(result.error).toContain("No request was sent");
+      expect(requests).toHaveLength(0);
+    });
+
   it("keeps a dropped connection a transport failure, not the guard's 502", async () => {
     server = createServer((req) => { req.socket.destroy(); });
     await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
