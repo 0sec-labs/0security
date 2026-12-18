@@ -104,7 +104,7 @@ function readEval(dir: string, id: string): { run: RunView; file: Record<string,
 }
 
 /** The library of the runs directory. Runs are read newest first; an unreadable directory is an empty library. */
-export function buildLibrary(dir: string): Library {
+export function buildLibrary(dir: string, visible?: (run: RunView) => boolean): Library {
   const empty: Library = { prompts: [], datasets: [], runs: 0, skipped: [], truncated: false };
   let names: string[];
   try { names = readdirSync(dir); } catch { return empty; }
@@ -116,8 +116,9 @@ export function buildLibrary(dir: string): Library {
   for (const id of ids.slice(0, LIMITS.runs)) {
     const read = readEval(dir, id);
     if (!read) continue;
-    if ("error" in read) { library.skipped.push({ id, reason: read.error }); continue; }
+    if ("error" in read) { if (!visible) library.skipped.push({ id, reason: read.error }); continue; }
     const { run, file } = read;
+    if (visible && !visible(run)) continue;
     const cells = run.matrix?.cells ?? [];
     library.runs++;
     const evals = evalsOf(file); const known = templates(evals);

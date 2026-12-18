@@ -146,6 +146,32 @@ describe("red-team team ownership", () => {
     expect(configVisible(join(root, "broken.yaml"), null)).toBe(true);
     expect(configVisible(join(root, "missing.yaml"), ["payments"])).toBe(true);
   });
+
+  it("blocks cross-team run library disclosure, patch, delete, publish, and import", async () => {
+    const pay = as("payments");
+    const secretEvalId = "20261112T100000Z-abcdef12";
+    const secretPrompt = "PAYMENTS_MUST_NOT_SEE_PROMPT";
+    const secretRun = {
+      schema: "0.redteam.run.v1", kind: "eval", id: secretEvalId, createdAt: "2026-11-12T10:00:00.000Z",
+      configFile: "search.yaml", team: "search", targets: ["bot"],
+      results: { schema: "0.redteam.eval.v1", cells: [{ promptId: "p-secret", caseId: "c1", target: "bot", status: "fail", assertions: [{ kind: "contains", pass: false, reason: "ok" }] }] },
+      config: { evals: { prompts: [{ id: "p-secret", template: secretPrompt }], cases: [{ id: "c1", dataset: "secret.csv" }] } },
+    };
+    const runsDir = join(root, ".redteam", "runs");
+    writeFileSync(join(runsDir, `${secretEvalId}.json`), JSON.stringify(secretRun));
+    const libRes = await pay("/api/redteam/library");
+    expect(libRes.status).toBe(200);
+    const libText = await libRes.text();
+    expect(libText).not.toContain(secretPrompt);
+    expect(libText).not.toContain(secretEvalId);
+    expect((await pay(`/api/redteam/runs/${secretEvalId}`, { method: "PATCH", body: JSON.stringify({ description: "pwned" }) })).status).toBe(404);
+    expect((await pay(`/api/redteam/runs/${secretEvalId}`, { method: "DELETE" })).status).toBe(404);
+    expect(readFileSync(join(runsDir, `${secretEvalId}.json`), "utf8")).toContain(secretPrompt);
+    expect((await pay("/api/redteam/runs/publish", { method: "POST", body: JSON.stringify({ run: { ...secretRun, createdAt: "2026-11-13T10:00:00.000Z" } }) })).status).toBe(404);
+    expect((await pay("/api/redteam/runs/publish?config=search.yaml", { method: "POST", body: JSON.stringify({ run: secretRun }) })).status).toBe(404);
+    expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), force: true }) })).status).toBe(404);
+    expect((await pay("/api/redteam/runs/import?config=search.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify(secretRun) }) })).status).toBe(404);
+  });
 });
 
 describe("team membership of signed-in accounts", () => {

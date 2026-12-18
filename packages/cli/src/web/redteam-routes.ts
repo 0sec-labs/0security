@@ -254,6 +254,11 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
   }
   const teams = memberTeamsOf(context, req);
   const notFound = () => json(res, 404, { error: "Not found" });
+  const runHidden = (dir: string, id: unknown): boolean => {
+    if (teams === null || typeof id !== "string" || !RUN_ID.test(id)) return false;
+    const existing = loadRun(dir, id);
+    return ("run" in existing && !teamVisible(existing.run.team, teams)) || (!("run" in existing) && existing.status !== 404);
+  };
 
   // S105/S107 clips from the caches next to the config, for the report's players.
   if (route.startsWith("media/")) {
@@ -353,8 +358,12 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     if (method !== "POST") throw new WebRequestError("Use POST with { run } to publish a saved run.", 405);
     if (!sharingEnabled(context.env)) { json(res, 403, { code: "sharing_disabled", error: `Sharing is turned off on this console (${SHARING_ENV}).` }); return true; }
     const config = url.searchParams.get("config");
-    const { dir } = runsLocation(context.root, config);
+    const { configPath, dir } = runsLocation(context.root, config);
+    if (!configVisible(configPath, teams)) { notFound(); return true; }
     const body = await readJsonObject<Record<string, unknown>>(req, MAX_PUBLISH_BYTES);
+    const rawRun = body["run"];
+    const sentId = typeof rawRun === "object" && rawRun !== null && !Array.isArray(rawRun) ? (rawRun as Record<string, unknown>)["id"] : undefined;
+    if (runHidden(dir, sentId)) { notFound(); return true; }
     try {
       const published = publishRun(dir, body);
       const path = runPagePath(published.id, config);
@@ -375,11 +384,17 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
   // parsed as JSON, checked, redacted and written to .redteam/runs under a run id; nothing in it decides a path. Same right as rename.
   if (route === "runs/import") {
     if (method !== "POST") throw new WebRequestError("Use POST with the file's text.", 405);
-    const { dir } = runsLocation(context.root, url.searchParams.get("config"));
+    const { configPath, dir } = runsLocation(context.root, url.searchParams.get("config"));
+    if (!configVisible(configPath, teams)) { notFound(); return true; }
     const body = await readJsonObject<Record<string, unknown>>(req, MAX_IMPORT_BODY);
     if (typeof body["text"] !== "string") throw new WebRequestError("text must be the file's content.", 400);
     for (const flag of ["newId", "force"] as const) if (body[flag] !== undefined && typeof body[flag] !== "boolean") throw new WebRequestError(`${flag} must be true or false.`, 400);
     if (body["newId"] === true && body["force"] === true) throw new WebRequestError("Send newId or force, not both.", 400);
+    if (teams !== null && body["newId"] !== true) {
+      let targetId: unknown;
+      try { const parsed = JSON.parse(body["text"]) as unknown; if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) targetId = (parsed as Record<string, unknown>)["id"]; } catch { /* importRun reports parse error */ }
+      if (runHidden(dir, targetId)) { notFound(); return true; }
+    }
     const name = typeof body["name"] === "string" ? basename(body["name"].slice(0, 200)) : "upload.json";
     try {
       const done = importRun(body["text"], { dir, fs: nodeHistoryFs, redact: text => redact(text, ""), sourceName: name, ...(body["newId"] === true ? { newId: true } : {}), ...(body["force"] === true ? { force: true } : {}) });
@@ -397,8 +412,10 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     const id = manage[1]!;
     if (!RUN_ID.test(id)) { json(res, 404, { error: "not a run id" }); return true; }
     const { configPath, dir } = runsLocation(context.root, url.searchParams.get("config"));
+    if (!configVisible(configPath, teams)) { notFound(); return true; }
     const loaded = loadRun(dir, id);
-    if (!("run" in loaded)) { json(res, loaded.status, { error: loaded.error }); return true; }
+    if ("run" in loaded && !teamVisible(loaded.run.team, teams)) { notFound(); return true; }
+    if (!("run" in loaded)) { json(res, teams === null ? loaded.status : 404, { error: teams === null ? loaded.error : "Not found" }); return true; }
     try {
       if (method === "DELETE") {
         const reviewsDir = resolveInProject(context.root, join(dirname(configPath), ".redteam", "reviews"), "reviews directory", { followLeaf: true });
@@ -428,7 +445,11 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
   }
   if (route === "library") {
     const { buildLibrary } = await import("./redteam-library.js");
-    json(res, 200, buildLibrary(dir));
+    if (!configVisible(configPath, teams)) {
+      json(res, 200, { prompts: [], datasets: [], runs: 0, skipped: [], truncated: false });
+      return true;
+    }
+    json(res, 200, buildLibrary(dir, teams !== null ? run => teamVisible(run.team, teams) : undefined));
     return true;
   }
   const one = /^runs\/([^/]+)(\/export|\/trace)?$/.exec(route);
