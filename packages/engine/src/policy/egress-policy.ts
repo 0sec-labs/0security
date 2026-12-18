@@ -1,5 +1,5 @@
 /**
- * Egress policy for the local proxy that model-run shell commands are pointed at (agent/egress-proxy.ts).
+ * Egress policy for the local proxy that model-run shell commands are pointed at (policy/egress-proxy.ts).
  *
  * Two modes:
  * - `floor` (no declared scope, the default): cloud metadata and every link-local or otherwise reserved address are refused.

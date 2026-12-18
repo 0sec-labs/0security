@@ -14,6 +14,13 @@ export interface ScopedHttpPolicy {
   maxResponseBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  /**
+   * Replaces the default DNS-answer check (local or internal addresses only for a local base). Called for every address of
+   * every hop before the connection; throw to refuse. The connection then goes to one of the addresses it accepted.
+   */
+  authorizeAddress?: (url: URL, address: string) => void;
+  /** Replaces DNS (tests). Called once per hop; its answer is checked and connected to, never looked up again. */
+  lookup?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 }
 
 const privateNetworks = new BlockList();
@@ -132,6 +139,7 @@ function authorizeHttpUrl(input: string, policy: ScopedHttpPolicy): URL {
 
 function authorizeAddress(url: URL, address: string, policy: ScopedHttpPolicy): void {
   if (!isIP(address)) throw new Error("DNS returned an invalid IP address");
+  if (policy.authorizeAddress) { policy.authorizeAddress(url, address); return; }
   const base = httpBase(policy);
   if (isPrivateAddress(address) && (!base || !isLocalHost(base.hostname))
     && !(isAllowedLocalOrigin(url) && address === url.hostname.replace(/^\[|\]$/g, ""))) {
@@ -193,7 +201,7 @@ async function fetchScopedInternal(
       const literalFamily = isIP(hostname);
       const addresses = literalFamily
         ? [{ address: hostname, family: literalFamily }]
-        : await abortable(lookup(hostname, { all: true }), signal);
+        : await abortable(policy.lookup ? policy.lookup(hostname) : lookup(hostname, { all: true }), signal);
       if (!addresses.length) throw new Error("DNS returned no addresses");
       for (const address of addresses) authorizeAddress(url, address.address, policy);
       await abortable(Promise.resolve(policy.beforeRequest?.(url.href)), signal);

@@ -62,7 +62,7 @@ agent runs as the same OS user with bash. **This is a layer, not a boundary.** T
 
 ## Egress proxy (bash network scope)
 
-Plain model bash has no network scope today, and the hook sees `hosts: []` for it. `agent/egress-proxy.ts` is an engine-owned
+Plain model bash has no network scope today, and the hook sees `hosts: []` for it. `policy/egress-proxy.ts` is an engine-owned
 local forward proxy (`127.0.0.1`, random port) that bash is pointed at through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their
 lowercase forms, with `NO_PROXY` emptied. Plain HTTP is forwarded; HTTPS goes through CONNECT tunnelling with no TLS interception, so
 only host and port are visible. The proxy resolves the destination itself, checks every resolved address and connects to an

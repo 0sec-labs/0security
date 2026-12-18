@@ -147,6 +147,7 @@ env ZERO_SELECTED_PROVIDER=bedrock \
 
 - Region: `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile, then `us-east-1`.
 - Endpoint: `BEDROCK_BASE_URL` for a VPC endpoint or proxy.
+- Egress: the AWS SDK's requests go through a local egress guard that allows only that endpoint, the `bedrock-runtime`, STS and SSO hosts of the regions in play (with `AWS_PROFILE`, any public `*.amazonaws.com` host) and `ZERO_EGRESS_ALLOW_HOSTS`. Metadata and link-local addresses are refused. A refused host fails the call and prints `egress_blocked`; `ZERO_EGRESS_AUDIT=all` also prints each allowed host. Instance and container credential lookups (`169.254.169.254`, `169.254.170.2`) bypass the guard. With your own `HTTPS_PROXY` set, the guard is skipped, and Bedrock is refused when `ZERO_EGRESS_SCOPE`, `ZERO_EGRESS_SCOPE_FILE` or `ZERO_EGRESS_PROXY=strict` is set. `ZERO_EGRESS_PROXY=off` turns the guard off.
 - Model: `--model`, then `ZERO_MODEL`, then `ZERO_BEDROCK_MODEL`. Default `global.anthropic.claude-sonnet-5-5` (global cross-region inference). To keep requests in one geography use the `eu.` or `us.` inference profile instead, for example `eu.anthropic.claude-sonnet-5-5`. It must support tool use through the Converse API.
 
 For an inference profile (the default is one), allow both actions on the profile and on the foundation model behind it. Replace region and account:

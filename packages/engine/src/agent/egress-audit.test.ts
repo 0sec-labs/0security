@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEgressAuditSampler, type EgressAuditRecord } from "./egress-audit.js";
-import type { EgressDecision } from "./egress-proxy.js";
+import type { EgressDecision } from "../policy/egress-proxy.js";
 
 const decision = (over: Partial<EgressDecision> = {}): EgressDecision => ({ kind: "connect", host: "pypi.org", port: 443, decision: "allow", reason: "allowed", mode: "floor", ...over });
 

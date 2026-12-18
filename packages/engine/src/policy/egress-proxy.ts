@@ -1,5 +1,6 @@
 /**
- * Engine-owned local forward proxy for model-run shell commands.
+ * Engine-owned local forward proxy for model-run shell commands, and for the AWS SDK's Bedrock model calls
+ * (runtime/pi/bedrock-egress.ts), which have no fetch hook.
  *
  * Plain HTTP is forwarded; HTTPS goes through CONNECT tunnelling (no TLS interception, so only host and port are visible).
  * The proxy resolves the destination itself, checks every resolved address with the egress policy and connects to an address it
@@ -16,8 +17,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
-import { createEgressPolicy, splitHostPort, type EgressDenyCode, type EgressMode, type EgressPolicy, type EgressVerdict } from "../policy/egress-policy.js";
-import { resolveEgressProxyConfig } from "../policy/egress-config.js";
+import { createEgressPolicy, splitHostPort, type EgressDenyCode, type EgressMode, type EgressPolicy, type EgressVerdict } from "./egress-policy.js";
+import { resolveEgressProxyConfig } from "./egress-config.js";
 
 export type EgressResolver = (hostname: string) => Promise<string[]>;
 
@@ -44,6 +45,8 @@ export interface EgressProxyOptions {
   /** Replaces DNS, for tests. Called once per request. */
   resolve?: EgressResolver;
   connectTimeoutMs?: number;
+  /** Do not keep the process alive for the listener alone (a long-lived, process-wide proxy). */
+  unref?: boolean;
 }
 
 export interface EgressProxyStats { allowed: number; denied: number; active: number; http: number; connect: number }
@@ -180,6 +183,7 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
   server.on("clientError", (_error, socket) => { socket.destroy(); });
 
   await new Promise<void>((resolveListen, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolveListen(); }); });
+  if (options.unref) server.unref();
   const address = server.address() as net.AddressInfo;
   const url = `http://127.0.0.1:${address.port}`;
   let stopped: Promise<void> | undefined;
@@ -212,7 +216,7 @@ export async function startEgressProxyFromConfig(input: { scope?: readonly strin
 /** For the integrator: where to wire the proxy. Plain data so a test can pin it. */
 export function describeEgressProxyHooks(): { start: string; env: string; stop: string; audit: string; config: string; limits: string } {
   return {
-    start: "ToolExecutor: once per scan, `proxy = await startEgressProxyFromConfig({ scope, allowHosts, onDecision })` (agent/egress-proxy.ts).",
+    start: "ToolExecutor: once per scan, `proxy = await startEgressProxyFromConfig({ scope, allowHosts, onDecision })` (policy/egress-proxy.ts).",
     env: "shellExec: spread `egressEnvFor(proxy)` into the child env after the sanitised base env and any extension env, so it cannot be overridden by a stale NO_PROXY.",
     stop: "ToolExecutor cleanup: `await proxy?.stop()`, which closes the listener and every open tunnel.",
     audit: "onDecision receives host:port, decision, reason and mode only. Append it to the action log; do not add URLs or headers.",

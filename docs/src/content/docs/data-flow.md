@@ -77,7 +77,7 @@ Use an in-network gateway and an API key to keep model traffic inside your netwo
 | --- | --- | --- |
 | `llm-model-endpoint` | Your provider base URL or gateway | Every model call: prompts, tool results, excerpts. |
 | `azure-entra-token` | `login.microsoftonline.com` or `AZURE_AUTHORITY_HOST`, `169.254.169.254`, or `IDENTITY_ENDPOINT` | Only with `AZURE_OPENAI_AUTH=entra`, or a red-team chat target or judge with `auth: {entra: ...}` or `auth: {managedIdentity: true}`. Token request (with `entra`, the client id and secret), no prompts; again shortly before expiry or after a 401. |
-| `bedrock-aws-credentials` | `bedrock-runtime.<region>.amazonaws.com` or `BEDROCK_BASE_URL`; `sts.<region>.amazonaws.com` and AWS SSO; `169.254.169.254`; `169.254.170.2` or the `AWS_CONTAINER_CREDENTIALS_FULL_URI` host | Only with `ZERO_SELECTED_PROVIDER=bedrock`. A LiteLLM gateway keeps AWS credentials out of 0. |
+| `bedrock-aws-credentials` | `bedrock-runtime.<region>.amazonaws.com` or `BEDROCK_BASE_URL`; `sts.<region>.amazonaws.com` and AWS SSO; `169.254.169.254`; `169.254.170.2` or the `AWS_CONTAINER_CREDENTIALS_FULL_URI` host | Only with `ZERO_SELECTED_PROVIDER=bedrock`. Model, STS and SSO requests pass a local egress guard that allows only these hosts and logs refusals as `egress_blocked`; the metadata credential lookups do not ([details](/models/#amazon-bedrock)). A LiteLLM gateway keeps AWS credentials out of 0. |
 | `provider-sign-in` | The provider you sign in to | OAuth or subscription sign-in. |
 | `provider-health` | A connected provider's API | Console status GET. |
 

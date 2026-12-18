@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { downloadRemoteModel, dvcObjectPath, ociLayerName, parseBearerChallenge, parseBucketListing, parseDvcConfig, parseRemoteSource, RemoteSizeLimitError, RemoteSourceError, resolveDvcPointer, safeRelativePath, scanModelPath } from "./index.js";
+import { DownloadSession, downloadRemoteModel, dvcObjectPath, ociLayerName, parseBearerChallenge, parseBucketListing, parseDvcConfig, parseRemoteSource, RemoteSizeLimitError, RemoteSourceError, resolveDvcPointer, safeRelativePath, scanModelPath } from "./index.js";
 
 const evilPickle = Buffer.from("cos\nsystem\n(S'echo x'\ntR.", "latin1");
 const sha256 = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
@@ -435,5 +435,92 @@ describe("DVC pointers", () => {
     expect((await resolveDvcPointer(join(empty, "model.dvc"))).kind).toBe("local");
     const fractional = project("/nowhere", `outs:\n- md5: ${md5("a")}\n  size: 1.5\n  path: model.pkl\n`);
     await expect(resolveDvcPointer(join(fractional, "model.dvc"))).rejects.toThrow("invalid size");
+  });
+});
+
+describe("DNS answers on the default transport", () => {
+  type Answer = Array<{ address: string; family: number }>;
+  const v4 = (address: string): Answer => [{ address, family: 4 }];
+  /** DNS stub: a fixed answer per name, or a function for answers that change between calls. */
+  function dns(table: Record<string, Answer | (() => Answer)>) {
+    const calls: string[] = [];
+    const lookup = async (hostname: string): Promise<Answer> => {
+      calls.push(hostname);
+      const entry = table[hostname];
+      if (!entry) throw new Error(`ENOTFOUND ${hostname}`);
+      return typeof entry === "function" ? entry() : entry;
+    };
+    return { lookup, calls };
+  }
+  const pointer = `outs:\n- md5: ${md5(evilPickle)}\n  size: ${evilPickle.length}\n  hash: md5\n  path: model.pkl\n`;
+  function project(remoteUrl: string): string {
+    const dir = tmp();
+    mkdirSync(join(dir, ".dvc"));
+    writeFileSync(join(dir, ".dvc", "config"), `[core]\n    remote = store\n['remote "store"']\n    url = ${remoteUrl}\n`);
+    writeFileSync(join(dir, "model.dvc"), pointer);
+    return dir;
+  }
+  const objectPath = `/store/${dvcObjectPath(md5(evilPickle), true)}`;
+
+  it("refuses a hostname that resolves to the metadata address, without connecting", async () => {
+    const { lookup, calls } = dns({ "models.example.test": v4("169.254.169.254"), "dvc.example.test": [{ address: "fd00:ec2::254", family: 6 }] });
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { lookup, env: { HF_ENDPOINT: "https://models.example.test" }, tempRoot: tmp() }))
+      .rejects.toThrow("resolves to 169.254.169.254, a metadata or link-local address");
+    await expect(resolveDvcPointer(join(project("http://dvc.example.test/store"), "model.dvc"), { lookup, allowNetwork: true, tempRoot: tmp() }))
+      .rejects.toThrow(/Refused dvc\.example\.test: it resolves to fd00:ec2::254/);
+    expect(calls).toEqual(["models.example.test", "dvc.example.test"]);
+  });
+
+  it("still reads an internal DVC remote the user named, connecting to the address it checked", async () => {
+    const mock = await serve((req, res, url) => url.pathname === objectPath ? send(res, 200, evilPickle) : send(res, 404, ""));
+    const port = mock.host.split(":")[1]!;
+    const { lookup } = dns({ "dvc.corp.example": v4("127.0.0.1") });
+    const result = await resolveDvcPointer(join(project(`http://dvc.corp.example:${port}/store`), "model.dvc"), { lookup, allowNetwork: true, tempRoot: tmp() });
+    if (result.kind !== "download") throw new Error("expected a download");
+    cleanups.push(result.download.cleanup);
+    expect(result.download.files).toEqual([{ path: "model.pkl", size: evilPickle.length }]);
+    expect(mock.requests[0]?.headers.host).toBe(`dvc.corp.example:${port}`);
+  });
+
+  it("is not fooled by a DNS answer that changes between the check and the connection", async () => {
+    const mock = await serve((req, res, url) => url.pathname === objectPath ? send(res, 200, evilPickle) : send(res, 404, ""));
+    const port = mock.host.split(":")[1]!;
+    let answers = 0;
+    // First answer passes the check; every later answer is the metadata address a rebinding attacker swaps in.
+    const { lookup, calls } = dns({ "dvc.rebind.example": () => (answers++ === 0 ? v4("127.0.0.1") : v4("169.254.169.254")) });
+    const result = await resolveDvcPointer(join(project(`http://dvc.rebind.example:${port}/store`), "model.dvc"), { lookup, allowNetwork: true, tempRoot: tmp() });
+    if (result.kind !== "download") throw new Error("expected a download");
+    cleanups.push(result.download.cleanup);
+    // One resolution for the request: the connection went to the checked address, never to a second answer.
+    expect(calls).toEqual(["dvc.rebind.example"]);
+    expect(mock.requests).toHaveLength(1);
+    // The next request resolves again and gets the swapped answer: refused before connecting.
+    await expect(resolveDvcPointer(join(project(`http://dvc.rebind.example:${port}/store`), "model.dvc"), { lookup, allowNetwork: true, tempRoot: tmp() }))
+      .rejects.toThrow("metadata or link-local");
+    expect(mock.requests).toHaveLength(1);
+  });
+
+  it("checks the DNS answer of a redirect target too", async () => {
+    const mock = await serve((_req, res) => send(res, 302, "", { location: "https://cdn.example.test/tree" }));
+    const { lookup, calls } = dns({ "cdn.example.test": v4("169.254.169.254") });
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { lookup, env: { HF_ENDPOINT: mock.base }, tempRoot: tmp() }))
+      .rejects.toThrow("Refused cdn.example.test: it resolves to 169.254.169.254");
+    expect(calls).toEqual(["cdn.example.test"]);
+    expect(mock.requests).toHaveLength(1);
+  });
+
+  it("reaches an internal address from a server-chosen URL only when the host the user named is internal", async () => {
+    const mock = await serve((_req, res) => send(res, 200, "{}"));
+    const port = mock.host.split(":")[1]!;
+    const { lookup } = dns({ "token.example.test": v4("127.0.0.1"), "registry.corp.example": v4("127.0.0.1") });
+    const session = new DownloadSession({ lookup, tempRoot: tmp() });
+    cleanups.push(() => session.cleanup());
+    await expect(session.request(`http://token.example.test:${port}/token`, {}, false, new URL("https://registry.example.com")))
+      .rejects.toThrow("resolves to the internal address 127.0.0.1");
+    expect(mock.requests).toHaveLength(0);
+    // The user named registry.corp.example and it answered from the internal network: its token service may be internal too.
+    await (await session.request(`http://registry.corp.example:${port}/v2/`)).body?.cancel();
+    expect(session.isInternalSource(new URL(`http://registry.corp.example:${port}`))).toBe(true);
+    expect((await session.request(`http://token.example.test:${port}/token`, {}, false, new URL(`http://registry.corp.example:${port}`))).status).toBe(200);
   });
 });
