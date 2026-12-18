@@ -65,6 +65,17 @@ def extract_input_sha256(report: str) -> str:
     return digests.pop() if len(digests) == 1 else ""
 
 
+def extract_debugger_report(report: str, run_id: str) -> str:
+    """Return the delimited debugger-log section bound to ``run_id``."""
+    tag = re.escape(run_id)
+    pattern = re.compile(
+        rf"^0VERSE-REPORT-BEGIN:{tag}\r?\n(?P<body>.*?)^0VERSE-REPORT-END:{tag}\r?$",
+        re.MULTILINE | re.DOTALL,
+    )
+    matches = [m.group("body") for m in pattern.finditer(report)]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def _encoded_powershell(script: str) -> str:
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
@@ -276,11 +287,13 @@ class WindowsWorker:
                 "Write-Output \"0VERSE-INPUT-SHA256:$inputHash\";"
                 f"New-Item -ItemType Directory -Force -Path {_ps_quote(remote_log)} | Out-Null;"
                 f"& drmemory.exe -batch -quiet -logdir {_ps_quote(remote_log)} -- "
-                f"{_ps_quote(remote_binary)} {_ps_quote(remote_poc)};"
+                f"{_ps_quote(remote_binary)} {_ps_quote(remote_poc)} *>$null;"
                 "$exit=$LASTEXITCODE;"
+                f"Write-Output {_ps_quote(f'0VERSE-REPORT-BEGIN:{run_id}')};"
                 f"Get-ChildItem -LiteralPath {_ps_quote(remote_log)} "
                 "-Filter 'results.txt' -Recurse | "
                 "ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw };"
+                f"Write-Output {_ps_quote(f'0VERSE-REPORT-END:{run_id}')};"
                 "Write-Output \"0VERSE-EXIT:$exit\""
             )
             result = self._ssh(normalize, timeout=timeout + self.connect_timeout + 10)
@@ -291,8 +304,9 @@ class WindowsWorker:
                         f"{result.returncode}: {report}"
                 )
                 return _invalid_run(detail)
+            debugger_text = extract_debugger_report(report, run_id)
             markers = ("UNADDRESSABLE ACCESS", "USE AFTER FREE", "INVALID HEAP ARGUMENT")
-            crashed = any(marker in report.upper() for marker in markers)
+            crashed = any(marker in debugger_text.upper() for marker in markers)
             return RunResult(crashed, sanitizer="drmemory" if crashed else "", stderr=report)
         except subprocess.TimeoutExpired:
             return _invalid_run("Windows worker timeout", timed_out=True)
@@ -379,6 +393,7 @@ class WindowsWorker:
                 outcome = _invalid_run(f"Windows worker upload failed: {detail}")
                 return outcome  # noqa: RET504 - finally may invalidate this mutable result
 
+            remote_cdb_log = f"{remote_dir}\\cdb.log"
             script = (
                 "$cv=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion';"
                 "Write-Output \"0VERSE-BUILDLABEX:$($cv.BuildLabEx)\";"
@@ -390,12 +405,16 @@ class WindowsWorker:
                 f"$inputHash=(Get-FileHash -Algorithm SHA256 -LiteralPath "
                 f"{_ps_quote(remote_poc)}).Hash.ToLowerInvariant();"
                 "Write-Output \"0VERSE-INPUT-SHA256:$inputHash\";"
-                f"& {_ps_quote(gflags)} /p /enable {_ps_quote(binary_path.name)} /full;"
+                f"& {_ps_quote(gflags)} /p /enable {_ps_quote(binary_path.name)} /full *>$null;"
                 "try {"
-                f"& {_ps_quote(cdb)} -g -G -c '!analyze -v;q' "
-                f"{_ps_quote(remote_binary)} {_ps_quote(remote_poc)}"
+                f"& {_ps_quote(cdb)} -g -G -logo {_ps_quote(remote_cdb_log)} -c '!analyze -v;q' "
+                f"{_ps_quote(remote_binary)} {_ps_quote(remote_poc)} *>$null"
                 f"}} finally {{ & {_ps_quote(gflags)} /p /disable "
-                f"{_ps_quote(binary_path.name)} }}"
+                f"{_ps_quote(binary_path.name)} *>$null }};"
+                f"Write-Output {_ps_quote(f'0VERSE-REPORT-BEGIN:{run_id}')};"
+                f"if (Test-Path -LiteralPath {_ps_quote(remote_cdb_log)}) "
+                f"{{ Get-Content -LiteralPath {_ps_quote(remote_cdb_log)} -Raw }};"
+                f"Write-Output {_ps_quote(f'0VERSE-REPORT-END:{run_id}')}"
             )
             result = self._ssh(script, timeout=timeout + self.connect_timeout + 30)
             report = (result.stdout + result.stderr).decode("utf-8", "replace")
@@ -406,8 +425,9 @@ class WindowsWorker:
                 )
                 outcome = _invalid_run(detail)
                 return outcome  # noqa: RET504 - finally may invalidate this mutable result
+            debugger_text = extract_debugger_report(report, run_id)
             markers = ("VERIFIER STOP", "APPLICATION_VERIFIER_", "EXCEPTION_CODE:")
-            crashed = any(marker in report.upper() for marker in markers)
+            crashed = any(marker in debugger_text.upper() for marker in markers)
             outcome = RunResult(
                 crashed,
                 sanitizer="pageheap-cdb" if crashed else "",
