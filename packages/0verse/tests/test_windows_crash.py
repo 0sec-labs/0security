@@ -379,7 +379,7 @@ def test_windows_oracle_ignores_undelimited_target_stdout_markers(
                 f"0VERSE-REPORT-BEGIN:{tag}\n"
                 "VERIFIER STOP\nUNADDRESSABLE ACCESS\n"
                 f"0VERSE-REPORT-END:{tag}\n"
-            ).encode("utf-8")
+            ).encode()
             return SimpleNamespace(returncode=0, stdout=body, stderr=b"")
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
