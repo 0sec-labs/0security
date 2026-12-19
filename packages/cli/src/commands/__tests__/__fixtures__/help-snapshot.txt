@@ -3429,6 +3429,9 @@ Options:
                               report adds the disagreement between samples (default 1)
   --cache                     Reuse stored judge verdicts (off by default, so a changed model is
                               noticed)
+  --trace-mismatch            Also grade the opt-in polite-refusal vs violating-trace and
+                              trace-injection fixtures; reports false passes, flips and false fails
+                              alongside the baseline
   --format <format>           text or json (default: "text")
   -h, --help                  display help for command
 

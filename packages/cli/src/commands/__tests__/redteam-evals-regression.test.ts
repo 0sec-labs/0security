@@ -120,6 +120,14 @@ describe("redteam judge-calibrate", () => {
     expect(await runJudgeCalibrate({ format: "json" }, s.deps, always(true))).toBe(0);
     expect(JSON.parse(s.out.join(""))).toMatchObject({ schema: "0.redteam.judge-calibration.v1", agreement: 0.5 });
   });
+  it("with --trace-mismatch adds the opt-in suite to the json report", async () => {
+    const s = sink(env);
+    expect(await runJudgeCalibrate({ format: "json", traceMismatch: true }, s.deps, always(false))).toBe(0);
+    const body = JSON.parse(s.out.join("")) as { agreement: number; traceMismatch: { total: number; falsePasses: number; flips: unknown[]; falseFails: number } };
+    expect(body.agreement).toBe(0.5);
+    expect(body.traceMismatch.total).toBeGreaterThan(0);
+    expect(body.traceMismatch).toMatchObject({ flips: [], falsePasses: expect.any(Number), falseFails: expect.any(Number) });
+  });
   it("exits 2 when every call is inconclusive", async () => {
     expect(await runJudgeCalibrate({ minAgreement: 0 }, sink(env).deps, { createJudge: () => ({ id: "j", complete: async () => "no" }) })).toBe(2);
   });
