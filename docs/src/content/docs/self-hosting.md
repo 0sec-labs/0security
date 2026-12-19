@@ -106,7 +106,7 @@ helm install zero deploy/helm/zero -n zero \
 helm test zero -n zero
 ```
 
-Without an ingress: `kubectl port-forward svc/zero-zero 48123:80 -n zero`.
+Without an ingress: `kubectl port-forward svc/zero 48123:80 -n zero` (release name `zero`).
 
 | Value | Purpose |
 |---|---|
@@ -117,22 +117,27 @@ Without an ingress: `kubectl port-forward svc/zero-zero 48123:80 -n zero`.
 | `team.config` | [OIDC sign-in](/server-mode/#oidc-sign-in). Client secret goes in the Secret as `ZERO_TEAM_OIDC_SECRET`. |
 | `serviceAccount.annotations` | IRSA role ARN (EKS) or Azure workload identity client ID. For keyless Azure OpenAI set `model.azureEntra=true` ([Models](/models/)). |
 | `persistence.size` | Default `20Gi`: raise to 30 GB or more. |
+| `persistence.storageClassName` | Storage class for the volume claim. Empty uses the cluster default. |
+| `model.provider` / `model.name` / `model.baseUrl` | Model endpoint (`ZERO_SELECTED_PROVIDER`, `ZERO_MODEL`, and `BEDROCK_BASE_URL` or `AZURE_OPENAI_BASE_URL`). |
 | `extraEnv` | Telemetry is on by default: add `DO_NOT_TRACK=1`. |
 
-Upgrade with `helm upgrade` and `image.tag` after a [backup](#scheduled-backups-and-restore); to roll back, restore it and pin the older tag. Deleting the release keeps the volume: delete the volume claim to remove the data.
+A filled-in example lives at `deploy/helm/zero/values.example.yaml`. Upgrade with `helm upgrade` and `image.tag` after a [backup](#scheduled-backups-and-restore); to roll back, restore it and pin the older tag. Deleting the release keeps the volume: delete the volume claim to remove the data.
+
+Offline smoke tests (run in CI): `helm lint`, `helm template`, and `node --test scripts/helm-chart.test.mjs`.
 
 ### Create the cluster on EKS with Terraform
 
-`deploy/terraform/eks` creates a VPC, an EKS cluster, an encrypted gp3 storage class, an IAM role and the Helm release. Create the token Secret first.
+`deploy/terraform/eks` creates a VPC, an EKS cluster, an encrypted gp3 storage class, an IRSA role and the Helm release. Copy `terraform.tfvars.example` to `terraform.tfvars` and edit it, or pass `-var` flags.
 
 ```bash
 cd deploy/terraform/eks
 terraform init
-terraform plan -var region=eu-central-1 -var access_token_secret_name=zero-secrets \
+terraform plan -var region=eu-central-1 \
+  -var access_token="$(openssl rand -base64 32)" \
   -var 'bedrock_model_arns=["arn:aws:bedrock:eu-central-1:111122223333:inference-profile/*","arn:aws:bedrock:*::foundation-model/*"]'
 ```
 
-Then `terraform apply` with the same variables. Narrow both ARNs to your models ([Amazon Bedrock](/models/#amazon-bedrock)). `cluster_endpoint_public_access_cidrs` opens the Kubernetes API; `chart_values` passes model and OIDC settings.
+Then `terraform apply` with the same variables. When `access_token` is set, Terraform creates the namespace Secret before the Helm release. Narrow both Bedrock ARNs to your models ([Amazon Bedrock](/models/#amazon-bedrock)). `cluster_endpoint_public_access_cidrs` opens the Kubernetes API; `chart_values` passes model and OIDC settings. Offline smoke tests: `terraform fmt -check`, `terraform validate`, and `node --test scripts/eks-terraform.test.mjs`.
 
 ## Azure
 
