@@ -26,7 +26,9 @@ export function batchRunner(input: {
     const leads = passCtx.prePass?.leads.filter(lead => lead.path !== undefined && files.has(lead.path)) ?? [];
     const prePass = passCtx.prePass && (leads.length || passCtx.worktreeSource) ? { ...passCtx.prePass, leads, total: leads.length } : undefined;
     const info: BatchPromptInfo = { index: batch.index, total: totalBatches, units: batch.units, summary: setup.summaryText, ...(batch.module ? { module: batch.module } : {}), ...(batch.owners ? { owners: batch.owners } : {}) };
-    const inScope = new Set(passCtx.scopeFiles);
+    // Prefer the captured snapshot over reviewScopeFiles: a directory/worktree pin cannot fall back to the console,
+    // so dropping a captured path here fails the batch before inference.
+    const inScope = new Set(passCtx.worktreeSource?.files.map(file => file.path) ?? passCtx.scopeFiles);
     const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
     batchRuns.set(batch.index, stats);
     stats.attempts++;
