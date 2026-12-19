@@ -239,7 +239,7 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
   {
-    version: 10,
+    version: 11,
     name: "replica leases, turn owners and shared cursors",
     // A replica renews its lease row; work it owns names it, so another replica closes the work out once the lease lapses.
     // Cursors hold the audit sink's place, so a new leader continues where the last one stopped.
