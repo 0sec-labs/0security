@@ -56,6 +56,9 @@ const VERSION_FILES = [
   { file: "package.json", re: /^(  "version": ")(\d+\.\d+\.\d+)(?=")/m },
   { file: "packages/cli/package.json", re: /^(  "version": ")(\d+\.\d+\.\d+)(?=")/m },
   { file: "deploy/helm/zero/Chart.yaml", re: /^(appVersion: ")(\d+\.\d+\.\d+)(?=")/m },
+  // The `0security` Python package publishes to PyPI with the same version as npm (release.yml pypi-build checks it).
+  { file: "packages/python/pyproject.toml", re: /^(version = ")(\d+\.\d+\.\d+)(?=")/m },
+  { file: "packages/python/uv.lock", re: /^(name = "0security"\nversion = ")(\d+\.\d+\.\d+)(?=")/m },
 ];
 
 export function cliVersion(root) {
