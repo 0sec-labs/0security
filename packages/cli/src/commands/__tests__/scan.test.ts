@@ -2859,6 +2859,47 @@ describe("bounded committed-source scan", () => {
     } finally { ledger.close(); }
   });
 
+  it("falls back to console batches for a non-git directory when Pi declines before reserving", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "accounts.js"), "export const accounts = true;\n");
+    writeFileSync(join(dir, "billing.js"), "export const billing = true;\n");
+    const dbPath = join(folder(), "scans.db");
+    const f = fakes(finishedSnapshot());
+    f.deps.gitHead = async () => undefined;
+    f.deps.open = vi.fn(f.deps.open);
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+    await runScan(dir, options({ batches: "on", batchSize: "1", concurrency: "2", dbPath, prepass: "off" }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalled();
+    expect(f.deps.open).toHaveBeenCalledTimes(1);
+    expect(f.client.request).toHaveBeenCalled();
+    expect(f.err.join("\n")).not.toContain("ineligible for bounded source review");
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const plan = ledger.latestScan(dir)!;
+      expect(plan.executionMode).toBeUndefined();
+      expect(ledger.activeLeases(plan.id)).toEqual([]);
+    } finally { ledger.close(); }
+  });
+
+  it("keeps the dirty worktree fence when Pi declines before reserving", async () => {
+    const { dir, head, dbPath } = committed(2);
+    writeFileSync(join(dir, "route-0.js"), readFileSync(join(dir, "route-0.js"), "utf8") + "// dirty\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([" M route-0.js"]);
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+    await runScan(dir, options({ batches: "on", batchSize: "1", dbPath, prepass: "off" }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalled();
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.err.join("\n") + String(f.out[0])).toContain("ineligible for bounded source review");
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const plan = ledger.latestScan(dir)!;
+      expect(plan.executionMode).toBe("pinned-source");
+      expect(ledger.activeLeases(plan.id)).toEqual([]);
+    } finally { ledger.close(); }
+  });
+
   it("fails a dispatched run with unknown spend without creating a replacement thread", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());

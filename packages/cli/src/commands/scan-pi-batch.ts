@@ -370,9 +370,12 @@ export function pinnedBatchRunner(
         }
       }
       // An ineligible worker must not downgrade while another has yet to reserve or decline.
+      // Directory snapshots (no git HEAD) may fall back to the console path the same way committed
+      // pins do when Pi declines before reserving. Dirty git worktree pins keep their fence: console
+      // review would abandon the captured bytes.
       while (!dispatched && checking.size) await Promise.all([...checking]);
       if (ordinaryStarted) return;
-      if (ctx.remoteOnly || ctx.worktreeSource || workbenchSourceRevision(setup.scan.folder, ctx.options.diff) || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
+      if (ctx.remoteOnly || ctx.worktreeSource?.head || workbenchSourceRevision(setup.scan.folder, ctx.options.diff) || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
         return blocked("The pending batch is ineligible for bounded source review and its scan has durable execution state.");
       }
       ordinaryStarted = true;
