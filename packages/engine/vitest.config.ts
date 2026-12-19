@@ -18,6 +18,10 @@ const shared = {
   // Their default deadline must tolerate shared-runner disk contention;
   // tests of actual runtime deadlines retain their explicit timeouts.
   testTimeout: 30_000,
+  // Most persistence suites open their database in beforeEach, so the same deadline applies to hooks. With vitest's
+  // 10s hook default, the first (cold) database open in a busy CI worker timed out the hook in credential-store.test.ts
+  // and findings-server.test.ts while every later open in the same file took under 2s.
+  hookTimeout: 30_000,
   setupFiles: ["./vitest.setup.ts"],
 };
 
