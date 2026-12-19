@@ -239,7 +239,7 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
   {
-    version: 10,
+    version: 12,
     name: "thread leases and transcripts",
     // Lease and update times are milliseconds of database time. Transcripts are JSON text, not JSONB, as in the findings record.
     sql: `CREATE TABLE zero_ha_threads (thread_id TEXT PRIMARY KEY, saved_id TEXT NOT NULL, owner TEXT, owner_url TEXT, epoch INTEGER NOT NULL, lease_expires_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
