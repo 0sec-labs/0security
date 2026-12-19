@@ -26,6 +26,7 @@ import { assessResolvedVersion, assertSmolvmLinuxReady, bumpJavaDependency, pars
 import { fixPrompt, type FixPolicy, type FixPromptFinding, type RootCause } from "@0/engine/shared";
 import { loadPolicyBundle } from "../policy-bundle/index.js";
 import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type LoadedFixPolicy } from "./fix-policy.js";
+import { compareManifestCheck, type ManifestCheckReport } from "./fix-manifest.js";
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, rescanSummary, rescanVariants, type VariantParent, type VariantStore } from "./variants.js";
@@ -290,12 +291,14 @@ export function withoutResultClaims(text: string, checks: CheckResult[]): { text
 }
 
 /** One line of what 0 recorded: that it opened this pull request from a branch it committed and pushed, and the checks. */
-export function recordedResultLine(checks: CheckResult[]): string {
+export function recordedResultLine(checks: CheckResult[], manifestCompared = false): string {
   const opened = " This pull request was opened by 0 from a branch it committed and pushed.";
-  return recordedChecksLine(checks) + opened;
+  return recordedChecksLine(checks, manifestCompared) + opened;
 }
-function recordedChecksLine(checks: CheckResult[]): string {
-  if (!checks.length) return "Recorded by 0: No checks were run. Nothing was verified. CI state was not recorded.";
+function recordedChecksLine(checks: CheckResult[], manifestCompared: boolean): string {
+  if (!checks.length) return manifestCompared
+    ? "Recorded by 0: No commands ran. Only the stated manifest fields were compared. CI state was not recorded."
+    : "Recorded by 0: No checks were run. Nothing was verified. CI state was not recorded.";
   const failed = checks.filter(check => check.code !== 0);
   return failed.length
     ? `Recorded by 0: ${failed.length} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed. The change is not verified. CI state was not recorded.`
@@ -313,32 +316,38 @@ export function sandboxVerifiedLine(checks: CheckResult[], notes?: SandboxNotes)
   return `Verified in a sandbox: ${cell(labels[0]!)}.${setup}${pinned}`;
 }
 
-export function pullRequestBody(finding: FindingToFix, summary: string | undefined, checks: CheckResult[], footer?: string, draftUnchecked = false, layout?: { template: string; ticket?: string }, direct = false, sandboxNotes?: SandboxNotes): string {
+export function pullRequestBody(finding: FindingToFix, summary: string | undefined, checks: CheckResult[], footer?: string, draftUnchecked = false, layout?: { template: string; ticket?: string }, direct = false, sandboxNotes?: SandboxNotes, manifestCheck?: ManifestCheckReport): string {
   const where = finding.path ? `\`${finding.path.replace(/`/g, "'")}${finding.startLine ? `:${finding.startLine}` : ""}\`` : "not given";
   const rows = checks.length ? checks.map(check => `| \`${escapeHtml(check.command.replace(/`/g, "'").replace(/\s+/g, " ")).replace(/\|/g, "\\|")}\` | ${check.code === 0 ? "passed" : `failed (exit ${check.code})`} |`).join("\n") : "| none were run | |";
   const failed = checks.filter(check => check.code !== 0);
   const tails = failed.map(check => `<details><summary>${inert(escapeHtml(check.command.replace(/\s+/g, " ")))}</summary>\n\n\`\`\`\n${check.output.slice(-2000).replace(/```/g, "'''")}\n\`\`\`\n</details>`).join("\n");
   const claims = withoutResultClaims(withoutCheckHeadings((summary ?? "").slice(0, 5000)), checks);
   const modelText = claims.text;
+  const manifestLine = manifestCheck?.verdict === "PASS" && (!layout || layout.template.includes("{checks}"))
+    ? `Manifest target \`${manifestCheck.targetId}\` failed on base \`${manifestCheck.baseCommit}\` and passed on candidate \`${manifestCheck.candidateCommit}\`, with ${manifestCheck.controlCount} required control${manifestCheck.controlCount === 1 ? "" : "s"} passing on both commits (manifest fields only).`
+    : undefined;
   const blocks = {
     finding: `Fixes finding ${shortFindingId(finding.id)}: ${inert(finding.title)}`,
     details: `| Severity | Category | Reported by | Where |\n| --- | --- | --- | --- |\n| ${cell(finding.severity)} | ${cell(finding.category)} | ${cell(finding.tool ?? "0")} | ${where} |`,
     checks: [
       "### Checks",
       `| Command | Result |\n| --- | --- |\n${rows}`,
+      ...(manifestLine ? ["", manifestLine] : []),
       ...(sandboxVerifiedLine(checks, sandboxNotes) ? ["", sandboxVerifiedLine(checks, sandboxNotes)!] : checks.some(check => check.sandbox) ? ["", "Not verified in a sandbox: a sandboxed check failed."] : checks.length ? ["", "These checks ran on the machine that ran 0, not in a sandbox."] : []),
       ...(tails ? ["", tails] : []),
     ].join("\n"),
     summary: [
       "### What changed",
-      recordedResultLine(checks),
+      recordedResultLine(checks, manifestLine !== undefined),
       "",
       direct ? "Written by 0 from the edit it made. It is not a check result; the Checks section is what 0 ran." : "Summary written by the model (not verified). It is an explanation, not a check result; the Checks section is what 0 ran.",
       "",
       inert(modelText || "The change is in the diff."),
       ...(claims.dropped ? ["", `${claims.dropped} sentence${claims.dropped === 1 ? "" : "s"} of the model's text that claimed a test, CI, verification or commit result ${claims.dropped === 1 ? "was" : "were"} removed. Only the recorded result above counts.`] : []),
       "",
-      failed.length ? "Opened as a draft because a check failed. Review it before it is marked ready." : draftUnchecked ? "Opened as a draft because no check ran. Review it before it is marked ready." : "A person should review this before merging; 0 does not merge.",
+      failed.length ? "Opened as a draft because a check failed. Review it before it is marked ready."
+        : draftUnchecked ? `Opened as a draft because no ${manifestLine ? "command" : "check"} ran. Review it before it is marked ready.`
+        : "A person should review this before merging; 0 does not merge.",
     ].join("\n"),
   };
   const text = layout
@@ -363,6 +372,7 @@ export interface FixPublicationReceipt {
 
 export interface FixOutcome {
   publicationReceipt?: FixPublicationReceipt;
+  manifestCheck?: ManifestCheckReport;
   finding: string; branch: string; commit?: string; cancelled?: true; costUnknown?: true; proposalError?: string; changed: boolean; committed: boolean; checks: CheckResult[]; verified: boolean;
   /** Set when the model provider refused the request: nothing was reviewed or changed, and that is not a clean result. */
   refusal?: ProviderRefusalRecord;
@@ -525,8 +535,12 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (options.policyBundle && options.policy) throw new UsageError("Pass either --policy or --policy-bundle, not both.");
     const bundle = await loadPolicyBundle({ ...options, scanRoots: [repo, ...(options.repo ? [resolve(options.repo)] : [])] });
     const loaded: LoadedFixPolicy | undefined = bundle
-      ? { ...parseFixPolicyDocument(bundle.policyText, "the policy bundle"), source: `signed policy bundle ${bundle.source} (version ${bundle.version})`, fromRepo: false }
+      ? { ...parseFixPolicyDocument(bundle.policyText, "the policy bundle", !options.retryPublication), source: `signed policy bundle ${bundle.source} (version ${bundle.version})`, fromRepo: false }
       : deps.loadPolicy(repo, options);
+    if (loaded?.ignoredManifestChecks) {
+      deps.err(options.retryPublication ? "ignoring manifestChecks: publication retry"
+        : "ignoring manifestChecks: the policy file is inside the repository");
+    }
     const policyConventions: PullRequestConventions | undefined = loaded && !loaded.fromRepo ? loaded.conventions : undefined;
     const conventions = withCliConventions(policyConventions, options);
     if (options.linkIssue && options.ticket && options.linkIssue.toUpperCase() !== options.ticket.toUpperCase()) throw new UsageError("--link-issue and --ticket name different keys; pass one key.");
@@ -610,6 +624,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     let inferredSource: Awaited<ReturnType<typeof solePiFixSource>>;
     let usedScanFile = false;
     if (requirePi || deps.proposePiFix) {
+      // Resolve scan-relative citations once, before both the edit and the policy lookup.
+      if (finding.path && finding.scanTarget && !options.sourceFile && !isAbsolute(finding.path)) {
+        const path = finding.path.split(sep).join("/").replace(/^(?:\.\/)+/, "");
+        if (path !== finding.path && supportsPiSourceFix({ ...finding, path })) finding = { ...finding, path };
+      }
       inferredSource = options.sourceFile ? undefined : await scanRelativeFixSource(finding, repo, tree, deps.git);
       if (inferredSource) {
         finding = { ...finding, path: inferredSource.path };
@@ -719,10 +738,12 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       const allowed = new Set([finding.path!, ...(options.includeFile ?? [])]);
       const entries = (await deps.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]))
         .split("\0").filter(Boolean);
-      if (!entries.includes(` M ${finding.path}`) || entries.some(entry => !entry.startsWith(" M ") || !allowed.has(entry.slice(3)))) {
+      const primary = entries.find(entry => entry === ` M ${finding.path}`);
+      if (!primary || entries.some(entry => !entry.startsWith(" M ") || !allowed.has(entry.slice(3)))) {
         throw new Error("The disposable worktree contains changes outside the approved Pi fix scope.");
       }
       return {
+        primaryPath: primary.slice(3),
         paths: entries.map(entry => entry.slice(3)),
         head: (await deps.git(tree, ["rev-parse", "HEAD"])).trim(),
         patch: await deps.git(tree, ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--"]),
@@ -859,6 +880,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       verifiedParent = parent;
     }
     committedBranch = true;
+    const manifestRule = proposedPatch && !loaded?.fromRepo ? loaded?.manifestChecks?.find(rule =>
+      rule.fingerprint === finding.fingerprint && rule.path === proposedPatch.primaryPath) : undefined;
+    const manifestCheck = manifestRule && verifiedCommit && verifiedParent
+      ? await compareManifestCheck(repo, manifestRule, verifiedParent, verifiedCommit) : undefined;
+    if (manifestCheck) {
+      const failures = manifestCheck.failingIds.length ? ` (${manifestCheck.failingIds.join(", ")})` : "";
+      deps.err(`manifest check ${manifestCheck.verdict} ${manifestCheck.reasons.join(", ")}${failures}`);
+    }
     const reportedCommit = verifiedCommit ?? (await deps.git(tree, ["rev-parse", "--verify", "HEAD"]).catch(() => "")).trim();
     const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified,
       ...(FIX_OBJECT_ID.test(reportedCommit) ? { commit: reportedCommit } : {}) };
@@ -915,7 +944,12 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         return result({ ...empty, error: message });
       }
     };
-    if (!options.pr) { deps.err(`committed on ${branch}; not pushed (--no-pr).`); const done = await followUp(outcome); await remember(done); return done; }
+    if (!options.pr) {
+      deps.err(`committed on ${branch}; not pushed (--no-pr).`);
+      const done = await followUp(outcome);
+      await remember(done);
+      return manifestCheck ? { ...done, manifestCheck } : done;
+    }
 
     if (!host) throw new Error("No pull request host was selected.");
     if (workbenchFix && (!verifiedCommit || !verifiedParent)) throw new Error("Workbench publication requires the validated Pi fix commit.");
@@ -931,7 +965,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const draft = isDraft(verified, conventions, !checks.length && !options.ready);
     const footer = [footerText(conventions), linkIssue ? `Issue: ${linkIssue}` : undefined].filter(Boolean).join("\n\n") || undefined;
     const body = pullRequestBody(finding, thread.reply, checks, footer, draft && verified && !checks.length,
-      conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes);
+      conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes,
+      manifestCheck?.verdict === "PASS" && push?.commit === manifestCheck.candidateCommit && verifiedParent === manifestCheck.baseCommit
+        ? manifestCheck : undefined);
     let pullRequest: NonNullable<FixOutcome["pullRequest"]>;
     try { pullRequest = await publish(body, draft, push); }
     catch (error) {
@@ -940,7 +976,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     }
     const opened: FixOutcome = await followUp({ ...outcome, pullRequest });
     await remember(opened);
-    return opened;
+    return manifestCheck ? { ...opened, manifestCheck } : opened;
   } catch (error) {
     if (proposal) throw new PiFixExecutionError(error, {
       costUsd: proposal.costUsd, tokens: proposal.tokens, costUnknown: proposal.costUnknown,

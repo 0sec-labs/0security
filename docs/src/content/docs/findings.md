@@ -554,6 +554,26 @@ Report outcomes, and count findings across repositories:
 
 `export-fixes` lists each fix with its pull request and checks and counts merges ([details](/commands/#findings-export-fixes)). `rollup` counts open findings by severity, category, age and owner, and with `--since` shows opened, fixed and net; it also takes another scanner's SARIF as an input ([details](/commands/#findings-rollup)). `--owners <file>` maps repositories to owners, and `--history <file>` writes a dated snapshot archive.
 
+### Check a Kubernetes fix
+
+A lint command can pass even if a Pod still uses the host network. To check that setting directly, put [`manifestChecks` rules](/commands/#kubernetes-manifest-checks) in a policy file **outside the repository** and run a Pi fix.
+
+```bash
+0security findings fix 3f2a --pi --policy ~/.0/fix-policy.yaml --no-pr --format json
+```
+
+Match the full finding fingerprint and repository-relative YAML path. Identify the resource by API version, kind, name and optional namespace. Pick one boolean `target` and 1–16 `controls` that must stay correct. Paths start inside `spec`. For a Pod, `{id: network, field: [hostNetwork], expected: false, default: false}` accepts either changing `true` to `false` or removing the key. Without `default`, an absent key makes the comparison incomplete.
+
+Read `manifestCheck` in the JSON result or the verdict on stderr. A run with no matching rule has no verdict.
+
+| Verdict | Meaning |
+| --- | --- |
+| `PASS` | The target changed from the wrong value to the expected one. All controls matched before and after. |
+| `FAIL` | The target is still wrong (`UNRESOLVED`), a control changed to the wrong value (`REGRESSION`), or both. Check `failingIds`. |
+| `INVALID` | 0 could not read the fields unambiguously (`INCOMPLETE`), or the base already met the target or failed a control (`BASELINE_UNSUITABLE`). No conclusion about the fix is possible. |
+
+Only a pass for the exact published commit pair can appear in the pull request's checks section. This compares committed YAML up to 64 KiB per file. It does not render templates, inspect a cluster, run tests or establish CI status. Keep using `--test` for command checks. Manifest results leave the exit code and draft decision unchanged.
+
 ## Verified fixes
 
 A verified fix is one whose checks ran in a container with no network. The pull request says so only when every check passed there.
