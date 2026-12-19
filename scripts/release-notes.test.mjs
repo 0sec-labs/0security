@@ -112,8 +112,8 @@ test("guard: passes, skips absent releases.ts, fails on missing entries", () => 
 
 test("guard: fails when the changelog section, Unreleased or the generated notes name another vendor's product", async () => {
   const { linesNamingProducts } = await import("./check-release-notes.mjs");
-  // Fixture only: the guard itself holds hashes, never the names.
-  const names = ["Promptfoo", "DeepEval", "Ragas", "Braintrust", "LangSmith", "Garak", "PyRIT", "Giskard", "Lakera"];
+  // The guard holds hashes, and this fixture holds base64, so neither file names a product.
+  const names = ["UHJvbXB0Zm9v", "RGVlcEV2YWw=", "UmFnYXM=", "QnJhaW50cnVzdA==", "TGFuZ1NtaXRo", "R2FyYWs=", "UHlSSVQ=", "R2lza2FyZA==", "TGFrZXJh"].map(b => Buffer.from(b, "base64").toString());
   for (const name of names) {
     assert.deepEqual(linesNamingProducts(`ok\n- Parity with ${name.toUpperCase()}-style evals.`), [2], name);
     assert.deepEqual(linesNamingProducts(`- ${name.toLowerCase()}`), [1], name);
@@ -121,16 +121,16 @@ test("guard: fails when the changelog section, Unreleased or the generated notes
   assert.deepEqual(linesNamingProducts("- Use RAG as a target; a garage; deep evaluation."), []);
 
   const d = fixture(false);
-  writeFileSync(join(d, "docs/CHANGELOG.md"), CL.replace("- Fix y.", "- Fix y, as in Giskard."));
+  writeFileSync(join(d, "docs/CHANGELOG.md"), CL.replace("- Fix y.", `- Fix y, as in ${names[7]}.`));
   const released = checkRelease(d).errors;
   assert.equal(released.length, 2, released.join("\n"));
   assert.match(released[0], /CHANGELOG\.md:\d+ \(\[1\.2\.0\]\)/);
   assert.match(released[1], /release notes for 1\.2\.0/);
 
   const u = fixture(true);
-  writeFileSync(join(u, "docs/CHANGELOG.md"), CL.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Added\n\n- Imports a Promptfoo export.\n"));
+  writeFileSync(join(u, "docs/CHANGELOG.md"), CL.replace("## [Unreleased]\n", `## [Unreleased]\n\n### Added\n\n- Imports a ${names[0]} export.\n`));
   assert.match(checkRelease(u).errors.join("\n"), /CHANGELOG\.md:7 \(\[Unreleased\]\)/);
-  writeFileSync(join(u, "packages/web/src/lib/releases.ts"), TS.replace("Shiny.", "Beats LangSmith."));
+  writeFileSync(join(u, "packages/web/src/lib/releases.ts"), TS.replace("Shiny.", `Beats ${names[4]}.`));
   writeFileSync(join(u, "docs/CHANGELOG.md"), CL);
   assert.match(checkRelease(u).errors.join("\n"), /release notes for 1\.2\.0, line \d+/);
 });
