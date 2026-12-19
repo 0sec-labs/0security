@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { bufferBacking, classifyImport, escapesModelFolder, isTarHeader, linkEscapes, listTar, listZip, modelScanToSarif, Reader, scanKerasConfig, scanModelFile, scanModelPath, scanPickleStream } from "./index.js";
+import { bufferBacking, classifyImport, escapesModelFolder, isTarHeader, linkEscapes, listTar, listZip, modelScanRole, modelScanToSarif, Reader, scanKerasConfig, scanModelFile, scanModelPath, scanPickleStream } from "./index.js";
 
 // ---- pickles, built byte by byte -------------------------------------------------------------------------------
 const bytes = (...parts: Array<string | number[] | Buffer>): Buffer => Buffer.concat(parts.map(part => (typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from(part))));
@@ -367,6 +367,16 @@ describe("model files", () => {
       const result = scanModelFile(file("link.zip", makeZipSymlink("model/config.json", "/home/user/.ssh/id_rsa")));
       expect(result.findings[0]).toMatchObject({ kind: "archive-link", risk: "dangerous", qualified: "symbolic link 'model/config.json' -> '/home/user/.ssh/id_rsa'" });
     });
+    it("scans the extensionless pickles of a legacy PyTorch tar checkpoint", () => {
+      const storages = Buffer.concat([bytes(PROTO(2), "K\x00."), Buffer.alloc(16)]);
+      const tar = makeTar([{ name: "sys_info", data: bytes(PROTO(2), "}q\x00.") }, { name: "pickle", data: protocol4System }, { name: "storages", data: storages }, { name: "tensors", data: bytes(PROTO(2), "K\x00.") }]);
+      const result = scanModelFile(file("legacy.tar", tar));
+      expect(result).toMatchObject({ verdict: "dangerous", format: "tar" });
+      expect(result.findings[0]).toMatchObject({ qualified: "os.system", member: "pickle" });
+      const other = scanModelFile(file("other.tar", makeTar([{ name: "weights/blob", data: protocol4System }, { name: "README", data: Buffer.from("hello") }])));
+      expect(other).toMatchObject({ verdict: "dangerous" });
+      expect(other.findings[0]).toMatchObject({ member: "weights/blob" });
+    });
     it("scans a zip inside a tar, and labels the nested member", () => {
       const inner = makeZip([{ name: "archive/data.pkl", data: protocol4System, deflate: true }]);
       const result = scanModelFile(file("bundle.tar", makeTar([{ name: "models/model.pt", data: inner }])));
@@ -651,6 +661,15 @@ describe("Keras", () => {
     expect(far).toMatchObject({ verdict: "not-scanned", complete: false });
     expect(far.summary).toContain("searched");
   });
+  it("an .h5 with more decoy configs than the search keeps is incomplete, not clean", () => {
+    const decoys = Array.from({ length: 16 }, () => '{"class_name":"X"}').join(" ");
+    const unmarked = scanModelFile(file("m.h5", h5(decoys, legacy)));
+    expect(unmarked.complete).toBe(false);
+    expect(unmarked.warnings.some(text => text.includes("stopped after 16 configs"))).toBe(true);
+    const result = scanModelFile(file("m.h5", h5(decoys, " model_config ", legacy)));
+    expect(result.verdict).toBe("dangerous");
+    expect(result.complete).toBe(false);
+  });
   it("an .h5 without the HDF5 signature is not scanned", () => {
     expect(scanModelFile(file("m.h5", bytes("plain text"))).verdict).toBe("not-scanned");
   });
@@ -681,6 +700,14 @@ describe("Keras", () => {
 });
 
 describe("folders and SARIF", () => {
+  it("picks gzip-compressed pickles in folder and remote scans", () => {
+    expect(modelScanRole("model.pkl.gz")).toBe("model");
+    expect(modelScanRole("model.joblib.gz")).toBe("model");
+    expect(modelScanRole("notes.txt.gz")).toBeUndefined();
+    const dir = tmp();
+    writeFileSync(join(dir, "model.pkl.gz"), gzipSync(protocol0System));
+    expect(scanModelPath(dir).files.map(item => `${item.path}:${item.verdict}`)).toEqual(["model.pkl.gz:dangerous"]);
+  });
   const folder = () => {
     const dir = tmp();
     mkdirSync(join(dir, "models/sub"), { recursive: true });

@@ -111,6 +111,17 @@ const CANDIDATE = /\{\s*"(?:class_name|module)"\s*:/g;
 const CHUNK = 1024 * 1024;
 const MAX_CONFIGS = 16;
 const MAX_ATTEMPTS = 256;
+const MODEL_CONFIG = Buffer.from("model_config", "latin1");
+
+/** Offset of the first `needle` in the first `limit` bytes, read chunk by chunk. */
+function findBytes(backing: Backing, needle: Buffer, limit: number): number | undefined {
+  for (let at = 0; at < limit; at += CHUNK - needle.length) {
+    const index = readExact(backing, at, Math.min(CHUNK, limit - at)).indexOf(needle);
+    if (index >= 0) return at + index;
+    if (at + CHUNK >= limit) return undefined;
+  }
+  return undefined;
+}
 
 /** Read the JSON object that starts at `start`, by matching braces outside strings. "limit" when it is still open after `maxBytes`. */
 function readJsonObject(backing: Backing, start: number, maxBytes: number): { text: string; end: number } | "limit" | undefined {
@@ -151,6 +162,22 @@ export function findH5Configs(backing: Backing, overrides: Partial<KerasLimits> 
   const limit = Math.min(backing.size, limits.maxSearchBytes);
   let attempts = 0;
   let at = 0;
+  // The config stored under the `model_config` attribute is read first, so decoy configs earlier in the file cannot
+  // use up the config budget before it.
+  let first: { start: number; end: number } | undefined;
+  const marker = findBytes(backing, MODEL_CONFIG, limit);
+  if (marker !== undefined) {
+    const text = readExact(backing, marker, Math.min(CHUNK, limit - marker)).toString("latin1");
+    CANDIDATE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while (first === undefined && attempts < MAX_ATTEMPTS && (match = CANDIDATE.exec(text))) {
+      attempts++;
+      const found = readJsonObject(backing, marker + match.index, limits.maxConfigBytes);
+      if (!found || found === "limit") continue;
+      const parsed = parseKerasConfig(found.text);
+      if (parsed && typeof parsed === "object" && typeof (parsed as { class_name?: unknown }).class_name === "string") { configs.push(parsed); first = { start: marker + match.index, end: found.end }; }
+    }
+  }
   while (at < limit && configs.length < MAX_CONFIGS && attempts < MAX_ATTEMPTS) {
     const length = Math.min(CHUNK, limit - at);
     const text = readExact(backing, at, length).toString("latin1");
@@ -158,6 +185,7 @@ export function findH5Configs(backing: Backing, overrides: Partial<KerasLimits> 
     let resume: number | undefined;
     let match: RegExpExecArray | null;
     while (!resume && attempts < MAX_ATTEMPTS && (match = CANDIDATE.exec(text))) {
+      if (at + match.index === first?.start) { resume = first.end; continue; } // already read
       attempts++;
       const found = readJsonObject(backing, at + match.index, limits.maxConfigBytes);
       if (found === "limit") warnings.add(`a config at byte ${at + match.index} is larger than the ${Math.floor(limits.maxConfigBytes / 1048576)} MB limit and was not read`);
@@ -170,5 +198,6 @@ export function findH5Configs(backing: Backing, overrides: Partial<KerasLimits> 
     at += length - 32; // overlap, so a match across two chunks is not missed
   }
   if (attempts >= MAX_ATTEMPTS) warnings.add(`stopped after ${MAX_ATTEMPTS} candidate configs`);
+  else if (configs.length >= MAX_CONFIGS && at < limit) warnings.add(`stopped after ${MAX_CONFIGS} configs; the rest of the file was not searched`);
   return { configs, complete: limit === backing.size && !warnings.size, warnings: [...warnings] };
 }

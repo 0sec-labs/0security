@@ -569,6 +569,16 @@ function scanZip(backing: Backing, ext: string, acc: Acc, depth: number, contain
   return skops ? "skops" : keras ? "keras" : ext === ".npz" ? "npz" : sawPickleMember ? "pytorch-zip" : "zip";
 }
 
+/** Members of a legacy PyTorch tar checkpoint, all read by torch.load as pickles. */
+const LEGACY_TORCH_MEMBERS = new Set(["sys_info", "pickle", "storages", "tensors"]);
+
+/** A tar member torch.load would unpickle: a legacy checkpoint member, or any extensionless member that starts with PROTO. */
+function legacyTorchMember(backing: Backing, name: string, offset: number, size: number): boolean {
+  const base = posix.basename(name.replace(/\\/g, "/"));
+  if (LEGACY_TORCH_MEMBERS.has(base)) return true;
+  return extname(base) === "" && size > 0 && readExact(backing, offset, 1)[0] === 0x80;
+}
+
 function scanTar(backing: Backing, acc: Acc, depth: number, container?: string): string {
   const listing = listTar(backing, acc.options.tar ?? {});
   acc.warnings.push(...listing.warnings.map(text => `${where(container)}${text}`));
@@ -579,7 +589,7 @@ function scanTar(backing: Backing, acc: Acc, depth: number, container?: string):
     checkBlockedName(acc, entry.name, container);
     if (entry.type === "symlink" || entry.type === "hardlink") { if (checkLink(acc, entry.name, entry.linkName, entry.type, container)) insideLinks++; continue; }
     if (entry.type !== "file") continue;
-    const plan = memberPlan(entry.name, false, "", acc);
+    const plan = memberPlan(entry.name, false, "", acc) ?? (legacyTorchMember(backing, entry.name, entry.dataOffset, entry.size) ? "pickle" : undefined);
     if (!plan) continue;
     if (!takeMember(acc)) break;
     const label = memberLabel(container, entry.name);
@@ -756,7 +766,8 @@ export function scanModelFile(path: string, options: ModelScanOptions = {}, show
  */
 export function modelScanRole(name: string): "model" | "metadata" | undefined {
   const lower = name.toLowerCase();
-  if (MODEL_EXTENSIONS.has(extname(lower)) || ARCHIVE_EXTENSIONS.has(extname(lower)) || lower.endsWith(".tar.gz") || MODEL_FILE_NAMES.has(lower)) return "model";
+  const inner = lower.endsWith(".gz") ? lower.slice(0, -3) : lower;
+  if (MODEL_EXTENSIONS.has(extname(inner)) || ARCHIVE_EXTENSIONS.has(extname(inner)) || MODEL_FILE_NAMES.has(lower)) return "model";
   return isMetadataFileName(lower) ? "metadata" : undefined;
 }
 
