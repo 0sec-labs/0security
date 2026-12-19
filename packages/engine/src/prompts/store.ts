@@ -7,7 +7,7 @@
  */
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { parsePromptRef, parsePromptText, PROMPT_LABEL, PROMPT_NAME, PromptError, promptContent, promptVersion, shortVersion, type PromptContent, type PromptFile, type PromptRef } from "./file.js";
+import { parsePromptRef, parsePromptText, PROMPT_LABEL, PROMPT_NAME, PromptError, promptContent, promptVersion, shortVersion, validatePromptDocument, type PromptContent, type PromptFile, type PromptRef } from "./file.js";
 
 export const VERSIONS_DIR = ".versions";
 const MAX_FILE = 256 * 1024;
@@ -129,7 +129,20 @@ export class PromptStore {
 
   /** Records the working file as a version when it is not in the log yet. */
   commit(name: string, by?: string): { version: string; created: boolean } {
-    const prompt = this.readFile(name);
+    return this.record(name, this.readFile(name), by);
+  }
+
+  /** Record a reviewed template separately, preserving the original variables, model and settings. */
+  recordCandidate(name: string, sourceVersion: string, template: string, by?: string): { version: string; created: boolean } {
+    if (!PROMPT_NAME.test(name) || !/^[0-9a-f]{64}$/.test(sourceVersion)) throw new PromptStoreError("Expected a prompt name and full source version.", 400);
+    const source = this.resolve(`${name}@${sourceVersion}`);
+    if (promptVersion(source.content) !== sourceVersion) throw new PromptStoreError("Source content no longer matches its version.", 409);
+    const { prompt, problems } = validatePromptDocument({ ...source.content, template }, name);
+    if (!prompt || problems.length) throw new PromptError(problems);
+    return this.record(name, prompt, by);
+  }
+
+  private record(name: string, prompt: PromptFile, by?: string): { version: string; created: boolean } {
     const version = promptVersion(prompt);
     if (this.history(name).versions.some(v => v.version === version)) return { version, created: false };
     const who = clean(by);

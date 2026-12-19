@@ -36,41 +36,45 @@ export function RedteamRunPage() {
 }
 
 /** `/redteam`: saved red team runs, read from the project's `.redteam/runs` folder. */
-export function RedteamRunsPage() {
+export function RedteamRunsPage({ security = false }: { security?: boolean }) {
   const config = useRedteamConfig();
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
   const [params] = useSearchParams();
   const example = withConfig("/redteam", config, { example: "comparison" });
-  if (params.get("example") === "comparison") return <>
+  const runs = query.data?.runs.filter(run => run.kind === (security ? "attack" : "eval")) ?? [];
+  if (!security && params.get("example") === "comparison") return <>
     <PageHeader title="Example comparison" actions={
       <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam", config)} />}><ArrowLeft />Project runs</Button>
     } />
     <EvaluationStart />
   </>;
   return <>
-    <PageHeader title="Evaluations" actions={<>
+    <PageHeader title={security ? "Assessments" : "Evaluations"} actions={<>
       <ImportRunButton config={config} />
-      <RunButton config={config} variant="secondary" />
-      <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}><Plus />New evaluation</Button>
+      <RunButton config={config} variant="secondary" security={security} />
+      {!security && <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}><Plus />New evaluation</Button>}
     </>} />
     <div className="flex min-w-0 flex-col gap-5">
-      <RedteamJobsStrip config={config} />
+      <RedteamJobsStrip config={config} security={security} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
         : <>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-medium">Project runs</h2>
-            {query.data.runs.length > 0 && <Button variant="ghost" size="sm" render={<Link to={example} />}>View example<ArrowUpRight /></Button>}
+            {!security && runs.length > 0 && <Button variant="ghost" size="sm" render={<Link to={example} />}>View example<ArrowUpRight /></Button>}
           </div>
-          {query.data.runs.length === 0 ? <Card className="items-center gap-2 px-5 py-12 text-center">
+          {runs.length === 0 ? <Card className="items-center gap-2 px-5 py-12 text-center">
             <div className="mb-2 flex size-11 items-center justify-center rounded-md border border-border-1 bg-secondary">
               <ChartNoAxesCombined className="size-5 text-muted-foreground-1" aria-hidden="true" />
             </div>
-            <h3 className="text-base font-medium">No runs yet</h3>
-            <p className="text-sm text-muted-foreground-1">Create an evaluation or import a run to compare results here.</p>
-            <Button variant="outline" size="sm" className="mt-3" render={<Link to={example} />}>View example<ArrowUpRight /></Button>
-          </Card> : <RunsBody data={query.data} config={config} />}
+            <h3 className="text-base font-medium">{query.data.truncated ? "No matches in recent runs" : security ? "No assessments yet" : "No runs yet"}</h3>
+            <p className="text-sm text-muted-foreground-1">{security ? "Completed red team reports from this project appear here." : "Create an evaluation or import a run to compare results here."}</p>
+            {!security && <Button variant="outline" size="sm" className="mt-3" render={<Link to={example} />}>View example<ArrowUpRight /></Button>}
+          </Card> : <RunsBody data={{ ...query.data, runs }} config={config} />}
+          {query.data.runs.length > runs.length && <Link className="self-start text-sm text-muted-foreground-1 hover:underline" to={withConfig(security ? "/redteam" : "/redteam/security", config)}>
+            {security ? "View evaluations" : "View security assessments"} ({query.data.runs.length - runs.length}) <ArrowUpRight className="inline size-3.5" aria-hidden="true" />
+          </Link>}
           <Skipped data={query.data} />
         </>}
     </div>
@@ -84,7 +88,6 @@ function Skipped({ data }: { data: RunsResponse }) {
   </Disclosure>;
 }
 
-const KIND_OPTIONS = [{ value: "", label: "All kinds" }, { value: "attack", label: "Attack" }, { value: "eval", label: "Eval" }];
 const STATUS_OPTIONS = [{ value: "", label: "Any status" }, { value: "fail", label: "Has failures" }, { value: "clean", label: "No failures" }, { value: "inconclusive", label: "Has inconclusive" }];
 
 function RunsBody({ data, config }: { data: RunsResponse; config: string | undefined }) {
@@ -95,7 +98,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
   const shown = useMemo(() => filterRuns(data.runs, { ...filters, text }), [data.runs, filters, text]);
   const set = (patch: Partial<RunFilters>) => setFilters(previous => ({ ...previous, ...patch }));
   const [showFilters, setShowFilters] = useState(false);
-  const count = [filters.kind, filters.status, filters.team, filters.target].filter(Boolean).length;
+  const count = [filters.status, filters.team, filters.target].filter(Boolean).length;
   return <>
     {data.truncated ? <p role="status" className="text-sm text-muted-foreground-1">Showing the newest runs only.</p> : null}
     <section aria-label="Runs" className="flex min-w-0 flex-col gap-3">
@@ -109,8 +112,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
         </Button>
         <span role="status" className="text-xs text-muted-foreground-2 tabular-nums">{shown.length} of {data.runs.length} runs</span>
       </div>
-      {showFilters && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Select aria-label="Kind" className="w-full" value={filters.kind} onValueChange={value => set({ kind: value as RunFilters["kind"] })} options={KIND_OPTIONS} />
+      {showFilters && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Select aria-label="Status" className="w-full" value={filters.status} onValueChange={value => set({ status: value as RunFilters["status"] })} options={STATUS_OPTIONS} />
         {targets.length > 1 ? <Select aria-label="Target" className="w-full" value={filters.target} onValueChange={value => set({ target: value })} options={[{ value: "", label: "All targets" }, ...targets.map(target => ({ value: target, label: target }))]} /> : null}
         {teams.length ? <Select aria-label="Team" className="w-full" value={filters.team} onValueChange={value => set({ team: value })} options={[{ value: "", label: "All teams" }, ...teams.map(team => ({ value: team, label: team })), { value: SHARED_TEAM, label: "Shared (no team)" }]} /> : null}
@@ -119,7 +121,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
         <Button size="sm" variant="outline" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
       } /> : <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-card">
         {shown.map(run => <li key={run.id}>
-          <Link to={withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config)}
+          <Link to={withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config, { workspace: run.kind === "attack" ? "security" : undefined })}
             className="flex flex-col gap-3 rounded-md p-4 text-sm outline-none hover:bg-secondary focus-visible:outline-ring-inset sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">

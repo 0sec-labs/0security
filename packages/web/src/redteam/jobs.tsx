@@ -16,6 +16,7 @@ export function useStartJob() {
   const run = (config: string | undefined, kind: JobKind, unsafeNoIsolation = false, rerun: Rerun = {}): Promise<JobView | undefined> =>
     start.mutateAsync({
       ...(config ? { config } : {}), kind, ...(unsafeNoIsolation ? { unsafeNoIsolation: true } : {}),
+      ...(rerun.suggestPrompts ? { suggestPrompts: rerun.suggestPrompts } : {}),
       ...(rerun.onlyFailed ? { onlyFailed: rerun.onlyFailed } : {}), ...(rerun.resume ? { resume: rerun.resume } : {}),
     }).catch((error: unknown) => {
       toast({ kind: error instanceof ApiError && error.status === 409 ? "info" : "error", title: "Not started", description: errorText(error, "Could not start the job.") });
@@ -25,11 +26,12 @@ export function useStartJob() {
 }
 
 /** Header and empty-state action: runs `?config=` (evals when the config has an evals block). */
-export function RunButton({ config, variant = "accent", size = "sm" }: { config: string | undefined; variant?: "accent" | "secondary" | "outline"; size?: "sm" | "default" }) {
+export function RunButton({ config, security, variant = "accent", size = "sm" }: { config: string | undefined; security?: boolean; variant?: "accent" | "secondary" | "outline"; size?: "sm" | "default" }) {
   const jobs = useRedteamJobs(config);
   const { run, pending } = useStartJob();
   const offered = jobs.data?.config;
   const busy = Boolean(offered && jobs.data?.jobs.some(job => job.status === "running" && sameConfig(job.config, offered.path)));
+  if (security !== undefined && (!offered || (offered.kind !== "evals") !== security)) return null;
   if (offered && !offered.exists) return null;
   const kind = offered?.kind ?? "run";
   return <Button variant={variant} size={size} disabled={!offered || pending || busy} onClick={() => void run(config, kind)}>
@@ -45,7 +47,7 @@ export function RerunButton({ config, kind }: { config: string | undefined; kind
   const chosen: JobKind | undefined = kind === "eval" ? "evals" : kind === "attack" ? "run" : kind ?? jobs.data?.config.kind;
   return <Button variant="secondary" size="sm" disabled={!chosen || pending || jobs.data?.config.exists === false} onClick={() => {
     if (!chosen) return;
-    void run(config, chosen).then(job => { if (job) navigate(withConfig("/redteam", config)); });
+    void run(config, chosen).then(job => { if (job) navigate(withConfig(chosen === "evals" ? "/redteam" : "/redteam/security", config)); });
   }}><RotateCcw aria-hidden="true" />Re-run</Button>;
 }
 
@@ -67,19 +69,19 @@ function RerunJobButton({ config, rerun, icon, label }: { config: string | undef
   const offered = jobs.data?.config;
   const busy = Boolean(offered && jobs.data?.jobs.some(job => job.status === "running" && sameConfig(job.config, offered.path)));
   return <Button variant="secondary" size="sm" disabled={!offered?.exists || offered.kind !== "run" || pending || busy} onClick={() => {
-    void run(config, "run", false, rerun).then(job => { if (job) navigate(withConfig("/redteam", config)); });
+    void run(config, "run", false, rerun).then(job => { if (job) navigate(withConfig("/redteam/security", config)); });
   }}>{icon}{label}</Button>;
 }
 
 const sameConfig = (relative: string, absolute: string): boolean => absolute === relative || absolute.endsWith(`/${relative}`) || absolute.endsWith(`\\${relative}`);
 
 /** Running jobs, and the ones that ended while this page was open, each live. `sameConfig`: only jobs of the page's config; `runningOnly`: no ended jobs. */
-export function RedteamJobsStrip({ config, sameConfig: own = false, runningOnly = false }: { config: string | undefined; sameConfig?: boolean; runningOnly?: boolean }) {
+export function RedteamJobsStrip({ config, security, sameConfig: own = false, runningOnly = false }: { config: string | undefined; security?: boolean; sameConfig?: boolean; runningOnly?: boolean }) {
   const jobs = useRedteamJobs(config);
   const [mounted] = useState(() => Date.now());
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const path = jobs.data?.config.path;
-  const shown = (jobs.data?.jobs ?? []).filter(job => !hidden.has(job.id) && (!own || (path !== undefined && sameConfig(job.config, path)))
+  const shown = (jobs.data?.jobs ?? []).filter(job => (security === undefined || (job.kind === "run" || job.kind === "proof") === security) && !hidden.has(job.id) && (!own || (path !== undefined && sameConfig(job.config, path)))
     && (job.status === "running" || (!runningOnly && job.endedAt !== undefined && Date.parse(job.endedAt) >= mounted - 60_000)));
   if (!shown.length) return null;
   return <section aria-label="Jobs" className="flex min-w-0 flex-col gap-3">
@@ -107,7 +109,8 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
   const now = useNow(running);
   const box = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
-  const href = jobRunHref(job);
+  const href = job.suggestPrompts && job.runId && jobDone(job.status)
+    ? withConfig("/optimization", job.config, { run: job.runId }) : jobRunHref(job);
   return <Card className="gap-3 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <StatusBadge tone={JOB_TONE[job.status]} dot>{JOB_LABEL[job.status]}</StatusBadge>
@@ -118,7 +121,7 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
       {job.reason ? <span className="text-xs text-muted-foreground-1">{job.reason}</span> : null}
       <span className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{elapsed(job.startedAt, job.endedAt, now)}</span>
       {running ? <Button variant="outline" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>Cancel</Button> : null}
-      {href ? <Button variant="secondary" size="sm" render={<Link to={href} />}>{job.kind === "proof" ? "Open proof" : "Open run"}</Button> : null}
+      {href ? <Button variant="secondary" size="sm" render={<Link to={href} />}>{job.suggestPrompts ? "Compare variants" : job.kind === "proof" ? "Open proof" : "Open run"}</Button> : null}
       {job.needsUnsafe ? <Button variant="warning" size="sm" disabled={pending} onClick={() => setConfirm(true)}>Run without isolation</Button> : null}
       {!running && onDismiss ? <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={onDismiss}><X aria-hidden="true" /></Button> : null}
     </div>
@@ -126,6 +129,6 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
     <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Run without isolation?"
       description={`The targets in ${job.config} run on this machine with your access.`}
       confirmLabel="Run" destructive pending={pending} spinner
-      onConfirm={() => void run(job.config, job.kind, true, { ...(job.onlyFailed ? { onlyFailed: job.onlyFailed } : {}), ...(job.resume ? { resume: job.resume } : {}) }).then(() => { setConfirm(false); onDismiss?.(); })} />
+      onConfirm={() => void run(job.config, job.kind, true, { ...(job.suggestPrompts ? { suggestPrompts: job.suggestPrompts } : {}), ...(job.onlyFailed ? { onlyFailed: job.onlyFailed } : {}), ...(job.resume ? { resume: job.resume } : {}) }).then(() => { setConfirm(false); onDismiss?.(); })} />
   </Card>;
 }

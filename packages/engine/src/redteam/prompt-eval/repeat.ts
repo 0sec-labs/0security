@@ -45,6 +45,7 @@ interface AttemptCell {
   durationMs?: number;
   retries?: number;
   costUsd?: number;
+  costSource?: "reported" | "estimated" | "cached" | "mixed";
   usage?: TokenUsage;
   cached?: true;
 }
@@ -80,13 +81,15 @@ export function foldAttempts<T extends AttemptCell>(cells: readonly T[]): T & { 
   const shown = cells.find(c => c.status === "fail") ?? cells.find(c => c.status === "inconclusive") ?? cells[0]!;
   const status: AssertionStatus = repeat.fail ? "fail" : repeat.inconclusive ? "inconclusive" : "pass";
   const sum = (pick: (c: T) => number | undefined): number | undefined => { const values = cells.map(pick).filter((v): v is number => v !== undefined); return values.length ? values.reduce((a, b) => a + b, 0) : undefined; };
-  const costUsd = sum(c => c.costUsd), retries = sum(c => c.retries), durationMs = sum(c => c.durationMs);
+  const costUsd = cells.every(c => c.costUsd !== undefined) ? sum(c => c.costUsd) : undefined, retries = sum(c => c.retries), durationMs = sum(c => c.durationMs);
   const usages = cells.map(c => c.usage).filter((u): u is TokenUsage => u !== undefined);
   const usage = usages.length ? usages.reduce((a, b) => ({ prompt: a.prompt + b.prompt, completion: a.completion + b.completion, total: a.total + b.total })) : undefined;
-  const { costUsd: _c, retries: _r, durationMs: _d, usage: _u, cached: _h, ...rest } = shown;
+  const sources = new Set(cells.map(c => c.costSource));
+  const source = sources.has(undefined) ? undefined : sources.size > 1 ? "mixed" : shown.costSource;
+  const { costUsd: _c, costSource: _source, retries: _r, durationMs: _d, usage: _u, cached: _h, ...rest } = shown;
   return {
     ...(rest as T), status,
-    ...(costUsd !== undefined ? { costUsd } : {}), ...(retries ? { retries } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(usage ? { usage } : {}),
+    ...(costUsd !== undefined ? { costUsd, ...(source ? { costSource: source } : {}) } : {}), ...(retries ? { retries } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(usage ? { usage } : {}),
     // A folded cell is cached only when every attempt was.
     ...(cells.every(c => c.cached) ? { cached: true as const } : {}),
     attempts, repeat,

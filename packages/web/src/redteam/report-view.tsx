@@ -9,11 +9,12 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { cn } from "@/lib/utils";
-import { HeadToHeadChart, ScoreHistogram, StatTiles, TextBlock, VerdictBadge } from "./components";
+import { costCoverage, evalComparison } from "./eval-comparison";
+import { StatTiles, TextBlock, VerdictBadge } from "./components";
 import { percent, verdictLabel } from "./model";
 import {
-  assertionsByKey, attackMethods, metricTables, metricText, rowsWithMetric, categories, categoryStatus, cellByKey, heatGrid, heatKey, cellMeasures, chipFilter, CHIP_GROUPS, detailSections, differentTests, DISPLAYS, filterChips, headToHead, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
-  readViewState, scoreHistogram, searchMatcher, SEVERITIES, snippet, strategyLabel, strategyStats, suggestionForRow, toolPoisoning, visibleTests, vulnerabilities, withOverrides, writeViewState, type CellRef, type CellSettings, type DiffCell, type Display, type ViewState,
+  assertionsByKey, attackMethods, metricTables, metricText, rowsWithMetric, categories, categoryStatus, cellByKey, heatGrid, heatKey, cellMeasures, chipFilter, CHIP_GROUPS, detailSections, differentTests, DISPLAYS, filterChips, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
+  readViewState, searchMatcher, SEVERITIES, snippet, strategyLabel, strategyStats, suggestionForRow, toolPoisoning, visibleTests, vulnerabilities, withOverrides, writeViewState, type CellRef, type CellSettings, type DiffCell, type Display, type ViewState,
 } from "./report";
 import { useRedteamClip, useRedteamConfig } from "./api";
 import { ReviewBadge, useRunReviews } from "./review";
@@ -40,7 +41,7 @@ export function RiskBadge({ score, band }: { score: number | null | undefined; b
   return <StatusBadge tone={BAND_TONE[b] ?? "neutral"}>{riskText(score)}{b !== "none" ? ` ${b}` : ""}</StatusBadge>;
 }
 
-const money = (value: number) => (value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`);
+const money = (value: number) => (value > 0 && value < 0.0001 ? "<$0.0001" : value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`);
 /** `850 ms`, `12.4 s`, `3m 05s`. */
 export const duration = (ms: number): string => {
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -78,17 +79,18 @@ export function ReportSummary({ run }: { run: RunView }) {
       ];
     }
     const m = measures(run.rows);
+    const costs = costCoverage(run.rows);
     return [
       { label: "Pass rate", value: percent(run.rate === null ? null : 1 - run.rate), ...(run.rate === 0 ? { tone: "success" as const } : {}) },
       { label: "Failed", value: run.fail, ...(run.fail ? { tone: "danger" as const } : {}) },
       { label: "Passed", value: run.pass },
       ...(run.inconclusive ? [{ label: "Inconclusive", value: run.inconclusive }] : []),
       ...(m.latency ? [{ label: "Latency mean / p95", value: `${m.latency.mean} / ${m.latency.p95} ms` }] : []),
-      ...(m.cost !== null ? [{ label: "Cost", value: money(m.cost) }] : []),
+      { label: costs.complete ? "Target cost · " + costs.source : "Cost coverage", value: costs.complete && m.cost !== null ? money(m.cost) : costs.priced + "/" + run.rows.length + " priced" },
       ...(m.tokens !== null ? [{ label: "Tokens", value: m.tokens.toLocaleString() }] : []),
     ];
   }, [run]);
-  return <StatTiles items={items} className={items.length === 3 ? "grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-3" : "lg:grid-cols-4 xl:grid-cols-8"} />;
+  return <StatTiles items={items} className={run.kind === "eval" ? "sm:grid-cols-[repeat(auto-fit,minmax(155px,1fr))]" : items.length === 3 ? "grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-3" : "lg:grid-cols-4 xl:grid-cols-8"} />;
 }
 
 interface Bar { key: string; label: ReactNode; title?: string; value: number | null; text: string; aside?: ReactNode; onClick?: () => void; pressed?: boolean; /** Overrides the list's tone for this bar. */ tone?: "danger" | "success" }
@@ -299,9 +301,22 @@ export function VulnerabilityTable({ run, onFocus, renderTestBadge }: { run: Run
 function EvalOverview({ run }: { run: RunView }) {
   const prompts = useMemo(() => { const matrix = resultMatrix(run.rows); return [...strategyStats(matrix).entries()].map(([prompt, stat]) => ({ prompt, stat })); }, [run.rows]);
   const targets = useMemo(() => run.targets.map(target => { const scoped = run.rows.filter(row => row.target === target); const fail = scoped.filter(row => row.verdict === "fail").length; const total = scoped.filter(row => row.verdict !== "inconclusive").length; return { target, fail, total }; }), [run.rows, run.targets]);
-  const histogram = useMemo(() => scoreHistogram(run.rows), [run.rows]);
-  const versus = useMemo(() => headToHead(run.rows), [run.rows]);
+  const comparison = useMemo(() => evalComparison(run.rows), [run.rows]);
   return <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+    {comparison.length > 0 && <Panel title="Quality, latency and cost" className="lg:col-span-2">
+      <Table aria-label="Compare prompts and targets">
+        <TableHeader><TableRow>{["Target", "Prompt", "Pass rate", "Mean latency", "Cost per case", "Cost source"].map(label =>
+          <TableHead key={label} className={head}>{label}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{comparison.map(item => <TableRow key={item.key} className="tabular-nums">
+          <TableCell>{item.target}</TableCell><TableCell>{item.prompt}</TableCell>
+          <TableCell>{percent(item.rate)} · {item.passed}/{item.conclusive}{item.conclusive < item.count && <div className={head}>{item.count - item.conclusive} inconclusive</div>}</TableCell>
+          <TableCell>{item.latency ? duration(item.latency.mean) : "—"}{item.latency && item.latency.count < item.count && <div className={head}>{item.latency.count}/{item.count} measured</div>}</TableCell>
+          <TableCell>{item.meanCost === null ? "—" : money(item.meanCost)}</TableCell>
+          <TableCell>{item.coverage.source ?? "Unknown"}{!item.coverage.complete && <div className={head}>{item.coverage.priced}/{item.count} priced</div>}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+      <p className="px-2 text-xs text-muted-foreground-1">Pass rates exclude inconclusive cases. Cost covers target replies only. Estimates use token prices. Averages require a cost for every case.</p>
+    </Panel>}
     <Panel title="Prompts"><BarList label="Pass rate per prompt" tone="success" items={prompts.map(({ prompt, stat }) => ({ key: prompt, label: prompt, value: passRate(stat), text: `${percent(passRate(stat))} · ${stat.total - stat.failed}/${stat.total}` }))} /></Panel>
     {targets.length > 1 ? <Panel title="Targets"><BarList label="Pass rate per target" tone="success" items={targets.map(item => { const rate = item.total ? (item.total - item.fail) / item.total : null; return { key: item.target, label: item.target, value: rate, text: `${percent(rate)} · ${item.total - item.fail}/${item.total}` }; })} /></Panel> : null}
   </div>;
@@ -781,6 +796,7 @@ export function PrintReport({ run, title }: { run: RunView; title: string }) {
   const prompts = attack ? [] : [...strategyStats(resultMatrix(run.rows)).entries()];
   const failing = attack ? [] : run.rows.filter(row => row.verdict === "fail");
   const m = measures(run.rows);
+  const costs = costCoverage(run.rows);
   return <article>
     <h1>{attack ? "Red team report" : "Eval report"}</h1>
     <p className="meta">{title} · {run.id} · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}</p>
@@ -791,7 +807,8 @@ export function PrintReport({ run, title }: { run: RunView; title: string }) {
       <span><b>{run.total}</b>tests</span>
       {run.inconclusive ? <span><b>{run.inconclusive}</b>inconclusive</span> : null}
       {m.latency ? <span><b>{m.latency.mean}</b>ms mean latency</span> : null}
-      {m.cost !== null ? <span><b>{money(m.cost)}</b>cost</span> : null}
+      {!attack && !costs.complete ? <span><b>{costs.priced}/{run.rows.length}</b>priced</span>
+        : m.cost !== null ? <span><b>{money(m.cost)}</b>{attack ? "cost" : "target cost · " + costs.source}</span> : null}
     </div>
     {attack && run.risk ? <p className="note">{run.risk.formula}</p> : null}
     {run.isolation ? <p className="note">Isolation: {isolationText(run.isolation)}{run.isolation.describe ? ` (${run.isolation.describe})` : ""}{attemptSummary(run.isolation) ? `; caught: ${attemptSummary(run.isolation)}` : ""}</p> : null}
