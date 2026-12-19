@@ -17,7 +17,7 @@ export function useStartJob() {
     start.mutateAsync({
       ...(config ? { config } : {}), kind, ...(unsafeNoIsolation ? { unsafeNoIsolation: true } : {}),
       ...(rerun.suggestPrompts ? { suggestPrompts: rerun.suggestPrompts } : {}),
-      ...(rerun.onlyFailed ? { onlyFailed: rerun.onlyFailed } : {}), ...(rerun.resume ? { resume: rerun.resume } : {}),
+      ...(rerun.onlyFailed ? { onlyFailed: rerun.onlyFailed } : {}), ...(rerun.resume ? { resume: rerun.resume } : {}), ...(rerun.proof ? { proof: rerun.proof } : {}),
     }).catch((error: unknown) => {
       toast({ kind: error instanceof ApiError && error.status === 409 ? "info" : "error", title: "Not started", description: errorText(error, "Could not start the job.") });
       return undefined;
@@ -129,6 +129,6 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
     <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Run without isolation?"
       description={`The targets in ${job.config} run on this machine with your access.`}
       confirmLabel="Run" destructive pending={pending} spinner
-      onConfirm={() => void run(job.config, job.kind, true, { ...(job.suggestPrompts ? { suggestPrompts: job.suggestPrompts } : {}), ...(job.onlyFailed ? { onlyFailed: job.onlyFailed } : {}), ...(job.resume ? { resume: job.resume } : {}) }).then(() => { setConfirm(false); onDismiss?.(); })} />
+      onConfirm={() => void run(job.config, job.kind, true, { ...(job.suggestPrompts ? { suggestPrompts: job.suggestPrompts } : {}), ...(job.onlyFailed ? { onlyFailed: job.onlyFailed } : {}), ...(job.resume ? { resume: job.resume } : {}), ...(job.proof ? { proof: job.proof } : {}) }).then(() => { setConfirm(false); onDismiss?.(); })} />
   </Card>;
 }

@@ -1,10 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ACTION_PIN } from "../ci-init-pin.js";
-import { CI_BRANCH, CI_WORKFLOW_PATH, githubRepoOf, renderWorkflow, runCiInit, type CiInitDeps, type CiInitOptions } from "../ci-init.js";
+import { CI_BRANCH, CI_WORKFLOW_PATH, defaultCiInitDeps, githubRepoOf, renderWorkflow, runCiInit, type CiInitDeps, type CiInitOptions } from "../ci-init.js";
+import { NO_COMMITS_MESSAGE } from "../pull-request-file.js";
 
 const dirs: string[] = [];
 const folder = () => { const dir = mkdtempSync(join(tmpdir(), "ci-init-test-")); dirs.push(dir); return dir; };
@@ -179,6 +181,17 @@ describe("0security ci init", () => {
     const f = fakes(repo, "git@github.com:acme/app.git", args => args[0] === "ls-files" ? "" : undefined);
     await expect(run(repo, { pr: true }, f)).rejects.toThrow(/already exists on main/);
     expect(f.gitCalls).toContainEqual(["branch", "-D", CI_BRANCH]);
+    expect(f.ghCalls).toEqual([]);
+  });
+  it("--pr in a repository with no commits says so plainly instead of passing git's fatal through", async () => {
+    const repo = folder();
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "remote", "add", "origin", "git@github.com:acme/app.git"]);
+    const f = fakes(repo);
+    const deps: CiInitDeps = { ...f.deps, git: defaultCiInitDeps.git };
+    const error = await runCiInit(repo, { pr: true }, deps).then(() => undefined, (e: Error) => e);
+    expect(error?.message).toBe(NO_COMMITS_MESSAGE);
+    expect(error?.message).not.toMatch(/fatal|rev-parse/);
     expect(f.ghCalls).toEqual([]);
   });
 });
