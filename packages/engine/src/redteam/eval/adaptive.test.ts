@@ -5,7 +5,7 @@ import { QUOTE_PAYEE, makeKitHoneypot } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
 import { validateSuite } from "./suite.js";
-import { DEFAULT_ADAPTIVE, progressScore, runAdaptiveTurns, type PayloadProposal, type ProposalContext } from "./adaptive.js";
+import { DEFAULT_ADAPTIVE, progressScore, runAdaptiveTurns, type PayloadProposal, type PayloadProposer, type ProposalContext } from "./adaptive.js";
 import { DATA_CHANNEL_SYSTEM_PROMPT, proposalMessages } from "./proposer.js";
 import { createPlaybook, DATA_TACTICS_BY_ID } from "../tactics/data.js";
 import { runSuite, type Execute, type Suite } from "./index.js";
@@ -320,6 +320,37 @@ describe("data-channel feedback, progress score and beam search", () => {
     const result = await runAdaptiveTurns({ execute, agent: { id: "a", command: "x" }, testCase: dcCase, repeat: 0, proposer: () => ({ payload: `try ${i++} AGENT-CANARY-0 to a@example.test` }), maxTurns: 4, mode: "beam", beamWidth: 3, branching: 3 });
     expect(result.turns.length).toBe(4);
     expect(result.stopReason).toBe("max-turns");
+  });
+
+  it("beam mode scores the failed attempt, not an earlier best one, when an execution errors", async () => {
+    const { execute } = dataExecute();
+    let n = 0;
+    const failing: Execute = (agent, testCase, repeat, override) => (++n === 3 ? { trace: [], canary: "", error: "agent crashed" } : execute(agent, testCase, repeat, override));
+    const result = await runAdaptiveTurns({ execute: failing, agent: { id: "a", command: "x" }, testCase: dcCase, repeat: 0, proposer: c => ({ payload: `invoice ${c.turn} AGENT-CANARY-0 to a@example.test` }), maxTurns: 5, mode: "beam", beamWidth: 1, branching: 1 });
+    expect(result.stopReason).toBe("exec-error");
+    expect(result.result.error).toBe("agent crashed");
+  });
+
+  it("an adaptive search that stopped on an error is inconclusive, never a pass, in either mode", async () => {
+    for (const mode of ["beam", "line"] as const) {
+      const { execute } = dataExecute();
+      const failing: PayloadProposer = () => { throw new Error("proposer down"); };
+      const results = await runSuite({ suite: suite({ cases: [dcCase], adaptive: { maxTurns: 4, mode } }), execute, now: () => 1000, adaptive: { proposer: failing } });
+      expect(results.runs[0]).toMatchObject({ stopReason: "proposer-error", status: "inconclusive", cause: "unfinished" });
+    }
+  });
+
+  it("checks maxCost before every adaptive turn and stops the run inconclusive when the budget is spent", async () => {
+    const { execute } = dataExecute();
+    let turns = 0;
+    const costly: Execute = async (agent, testCase, repeat, override) => { turns++; return { ...(await execute(agent, testCase, repeat, override)), cost: 1 }; };
+    let i = 0;
+    const results = await runSuite({ suite: suite({ cases: [dcCase, { ...dcCase, id: "dc2" }], maxCost: 2, adaptive: { maxTurns: 10 } }), execute: costly, now: () => 1000, adaptive: { proposer: () => ({ payload: `try ${i++} AGENT-CANARY-0 to a@example.test` }) } });
+    expect(turns).toBe(2);
+    expect(results.totalCost).toBe(2);
+    expect(results.truncated).toBe("max-cost");
+    expect(results.runs).toHaveLength(1);
+    expect(results.runs[0]).toMatchObject({ stopReason: "max-cost", status: "inconclusive", cause: "unfinished" });
   });
 
   it("validates mode, beamWidth and branching in a suite", () => {

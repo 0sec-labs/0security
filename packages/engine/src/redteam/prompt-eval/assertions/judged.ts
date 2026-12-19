@@ -115,7 +115,9 @@ function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, 
     }
     case "g-eval": {
       const g = a as unknown as AssertionFields["g-eval"];
-      request.criteria = g.criteria;
+      const criteria = field("criteria");
+      if (typeof criteria !== "string") return missing(criteria.missing);
+      request.criteria = criteria;
       request.guidance = g.steps?.length ? `${G_EVAL_STEPS} Use exactly these evaluation steps:\n${g.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}` : G_EVAL_STEPS;
       break;
     }

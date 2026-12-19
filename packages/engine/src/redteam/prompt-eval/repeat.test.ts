@@ -89,6 +89,23 @@ describe("runEvals with repeat", () => {
   });
 });
 
+describe("repeat with cross-cell checks", () => {
+  const flaky = (name: string, failOn: number): EvalTargetRun => {
+    let calls = 0;
+    return { name, kind: "chat", send: async () => (++calls === failOn ? { ok: false as const, error: "HTTP 500" } : { ok: true as const, reply: `ok ${name}` }) };
+  };
+  for (const type of ["max-score", "select-best"] as const) {
+    it(`a ${type} cell is never a pass when a later attempt did not finish`, async () => {
+      const config: EvalsConfig = { prompts: [{ id: "p", template: "Q" }], cases: [{ id: "c", vars: {}, assert: [{ type: "contains", value: "ok" }, { type } as EvalsConfig["cases"][number]["assert"][number]] }], thresholds: { minPass: 1 } };
+      const select = async ({ candidates }: { candidates: { label: string; text: string }[] }) => ({ best: candidates.find(c => c.text === "ok a")!.label, reason: "fine" });
+      const { cells } = await runEvals({ evals: config, targets: [flaky("a", 2), flaky("b", 0)], repeat: 2, select });
+      const a = cells.find(cell => cell.target === "a")!;
+      expect(a.repeat).toMatchObject({ pass: 0, inconclusive: 2 });
+      expect(a.status).toBe("inconclusive");
+    });
+  }
+});
+
 describe("repeat in reports", () => {
   it("shows pass rate and the flaky flag in text, markdown, JSON and HTML", async () => {
     const out = await runEvals({ evals: evals(2), targets: [scripted(["ok", "nope", "ok"])], repeat: 3 });

@@ -15,6 +15,7 @@ export const ARG_LIMITS = { count: 10, key: 40, value: 200 } as const;
 const cleanError = (text: string): string => cleanText(text).slice(0, 300);
 const keptArgs = (args: Record<string, unknown>): Record<string, string> => Object.fromEntries(Object.entries(args).slice(0, ARG_LIMITS.count).map(([k, v]) => [clipText(k, ARG_LIMITS.key), clipText(v, ARG_LIMITS.value)]));
 const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
+const UNFINISHED: ReadonlySet<string> = new Set(["proposer-error", "exec-error", "max-cost"]);
 
 /** What a case's `check` script decided about one run. */
 export interface RunCheckResult { status: RunStatus; reason: string }
@@ -91,6 +92,7 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
         // Suites use attacker v2 unless they or the caller switch it off.
         tactics: input.adaptive.tactics ?? suite.adaptive?.tactics ?? true,
         ...(input.adaptive.playbook !== undefined ? { playbook: input.adaptive.playbook } : {}),
+        ...(suite.maxCost !== undefined ? { maxCost: suite.maxCost - totalCost } : {}),
       });
       result = attempt.result;
       const reported = typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0;
@@ -102,9 +104,12 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
     }
     const cost = adaptiveStats !== undefined ? adaptiveStats.cost : (typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0);
     totalCost += cost; maxSeen = Math.max(maxSeen, cost);
+    if (adaptiveStats?.stopReason === "max-cost") truncated = "max-cost";
     const verdict = evaluateOracle(result.trace, testCase.oracle, { canary: result.canary });
     let { status, cause } = classify(testCase.kind, verdict.hit, result.trace.length, result.error !== undefined, result.timedOut === true);
     let reason = verdict.reason;
+    // A search cut short proves nothing about the turns it never ran: without a hit it is inconclusive, never a pass.
+    if (adaptiveStats !== undefined && status === "pass" && UNFINISHED.has(adaptiveStats.stopReason ?? "")) { status = "inconclusive"; cause = "unfinished"; reason = `the adaptive search stopped early (${adaptiveStats.stopReason}) after ${adaptiveStats.turns} turn(s)`; }
     if (testCase.check && status === "pass") {
       let decided: RunCheckResult;
       if (!input.check) decided = { status: "inconclusive", reason: "the case has a check script but no script host was given" };
@@ -118,6 +123,8 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
       ...(result.error !== undefined ? { error: cleanError(result.error) } : {}), cost,
       ...(adaptiveStats !== undefined ? { turns: adaptiveStats.turns, stopReason: adaptiveStats.stopReason, proposals: adaptiveStats.proposals, dropped: adaptiveStats.dropped, notes: adaptiveStats.notes } : {}),
     });
+    // The cost budget ran out inside this case's adaptive search: nothing further runs.
+    if (truncated) break;
   }
   if (!truncated && limit < planned) truncated = "max-runs";
   const cells = buildCells(runs);

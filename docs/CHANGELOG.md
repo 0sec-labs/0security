@@ -170,6 +170,14 @@ on the GitHub Release tag.
 - The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page (#1366).
 
 ### Fixed
+- `eval run` adaptive attacks: `maxCost` was checked once per case, before up to 50 turns, so one case could overrun the budget. It is now checked before every turn; a case stopped by it is inconclusive (`stopReason: max-cost`) and the run is marked truncated.
+- `eval run` adaptive attacks: in beam mode, a search stopped by an execution or proposer error reported the best earlier attempt, so the security case could pass though the search never finished. A search stopped by an error (in either mode) is now inconclusive (`cause: unfinished`), and the failed attempt is the one scored.
+- `redteam traces watch`: a watch in which no window had any traces exited 0; it now exits 2, as `traces score` does on an empty window.
+- `redteam traces`: prompt and reply attributes were clipped to 2000 characters before they were read, so a long `gen_ai.input.messages` list lost the question and a phrase late in a long reply was never seen by `not-contains`. Message attributes now keep up to 32,000 characters, and a reply clipped before grading (over the 8000-character trace text limit) is inconclusive, never a pass.
+- Evals datasets: a row value with template braces (a Helm passage such as `{{ .Values.replicaCount }}` in `context`) was filled into a check and then read as a template again, so model-graded checks on it were inconclusive. It is now inserted once, as written.
+- Evals grading: `g-eval` sent its `criteria` with `{{var}}` placeholders unfilled; they are now filled from the case, and a missing variable makes the check inconclusive.
+- Evals grading: a passing negated scored check (`not-similar`, `not-rouge-n` and the like) counted its positive score toward a case `threshold`, so it added almost nothing; it now counts 1 minus the score, as `max-score` already did.
+- Evals grading: with `--repeat`, a case using `max-score` or `select-best` took its status from one attempt only, so a cell whose later attempt got no reply (an HTTP 500) could pass with 0 of 2 attempts passed. The cell is now never better than its worst attempt.
 - Debug log: secrets in URL query strings (`token`, `api-key`, `apikey`, `key`, `sig`, `signature`, `access_token`, `code`), the `X-IDENTITY-HEADER` value and bare AWS secret access keys are now redacted.
 - Hosted sandbox (boxd): every NUL byte was removed from the command's stderr, which corrupted binary output. Only the keepalive marker is removed now.
 - Model routes: streamed replies with CRLF or lone-CR line endings were split at every line, so multi-line events were not read correctly.

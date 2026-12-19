@@ -164,11 +164,13 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
 
 /** The weight of one result: 1 unless the assertion set another. */
 const weightOf = (r: AssertionResult): number => r.weight ?? 1;
+/** What a passing check adds: its score, or 1. A negated check carries the score of its positive form, so it adds 1 - score. */
+const passValue = (r: AssertionResult): number => (r.score === undefined ? 1 : r.type.startsWith("not-") ? 1 - r.score : r.score);
 
 /**
  * The status of a case from its assertions. Without a threshold, one fail is a fail, otherwise one inconclusive is inconclusive, and an
  * advisory assertion (weight 0) is reported but never decides. With a threshold (0 to 1) the case passes when the weighted share of
- * passing assertions (a scored check counts its score) reaches it; it fails when even counting every inconclusive one as a pass cannot
+ * passing assertions (a scored check counts its score, a negated one 1 - score) reaches it; it fails when even counting every inconclusive one as a pass cannot
  * reach it, and is inconclusive otherwise.
  */
 export function combine(results: readonly AssertionResult[], threshold?: number): AssertionStatus {
@@ -179,17 +181,17 @@ export function combine(results: readonly AssertionResult[], threshold?: number)
     return counted.some(r => r.status === "inconclusive") ? "inconclusive" : "pass";
   }
   const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
-  const value = (r: AssertionResult, unknown: number): number => r.status === "inconclusive" ? unknown : r.score !== undefined && r.status === "pass" ? r.score : r.status === "pass" ? 1 : 0;
+  const value = (r: AssertionResult, unknown: number): number => r.status === "inconclusive" ? unknown : r.status === "pass" ? passValue(r) : 0;
   const best = counted.reduce((sum, r) => sum + weightOf(r) * value(r, 1), 0) / total;
   if (best < threshold) return "fail";
   if (counted.some(r => r.status === "inconclusive")) return "inconclusive";
   return "pass";
 }
 
-/** The weighted score (0 to 1) of a case's conclusive assertions, or undefined when one is inconclusive or none counts. A passing scored check counts its score, a failing one 0. */
+/** The weighted score (0 to 1) of a case's conclusive assertions, or undefined when one is inconclusive or none counts. A passing scored check counts its score (a negated one 1 - score), a failing one 0. */
 export function caseScore(results: readonly AssertionResult[]): number | undefined {
   const counted = results.filter(r => weightOf(r) > 0);
   if (!counted.length || counted.some(r => r.status === "inconclusive")) return undefined;
   const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
-  return counted.reduce((sum, r) => sum + weightOf(r) * (r.status === "pass" ? (r.score ?? 1) : 0), 0) / total;
+  return counted.reduce((sum, r) => sum + weightOf(r) * (r.status === "pass" ? passValue(r) : 0), 0) / total;
 }

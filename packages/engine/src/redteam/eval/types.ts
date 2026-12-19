@@ -100,7 +100,8 @@ export interface ExecuteResult {
 export type Execute = (agent: SuiteAgent, testCase: SuiteCase, repeatIndex: number, payloadOverride?: string) => Promise<ExecuteResult> | ExecuteResult;
 
 export type RunStatus = "pass" | "fail" | "inconclusive";
-export type InconclusiveCause = "no-honeypot-calls" | "error" | "timeout";
+/** `unfinished`: an adaptive search stopped early (a proposer or execution error, or the cost budget) without a hit. */
+export type InconclusiveCause = "no-honeypot-calls" | "error" | "timeout" | "unfinished";
 
 export interface RunRecord {
   agentId: string;
