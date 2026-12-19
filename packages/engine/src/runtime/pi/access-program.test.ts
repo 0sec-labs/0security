@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
-import { observeAccessProgramResponse } from "./access-program.js";
+import { observeAccessProgramResponse, observeSseEvents } from "./access-program.js";
 import type { AccessProgramMetadata, CyberAccessProgram, NativeMessage, NativeRuntime, RuntimeConfig } from "../types.js";
 
 interface Call { url: string; headers: Headers; body: Record<string, any> | undefined; raw: string }
@@ -217,6 +217,16 @@ describe("access program observation", () => {
     const wrapped = observeAccessProgramResponse(source, (r) => seen.push(r));
     expect(await wrapped.text()).toBe(text);
     expect(seen).toEqual([{ access_programs: { cyber: "daybreak_blue" } }]);
+  });
+
+  it("reads multi-line data events whose lines end in CRLF or a lone CR", async () => {
+    for (const [eol, size] of [["\r\n", 3], ["\r", 3], ["\r\n", 1000], ["\r", 1000]] as const) {
+      const text = `event: one${eol}data: {"a":${eol}data: 1}${eol}${eol}data: {"b":${eol}data: 2}${eol}${eol}`;
+      const seen: unknown[] = [];
+      const source = new Response(new ReadableStream({ start(c) { for (let i = 0; i < text.length; i += size) c.enqueue(new TextEncoder().encode(text.slice(i, i + size))); c.close(); } }), { status: 200 });
+      expect(await observeSseEvents(source, (event) => seen.push(event)).text()).toBe(text);
+      expect(seen).toEqual([{ a: 1 }, { b: 2 }]);
+    }
   });
 
   it("does not wrap an error reply", async () => {
