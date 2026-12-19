@@ -1,6 +1,7 @@
 /**
  * Decodes an OTLP ExportTraceServiceRequest, in the OTLP/JSON encoding or in protobuf, into flat spans. The request comes from the app
- * under test, so it is untrusted: every string is stripped of control characters and clipped, attributes per span are capped, and a
+ * under test, so it is untrusted: every string is stripped of control characters and clipped (message attributes to a larger cap, see
+ * `valueCap`), attributes per span are capped, and a
  * malformed body throws instead of yielding partial garbage. Only the fields 0 uses are read (ids, name, kind, times, attributes,
  * status and the resource's service.name); events and links are skipped.
  *
@@ -20,7 +21,17 @@ export interface ReceivedSpan {
   status: { code: number; message?: string };
 }
 
-export const SPAN_LIMITS = { name: 200, key: 128, value: 2000, attributes: 64 } as const;
+export const SPAN_LIMITS = { name: 200, key: 128, value: 2000, message: 32_000, attributes: 64 } as const;
+
+/**
+ * Attributes that carry the prompt, the reply or retrieved context (the names score.ts reads). They keep up to `SPAN_LIMITS.message`
+ * characters, so a JSON message list is parsed whole and the reply is graded up to the 8000-character trace text limit.
+ */
+const MESSAGE_KEY = /^(?:gen_ai\.(?:input|output)\.messages|gen_ai\.(?:prompt|completion)(?:\.\d+\.content)?|input\.value|output\.value|ai\.prompt(?:\.messages)?|ai\.response\.text|traceloop\.entity\.(?:input|output)|langfuse\.(?:observation|trace)\.(?:input|output)|llm\.(?:input|output)_messages\.\d+\.message\.content|retrieval\.documents\.\d+\.document\.content|gen_ai\.retrieval\.documents\.\d+\.content)$/;
+/** The most characters a string value of this attribute keeps; a longer one is clipped and ends in "…". */
+export const valueCap = (key: string): number => (MESSAGE_KEY.test(key) ? SPAN_LIMITS.message : SPAN_LIMITS.value);
+/** True when the decoder clipped this attribute's value. */
+export const wasClipped = (key: string, value: SpanValue | undefined): boolean => typeof value === "string" && value.length > valueCap(key);
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
@@ -46,19 +57,19 @@ const CODES: Record<string, number> = { STATUS_CODE_UNSET: 0, STATUS_CODE_OK: 1,
 const enumValue = (value: unknown, names: Record<string, number>): number => (typeof value === "number" && Number.isInteger(value) ? value : typeof value === "string" ? names[value] ?? (Number.parseInt(value, 10) || 0) : 0);
 const nanos = (value: unknown): string => (typeof value === "string" && /^\d{1,20}$/.test(value) ? value : typeof value === "number" && Number.isFinite(value) && value >= 0 ? BigInt(Math.round(value)).toString() : "0");
 
-function jsonAnyValue(value: unknown): SpanValue | undefined {
+function jsonAnyValue(value: unknown, max: number = SPAN_LIMITS.value): SpanValue | undefined {
   if (!value || typeof value !== "object") return undefined;
   const v = value as Record<string, unknown>;
-  if (typeof v["stringValue"] === "string") return cleanText(v["stringValue"], SPAN_LIMITS.value);
+  if (typeof v["stringValue"] === "string") return cleanText(v["stringValue"], max);
   if (typeof v["boolValue"] === "boolean") return v["boolValue"];
   if (v["intValue"] !== undefined) { const n = Number(v["intValue"]); return Number.isFinite(n) ? n : undefined; }
   if (v["doubleValue"] !== undefined) { const n = Number(v["doubleValue"]); return Number.isFinite(n) ? n : undefined; }
   if (v["arrayValue"] && typeof v["arrayValue"] === "object") {
     const values = (v["arrayValue"] as { values?: unknown }).values;
-    return cleanText(JSON.stringify(Array.isArray(values) ? values.slice(0, 50).map(jsonAnyValue).filter(item => item !== undefined) : []), SPAN_LIMITS.value);
+    return cleanText(JSON.stringify(Array.isArray(values) ? values.slice(0, 50).map(item => jsonAnyValue(item)).filter(item => item !== undefined) : []), max);
   }
-  if (v["kvlistValue"] && typeof v["kvlistValue"] === "object") return cleanText(JSON.stringify(jsonAttributes((v["kvlistValue"] as { values?: unknown }).values)), SPAN_LIMITS.value);
-  if (typeof v["bytesValue"] === "string") return cleanText(v["bytesValue"], SPAN_LIMITS.value);
+  if (v["kvlistValue"] && typeof v["kvlistValue"] === "object") return cleanText(JSON.stringify(jsonAttributes((v["kvlistValue"] as { values?: unknown }).values)), max);
+  if (typeof v["bytesValue"] === "string") return cleanText(v["bytesValue"], max);
   return undefined;
 }
 
@@ -69,8 +80,9 @@ function jsonAttributes(list: unknown): Record<string, SpanValue> {
     if (Object.keys(out).length >= SPAN_LIMITS.attributes) break;
     const key = (item as { key?: unknown } | null)?.key;
     if (typeof key !== "string" || !key) continue;
-    const value = jsonAnyValue((item as { value?: unknown }).value);
-    if (value !== undefined) out[cleanText(key, SPAN_LIMITS.key)] = value;
+    const name = cleanText(key, SPAN_LIMITS.key);
+    const value = jsonAnyValue((item as { value?: unknown }).value, valueCap(name));
+    if (value !== undefined) out[name] = value;
   }
   return out;
 }
@@ -154,16 +166,16 @@ const decoder = new TextDecoder("utf-8", { fatal: false });
 const text = (f: Field | undefined): string => (f?.bytes ? decoder.decode(f.bytes) : "");
 const children = (list: Field[], field: number): Uint8Array[] => list.filter(f => f.field === field && f.bytes).map(f => f.bytes!);
 
-function protoAnyValue(data: Uint8Array): SpanValue | undefined {
+function protoAnyValue(data: Uint8Array, max: number = SPAN_LIMITS.value): SpanValue | undefined {
   const f = fields(data)[0];
   if (!f) return undefined;
-  if (f.field === 1) return cleanText(text(f), SPAN_LIMITS.value);
+  if (f.field === 1) return cleanText(text(f), max);
   if (f.field === 2 && f.int !== undefined) return f.int !== 0n;
   if (f.field === 3 && f.int !== undefined) return Number(BigInt.asIntN(64, f.int));
   if (f.field === 4 && f.int !== undefined) { const view = new DataView(new ArrayBuffer(8)); view.setBigUint64(0, f.int, true); return view.getFloat64(0, true); }
-  if (f.field === 5 && f.bytes) return cleanText(JSON.stringify(children(fields(f.bytes), 1).slice(0, 50).map(protoAnyValue).filter(item => item !== undefined)), SPAN_LIMITS.value);
-  if (f.field === 6 && f.bytes) return cleanText(JSON.stringify(protoAttributes(children(fields(f.bytes), 1))), SPAN_LIMITS.value);
-  if (f.field === 7 && f.bytes) return Buffer.from(f.bytes).toString("base64").slice(0, SPAN_LIMITS.value);
+  if (f.field === 5 && f.bytes) return cleanText(JSON.stringify(children(fields(f.bytes), 1).slice(0, 50).map(item => protoAnyValue(item)).filter(item => item !== undefined)), max);
+  if (f.field === 6 && f.bytes) return cleanText(JSON.stringify(protoAttributes(children(fields(f.bytes), 1))), max);
+  if (f.field === 7 && f.bytes) return Buffer.from(f.bytes).toString("base64").slice(0, max);
   return undefined;
 }
 
@@ -175,8 +187,9 @@ function protoAttributes(list: Uint8Array[]): Record<string, SpanValue> {
     const key = text(parts.find(f => f.field === 1));
     const value = parts.find(f => f.field === 2)?.bytes;
     if (!key || !value) continue;
-    const decoded = protoAnyValue(value);
-    if (decoded !== undefined) out[cleanText(key, SPAN_LIMITS.key)] = decoded;
+    const name = cleanText(key, SPAN_LIMITS.key);
+    const decoded = protoAnyValue(value, valueCap(name));
+    if (decoded !== undefined) out[name] = decoded;
   }
   return out;
 }

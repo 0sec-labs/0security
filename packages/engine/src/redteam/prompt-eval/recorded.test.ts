@@ -25,7 +25,7 @@ describe("recorded replies", () => {
     expect(cells[2]!.latencyMs).toBeUndefined();
   });
 
-  it("reads keyed replies, runs only the cells that have one, and notes the rest", async () => {
+  it("reads keyed replies and counts a cell with no recorded reply as inconclusive, never skipped", async () => {
     const replies = parseRecordedReplies(JSON.stringify([
       { case: "c1", prompt: "p1", output: "hi", target: "bot-a" },
       { case: "c1", output: "nope", target: "bot-b" },
@@ -33,9 +33,12 @@ describe("recorded replies", () => {
     ]));
     const plan = planRecorded(evals, replies);
     const { cells } = await runEvals({ evals: plan.evals, targets: plan.targets, ...(plan.include ? { include: plan.include } : {}) });
-    expect(cells.map(c => `${c.target} ${c.prompt}/${c.case}:${c.status}`)).toEqual(["bot-a p1/c1:pass", "bot-b p1/c1:fail", "bot-b p2/c1:fail"]);
+    expect(cells.map(c => `${c.target} ${c.prompt}/${c.case}:${c.status}`)).toEqual(["bot-a p1/c1:pass", "bot-a p2/c1:inconclusive", "bot-a p1/c2:inconclusive", "bot-a p2/c2:inconclusive", "bot-b p1/c1:fail", "bot-b p2/c1:fail", "bot-b p1/c2:inconclusive", "bot-b p2/c2:inconclusive",
+      // The reply for case zz names no target; that default target has no reply for any case of the evals.
+      "recorded p1/c1:inconclusive", "recorded p2/c1:inconclusive", "recorded p1/c2:inconclusive", "recorded p2/c2:inconclusive"]);
+    expect(cells.find(c => c.target === "bot-a" && c.prompt === "p2")?.note).toMatch(/no recorded reply/);
     expect(plan.notes.join("\n")).toMatch(/1 recorded reply matches no case/);
-    expect(plan.notes.join("\n")).toMatch(/cell\(s\) have no recorded reply/);
+    expect(plan.notes.join("\n")).toMatch(/9 cell\(s\) have no recorded reply and are inconclusive/);
   });
 
   it("re-grades a saved results file, leaving out errored and transformed cells", () => {

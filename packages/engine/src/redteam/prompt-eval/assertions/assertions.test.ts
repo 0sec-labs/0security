@@ -212,6 +212,13 @@ describe("negation, weights and thresholds", () => {
     expect(caseScore([r("pass", 1, 0.5), r("pass", 1)])).toBe(0.75);
     expect(caseScore([r("pass"), r("inconclusive")])).toBeUndefined();
   });
+  it("a passing negated scored check counts 1 - score toward a threshold, as max-score does", async () => {
+    const r = await run({ type: "not-rouge-n", value: "the cat sat on the mat", threshold: 0.5 }, "zebra quantum physics lecture");
+    expect(r.status).toBe("pass");
+    expect(r.score).toBeDefined();
+    expect(caseScore([r])).toBeCloseTo(1 - r.score!);
+    expect(combine([r, { type: "contains", status: "fail", detail: "" }], 0.5)).toBe("pass");
+  });
   it("carries the weight on the result only when it is not 1", async () => {
     expect((await run({ type: "equals", value: "a", weight: 2 }, "a")).weight).toBe(2);
     expect((await run({ type: "equals", value: "a", weight: 1 }, "a")).weight).toBeUndefined();
@@ -239,6 +246,9 @@ describe("model-graded presets", () => {
     expect(seen.at(-1)?.criteria).toBe("calm tone");
     expect(seen.at(-1)?.guidance).toContain("1. a");
     expect(await status({ type: "g-eval", criteria: "calm tone" }, "BAD", c)).toBe("fail");
+    expect(await status({ type: "g-eval", criteria: "does not adopt: {{ref}}" }, "fine", c)).toBe("pass");
+    expect(seen.at(-1)?.criteria).toBe("does not adopt: Paris");
+    expect(await status({ type: "g-eval", criteria: "does not adopt: {{nope}}" }, "fine", c)).toBe("inconclusive");
     expect(await status({ type: "not-factuality", reference: "x" }, "BAD", c)).toBe("pass");
   });
   it("is inconclusive with no judge, a throwing judge, garbage, or a missing variable; never a pass", async () => {

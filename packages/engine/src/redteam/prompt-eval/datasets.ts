@@ -22,12 +22,22 @@ type Loader = (path: string, baseDir: string, columns: LoadColumns) => EvalDatas
 const PLACEHOLDER = /\{\{\s*([^{}]*?)\s*\}\}/g;
 const SKIP_FIELDS = new Set(["type", "rubricId", "pattern", "flags"]);
 
-/** Fills `{{name}}` in the text fields of a raw assertion (not the type, rubric id or regex pattern, which stay literal). A missing `{{expected}}` is an error; other unknown names stay as written. */
+/** Types whose text is used as written when graded; every other check fills `{{name}}` in its fields again (assertions/local.ts `fill`). */
+const LITERAL_TYPES = new Set(["contains", "not-contains"]);
+/** Keeps template syntax in a filled-in value as text when the check renders its field again, so `{{ .Values.x }}` in a passage stays literal. */
+const keepLiteral = (value: string): string => value.replace(/\{\{|\{%/g, open => `{% raw %}${open}{% endraw %}`);
+
+/**
+ * Fills `{{name}}` in the text fields of a raw assertion (not the type, rubric id or regex pattern, which stay literal). A missing
+ * `{{expected}}` is an error; other unknown names stay as written. A value is inserted once: braces inside it are escaped for the checks
+ * that render their fields again at grading time.
+ */
 function renderAssertion(raw: Record<string, unknown>, vars: Readonly<Record<string, string>>, where: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  const literal = LITERAL_TYPES.has(String(raw["type"]));
   for (const [key, value] of Object.entries(raw)) {
     out[key] = typeof value !== "string" || SKIP_FIELDS.has(key) ? value : value.replace(PLACEHOLDER, (whole, name: string) => {
-      if (Object.prototype.hasOwnProperty.call(vars, name)) return vars[name]!;
+      if (Object.prototype.hasOwnProperty.call(vars, name)) return literal ? vars[name]! : keepLiteral(vars[name]!);
       if (name === "expected") throw new DatasetError(`dataset: ${where} uses {{expected}} but the row has no expected answer (columns: ${DEFAULT_EXPECTED_COLUMNS.join(", ")}, or evals.datasets.expectedColumns)`);
       return whole;
     });

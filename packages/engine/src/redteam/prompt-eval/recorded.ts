@@ -124,7 +124,7 @@ export interface RecordedPlan {
   /** The evals to run: in outputs mode the prompts are replaced by one column per output. */
   evals: EvalsConfig;
   targets: EvalTargetRun[];
-  /** Keeps only the cells that have a recorded reply (cells mode). */
+  /** Keeps only some cells; unset by planRecorded (a cell with no recorded reply runs and is inconclusive). */
   include?: (cell: { prompt: string; case: string; target: string }) => boolean;
   notes: string[];
 }
@@ -153,9 +153,9 @@ export function planRecorded(evals: EvalsConfig, replies: RecordedReplies): Reco
   const unmatched = replies.cells.filter(cell => !caseIds.has(cell.case) || (cell.prompt !== undefined && !promptIds.has(cell.prompt))).length;
   if (unmatched) notes.push(`${unmatched} recorded repl${unmatched === 1 ? "y matches" : "ies match"} no case and prompt of the evals and ${unmatched === 1 ? "was" : "were"} not graded`);
   const names = [...new Set(replies.cells.map(cell => cell.target))];
-  const include = (cell: { prompt: string; case: string; target: string }): boolean => find(cell.target, cell.prompt, cell.case) !== undefined;
+  // A cell with no recorded reply still runs: the replay finds nothing and the cell is inconclusive, so a gap is never a silent pass.
   let missing = 0;
   for (const target of names) for (const c of evals.cases) for (const p of evals.prompts) if (!find(target, p.id, c.id)) missing++;
-  if (missing) notes.push(`${missing} cell(s) have no recorded reply and were skipped`);
-  return { evals, targets: names.map(target => replay(target, context => find(target, context.prompt, context.case))), include, notes };
+  if (missing) notes.push(`${missing} cell(s) have no recorded reply and are inconclusive`);
+  return { evals, targets: names.map(target => replay(target, context => find(target, context.prompt, context.case))), notes };
 }

@@ -51,11 +51,11 @@ async function listTempo(endpoint: TracePullEndpoint, options: ListTracesOptions
   return { spans, traces: ids.length, errors };
 }
 
-/** Langfuse input/output values are JSON of any shape: kept as text (a JSON string when not a string), clipped like received spans. */
+/** Langfuse input/output values are JSON of any shape: kept as text (a JSON string when not a string), clipped like received message attributes. */
 const asText = (value: unknown): string | undefined => {
   if (value === undefined || value === null) return undefined;
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  return text === undefined ? undefined : cleanText(text, SPAN_LIMITS.value);
+  return text === undefined ? undefined : cleanText(text, SPAN_LIMITS.message);
 };
 const isoNanos = (value: unknown): string => { const ms = typeof value === "string" ? Date.parse(value) : NaN; return Number.isFinite(ms) && ms >= 0 ? (BigInt(ms) * 1_000_000n).toString() : "0"; };
 

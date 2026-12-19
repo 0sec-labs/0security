@@ -69,8 +69,9 @@ describe("redteam evals --model-outputs", () => {
   it("grades keyed replies for their case and re-grades a saved results file", async () => {
     const keyed = await run({ "replies.json": JSON.stringify([{ case: "greet", output: "hello!" }, { case: "short", prompt: "p", output: "ok", target: "old-bot" }]) }, { modelOutputs: "replies.json" });
     expect(keyed.fetches).toEqual([]);
-    expect(keyed.results!.cells.map(c => `${c.target} ${c.case}:${c.status}`)).toEqual(["recorded greet:pass", "old-bot short:pass"]);
-    expect(keyed.code).toBe(0);
+    // Each target recorded one case only: the case it has no reply for is inconclusive (exit 2), never skipped.
+    expect(keyed.results!.cells.map(c => `${c.target} ${c.case}:${c.status}`)).toEqual(["recorded greet:pass", "recorded short:inconclusive", "old-bot greet:inconclusive", "old-bot short:pass"]);
+    expect(keyed.code).toBe(2);
     const live = await run({}, {});
     expect(live.fetches.length).toBe(2);
     const saved = JSON.stringify({ schema: "0.redteam.eval.v1", cells: live.results!.cells });
