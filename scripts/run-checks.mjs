@@ -36,6 +36,7 @@ export const GROUPS = {
     "pnpm test:home-paint",
     "pnpm test:rbac-browser",
     "pnpm test:sidebar-layout",
+    "pnpm test:prompt-optimization",
     "pnpm test:web-cli-parity",
     "pnpm test:pr-agent-e2e",
     "pnpm test:webhook-e2e",

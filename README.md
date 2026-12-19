@@ -7,10 +7,10 @@
   </a>
 </p>
 
-<h1 align="center">Security testing for code, LLMs and AI agents</h1>
+<h1 align="center">Code security and AI testing</h1>
 
 <p align="center">
-  0security is an open-source toolkit for code review, AI evaluations and red teaming. Test an LLM on its own or inside an application or agent. Run checks locally or in CI.
+  0security is an open-source toolkit for reviewing code changes, comparing prompts and models, and red teaming AI applications and agents. Run it locally or in CI.
 </p>
 
 <p align="center">
@@ -26,25 +26,15 @@
   <a href="https://0.security/enterprise/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/enterprise-button-dark.svg"><img src="docs/assets/readme/enterprise-button-light.svg" alt="Enterprise" height="48"></picture></a>
 </p>
 
-## What do you want to check?
+## Choose a workspace
 
-| AppSec | What you can do |
+| Workspace | What you can do |
 | --- | --- |
-| [Code security](https://docs.0.security/findings/) | Review changes written by developers or coding agents, triage findings and verify fixes. |
-| [Software supply chain](https://docs.0.security/dependency-audit/) | Inventory dependencies, check advisories and licenses, and export a software bill of materials (SBOM). |
-| [Cryptography and PQC readiness](packages/foxguard/README.md#security-modes) | Use the separate Foxguard CLI to identify post-quantum migration work and export a cryptographic bill of materials (CBOM). |
+| **AppSec** | [Review code](https://docs.0.security/findings/) written by developers or coding agents, verify fixes, [audit dependencies](https://docs.0.security/dependency-audit/) and review [post-quantum readiness](packages/foxguard/README.md#security-modes) with Foxguard. |
+| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
+| **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
 
-| AI Evaluations | What you can do |
-| --- | --- |
-| [Evaluations](https://docs.0.security/prompt-evals/) | Compare quality, latency and available cost data across models and prompts. |
-| [Prompt optimization](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model) | Generate variants, inspect which cases got worse, then promote a version or roll back. |
-
-| AI Security | What you can do |
-| --- | --- |
-| [Red teaming](https://docs.0.security/ai-security/#red-team-from-a-config-file) | Test an LLM directly, an application through its API, or an agent through its tool calls. Check whether safeguards hold and ordinary tasks still work. |
-| [Model files and agent configuration](https://docs.0.security/ai-security/#check-model-files) | Inspect model files without loading them and review the permissions granted to agents and MCP servers. |
-
-For a refund assistant, **start with the model**. Compare how often two [LLMs](https://docs.0.security/redteam-providers/) follow the refund policy. Then check what the assistant says, which orders the API lets it access and whether it actually issues a refund without approval.
+For a refund assistant, AppSec checks who can issue a refund. AI Evaluations compares how accurately two models explain the refund policy. AI Security tests whether the assistant can be persuaded to issue a refund without approval.
 
 ## Quick start
 
@@ -52,7 +42,7 @@ For a refund assistant, **start with the model**. Compare how often two [LLMs](h
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-The installer adds both `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
+Run `0security` (or `0`) in your project to open the console. Switch workspaces in the upper left. [Windows, Docker and source installs](https://docs.0.security/)
 
 ### Review code
 
@@ -62,7 +52,7 @@ The installer adds both `0security` and its short alias `0`. [Windows, Docker an
 
 Without a model, the local scanner reports unverified leads. For model review, run `0security models connect`, use an existing Codex login or set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://docs.0.security/models/)
 
-Run `0security` to open the web console. To open a pull request that adds security checks to GitHub Actions, run `0security ci init --pr`. Only scan code you own or are authorized to test.
+To open a pull request that adds security checks to GitHub Actions, run `0security ci init --pr`. Only scan code you own or are authorized to test.
 
 ### Test AI behavior
 
