@@ -44,10 +44,13 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
       }
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
+    case "supply-chain": return list("Supply chain", "/supply-chain");
+    case "cryptography": return list("Cryptography", "/cryptography");
     case "reports": return list("Reports", "/reports");
     case "runs": return list("Runs", "/runs");
     case "redteam":
       if (second === "reports") return list("Reports", "/redteam/reports");
+      if (second === "setup" && new URLSearchParams(search).get("mode") !== "eval") return [{ label: "Red teaming" }];
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
       if (second === "traces") return [{ label: "Evaluations", to: "/redteam" }, { label: "Production traces" }];
       if (second === "models") return third ? [{ label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Model scans" }];

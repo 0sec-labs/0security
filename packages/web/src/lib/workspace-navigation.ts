@@ -1,4 +1,4 @@
-import { FileText, History } from "lucide-react";
+import { Boxes, KeyRound, ShieldCheck, FileText, History } from "lucide-react";
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
 import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
@@ -9,6 +9,9 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
   { to: "/redteam", label: "Evaluations", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Automations", icon: CapyAgentIcon },
+  { to: "/supply-chain", label: "Supply chain", icon: Boxes },
+  { to: "/cryptography", label: "Cryptography", icon: KeyRound },
+  { to: "/redteam/setup", label: "Red teaming", icon: ShieldCheck },
   { to: "/reports", label: "AppSec reports", icon: FileText },
   { to: "/redteam/reports", label: "AI reports", icon: FileText },
   { to: "/runs", label: "Runs", icon: History },
@@ -82,6 +85,8 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/findings", variant: "full" },
   { path: "/metrics", variant: "full" },
   { path: "/findings/:fingerprint", variant: "full" },
+  { path: "/supply-chain", variant: "list" },
+  { path: "/cryptography", variant: "list" },
   { path: "/reports", variant: "list" },
   { path: "/runs", variant: "list" },
   { path: "/redteam", variant: "list" },

@@ -96,14 +96,29 @@ try {
       const button = header.getByRole('button', { name, exact: true });
       assert.ok(await button.locator('svg').isVisible(), `${name} icon is visible`);
     }
-    for (const name of ['New chat', 'Repositories', 'Findings', 'Reports', 'Automations', 'Runs']) {
+    for (const name of ['New chat', 'Repositories', 'Findings', 'Supply chain', 'Cryptography', 'Reports', 'Automations', 'Runs']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Evaluations').count(), 0);
+    await link('Cryptography').click();
+    await page.getByRole('button', { name: 'Open CBOM' }).waitFor();
+    await page.locator('input[type=file][accept*="json"]').setInputFiles({
+      name: 'test.cdx.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ bomFormat: 'CycloneDX', components: [
+        { type: 'cryptographic-asset', name: 'Example certificate', cryptoProperties: { assetType: 'certificate' } },
+      ] })),
+    });
+    const certificate = page.getByRole('cell', { name: 'Example certificate' });
+    await certificate.waitFor();
+    await switchWorkspace('AppSec', 'AI Security');
+    await switchWorkspace('AI Security', 'AppSec');
+    await certificate.waitFor();
+    await page.getByRole('button', { name: 'Close file' }).click();
+    assert.equal(await certificate.count(), 0);
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/reports');
     await switchWorkspace('AppSec', 'AI Security');
-    for (const name of ['Evaluations', 'Datasets', 'Reports', 'Model scans']) {
+    for (const name of ['Evaluations', 'Red teaming', 'Datasets', 'Reports', 'Model scans']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
@@ -115,11 +130,11 @@ try {
     const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
     await toggleTools.click();
-    assert.equal(await tools.getByRole('link').count(), 4);
+    assert.equal(await tools.getByRole('link').count(), 3);
     await toggleTools.click();
     assert.equal(await tools.count(), 0);
     await link('Evaluations').click();
-    assert.ok(await tools.getByRole('link', { name: 'Red teaming setup' }).isVisible());
+    assert.ok(await tools.getByRole('link', { name: 'Production traces' }).isVisible());
     for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
       await link(name).click();
       await page.getByRole('heading', { name, exact: true }).waitFor({ timeout: 8000 });

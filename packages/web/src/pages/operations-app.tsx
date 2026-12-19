@@ -1,3 +1,4 @@
+import type { InventoryReport } from "./inventory-model";
 import { RunMetricsPage } from "@/pages/run-metrics-page";
 import { WhatsNewHost } from "@/components/whats-new-dialog";
 import { usePendingGate } from "@/lib/pending-gate";
@@ -17,7 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetFilePage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamProofPage, RedteamRunPage, RedteamRunsPage, RedteamTracesPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetFilePage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamProofPage, RedteamRunPage, RedteamRunsPage, RedteamTracesPage, InventoryPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { useWorkspaceMode } from "@/components/workspace-mode";
 import { newChatPath } from "@/lib/workspace-mode";
@@ -42,6 +43,15 @@ export function OperationsApp() {
   const findingsVisible = /^\/findings(?:\/|$)/.test(location.pathname);
   const searchReturnFocus = useRef<HTMLElement | null>(null);
   const rememberSearchFocus = () => { searchReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
+  // Imported inventories live only for this backend session, across workspace switches.
+  const software = useState<InventoryReport>();
+  const crypto = useState<InventoryReport>();
+  const [inventoryHost, setInventoryHost] = useState(client.backendId);
+  if (client.backendId !== inventoryHost) {
+    setInventoryHost(client.backendId);
+    software[1](undefined);
+    crypto[1](undefined);
+  }
   const [searchMode, setSearchMode] = useState<SearchMode>("all");
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Mounted on first open and kept, so cmdk and the palette stay out of every route's first load.
@@ -113,6 +123,8 @@ export function OperationsApp() {
             <Route path="/extensions" element={<ExtensionsPage />} />
                 <Route path="/findings" element={findings} />
             <Route path="/computers" element={<WorkersPage />} />
+            <Route path="/supply-chain" element={<InventoryPage key="software" kind="software" state={software} />} />
+            <Route path="/cryptography" element={<InventoryPage key="crypto" kind="crypto" state={crypto} />} />
             <Route path="/reports" element={<ReportsPage />} />
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/redteam" element={<RedteamRunsPage />} />

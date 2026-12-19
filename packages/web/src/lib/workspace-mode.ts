@@ -9,7 +9,7 @@ export function chatMode(ids: readonly string[], host: string, id: string, saved
 
 export function routeMode(path: string, search: string, fallback: WorkspaceMode, lookup: (id: string) => WorkspaceMode): WorkspaceMode {
   if (/^\/(redteam|prompts)(\/|$)/.test(path)) return "ai";
-  if (/^\/(findings|reports|runs|sentinels|metrics)(\/|$)/.test(path)) return "appsec";
+  if (/^\/(findings|supply-chain|cryptography|reports|runs|sentinels|metrics)(\/|$)/.test(path)) return "appsec";
   const params = new URLSearchParams(search);
   if (path === "/settings" && params.get("section") === "git") return "appsec";
   if (path === "/chats" && params.get("mode") === "ai") return "ai";

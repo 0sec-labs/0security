@@ -3,7 +3,7 @@ import { LEGACY_REDIRECTS, canonicalWorkspacePath, isSidebarDestinationActive, S
 
 test("desktop and touch destinations share canonical work pages", () => {
   expect(WORKSPACE_DESTINATIONS.map(item => item.to)).toEqual([
-    "/chats", "/findings", "/redteam", "/sentinels", "/reports", "/redteam/reports", "/runs", "/skills", "/computers", "/extensions", "/settings",
+    "/chats", "/findings", "/redteam", "/sentinels", "/supply-chain", "/cryptography", "/redteam/setup", "/reports", "/redteam/reports", "/runs", "/skills", "/computers", "/extensions", "/settings",
   ]);
   expect(new Set(WORKSPACE_DESTINATIONS.map(item => item.to)).size).toBe(WORKSPACE_DESTINATIONS.length);
   for (const item of WORKSPACE_DESTINATIONS) expect(canonicalWorkspacePath(item.to)).toBe(item.to);
