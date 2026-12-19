@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: design, with phase 1 built and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 in progress (team accounts, SCIM, audit and file-backed stores), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -161,7 +161,7 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 0 | This design | Page | done |
 | 1 | `SessionStore` interface, SQLite store, Postgres store, migrations, license gate, contract tests | Not wired to the server yet. Proves the approach. | 1 week, done |
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
-| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks |
+| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM and audit wired; findings keys, collaboration and webhook secret stores shipped on the bridge; Sentinel and workflow stores still open) |
 | 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks |
 | 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks |

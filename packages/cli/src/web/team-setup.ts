@@ -107,7 +107,7 @@ export class TeamSetupService {
       // The lock is shared with `0 config set team add-user`; CAS also catches external manual edits.
       if (auth.configurationDigest() !== baseline || configDigest(readPrivateConfig(this.configPath)) !== baseline) throw new TeamAuthError("Workspace configuration changed during this update", 409);
       renameSync(tempPath, this.configPath);
-      const added = auth.addMember(member);
+      const added = await auth.addMember(member);
       audit({ actor: auditActor({ engineRequest: false, teamEnabled: true, displayName: actor.displayName }), action: "user.created", subject: added.userId, detail: { id: added.userId, role: added.roleName, source: "local" } });
       return { user: added };
     } catch (error) {

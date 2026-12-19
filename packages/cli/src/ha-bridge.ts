@@ -3,10 +3,16 @@ import {
   HaConfigError,
   HaRuntime,
   JobWorker,
+  PostgresAuditLogStore,
   PostgresAuthStateStore,
+  PostgresCollaborationRoomStore,
   PostgresCounterStore,
+  PostgresFindingsAccessKeyStore,
   PostgresJobQueue,
+  PostgresScimStore,
   PostgresSessionStore,
+  PostgresTeamUserStore,
+  PostgresWebhookSecretBackend,
   createHaPool,
   featureMode,
   parseHaDatabaseConfig,
@@ -14,7 +20,18 @@ import {
   runMigrations,
   setHaSchema,
 } from "@0/enterprise";
-import type { AuthStateStore, CounterStore, SessionStore } from "@0/engine/storage";
+import {
+  AUDIT_CHAIN_KIT,
+  type AuditLogStore,
+  type AuthStateStore,
+  type CollaborationRoomStore,
+  type CounterStore,
+  type FindingsAccessKeyStore,
+  type ScimStore,
+  type SessionStore,
+  type TeamUserStore,
+  type WebhookSecretBackend,
+} from "@0/engine/storage";
 import type { HaRuntimeOptions, Job, JobHandler, JobQueue, JobWorkerOptions, StopResult } from "@0/enterprise";
 
 export { HaConfigError };
@@ -51,6 +68,18 @@ export interface HaSessionStoreHandle {
   state: AuthStateStore;
   /** Login counters and SCIM failed-token counters. */
   counters: CounterStore;
+  /** Team accounts shared across replicas. */
+  teamUsers: TeamUserStore;
+  /** SCIM tokens and groups shared across replicas. */
+  scim: ScimStore;
+  /** Audit log with a single-writer hash chain. */
+  audit: AuditLogStore;
+  /** Findings API keys for one workspace. */
+  findingsAccess(workspaceId: string): FindingsAccessKeyStore;
+  /** Collaboration rooms for one workspace. */
+  collaboration(workspaceId: string): CollaborationRoomStore;
+  /** Webhook secrets (GitHub and signed triggers). */
+  webhookSecrets: WebhookSecretBackend;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -65,12 +94,21 @@ export interface HaSessionStoreHandle {
 export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } = {}): Promise<HaSessionStoreHandle | null> {
   const opened = await openPool(env, options);
   if (!opened) return null;
-  // PostgresSessionStore has the same shape as SessionStore. This assignment is the compile-time proof.
+  // Postgres stores have the same shape as the open-engine interfaces. These assignments are the compile-time proof.
   const store: SessionStore = new PostgresSessionStore(opened.pool, { ownsPool: true });
   const accessStore: SessionStore = new PostgresSessionStore(opened.pool, { table: "zero_ha_access_sessions" });
   const state: AuthStateStore = new PostgresAuthStateStore(opened.pool);
   const counters: CounterStore = new PostgresCounterStore(opened.pool);
-  return { store, accessStore, state, counters, label: opened.label, migrated: opened.migrated };
+  const teamUsers: TeamUserStore = new PostgresTeamUserStore(opened.pool);
+  const scim: ScimStore = new PostgresScimStore(opened.pool);
+  const audit: AuditLogStore = new PostgresAuditLogStore(opened.pool, AUDIT_CHAIN_KIT);
+  const findingsAccess = (workspaceId: string): FindingsAccessKeyStore => new PostgresFindingsAccessKeyStore(opened.pool, workspaceId);
+  const collaboration = (workspaceId: string): CollaborationRoomStore => new PostgresCollaborationRoomStore(opened.pool, workspaceId);
+  const webhookSecrets: WebhookSecretBackend = new PostgresWebhookSecretBackend(opened.pool);
+  return {
+    store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, webhookSecrets,
+    label: opened.label, migrated: opened.migrated,
+  };
 }
 
 export interface HaJobsHandle {

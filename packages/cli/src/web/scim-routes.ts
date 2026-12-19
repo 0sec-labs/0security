@@ -144,25 +144,25 @@ function listQuery(url: URL, resources: Json[], includeMembers = true) {
 }
 
 /** Run a group change, then recompute roles. If that would leave nobody able to manage users, put the group back and refuse. */
-function changeGroup<T>(ctx: ScimContext, actor: string, previous: ScimGroupRecord | null, created: { id: string } | null, change: () => T): T {
+async function changeGroup<T>(ctx: ScimContext, actor: string, previous: ScimGroupRecord | null, created: { id: string } | null, change: () => Promise<T>): Promise<T> {
   const store = ctx.auth.scim!;
-  const result = change();
-  try { recordRoleChanges(ctx, actor); }
+  const result = await change();
+  try { await recordRoleChanges(ctx, actor); }
   catch (error) {
-    if (created) store.deleteGroup(created.id);
-    else if (previous) store.saveGroup({ id: previous.id, displayName: previous.displayName, externalId: previous.externalId, memberIds: previous.memberIds });
+    if (created) await store.deleteGroup(created.id);
+    else if (previous) await store.saveGroup({ id: previous.id, displayName: previous.displayName, externalId: previous.externalId, memberIds: previous.memberIds });
     throw error;
   }
   return result;
 }
 
-function recordRoleChanges(ctx: ScimContext, actor: string): void {
-  for (const change of ctx.auth.applyScimGroupRoles()) audit({ actor, action: "user.role_changed", subject: change.userId, detail: { id: change.userId, old: change.old, new: change.new, source: change.source } });
+async function recordRoleChanges(ctx: ScimContext, actor: string): Promise<void> {
+  for (const change of await ctx.auth.applyScimGroupRoles()) audit({ actor, action: "user.role_changed", subject: change.userId, detail: { id: change.userId, old: change.old, new: change.new, source: change.source } });
 }
 
 async function deprovision(ctx: ScimContext, actor: string, row: TeamUserRow, reason: "inactive" | "deleted"): Promise<TeamUserRow> {
   if (ctx.auth.isLastManager(row.id)) throw new ScimError(409, "mutability", "This is the last account that can manage users, so it cannot be disabled");
-  const next = ctx.auth.scimUpdate(row.id, { active: false, ...(reason === "deleted" ? { deleted: true } : {}) });
+  const next = await ctx.auth.scimUpdate(row.id, { active: false, ...(reason === "deleted" ? { deleted: true } : {}) });
   const sessions = await ctx.auth.revokeSessions(row.id);
   const keys = ctx.revokeApiKeys(row.id);
   audit({ actor, action: "user.deprovisioned", subject: row.id, detail: { id: row.id, source: "scim", reason, count: sessions + keys } });
@@ -171,15 +171,15 @@ async function deprovision(ctx: ScimContext, actor: string, row: TeamUserRow, re
 
 async function users(ctx: ScimContext, req: IncomingMessage, url: URL, id: string | undefined, actor: string, mode: Mode): Promise<{ status: number; body?: unknown; headers?: Record<string, string> }> {
   const method = req.method ?? "GET";
-  const groups = ctx.auth.scim!.listGroups();
+  const groups = await ctx.auth.scim!.listGroups();
   const view = (row: TeamUserRow) => userResource(ctx, row, groups);
   if (!id) {
     if (method === "GET") { needRead(mode); return { status: 200, body: listQuery(url, ctx.auth.scimAccounts().map(view)) }; }
     if (method === "POST") {
       needFull(mode);
       const input = readUser(await body(req));
-      const row = ctx.auth.scimCreate({ userName: input.userName, name: input.name, externalId: input.externalId, email: input.email, active: input.active ?? true });
-      recordRoleChanges(ctx, actor);
+      const row = await ctx.auth.scimCreate({ userName: input.userName, name: input.name, externalId: input.externalId, email: input.email, active: input.active ?? true });
+      await recordRoleChanges(ctx, actor);
       audit({ actor, action: "scim.user.created", subject: row.id, detail: { id: row.id, role: row.role, source: "scim" } });
       const fresh = ctx.auth.scimAccount(row.id)!;
       return { status: 201, body: view(fresh), headers: { Location: `${ctx.baseUrl}${SCIM_BASE}/Users/${row.id}` } };
@@ -201,9 +201,9 @@ async function users(ctx: ScimContext, req: IncomingMessage, url: URL, id: strin
     const done = row.active ? await deprovision(ctx, actor, row, "inactive") : row;
     return { status: 200, body: view(done) };
   }
-  let updated = ctx.auth.scimUpdate(row.id, { name: input.name, userName: input.userName, externalId: input.externalId, email: input.email });
+  let updated = await ctx.auth.scimUpdate(row.id, { name: input.name, userName: input.userName, externalId: input.externalId, email: input.email });
   if (row.active && !wantActive) updated = await deprovision(ctx, actor, updated, "inactive");
-  else if (!row.active && wantActive) { updated = ctx.auth.scimUpdate(row.id, { active: true }); audit({ actor, action: "user.reactivated", subject: row.id, detail: { id: row.id, source: "scim" } }); }
+  else if (!row.active && wantActive) { updated = await ctx.auth.scimUpdate(row.id, { active: true }); audit({ actor, action: "user.reactivated", subject: row.id, detail: { id: row.id, source: "scim" } }); }
   audit({ actor, action: "scim.user.updated", subject: row.id, detail: { id: row.id, source: "scim" } });
   return { status: 200, body: view(updated) };
 }
@@ -219,34 +219,34 @@ async function groups(ctx: ScimContext, req: IncomingMessage, url: URL, id: stri
   const view = (group: ScimGroupRecord) => groupResource(ctx, group, members);
   if (!id) {
     if (method === "GET") needRead(mode);
-    if (method === "GET") return { status: 200, body: listQuery(url, store.listGroups().map(group => groupResource(ctx, group, true)), members) };
+    if (method === "GET") return { status: 200, body: listQuery(url, (await store.listGroups()).map(group => groupResource(ctx, group, true)), members) };
     if (method === "POST") {
       needFull(mode);
       const input = readGroup(await body(req));
-      if (store.groupNameTaken(input.displayName)) throw new ScimError(409, "uniqueness", "displayName is already in use");
+      if (await store.groupNameTaken(input.displayName)) throw new ScimError(409, "uniqueness", "displayName is already in use");
       checkMembers(ctx, input.memberIds);
-      const group = store.saveGroup(input);
-      changeGroup(ctx, actor, null, group, () => undefined);
+      const group = await store.saveGroup(input);
+      await changeGroup(ctx, actor, null, group, async () => undefined);
       audit({ actor, action: "scim.group.created", subject: group.displayName, detail: { id: group.id, name: group.displayName, count: group.memberIds.length, source: "scim" } });
       return { status: 201, body: view(group), headers: { Location: `${ctx.baseUrl}${SCIM_BASE}/Groups/${group.id}` } };
     }
     throw new ScimError(405, undefined, "Use GET or POST");
   }
-  const group = store.getGroup(id);
+  const group = await store.getGroup(id);
   if (!group) throw new ScimError(404, undefined, "Group not found");
   if (method === "GET") { needRead(mode); return { status: 200, body: view(group) }; }
   needFull(mode);
   if (method === "DELETE") {
-    changeGroup(ctx, actor, group, null, () => store.deleteGroup(id));
+    await changeGroup(ctx, actor, group, null, async () => store.deleteGroup(id));
     audit({ actor, action: "scim.group.deleted", subject: group.displayName, detail: { id, name: group.displayName, source: "scim" } });
     return { status: 204 };
   }
   if (method !== "PUT" && method !== "PATCH") throw new ScimError(405, undefined, "Use GET, PUT, PATCH or DELETE");
   const incoming = await body(req);
   const input = readGroup(method === "PATCH" ? applyPatch(groupResource(ctx, group, true), incoming) : incoming);
-  if (store.groupNameTaken(input.displayName, id)) throw new ScimError(409, "uniqueness", "displayName is already in use");
+  if (await store.groupNameTaken(input.displayName, id)) throw new ScimError(409, "uniqueness", "displayName is already in use");
   checkMembers(ctx, input.memberIds);
-  const saved = changeGroup(ctx, actor, group, null, () => store.saveGroup({ id, ...input }));
+  const saved = await changeGroup(ctx, actor, group, null, async () => store.saveGroup({ id, ...input }));
   audit({ actor, action: "scim.group.updated", subject: saved.displayName, detail: { id, name: saved.displayName, count: saved.memberIds.length, source: "scim" } });
   // Okta and Entra accept the updated group or no body. The updated group is the safer answer.
   return { status: 200, body: view(saved) };
@@ -267,7 +267,7 @@ export async function handleScimRequest(req: IncomingMessage, res: ServerRespons
     const wait = await failures.retryAfter(ctx.clientIp, now);
     if (wait > 0) { send(res, 429, { ...errorFrom(new ScimError(429, "tooMany", "Too many failed sign-ins")).body }, { "Retry-After": String(wait) }); return; }
     const presented = bearer(req);
-    const token = presented ? ctx.auth.scim.verifyToken(presented) : null;
+    const token = presented ? await ctx.auth.scim.verifyToken(presented) : null;
     if (!token) {
       await failures.fail(ctx.clientIp, now);
       audit({ actor: "anonymous", action: "scim.auth_failed", subject: url.pathname, outcome: "denied", detail: { client: ctx.clientIp, status: 401 } });

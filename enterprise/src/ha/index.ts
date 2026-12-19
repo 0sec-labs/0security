@@ -17,3 +17,17 @@ export { HaRuntime } from "./runtime.js";
 export type { DrainResult } from "./runtime.js";
 export type { HaRuntimeOptions } from "./runtime.js";
 export { PostgresAuthStateStore, PostgresCounterStore } from "./postgres-auth-state.js";
+export { PostgresTeamUserStore, TeamUserConflictError as HaTeamUserConflictError } from "./postgres-team-users.js";
+export type { HaTeamUserInput, HaTeamUserRow, HaTeamRoleSource, HaTeamUserSource } from "./postgres-team-users.js";
+export { PostgresScimStore } from "./postgres-scim-store.js";
+export type { HaScimGroupRecord, HaScimTokenRecord } from "./postgres-scim-store.js";
+export { AUDIT_LOCK_KEY, PostgresAuditLogStore } from "./postgres-audit-log.js";
+export type {
+  HaAuditChainKit, HaAuditChainRow, HaAuditCheckpoint, HaAuditEvent, HaAuditInput, HaAuditPage, HaAuditPruneResult, HaAuditQuery, HaAuditRangeQuery,
+} from "./postgres-audit-log.js";
+export { PostgresFindingsAccessKeyStore } from "./postgres-findings-access.js";
+export type { HaFindingsAccessKeyRecord, HaFindingsKeyScope } from "./postgres-findings-access.js";
+export { PostgresCollaborationRoomStore } from "./postgres-collaboration.js";
+export type { HaCollaborationRoom } from "./postgres-collaboration.js";
+export { PostgresWebhookSecretBackend } from "./postgres-webhook-secrets.js";
+export type { HaWebhookSecretFile } from "./postgres-webhook-secrets.js";

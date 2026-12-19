@@ -44,13 +44,13 @@ describe.each([["licensed with scim", ["scim", "rbac"]], ["without a license", [
 
   it.each(["manager", "almost", "editor"])("%s cannot create, list or revoke a token", async who => {
     const { auth, call } = await start();
-    const existing = auth.scim!.createToken("okta");
+    const existing = await auth.scim!.createToken("okta");
     await expect(call(who, "POST", "scim-tokens", { name: "mine" })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("owners") });
     await expect(call(who, "GET", "scim-tokens")).rejects.toMatchObject({ statusCode: 403 });
     await expect(call(who, "DELETE", `scim-tokens/${existing.record.id}`)).rejects.toMatchObject({ statusCode: 403 });
     // Nothing changed: still one token, still active, no audit entry for it.
-    expect(auth.scim!.listTokens()).toHaveLength(1);
-    expect(auth.scim!.verifyToken(existing.token)).not.toBeNull();
+    expect(await auth.scim!.listTokens()).toHaveLength(1);
+    expect(await auth.scim!.verifyToken(existing.token)).not.toBeNull();
     expect(listAudit({ q: "scim.token" }, { dbPath }).events).toHaveLength(0);
   });
 
@@ -73,14 +73,14 @@ describe("the owner", () => {
     expect(JSON.stringify(listed)).not.toContain((made!.data as { token: string }).token);
     const id = listed.tokens[0]!.id;
     expect((await call("owner", "DELETE", `scim-tokens/${id}`))!.status).toBe(200);
-    expect(auth.scim!.verifyToken((made!.data as { token: string }).token)).toBeNull();
+    expect(await auth.scim!.verifyToken((made!.data as { token: string }).token)).toBeNull();
     expect(listAudit({ q: "scim.token" }, { dbPath }).events.map(event => event.action).sort()).toEqual(["scim.token.created", "scim.token.revoked"]);
   });
 
   it("still needs the scim license to make a token, and can always list and revoke", async () => {
     const { auth, call } = await start();
     await expect(call("owner", "POST", "scim-tokens", { name: "okta" })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("license") });
-    const old = auth.scim!.createToken("old");
+    const old = await auth.scim!.createToken("old");
     const listed = await call("owner", "GET", "scim-tokens");
     expect(listed!.status).toBe(200);
     // The list says why a new token cannot be made: the license URL and both variable names, and no token.
