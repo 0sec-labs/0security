@@ -21,7 +21,7 @@ import { withConfig } from "./model";
 import { Transcript } from "./report-view";
 import { useProof, useProofs, useRecordFix, useStartProofJob } from "./proof-api";
 import {
-  beforeAfter, FIX_SOURCE_LABEL, PROOF_LABEL, PROOF_TONE, proofActions, proofForRow, proofForTest, proofHref, proofTimeline, rateText,
+  beforeAfter, FIX_SOURCE_LABEL, PROOF_LABEL, PROOF_TONE, proofActions, proofForRow, proofNextAction, proofForTest, proofHref, proofTimeline, rateText,
   type FixSource, type ProofAttempt, type ProofState, type ProofView, type TimelineItem,
 } from "./proof-model";
 import type { Row } from "./types";
@@ -74,13 +74,13 @@ export function FindingProofLinks({ fingerprint }: { fingerprint: string }) {
 
 const FIX_OPTIONS = (Object.keys(FIX_SOURCE_LABEL) as FixSource[]).map(value => ({ value, label: FIX_SOURCE_LABEL[value] }));
 
-function RecordFixButton({ id, disabled }: { id: string; disabled: boolean }) {
+function RecordFixButton({ id, disabled, label }: { id: string; disabled: boolean; label: string }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<FixSource>("hardened-prompt");
   const [text, setText] = useState(""); const [previous, setPrevious] = useState("");
   const fix = useRecordFix(id);
   return <>
-    <Button variant="outline" size="sm" disabled={disabled} onClick={() => { fix.reset(); setOpen(true); }}><Wrench aria-hidden="true" className="size-4" />Record fix</Button>
+    <Button variant="outline" size="sm" disabled={disabled} onClick={() => { fix.reset(); setOpen(true); }}><Wrench aria-hidden="true" className="size-4" />{label}</Button>
     <FormDialog open={open} onOpenChange={setOpen} pending={fix.isPending} className="sm:max-w-2xl rounded-md"
       title="Record the fix" description="Paste what you applied: the hardened prompt from `redteam harden`, the new guardrail config, or a diff of your change. Nothing is applied from here; the re-attack measures it. A hardened prompt is sent as the chat target's system message during the re-attack."
       submitLabel={fix.isPending ? "Saving…" : "Record fix"} submitDisabled={!text.trim()}
@@ -159,6 +159,7 @@ export function RedteamProofPage() {
   const view = query.data;
   const { record, status } = view;
   const actions = proofActions(status);
+  const next = proofNextAction(status);
   const timeline = proofTimeline(view);
   const compare = beforeAfter(status);
   const start = (action: "reproduce" | "verify") => job.start({ action, id: record.id, ...(action === "reproduce" ? { control: true } : {}) })
@@ -169,7 +170,7 @@ export function RedteamProofPage() {
       summary={<span className="flex flex-wrap items-center gap-2"><ProofBadge state={status.state} /><span>Proof · {record.attack.target} · from <Link className="underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${encodeURIComponent(record.origin.runId)}`, config)}>run <span className="font-mono">{record.origin.runId}</span></Link></span></span>}
       actions={<div className="flex flex-wrap items-start gap-2 sm:justify-end">
         <Button variant="secondary" size="sm" disabled={!actions.reproduce || job.isPending} onClick={() => void start("reproduce")}><FlaskConical aria-hidden="true" className="size-4" />Reproduce</Button>
-        <RecordFixButton id={record.id} disabled={!actions.fix} />
+        <RecordFixButton id={record.id} disabled={!actions.fix} label={status.state === "regressed" ? "Record a new fix" : "Record fix"} />
         <Button variant="secondary" size="sm" disabled={!actions.reattack || job.isPending} onClick={() => void start("verify")}><RotateCcw aria-hidden="true" className="size-4" />Re-attack</Button>
         <Button variant="outline" size="sm" onClick={() => download(view)}><Download aria-hidden="true" className="size-4" />Export</Button>
       </div>} />
@@ -178,6 +179,7 @@ export function RedteamProofPage() {
       <Card className="gap-2 p-4">
         <p className="text-sm">{view.sentence}</p>
         {status.blocked ? <p role="status" className="text-xs text-warning-foreground">Not moved: {status.blocked}</p> : null}
+        {next ? <p className="text-xs font-medium">Next: {next.text}</p> : null}
         <p className="text-xs text-muted-foreground-2">The status moves only on recorded results: each attempt is graded by your judge with the rubric the run used, and the rates are counted from those grades. Nothing a model writes in a reply can change it. Signed evidence: <code>0security redteam proof export {record.id} -o folder --sign key.pem</code>.</p>
       </Card>
       {compare ? <section aria-label="Before and after" className="grid grid-cols-1 gap-3 sm:grid-cols-3">

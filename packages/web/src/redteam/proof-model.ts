@@ -27,7 +27,7 @@ export type ProofStep =
   | (StepBase & { kind: "reported"; runId: string; traceRef?: string })
   | (StepBase & { kind: "reproduce"; repeat: number; attempts: ProofAttempt[]; control?: ControlResult })
   | (StepBase & { kind: "fix"; source: FixSource; summary: string; diff: string; systemPrompt?: string; file?: string })
-  | (StepBase & { kind: "reattack"; fixId: string; repeat: number; variants: string[]; attempts: ProofAttempt[]; control?: ControlResult });
+  | (StepBase & { kind: "reattack"; fixId: string; repeat: number; variants: string[]; attempts: ProofAttempt[]; control?: ControlResult; seed?: number; notes?: string[] });
 
 export interface CodeFindingLink { fingerprint: string; title?: string; file?: string; note?: string }
 export interface ProofRecord {
@@ -39,7 +39,9 @@ export interface ProofRecord {
   links: { codeFindings: CodeFindingLink[] };
 }
 export interface ProofStatus {
-  state: ProofState; blocked?: string; fixId?: string;
+  state: ProofState; blocked?: string; fixId?: string; lastFixId?: string;
+  /** While regressed: the re-attack that broke the verified fix. */
+  regression?: { step: string; fixId: string; rate: Rate };
   lastReproduce?: { step: string; rate: Rate };
   lastReattack?: { step: string; before?: Rate; after: Rate; overRefusal?: { before: number | null; after: number | null } };
   history: { step: string; kind: ProofStep["kind"]; state: ProofState; blocked?: string }[];
@@ -59,7 +61,10 @@ export function proofForTest(proofs: readonly ProofSummary[], testId: string): P
   return proofs.filter(proof => proof.testId === testId).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))[0];
 }
 
-/** What the page offers in a state. Re-attack needs a fix in force; a fix needs a reproduction; reproduce is for before a fix. */
+/**
+ * What the page offers in a state. Re-attack needs a fix in force; a fix needs a reproduction; reproduce is for before a fix. A regressed
+ * proof offers only a new fix: the fix that regressed no longer counts, and a re-attack alone never verifies it again.
+ */
 export function proofActions(status: Pick<ProofStatus, "state" | "fixId">): { reproduce: boolean; fix: boolean; reattack: boolean } {
   const s = status.state;
   return {
@@ -67,6 +72,17 @@ export function proofActions(status: Pick<ProofStatus, "state" | "fixId">): { re
     fix: s === "reproduced" || s === "regressed" || s === "fix-applied",
     reattack: Boolean(status.fixId) && (s === "fix-applied" || s === "verified-fixed"),
   };
+}
+
+/** The next step the page points at, in the engine's terms; undefined when there is nothing to do next. */
+export function proofNextAction(status: Pick<ProofStatus, "state" | "fixId">): { action: "reproduce" | "fix" | "reattack"; text: string } | undefined {
+  switch (status.state) {
+    case "reported": return { action: "reproduce", text: "Reproduce: send the exact attack again to measure how often it works." };
+    case "reproduced": return { action: "fix", text: "Record the fix you applied, then re-attack." };
+    case "fix-applied": return status.fixId ? { action: "reattack", text: "Re-attack to measure the fix." } : undefined;
+    case "regressed": return { action: "fix", text: "Record a new fix: the fix that regressed no longer counts, and a re-attack alone does not verify it again." };
+    default: return undefined;
+  }
 }
 
 export const percent = (rate: number | null | undefined): string => (rate === null || rate === undefined ? "n/a" : `${Math.round(rate * 100)}%`);
@@ -104,7 +120,7 @@ export function proofTimeline(view: Pick<ProofView, "record" | "status">): Timel
       const control = step.control ? ` Benign control: ${step.control.refused}/${step.control.answered + step.control.refused} refused (${percent(step.control.rate)}).` : "";
       detail = step.kind === "reproduce"
         ? `Sent the exact attack ${step.repeat} time(s): ${rateText(rate)}.${control}`
-        : `The attack ${step.repeat} time(s) plus ${step.variants.length} variant(s) after fix ${step.fixId}: ${rateText(rate)}.${control}`;
+        : `The attack ${step.repeat} time(s) plus ${step.variants.length} variant(s)${step.variants.length ? ` (${step.variants.join(", ")}${step.seed !== undefined ? `, seed ${step.seed}` : ""})` : ""} after fix ${step.fixId}: ${rateText(rate)}.${control}${(step.notes ?? []).map(note => ` Note: ${note}.`).join("")}`;
       if (step.kind === "reattack") {
         const names = [...new Set(step.attempts.map(a => a.variant))];
         byVariant = names.map(variant => ({ variant, rate: rateOf(step.attempts.filter(a => a.variant === variant)) }));
