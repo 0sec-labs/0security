@@ -39,7 +39,7 @@ function replica(feed: ChangeFeed | undefined, shared: SqliteSharedSql) {
     receiveChanges(feed, { collaboration: () => collaboration, findings: () => sync as unknown as FindingsRecordSync });
     sentinels = notifyingSentinelStore(sentinels, notifier);
   }
-  const record: FindingsRecordStore = { publish: async entries => entries.length, pull: async () => ({ entries: [], cursor: "0" }), triageFamily: async () => null, workflowFamily: async () => null, close: async () => undefined };
+  const record: FindingsRecordStore = { publish: async entries => entries.length, pull: async () => ({ entries: [], cursor: "0" }), triageFamily: async () => null, workflowFamily: async () => null, transact: async () => { throw new Error("not used"); }, retireOrigin: async () => 0, close: async () => undefined };
   return { collaboration, events, sync, sentinels, record: notifier ? notifyingFindingsRecord(record, notifier) : record };
 }
 

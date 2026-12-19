@@ -40,3 +40,13 @@ export async function editFinding<T>(path: string, findingId: string, op: (db: o
   const db = new osecDB(path);
   try { return op(db); } finally { db.close(); }
 }
+
+/**
+ * Refuse a command that would write findings on this host only. On a replica's host (shared database named, no
+ * database named explicitly) such a write would reach one replica, while the shared record owns these columns; say
+ * where to make the change instead. Passing --db-path edits that one database on purpose.
+ */
+export function refuseReplicaLocalWrite(what: string, dbPath: string | undefined, env: NodeJS.ProcessEnv = process.env): void {
+  if (dbPath || !haDatabaseNamed(env)) return;
+  throw new Error(`${what} would change only this host's database, but this host is a server replica with a shared database (ZERO_HA_DATABASE_URL). Make the change in the console or through the findings API so every replica sees it, or pass --db-path to edit one database on purpose.`);
+}

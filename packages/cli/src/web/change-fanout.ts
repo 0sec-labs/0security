@@ -63,6 +63,9 @@ export function notifyingFindingsRecord(store: FindingsRecordStore, notifier: Ch
     pull: (cursor, limit) => store.pull(cursor, limit),
     triageFamily: async input => { const change = await store.triageFamily(input); if (change) notifier.notify("findings"); return change; },
     workflowFamily: async input => { const change = await store.workflowFamily(input); if (change) notifier.notify("findings"); return change; },
+    // A transaction (upload, delete, retention, finding edit) does not say whether it changed rows, so a finished one is announced.
+    transact: async fn => { const result = await store.transact(fn); notifier.notify("findings"); return result; },
+    retireOrigin: async origin => { const changed = await store.retireOrigin(origin); if (changed > 0) notifier.notify("findings"); return changed; },
     close: () => store.close(),
   };
 }
