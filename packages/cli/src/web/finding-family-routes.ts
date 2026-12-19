@@ -4,7 +4,7 @@ import type { osecDB } from "@0/engine/storage";
 import { buildFindingConsoleCommand } from "../finding-handoff.js";
 import { audit, auditActor, type AuditCaller } from "./audit.js";
 import { json, readJsonObject, requireControlToken } from "./dashboard-http.js";
-import { findingsServiceFor } from "./findings-service.js";
+import { findingsServiceFor, sharedFindings } from "./findings-service.js";
 import {
   type DBEventRow, type DBFindingRow, type DBScanRow, type DBSessionRow, type DBVerdictRow,
   buildArtifacts, buildCases, buildWorkItems, buildWorkflowSummary, normalizeFinding, normalizeTriageStatus, normalizeWorkflowStatus,
@@ -54,6 +54,16 @@ export async function handleFindingFamilyRequest(
     const actor = caller.engineRequest ? "engine" : caller.userId ?? "local operator";
     const notify = wantsWebhookEvent("finding.status_changed");
     let change: { before: unknown; after: unknown } | undefined;
+    const record = sharedFindings();
+    if (record) {
+      // With a shared database the decision is made once, in the shared record, with its history row in the same transaction.
+      const result = await record.store.triageFamily({
+        fingerprint, triageStatus: status, ...(note !== undefined ? { triageNote: note } : {}),
+        ...(recordHistory ? { history: ({ before, labels }) => ({ actor, action: triageHistoryAction(status), reason: note?.trim() || null, prevState: typeof before.triageStatus === "string" ? before.triageStatus : "new", newState: status, repo: labels?.repo ?? null, source: labels?.source ?? null }) } : {}),
+      });
+      await record.sync();
+      if (notify && result) change = { before: result.before, after: result.after };
+    } else
     // The decision applies to the whole family, in every database that holds one of its findings.
     await findings.writeFamily(fingerprint, db => {
       const before = recordHistory || notify ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
@@ -86,6 +96,20 @@ export async function handleFindingFamilyRequest(
     const actor = caller.engineRequest ? "engine" : caller.userId ?? "local operator";
     const notify = wantsWebhookEvent("finding.status_changed");
     let change: { before: unknown; after: unknown } | undefined;
+    const record = sharedFindings();
+    if (record) {
+      const result = await record.store.workflowFamily({
+        fingerprint, workflowStatus: nextWorkflow, workflowAssignee: assignee,
+        ...(recordHistory ? { history: ({ before, after, labels }) => {
+          const prevState = typeof before.triageStatus === "string" ? before.triageStatus : "new";
+          const newState = typeof after.triageStatus === "string" ? after.triageStatus : "new";
+          if (prevState === newState) return null;
+          return { actor, action: triageHistoryAction(newState), reason: newState === "suppressed" ? (before.triageNote as string | null | undefined) ?? null : null, prevState, newState, repo: labels?.repo ?? null, source: labels?.source ?? null };
+        } } : {}),
+      });
+      await record.sync();
+      if (notify && result) change = { before: result.before, after: result.after };
+    } else
     await findings.writeFamily(fingerprint, db => {
       const before = recordHistory || notify ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
       db.updateFindingWorkflowByFingerprint(fingerprint, nextWorkflow, assignee);

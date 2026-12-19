@@ -15,6 +15,8 @@ export interface FindingsServiceOptions extends DiscoveryOptions {
   includeRuns?: boolean;
   runFamilyLimit?: number;
   sharedFamilyLimit?: number;
+  /** Runs before each read, e.g. to bring a read copy of a shared record up to date. A failure fails the read. */
+  refresh?: () => Promise<void>;
 }
 
 export interface MergedFindings { families: MergedFamily[]; scans: ScanRow[]; skippedRuns: number }
@@ -43,6 +45,7 @@ export class FindingsService {
 
   async #snapshots(): Promise<{ inputs: MergeInput<FindingsSource>[]; skippedRuns: number }> {
     this.#inflight ??= (async () => {
+      await this.options.refresh?.();
       const { sources, skippedRuns } = this.sources();
       const inputs: MergeInput<FindingsSource>[] = [];
       const live = new Set<string>();

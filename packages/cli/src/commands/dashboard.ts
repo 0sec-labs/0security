@@ -3,7 +3,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { URL } from "node:url";
 import { enginesConfigOption } from "./shared-options.js";
 import { Option, type Command } from "commander";
@@ -24,7 +24,9 @@ import { handleRemoteProviderRelayRequest } from "../web/remote-provider-relay.j
 import { BackendConnectionRegistry, backendBearerFromEnv, createBackendHandshake, handleBackendConnectionRequest } from "../web/backend-connections.js";
 import { WorkflowEngineService } from "../workflow-engine-service.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
-import { findingsServiceFor } from "../web/findings-service.js";
+import { NOT_SHARED_YET, configureSharedFindings, findingsServiceFor, localFindingsServiceFor, refreshSharedFindings, sharedFindings } from "../web/findings-service.js";
+import { FindingsRecordSync } from "../web/findings-record-sync.js";
+import { openSharedDb } from "../web/shared-db.js";
 import { retainedFindingsAcrossDatabases } from "../web/findings-export.js";
 import { handleFindingImpactRequest } from "../web/finding-impact.js";
 import { FindingsAccessError, FindingsAccessTokenStore, handleFindingsAccessTokenRequest } from "../web/findings-access-tokens.js";
@@ -59,12 +61,12 @@ import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-a
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
-import { openHaRuntime, openHaSessionStore, type HaRuntimeHandle } from "../ha-bridge.js";
+import { openHaFindingsRecord, openHaRuntime, openHaSessionStore, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
 import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
-import { listAudit, SqliteTeamUserStore, type AuditSink } from "@0/engine/storage";
+import { listAudit, resolveOsecDbPath, SqliteTeamUserStore, type AuditSink } from "@0/engine/storage";
 import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "../web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signedWebhookTriggerId } from "../web/signed-webhook.js";
 
@@ -278,6 +280,7 @@ export function registerDashboardCommand(program: Command): void {
       // Shared database (ZERO_HA_DATABASE_URL, environment only). A named database that cannot be used stops the start:
       // falling back to a different database would hide data from the other replicas.
       let ha: HaRuntimeHandle | null = null;
+      let haFindings: HaFindingsRecordHandle | null = null;
       if (serverMode) {
         try {
           ha = await openHaRuntime(process.env, {
@@ -289,6 +292,25 @@ export function registerDashboardCommand(program: Command): void {
             haHealthy = () => runtime.healthy();
             await ha.start();
             console.log(chalk.gray(`  Shared database: ${ha.label}, ${ha.isLeader() ? "this replica leads" : "another replica leads"}`));
+            // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
+            haFindings = await openHaFindingsRecord(process.env);
+            if (haFindings) {
+              const sync = new FindingsRecordSync({
+                store: haFindings.store,
+                copyPath: join(dirname(resolveOsecDbPath(opts.dbPath)), "ha-findings-record.db"),
+                localPaths: () => localFindingsServiceFor(opts.dbPath).sources().sources.map(source => source.id),
+                openLocal: async path => {
+                  if (path === resolveOsecDbPath(opts.dbPath)) return { db: await openSharedDb(opts.dbPath), release: () => undefined };
+                  const { osecDB } = await import("@0/engine/storage");
+                  const db = new osecDB(path);
+                  return { db, release: () => db.close() };
+                },
+                onError: error => console.error(chalk.dim(`  Shared findings: ${error instanceof Error ? error.message : "error"}`)),
+              });
+              await sync.sync();
+              configureSharedFindings(sync);
+              sync.start();
+            }
           }
         } catch (error) {
           console.error(`0: ${error instanceof Error ? error.message : "invalid shared database setting"}`);
@@ -361,9 +383,11 @@ export function registerDashboardCommand(program: Command): void {
         }
         // Findings server retention (ZERO_FINDINGS_RETENTION_DAYS, env only): hourly, removes ingested findings not seen for that many days.
         const findingsRetention = findingsRetentionDays();
+        if (findingsRetention !== undefined && sharedFindings()) console.error(chalk.yellow(`  Findings retention is off. ${NOT_SHARED_YET}`));
         if (findingsRetention !== undefined) {
           const pruneFindings = () => {
             if (ha && !ha.isLeader()) return;
+            if (sharedFindings()) return;
             void pruneFindingsServer(opts.dbPath, findingsRetention, retentionCutoff(findingsRetention))
               .catch(error => console.error(chalk.yellow(`  Findings retention job failed: ${error instanceof Error ? error.message : String(error)}`)));
           };
@@ -373,7 +397,7 @@ export function registerDashboardCommand(program: Command): void {
         runningThreads = () => consoleGateway.activeThreadCount() + (workflows.hasActiveWork() ? 1 : 0);
         startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
         let findingsAccess = new FindingsAccessTokenStore({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, stateDir: join(teamDirectory ?? homeStateDir(), "findings-api-access") });
-        let findingsRead = new FindingsReadApi({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, dbPath: opts.dbPath });
+        let findingsRead = new FindingsReadApi({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, dbPath: sharedFindings()?.copyPath ?? opts.dbPath });
         // Service accounts belong to a team workspace; without team sign-in there are none.
         let serviceAccounts = teamAuth.enabled && teamDirectory ? new ServiceAccountStore({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory, "service-accounts") }) : undefined;
         const serviceAccountPolicy: ServiceAccountPolicy = { role: name => teamAuth.roleDefinition(name), teamNames: () => teamAuth.teamNames() };
@@ -390,7 +414,7 @@ export function registerDashboardCommand(program: Command): void {
             try {
               nextBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake });
               const nextAccess = new FindingsAccessTokenStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "findings-api-access") });
-              const nextRead = new FindingsReadApi({ workspaceId: prepared.workspaceId, dbPath: prepared.dbPath });
+              const nextRead = new FindingsReadApi({ workspaceId: prepared.workspaceId, dbPath: sharedFindings()?.copyPath ?? prepared.dbPath });
               const nextServiceAccounts = new ServiceAccountStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "service-accounts") });
               const nextCollaboration = new CollaborationService({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "collaboration"), resolveSession: sessionId => prepared.auth.resolveSessionId(sessionId) });
               nextUnregister = registerLocalEngine({ url: origin, token: controlToken, engineId: nextHandshake.engineId, serverInstanceId: nextHandshake.serverInstanceId!, pid: process.pid, workspace: opts.engineWorkspace ?? process.cwd() }, prepared.dbPath);
@@ -467,6 +491,7 @@ export function registerDashboardCommand(program: Command): void {
                   const ingested = await handleFindingsIngest(req, requestUrl, findingsCredential, opts.dbPath);
                   json(res, ingested.status, ingested.data); return;
                 }
+                await refreshSharedFindings();
                 const reply = handleFindingsReadRequest(req, requestUrl, findingsRead);
                 if (!reply) throw new FindingsAccessError("Findings API route was not found.", 404);
                 json(res, reply.status, reply.data); return;
@@ -691,6 +716,7 @@ export function registerDashboardCommand(program: Command): void {
                 json(res, reply.status, reply.data); return;
               }
               if (/^\/api\/findings\/[^/]+\/impact-assessment$/.test(requestUrl.pathname)) {
+                if (sharedFindings() && req.method !== "GET" && req.method !== "HEAD") throw new WebRequestError(NOT_SHARED_YET, 409);
                 const input = req.method === "POST" || req.method === "DELETE" ? await readJson(req) : undefined;
                 const impactId = decodeURIComponent(requestUrl.pathname.split("/")[3] ?? "");
                 const owner = await findingsServiceFor(opts.dbPath).sourceOfFinding(impactId);
@@ -848,7 +874,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => ha?.close()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();
@@ -880,6 +906,9 @@ export function registerDashboardCommand(program: Command): void {
         startupOperator?.dispose();
         startupGitHub?.dispose();
         await engine?.dispose().catch(() => {});
+        await sharedFindings()?.stop().catch(() => {});
+        configureSharedFindings(undefined);
+        await haFindings?.close().catch(() => {});
         await ha?.close().catch(() => {});
         startupAssetCleanup?.();
         throw error;
