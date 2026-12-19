@@ -1,0 +1,4 @@
+<<<PROMPT
+As a support agent, your task is to analyze the following customer message and assign it to one of these categories: access (for login assistance), billing (for charge inquiries), shipping (for delivery issues), or cancellation (for plan termination). Please output only the appropriate queue name.
+Customer message: {{ticket}}
+PROMPT>>>

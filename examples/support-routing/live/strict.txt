@@ -1,0 +1,2 @@
+Route ticket. Return exactly one word (access/billing/shipping/cancellation). No explanation.
+Ticket: {{ticket}}

@@ -83,7 +83,7 @@ function RerunJobButton({ config, rerun, icon, label }: { config: string | undef
 const sameConfig = (relative: string, absolute: string): boolean => absolute === relative || absolute.endsWith(`/${relative}`) || absolute.endsWith(`\\${relative}`);
 
 /** Running jobs, and the ones that ended while this page was open, each live. `traces`: only production trace jobs; `sameConfig`: only jobs of the page's config; `runningOnly`: no ended jobs. */
-export function RedteamJobsStrip({ config, security, traces = false, sameConfig: own = false, runningOnly = false }: { config: string | undefined; security?: boolean; traces?: boolean; sameConfig?: boolean; runningOnly?: boolean }) {
+export function RedteamJobsStrip({ config, security, traces = false, sameConfig: own = false, runningOnly = false, savings }: { config: string | undefined; security?: boolean; traces?: boolean; sameConfig?: boolean; runningOnly?: boolean; savings?: string }) {
   const jobs = useRedteamJobs(config);
   const [mounted] = useState(() => Date.now());
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
@@ -92,7 +92,7 @@ export function RedteamJobsStrip({ config, security, traces = false, sameConfig:
     && (job.status === "running" || (!runningOnly && job.endedAt !== undefined && Date.parse(job.endedAt) >= mounted - 60_000)));
   if (!shown.length) return null;
   return <section aria-label="Jobs" className="flex min-w-0 flex-col gap-3">
-    {shown.map(job => <JobPanel key={job.id} job={job} onDismiss={() => setHidden(previous => new Set(previous).add(job.id))} />)}
+    {shown.map(job => <JobPanel key={job.id} job={job} savings={savings} onDismiss={() => setHidden(previous => new Set(previous).add(job.id))} />)}
   </section>;
 }
 
@@ -107,7 +107,7 @@ function useNow(active: boolean): number {
 }
 
 /** One job: status, elapsed time, the last lines of output, and Cancel, Open run or a retry without isolation. */
-export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?: () => void }) {
+export function JobPanel({ job: initial, onDismiss, savings }: { job: JobView; savings?: string | undefined; onDismiss?: () => void }) {
   const { job, lines, truncated } = useRedteamJobStream(initial);
   const cancel = useCancelRedteamJob();
   const { run, pending } = useStartJob();
@@ -117,7 +117,7 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
   const box = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
   const href = job.suggestPrompts && job.runId && jobDone(job.status)
-    ? withConfig("/optimization", job.config, { run: job.runId }) : jobRunHref(job);
+    ? withConfig("/optimization", job.config, { run: job.runId, savings }) : jobRunHref(job);
   return <Card className="gap-3 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <StatusBadge tone={JOB_TONE[job.status]} dot>{JOB_LABEL[job.status]}</StatusBadge>

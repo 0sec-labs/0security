@@ -2955,6 +2955,11 @@ Options:
                                    grading when judge mode is deterministic. Without a key name,
                                    REDTEAM_JUDGE_API_KEY is used, as for a judge block with no
                                    apiKeyEnv
+  --auto-improve <n>               Generate 1 to 10 alternatives for one prompt, rank on development
+                                   cases and verify the winner on held-out cases. Writes a
+                                   recommendation without changing the prompt or suite gate
+  --min-savings <percent>          With --auto-improve, require this much inference cost reduction
+                                   on both splits (0–100). Missing costs are inconclusive
   --suggest-prompts <n>            Before the run, have your own generation model (the config's
                                    generation: block) write n variants (1 to 10) of each template
                                    prompt; they run as extra prompts next to the original and are

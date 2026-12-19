@@ -127,7 +127,7 @@ try {
     await switchWorkspace('AI Security', 'AI Testing');
     await link('Prompt optimization').click();
     await page.getByRole('heading', { name: 'Prompt optimization', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Improve prompt' }).click();
+    await page.getByRole('button', { name: 'Auto-improve' }).click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await switchWorkspace('AI Testing', 'AI Security');
     await page.waitForURL(url => url.pathname === '/redteam/models');

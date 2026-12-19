@@ -112,3 +112,39 @@ describe("redteam evals --suggest-prompts", () => {
     expect(f.calls.map(c => new URL(c.url).host)).toEqual(["gen.test"]);
   });
 });
+
+describe("redteam evals --auto-improve", () => {
+  const options = { config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true, autoImprove: 1 };
+  const config = CONFIG().replace("id: refund", "id: support-1") + '    - {id: support-5, vars: {q: "second question"}, assert: [{type: contains, value: "30 days"}]}\n';
+  const generation = JSON.stringify({ variants: ["Explain the policy for: {{q}}"] });
+
+  it("recommends a verified variant without hiding baseline failures or editing the source", async () => {
+    const h = harness(config);
+    const f = fakeFetch(generation);
+    expect(await runRedteamEvals(options, h.deps, extras(f))).toBe(1);
+    expect(f.calls).toHaveLength(5);
+    expect(f.calls[0]!.prompt).not.toContain("second question");
+    expect(h.store.get(options.config)).toBe(config);
+    const r = JSON.parse(h.store.get(options.results)!);
+    expect(r.improvement).toMatchObject({ recommendation: "promote", winner: "terse-suggested-1", holdout: { matched: 1, wins: 1, regressions: 0, savingsPercent: null } });
+    expect(h.err.join(" ")).toContain("No prompts changed");
+  });
+
+  it("requires pricing evidence when a savings goal is set", async () => {
+    const h = harness(config);
+    const f = fakeFetch(generation);
+    await runRedteamEvals({ ...options, minSavings: 30 }, h.deps, extras(f));
+    expect(f.calls[0]!.prompt).toContain("30% lower inference cost");
+    const r = JSON.parse(h.store.get(options.results)!);
+    expect(r.improvement).toMatchObject({ recommendation: "inconclusive", winner: null, minSavingsPercent: 30 });
+  });
+
+  it("rejects missing holdouts and invalid combinations before sending prompts", async () => {
+    const f = fakeFetch(generation);
+    await expect(runRedteamEvals(options, harness(CONFIG()).deps, extras(f))).rejects.toThrow(/holdout/);
+    for (const patch of [{ minSavings: 101 }, { autoImprove: 0 }, { suggestPrompts: 1 }, { watch: true }, { cache: true }, { filterErrorsOnly: "previous" }]) {
+      await expect(runRedteamEvals({ ...options, ...patch }, harness(config).deps, extras(f))).rejects.toThrow(UsageError);
+    }
+    expect(f.calls).toHaveLength(0);
+  });
+});

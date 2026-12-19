@@ -394,7 +394,20 @@ evals:
 
 ### Suggesting prompt variants with your own model
 
-In **AI Testing → Prompt optimization**, choose **Improve prompt**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
+In **AI Testing → Prompt optimization**, choose **Auto-improve**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
+
+In the console, **Minimum target savings** filters recommendations. The CLI can also send a savings goal to the generation model.
+
+```bash
+0security redteam evals --config evaluation.yaml --auto-improve 2 --results run.json
+0security redteam evals --config evaluation.yaml --auto-improve 2 --min-savings 30 --results cost.json
+```
+
+Use one baseline prompt and stable case IDs. Auto-improve generates 1–10 alternatives and runs fresh evaluations. It ranks qualifying candidates by newly passing development cases, then by inference savings, then by prompt ID. Only the development winner gets a holdout decision. Both splits must meet the pass threshold with no regressions and either a quality gain or lower cost. A rejected winner ends the comparison.
+
+A savings goal must be met on both splits. Costs cover target calls, excluding variant generation. Configured rates yield estimates. Missing prices or zero baseline spend make a savings goal inconclusive. Token counts alone cannot establish dollar savings.
+
+Read `improvement` and `suggestedPrompts` in the results file. The command leaves your prompt unchanged and preserves the suite exit status. Review the selected template and run it alone with `--prompt winner.txt` before merging. [Run the support routing experiment](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live).
 
 **Learn from failures** is optional and off by default. It sends the generation model the ten most frequent failed check types and their counts across development cases in the selected run, alongside each template. It sends no case IDs, test inputs, replies or failure messages. The source must be an accessible evaluation for the same config and team with at least one failed development check and one holdout case. Use stable, explicit case IDs. Guidance rejects dataset rows and IDs containing a hash followed by digits (such as `tickets#12`) because reordering a dataset can move a case between groups.
 

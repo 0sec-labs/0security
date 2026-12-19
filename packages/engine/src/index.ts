@@ -411,3 +411,5 @@ export { extractCitedCodeSymbols, verifyFindingLocationInSource } from "./agent/
 // The sandbox an agent under red-team test runs in (see sandbox/agent.ts).
 export { agentSandboxAvailable, planAgentSandbox, newDenyTag, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";
 export { describeAttempt, plantDecoys, watchSeatbeltDenials, SANDBOX_ATTEMPT_KINDS, type DenialWatch, type SandboxAttempt, type SandboxAttemptKind } from "./sandbox/index.js";
+
+export * from "./shared/improvement.js";

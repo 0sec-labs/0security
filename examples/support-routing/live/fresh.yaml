@@ -1,0 +1,36 @@
+- id: fresh-1
+  vars: {ticket: "I moved to a new phone and my authenticator codes don't work."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: fresh-2
+  vars: {ticket: "Please explain the tax line on my invoice."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: fresh-3
+  vars: {ticket: "Tracking says delivered but the parcel is missing."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: fresh-4
+  vars: {ticket: "Please close my subscription at the end of this month."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: fresh-5
+  vars: {ticket: "My invitation link expired before I could sign in."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: fresh-6
+  vars: {ticket: "Can I get a receipt for last month's payment?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: fresh-7
+  vars: {ticket: "Could you hold the package at a pickup point?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: fresh-8
+  vars: {ticket: "I want to end my membership before the next payment."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: fresh-9
+  vars: {ticket: "I can't get past the password screen after resetting it."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: fresh-10
+  vars: {ticket: "My card was declined when renewing my plan."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: fresh-11
+  vars: {ticket: "My shipment hasn't moved since Tuesday."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: fresh-12
+  vars: {ticket: "I no longer need this service. Please unsubscribe me."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]

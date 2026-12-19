@@ -25,16 +25,19 @@ export function suggestCount(value: number | undefined): number | undefined {
 }
 
 /** Adds the variants to the evals. Throws a UsageError (exit 2, nothing sent to a target) when there is no generation model or no usable variant. */
-export async function addSuggestedPrompts(evals: EvalsConfig, count: number, config: RedteamConfig, configPath: string, deps: RunDeps, fetchImpl: (url: string, init: RequestInit) => Promise<Response>): Promise<{ evals: EvalsConfig; suggestions: SuggestedPrompt[] }> {
+export async function addSuggestedPrompts(evals: EvalsConfig, count: number, config: RedteamConfig, configPath: string, deps: RunDeps, fetchImpl: (url: string, init: RequestInit) => Promise<Response>, minSavings?: number): Promise<{ evals: EvalsConfig; suggestions: SuggestedPrompt[] }> {
   const g = config.generation;
   if (!g) throw new UsageError(`${configPath} has no generation model. --suggest-prompts writes variants with your own model only: add generation: { mode: model, endpointEnv: <VAR>, modelEnv: <VAR> } and set those variables. Nothing was sent.`);
   const endpoint = resolveChatEndpoint({ name: "generation", label: "generation", endpointEnv: g.endpointEnv, modelEnv: g.modelEnv, ...(g.apiKeyEnv ? { apiKeyEnv: g.apiKeyEnv } : {}) }, deps.env);
   const model = openAiCompatibleModel({ baseUrl: endpoint.url.replace(/\/chat\/completions$/, ""), model: endpoint.model, ...(endpoint.apiKey ? { key: endpoint.apiKey } : {}), label: "generation", fetch: fetchImpl, maxTokens: 4096 });
   let result: Awaited<ReturnType<typeof suggestPromptVariants>>;
-  const instructions = feedbackInstructions(deps.env[FEEDBACK_ENV]);
-  if (instructions && evals.cases.some(item => item.dataset || hasRowNumber(item.id))) {
+  const feedback = feedbackInstructions(deps.env[FEEDBACK_ENV]);
+  if (feedback && evals.cases.some(item => item.dataset || hasRowNumber(item.id))) {
     throw new UsageError("Guidance requires stable case IDs. Use explicit cases without dataset row numbers or turn off Learn from failures.");
   }
+  const goal = minSavings === undefined ? "" :
+    `Aim for at least ${minSavings}% lower inference cost while preserving accuracy. Minimize prompt and reply tokens. Keep required inputs, labels and constraints. Omit unnecessary formatting and commentary. Do not mention this goal in the prompts.`;
+  const instructions = [feedback, goal].filter(Boolean).join(" ");
   try { result = await suggestPromptVariants({ evals, count, model, ...(instructions ? { instructions } : {}) }); }
   catch (error) {
     if (error instanceof PromptVariantError) throw new UsageError(`--suggest-prompts: ${stripControl(error.message)}. No target was called.`);

@@ -14,6 +14,7 @@ export interface TargetSummary { target: string; kind: string; total: number; pa
   /** With --repeat: cells whose attempts both passed and failed. */
   flaky?: number }
 export interface EvalResults {
+  improvement?: import("../../shared/improvement.js").ImprovementSelection & { minSavingsPercent?: number };
   schema: typeof EVAL_RESULTS_SCHEMA;
   toolVersion: string;
   configHash: string;

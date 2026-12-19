@@ -9,7 +9,8 @@ import { Select } from "@/components/ui/select";
 import { errorText } from "@/lib/api-error";
 import { displayTime } from "@/lib/display-time";
 import { short, useOptimizationRun, usePromptHistory, useRecordCandidate, useRollback, useSetLabel } from "@/prompts/api";
-import { compareVariants, splitCases, versionOf, type OptimizationRun } from "@/prompts/optimization";
+import { ImprovementReview } from "@/prompts/improvement-review";
+import { savingsTarget, compareVariants, splitCases, versionOf, type OptimizationRun } from "@/prompts/optimization";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { withConfig } from "@/redteam/model";
 import { GenerateVariants } from "@/prompts/generate-variants";
@@ -24,9 +25,9 @@ export function OptimizationPage() {
   const runs = query.data?.runs.filter(run => run.kind === "eval") ?? [];
   const selected = search.has("run") ? runs.find(run => run.id === search.get("run")) : runs[0];
   return <>
-    <PageHeader title="Prompt optimization" summary="Compare answers on the same cases before promoting a prompt."
+    <PageHeader title="Prompt optimization" summary="Rank variants on development cases, then review the winner on held-out cases."
       actions={<><Button size="sm" variant="outline" render={<Link to="/prompts" />}>Prompt files</Button><GenerateVariants key={JSON.stringify([client.backendId, config, selected?.id])} config={config} source={selected} /></>} />
-    <RedteamJobsStrip config={config} security={false} sameConfig runningOnly={search.has("run")} />
+    <RedteamJobsStrip config={config} security={false} sameConfig savings={savingsTarget(search)} runningOnly={search.has("run")} />
     {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : !query.data ? <LoadingState label="Evaluations" />
       : selected ? <div className="flex min-w-0 flex-col gap-5">
@@ -85,6 +86,11 @@ function Variants({ run, prompts, id }: { run: OptimizationRun; prompts: string[
       }} />
       <Select label="Candidate" options={options.filter(o => o.value !== baseline)} value={candidate} onValueChange={value => { setCandidate(value); reset(); }} />
     </div>
+    <ImprovementReview run={run} baseline={baseline} onReview={(value, set) => {
+      setCandidate(value);
+      setScope(set);
+      reset();
+    }} />
     {suggestion && <Card className="gap-2 p-4">
       <h2 className="font-medium break-all">Suggested from {suggestion.from}</h2>
       <pre className="max-h-56 overflow-auto text-xs break-words whitespace-pre-wrap">{suggestion.template}</pre>
