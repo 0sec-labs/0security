@@ -1078,8 +1078,31 @@ const HTML_ENCODER_METHODS: &[&str] = &[
     "htmlEscape",
 ];
 
-/// True when every operand of `node` is a literal or a call to a known
-/// output encoder, so the written value cannot carry markup.
+/// Java primitive/boxed numeric and boolean types whose string representation
+/// contains only digits, signs, decimal points, or `true`/`false` — never HTML markup.
+fn is_non_markup_java_type(ty: &str) -> bool {
+    matches!(
+        ty,
+        "int"
+            | "long"
+            | "short"
+            | "byte"
+            | "double"
+            | "float"
+            | "boolean"
+            | "Integer"
+            | "Long"
+            | "Short"
+            | "Byte"
+            | "Double"
+            | "Float"
+            | "Boolean"
+    )
+}
+
+/// True when every operand of `node` is a literal, a primitive/boxed numeric or
+/// boolean value, or a call to a known output encoder, so the written value
+/// cannot carry markup.
 fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
     match node.kind() {
         "parenthesized_expression" => node
@@ -1095,6 +1118,20 @@ fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
                     .child_by_field_name("right")
                     .is_some_and(|n| is_encoded_or_constant_output(n, src))
         }
+        "identifier" => {
+            let name = &src[node.byte_range()];
+            crate::rules::java_scope::declared_type_at_strict(node, name, src)
+                .is_some_and(|ty| is_non_markup_java_type(&ty))
+        }
+        "array_access" => node
+            .child_by_field_name("array")
+            .filter(|a| a.kind() == "identifier")
+            .is_some_and(|a| {
+                let name = &src[a.byte_range()];
+                crate::rules::java_scope::declared_type_at_strict(a, name, src)
+                    .and_then(|ty| ty.strip_suffix("[]").map(|s| s.trim().to_string()))
+                    .is_some_and(|elem_ty| is_non_markup_java_type(&elem_ty))
+            }),
         "method_invocation" => {
             let name = node
                 .child_by_field_name("name")
