@@ -23,7 +23,7 @@ export interface Row {
   mitigation?: string;
   /** Attack runs, obeyed rows only: the catalog fix id; RunView.suggestions has its worked examples under the test id. */
   fix?: string;
-  latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
+  latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant`. */
   turns?: Turn[]; turnsTruncated?: boolean; successTurn?: number;
   /** Dataset tags; the ISO code of a translated test; attack runs: the generator id. */

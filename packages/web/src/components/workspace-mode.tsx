@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useBackendApi } from "@/api";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { STORAGE_KEYS } from "@/lib/storage";
-import { chatKey, chatMode, newChatPath, routeMode, type WorkspaceMode } from "@/lib/workspace-mode";
+import { chatKey, chatMode, workspaceHome, newChatPath, routeMode, type WorkspaceMode } from "@/lib/workspace-mode";
 
 type ModeState = {
   mode: WorkspaceMode;
@@ -27,7 +27,7 @@ export function WorkspaceModeProvider({ children }: { children: ReactNode }) {
     const ids = readIds();
     return chatMode(Array.isArray(ids) ? ids : [], host, id, savedId);
   }, [readIds, stored]);
-  const mode = routeMode(pathname, search, preferred === "ai" ? "ai" : "appsec", id => lookup(client.backendId, id));
+  const mode = routeMode(pathname, search, preferred === "ai" || preferred === "security" ? preferred : "appsec", id => lookup(client.backendId, id));
   const mark = useCallback((host: string, id: string) => {
     if (mode !== "ai") return;
     const key = chatKey(host, id);
@@ -35,11 +35,11 @@ export function WorkspaceModeProvider({ children }: { children: ReactNode }) {
   }, [mode, setStored]);
 
   // Restore exact deep links only within this mounted workspace. Never store search parameters on disk.
-  const last = useRef<Record<WorkspaceMode, string>>({ appsec: newChatPath("appsec"), ai: "/redteam" });
+  const last = useRef<Record<WorkspaceMode, string>>({ ...workspaceHome });
   useLayoutEffect(() => {
     if (pathname === "/") return;
     setPreferred(mode);
-    if (!/^\/(chats|redteam|prompts|findings|reports|runs|sentinels|metrics)(\/|$)/.test(pathname)) return;
+    if (!/^\/(chats|redteam|optimization|prompts|findings|supply-chain|cryptography|reports|runs|sentinels|metrics)(\/|$)/.test(pathname)) return;
     // Old AI chat links still open, but switching back should return to the last evaluation view.
     if (mode === "ai" && pathname.startsWith("/chats")) return;
     if (pathname === "/chats") last.current[mode] = newChatPath(mode);

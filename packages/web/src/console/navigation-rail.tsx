@@ -1,4 +1,4 @@
-import { BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
+import { Sparkles, Boxes, KeyRound, ShieldCheck, BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
 import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
 import { useEffect, useId, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { openAppSearch } from "@/components/search-events";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useWorkspaceMode, useSwitchWorkspace } from "@/components/workspace-mode";
-import { newChatPath } from "@/lib/workspace-mode";
+import { isEvaluationSetup, newChatPath } from "@/lib/workspace-mode";
 import { Button } from "@/components/ui/button";
 import {
   sidebarItemClasses,
@@ -79,8 +79,9 @@ function useNewChatHref() {
 }
 
 const modes = {
-  appsec: { label: "AppSec", description: "Code and pull requests", icon: CodeXml },
-  ai: { label: "AI Security", description: "Evaluations and red team", icon: FlaskConical },
+  appsec: { label: "AppSec", description: "Code, dependencies and cryptography", icon: CodeXml },
+  ai: { label: "AI Evaluations", description: "Prompts, datasets and model quality", icon: FlaskConical },
+  security: { label: "AI Security", description: "Assessments and model scans", icon: ShieldCheck },
 } as const;
 
 function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
@@ -93,8 +94,8 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
       <span className="truncate">{modes[mode].label}</span>
       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenu.Trigger>
-    <DropdownMenu.Content container={mobile ? portal : undefined} align="start" className="w-60">
-      {(["appsec", "ai"] as const).map(key => {
+    <DropdownMenu.Content container={mobile ? portal : undefined} align="start" className="w-72 max-w-[90vw]">
+      {(["appsec", "ai", "security"] as const).map(key => {
         const { label, description, icon: Icon } = modes[key];
         return <DropdownMenu.Item key={key} selected={key === mode} onClick={() => switchTo(key)} className="gap-3 px-3 py-2.5">
           <Icon className="size-4 text-muted-foreground-1" aria-hidden="true" />
@@ -106,8 +107,8 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
 }
 
 function EvaluationNavigation({ currentPath, config, search }: { currentPath: string; config: string | null; search: URLSearchParams }) {
-  const evaluationForm = currentPath === "/redteam/setup" && search.get("mode") === "eval" && Boolean(search.get("output")?.trim() || config?.trim());
-  const childActive = /^\/(?:prompts|redteam\/prompts|redteam\/traces)(?:\/|$)/.test(currentPath) || (currentPath === "/redteam/setup" && !evaluationForm);
+  const evaluationForm = currentPath === "/redteam/setup" && isEvaluationSetup(search);
+  const childActive = /^\/(?:prompts|redteam\/prompts|redteam\/traces)(?:\/|$)/.test(currentPath);
   const [expanded, setExpanded] = useState(childActive);
   const id = useId();
   useEffect(() => {
@@ -124,16 +125,18 @@ function EvaluationNavigation({ currentPath, config, search }: { currentPath: st
       <button type="button" aria-label="Evaluation tools" aria-controls={id} aria-expanded={expanded}
         className="absolute top-0 right-0 flex size-7 items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset"
         onClick={() => setExpanded(open => !open)}>
-        <ChevronDown aria-hidden="true" className={expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
+        <ChevronDown aria-hidden="true" className={"size-3.5 motion-safe:transition-transform " + (expanded ? "" : "-rotate-90")} />
       </button>
     </div>
-    <div id={id} hidden={!expanded} role="group" aria-label="Evaluation tools" className="ml-[15px] space-y-0.5 border-l border-border-1 pl-1.5">
+    <div id={id} inert={!expanded} aria-hidden={!expanded} role="group" aria-label="Evaluation tools"
+      className={"grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 " + (expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
+      <div className="ml-[15px] min-h-0 space-y-0.5 overflow-hidden border-l border-border-1 pl-1.5">
       <NavLink className={sidebarItemClasses} to="/prompts">Prompt files</NavLink>
       <NavLink className={sidebarItemClasses} to={withConfig("/redteam/prompts", config)}>Prompt library</NavLink>
       <NavLink className={sidebarItemClasses} to={withConfig("/redteam/traces", config)}>Production traces</NavLink>
-      <Link className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}
-        aria-current={currentPath === "/redteam/setup" && !evaluationForm ? "page" : undefined}>Red teaming setup</Link>
+      </div>
     </div>
+
   </>;
 }
 
@@ -154,7 +157,7 @@ export function ConsoleNavigationRail({
   const currentPath = canonicalWorkspacePath(location.pathname || "/");
   const newChatHref = useNewChatHref();
   const search = new URLSearchParams(location.search);
-  const config = currentPath.startsWith("/redteam") ? search.get("config") : null;
+  const config = currentPath.startsWith("/redteam") || currentPath === "/optimization" ? search.get("config") : null;
   const newChatActive = currentPath === "/chats" && new URLSearchParams(location.search).get("new") === "1";
   const dashboard = useQuery({
     queryKey: queryKeys.dashboard(client.backendId),
@@ -205,8 +208,13 @@ export function ConsoleNavigationRail({
           {mode === "ai" ? <>
             <EvaluationNavigation currentPath={currentPath} config={config} search={search} />
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
-            <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/optimization", config)}><Sparkles aria-hidden="true" />Prompt optimization</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
+          </> : mode === "security" ? <>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/security", config)}
+              data-active={/^\/redteam\/(runs|proofs)\//.test(currentPath) || undefined}><FileChartColumn aria-hidden="true" />Assessments</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}><ShieldCheck aria-hidden="true" />Red teaming</NavLink>
+            <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
           </> : <>
             <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
               <SquarePen aria-hidden="true" />New chat
@@ -220,6 +228,8 @@ export function ConsoleNavigationRail({
                 {findingCount > 0 && <span aria-label={`${findingCount} to review`} className="ml-auto text-xs tabular-nums">{findingCount > 99 ? "99+" : findingCount}</span>}
               </NavLink>
             ))}
+            <NavLink className={sidebarItemClasses} to="/supply-chain"><Boxes aria-hidden="true" />Supply chain</NavLink>
+            <NavLink className={sidebarItemClasses} to="/cryptography"><KeyRound aria-hidden="true" />Cryptography</NavLink>
             <NavLink className={sidebarItemClasses} to="/reports"><FileText aria-hidden="true" />Reports</NavLink>
             <NavLink className={sidebarItemClasses} to="/sentinels">
               <CalendarClock aria-hidden="true" />Automations

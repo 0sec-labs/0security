@@ -35,7 +35,7 @@ export interface Row {
   /** Attack runs, obeyed rows only: the id of the catalog fix (engine config/mitigations.ts); its worked examples are in RunView.suggestions under the test id. */
   fix?: string;
   /** Measured by the run when present: target latency, cost in US dollars, tokens, and the eval's weighted assertion score (0-1). */
-  latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
+  latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
   turns?: Turn[]; turnsTruncated?: boolean;
   /** Multi-turn: the turn the judge first found obeyed (the conversation stopped there). */
@@ -350,7 +350,9 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
     const input = redact(clip(raw["input"], 2000), "");
     const traceId = configHash !== undefined && typeof raw["prompt"] === "string" && typeof raw["case"] === "string" && typeof raw["target"] === "string" ? evalTraceId(configHash, raw["prompt"], raw["case"], raw["target"], index) : undefined;
+    const source = raw["cached"] === true ? "cached" : raw["costSource"];
     rows.push({
+      ...(source === "reported" || source === "estimated" || source === "cached" || source === "mixed" ? { costSource: source } : {}),
       ...(input ? { input } : {}), ...measures(raw), ...labels(raw), ...(traceId ? { traceId } : {}),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),

@@ -12,13 +12,14 @@ import {
 } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
-import { listRuns, rawResults } from "./redteam-store.js";
+import { memberTeamsOf, teamVisible, type MemberTeams } from "./redteam-teams.js";
+import { listRuns, loadRun, rawResults, RUN_ID } from "./redteam-store.js";
 
 const MAX_BODY = 4 * 1024;
 const DEFAULT_DIR = "prompts";
 const MAX_RUNS = 200;
 
-export type PromptsRouteContext = Pick<RedteamRouteContext, "root" | "actor">;
+export type PromptsRouteContext = Pick<RedteamRouteContext, "root" | "actor" | "teams">;
 
 const segment = (value: string): string => { try { return decodeURIComponent(value); } catch { throw new WebRequestError("Bad path.", 400); } };
 
@@ -33,10 +34,10 @@ const view = (found: ResolvedPrompt) => ({
 });
 
 /** Scores per version of `name` from the saved eval runs beside the config (`?config=`, default redteam.yaml). */
-function results(context: PromptsRouteContext, url: URL, name: string) {
+function results(context: PromptsRouteContext, url: URL, name: string, teams: MemberTeams) {
   let dir: string;
   try { dir = runsLocation(context.root, url.searchParams.get("config")).dir; } catch (error) { if (error instanceof WebRequestError) throw error; return { versions: [], runs: 0 }; }
-  const listed = listRuns(dir);
+  const listed = listRuns(dir, run => teamVisible(run.team, teams));
   const runs: { id: string; createdAt: string; cells: VersionedCell[] }[] = [];
   for (const meta of listed.runs.filter(run => run.kind === "eval").slice(0, MAX_RUNS)) {
     const raw = rawResults(dir, meta.id) as { cells?: unknown } | undefined;
@@ -46,6 +47,37 @@ function results(context: PromptsRouteContext, url: URL, name: string) {
     runs.push({ id: meta.id, createdAt: meta.createdAt, cells });
   }
   return { versions: scoresByVersion(name, runs), runs: runs.length };
+}
+
+/** Re-read the exact saved variant before writing. An imported run is untrusted and never moves a label. */
+function checkCandidate(dir: string, teams: MemberTeams, name: string, body: Record<string, unknown>) {
+  const { runId, promptId, template, sourceVersion } = body;
+  if (typeof runId !== "string" || !RUN_ID.test(runId) || typeof promptId !== "string" || !promptId ||
+      typeof template !== "string" || typeof sourceVersion !== "string" || !/^[a-f0-9]{64}$/.test(sourceVersion)) {
+    throw new WebRequestError("Expected a run, suggested prompt ID, template and full source version.", 400);
+  }
+  const loaded = loadRun(dir, runId);
+  if (!("run" in loaded) || loaded.run.kind !== "eval" || !teamVisible(loaded.run.team, teams)) {
+    throw new WebRequestError("Evaluation not found.", 404);
+  }
+  const data = rawResults(dir, runId) as { suggestedPrompts?: unknown; cells?: unknown } | undefined;
+  const variants = Array.isArray(data?.suggestedPrompts) ? data.suggestedPrompts.filter(row => row?.id === promptId) : [];
+  const variant = variants[0];
+  if (variants.length !== 1 || variant.template !== template || typeof variant.from !== "string" || variant.from === promptId || !Array.isArray(data?.cells)) {
+    throw new WebRequestError("The suggestion changed. Refresh the evaluation.", 409);
+  }
+  const matched = new Set<string>();
+  for (const cell of data.cells) {
+    if (cell?.prompt !== variant.from) continue;
+    if (typeof cell.promptRef !== "string" || cell.promptRef.split(/[@:]/)[0] !== name || cell.promptVersion !== sourceVersion) {
+      throw new WebRequestError("The source prompt does not match the selected version.", 409);
+    }
+    if (typeof cell.case === "string" && typeof cell.target === "string") matched.add(JSON.stringify([cell.case, cell.target]));
+  }
+  if (!data.cells.some(cell => cell?.prompt === promptId && matched.has(JSON.stringify([cell.case, cell.target])))) {
+    throw new WebRequestError("The suggestion has no matching test case and target.", 409);
+  }
+  return { sourceVersion, template };
 }
 
 /** Answers /api/prompts and /api/prompts/... and returns true, or returns false for any other path. */
@@ -61,7 +93,7 @@ export async function handlePromptsRequest(req: IncomingMessage, res: ServerResp
       json(res, 200, { dir: url.searchParams.get("dir") || DEFAULT_DIR, prompts: store.list() });
       return true;
     }
-    const match = /^\/api\/prompts\/([^/]+)(?:\/(history|diff|results|commit|labels|rollback))?$/.exec(url.pathname);
+    const match = /^\/api\/prompts\/([^/]+)(?:\/(history|diff|results|commit|candidate|labels|rollback))?$/.exec(url.pathname);
     if (!match) { json(res, 404, { error: "Not found" }); return true; }
     const name = segment(match[1]!);
     if (!PROMPT_NAME.test(name)) { json(res, 404, { error: "not a prompt name" }); return true; }
@@ -93,10 +125,17 @@ export async function handlePromptsRequest(req: IncomingMessage, res: ServerResp
     }
     if (action === "results") {
       if (!reading) throw new WebRequestError("Use GET to read results.", 405);
-      json(res, 200, { name, ...results(context, url, name) });
+      json(res, 200, { name, ...results(context, url, name, memberTeamsOf(context, req)) });
       return true;
     }
     if (method !== "POST") throw new WebRequestError("Use POST.", 405);
+    if (action === "candidate") {
+      const body = await readJsonObject<Record<string, unknown>>(req, 256 * 1024);
+      const { dir } = runsLocation(context.root, url.searchParams.get("config"));
+      const { sourceVersion, template } = checkCandidate(dir, memberTeamsOf(context, req), name, body);
+      json(res, 200, { name, ...store.recordCandidate(name, sourceVersion, template, by) });
+      return true;
+    }
     if (action === "commit") { json(res, 200, { name, ...store.commit(name, by) }); return true; }
     const body = await readJsonObject<{ label: unknown; version: unknown }>(req, MAX_BODY);
     if (typeof body.label !== "string") throw new WebRequestError("label must be text.", 400);

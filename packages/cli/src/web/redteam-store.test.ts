@@ -59,10 +59,10 @@ describe("run store: risk, mitigation and measures", () => {
   it("passes latency, cost, tokens and score through only when they are sane numbers", () => {
     const file = read(E1);
     const cells = file.results["matrix"] as Record<string, unknown>[];
-    Object.assign(cells[0]!, { latencyMs: 812.4, costUsd: 0.0021, tokenUsage: { prompt: 10, completion: 5 }, score: 0.5, input: "say hi" });
+    Object.assign(cells[0]!, { latencyMs: 812.4, costUsd: 0.0021, costSource: "estimated", tokenUsage: { prompt: 10, completion: 5 }, score: 0.5, input: "say hi" });
     Object.assign(cells[1]!, { latencyMs: "fast", costUsd: -1, tokens: Number.NaN, score: 7 });
     const run = parseRun(JSON.stringify(file), E1);
-    expect(run.rows[0]).toMatchObject({ latencyMs: 812, costUsd: 0.0021, tokens: 15, score: 0.5, input: "say hi" });
+    expect(run.rows[0]).toMatchObject({ latencyMs: 812, costUsd: 0.0021, costSource: "estimated", tokens: 15, score: 0.5, input: "say hi" });
     expect(run.rows[1]).not.toHaveProperty("latencyMs");
     expect(run.rows[1]).not.toHaveProperty("costUsd");
     expect(run.rows[1]).not.toHaveProperty("tokens");

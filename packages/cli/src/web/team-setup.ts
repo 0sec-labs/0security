@@ -79,6 +79,7 @@ export class TeamSetupService {
   async members(req: Pick<IncomingMessage, "headers">) {
     const auth = this.options.currentAuth();
     if (!(await auth.resolveSession(req))) throw new TeamAuthError("Sign in to this workspace");
+    await auth.refreshAccounts();
     return { users: auth.members(), seats: auth.seatUsage() };
   }
   async addMember(req: Pick<IncomingMessage, "headers">, input: unknown) {
@@ -89,6 +90,7 @@ export class TeamSetupService {
     const parsed = memberSchema.safeParse(input);
     if (!parsed.success) throw new TeamAuthError("Account ID, display name, password and editor or viewer role are required", 400);
     const data = parsed.data;
+    await auth.refreshAccounts();
     if (auth.members().some(user => user.userId === data.userId)) throw new TeamAuthError("That account ID already exists", 409);
     auth.assertAssignableRole(data.role);
     const denial = auth.seatDenial(); if (denial) throw new TeamAuthError(denial, 403, "seat_limit");

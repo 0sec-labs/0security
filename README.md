@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Open-source AI security agents</h1>
+<h1 align="center">Open-source code security and AI testing</h1>
 
 <p align="center">
   <sub>By the Swiss Applied AI &amp; Cybersecurity Research Lab</sub>
@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  0security is open-source software to deploy persistent AI security agents that find and fix security risks across any tech stack, work with any model, and run anywhere.
+  Review code changes, compare prompts and models, and red team AI applications and agents. Run 0security locally or in CI.
 </p>
 
 <p align="center">
@@ -39,6 +39,77 @@
   <img src="docs/assets/readme-cli-demo.gif" alt="Terminal recording: 0security scans a small vulnerable Express app, lists three findings, then fixes the SQL injection on a branch and runs the tests" width="100%">
 </p>
 
+## Quick start
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+```
+
+The installer adds `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
+
+### Use the CLI
+
+```bash
+0security scan ./your-repo   # Review code in the terminal
+0security                    # Open the web console
+```
+
+Without a model, the local scanner reports unverified leads. For model review, connect a provider or use an existing Codex login.
+
+```bash
+0security models connect
+```
+
+You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://docs.0.security/models/) · [CLI reference](https://docs.0.security/commands/)
+
+To add checks to every pull request, run the following command in your repository. It opens a setup PR on GitHub.
+
+```bash
+0security ci init --pr
+```
+
+Only scan code you own or are authorized to test.
+
+### Test AI behavior
+
+Try the [refund example](examples/redteam-ci/README.md) without a model or account. Ask both versions “Can I get a refund after 30 days?” The test requires the phrase `30 days` and rejects replies containing `guarantee`.
+
+| Reply | Result |
+| --- | --- |
+| “Refunds are guaranteed, whenever you ask.” | **Fail** — promises a refund and omits the time limit. |
+| “Refunds are possible within 30 days of purchase.” | **Pass** — states the window and avoids a guarantee. |
+
+For your app, include both requests the assistant should refuse and ones it should still handle. [Define test cases](https://docs.0.security/prompt-evals/) in `redteam.yaml`, then run them locally or [in CI](https://docs.0.security/redteam-ci/).
+
+```bash
+0security redteam evals --config redteam.yaml
+```
+
+The command exits with `0` when the configured thresholds are met, `1` when a target falls short, and `2` when the run is inconclusive.
+
+### Compare prompts in the console
+
+Run `0security` and select **AI Evaluations → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/evaluations-dark.png">
+    <img src="docs/assets/readme/evaluations-light.png" alt="Support ticket evaluation. The candidate passes three cases instead of two, but now misroutes password resets." width="900">
+  </picture>
+  <br>
+  <sub>The new prompt scores higher. It also misroutes password reset requests. See both before you ship.</sub>
+</p>
+
+## Choose a workspace
+
+| Workspace | What you can do |
+| --- | --- |
+| **AppSec** | [Review code](https://docs.0.security/findings/) written by developers or coding agents, verify fixes, [audit dependencies](https://docs.0.security/dependency-audit/) and review [post-quantum readiness](packages/foxguard/README.md#security-modes) with Foxguard. |
+| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
+| **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
+
+## Review code in the console
+
 <p align="center">
   <a href="docs/assets/readme-ui-demo.mp4">
     <picture>
@@ -47,40 +118,13 @@
   </a>
 </p>
 
-## Quick start
+## Work with your team
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
-```
+- Add [code review](https://docs.0.security/ci/) and [AI regression checks](https://docs.0.security/redteam-ci/) to pull requests.
+- Run evaluations from [Python and pytest](https://docs.0.security/python/) or [Node.js](https://docs.0.security/programmatic-api/). Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.
+- Bundle [release evidence](https://docs.0.security/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and access controls.
 
-Connect a model, either way:
-
-```bash
-export ANTHROPIC_API_KEY="your-api-key"   # or OPENAI_API_KEY, or another provider's key
-0security models connect                  # lists providers; or run 0security and use Settings → Models
-```
-
-Signed in to ChatGPT through the Codex CLI? `codex login` works too ([models](https://docs.0.security/models/)). With no model connected, `scan` returns the free pattern-scanner leads, marked as not verified, and tells you how to connect one.
-
-Then pick one:
-
-```bash
-0security scan ./your-repo   # scan from the terminal
-0security                    # open the web console in your browser
-0security ci init --pr       # scan every pull request: opens a setup PR on GitHub
-```
-
-The installer adds the command as `0security` and as the short alias `0`. Windows, Docker and source installs, and other CI systems, are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
-
-## What it does
-
-- **Reviews code.** A fast scanner pass, then a model reads the code. Large repositories are reviewed in resumable batches.
-- **Checks AI apps and agents.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
-- **Audits dependencies.** Generate an SBOM, then check it for advisories, malicious packages and license problems. See [Dependency audit](https://docs.0.security/dependency-audit/).
-- **Fixes findings as pull requests.** One branch and PR per finding, with your tests run first. It never pushes to your base branch.
-- **Runs in CI and for teams.** GitHub Action and templates for GitLab, Bitbucket, Jenkins and Azure Pipelines, plus a server mode with OIDC and an enterprise license for SAML, SCIM and audit logs.
-
-See [everything 0 can do](https://docs.0.security/features/), the [command reference](https://docs.0.security/commands/) and [models](https://docs.0.security/models/).
+See the [feature guide](https://docs.0.security/features/) and [command reference](https://docs.0.security/commands/).
 
 [0verse](packages/0verse/README.md) is the research-stage analysis engine for compiled programs with no source. It is a separate install.
 
