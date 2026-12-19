@@ -38,7 +38,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
 | `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
-| `0security verify` | Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings. | none |
+| `0security verify` | Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
 | `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |

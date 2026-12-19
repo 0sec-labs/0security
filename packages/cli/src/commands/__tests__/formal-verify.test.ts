@@ -9,7 +9,6 @@ describe("0 verify CLI", () => {
     const cmd = program.commands.find((c) => c.name() === "verify");
     expect(cmd).toBeDefined();
     expect(cmd!.description()).toMatch(/refutation-first/i);
-    expect(cmd!.description()).toMatch(/findings verify/i);
   });
 
   it("--check-solvers returns structured solver probes", async () => {

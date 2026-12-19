@@ -29,6 +29,8 @@ Work:
   findings [options]               Browse findings and change their status
   evidence                         Check that an evidence folder was signed with your key and is
                                    unchanged
+  verify [options] [target]        Refutation-first formal verification: solvers search for
+                                   counterexamples; only replay-confirmed violations become findings
   threads                          Start, follow and stop threads
   sentinels                        Create, run and change Sentinels
 
@@ -5777,7 +5779,7 @@ Options:
 Usage: 0security verify [options] [target]
 
 Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed
-violations become findings (distinct from findings verify)
+violations become findings
 
 Arguments:
   target                 Directory with formal.verify.json or any path (runs built-in security cases

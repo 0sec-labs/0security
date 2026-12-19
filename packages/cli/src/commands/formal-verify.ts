@@ -15,6 +15,7 @@ import {
   type FormalVerifyReport,
 } from "@0/engine";
 import { formalVerifyLine, type FormalBackendId } from "@0/engine/shared";
+import { GROUP_DESCRIPTIONS } from "./manifest.js";
 import { finishWithError, UsageError } from "./output.js";
 
 const BACKENDS = ["auto", "z3", "quint", "tlc", "apalache"] as const;
@@ -130,7 +131,7 @@ export async function runFormalVerifyCommand(
 export function registerFormalVerifyCommand(program: Command, deps: FormalVerifyCliDeps = defaults): void {
   program
     .command("verify")
-    .description("Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings (distinct from findings verify)")
+    .description(GROUP_DESCRIPTIONS.verify!)
     .argument("[target]", "Directory with formal.verify.json or any path (runs built-in security cases against fixture handlers)")
     .option("--backend <name>", "Solver backend: auto|z3|quint|tlc|apalache", "auto")
     .option("--max-refinements <n>", "Max model-refinement iterations after spurious counterexamples (default 3)")
