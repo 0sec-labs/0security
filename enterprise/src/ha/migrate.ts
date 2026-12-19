@@ -93,6 +93,103 @@ export const MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY (kind, key)
     );`,
   },
+  {
+    version: 5,
+    name: "team users and scim",
+    sql: `CREATE TABLE IF NOT EXISTS zero_ha_team_users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      role_source TEXT NOT NULL DEFAULT 'admin',
+      scope_json TEXT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      deleted BOOLEAN NOT NULL DEFAULT FALSE,
+      user_name TEXT,
+      external_id TEXT,
+      email TEXT,
+      password_hash TEXT,
+      oidc_sub TEXT UNIQUE,
+      oidc_issuer TEXT,
+      source TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS zero_ha_team_users_created ON zero_ha_team_users(created_at, id);
+    CREATE TABLE IF NOT EXISTS zero_ha_scim_tokens (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      revoked_at TEXT,
+      last_used_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS zero_ha_scim_groups (
+      id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL UNIQUE,
+      external_id TEXT,
+      members_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );`,
+  },
+  {
+    version: 6,
+    name: "audit log and hash chain",
+    // Ids are assigned by the one writer that holds the audit advisory lock, so there is no sequence to leave a gap.
+    // Rows are never updated; only rotation deletes them, and it records a checkpoint first.
+    sql: `CREATE TABLE IF NOT EXISTS zero_ha_audit_events (
+      id BIGINT PRIMARY KEY,
+      ts TEXT COLLATE "C" NOT NULL,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      detail_json TEXT NOT NULL,
+      prev_hash TEXT,
+      hash TEXT
+    );
+    CREATE INDEX IF NOT EXISTS zero_ha_audit_events_ts ON zero_ha_audit_events(ts);
+    CREATE TABLE IF NOT EXISTS zero_ha_audit_checkpoints (
+      id BIGINT PRIMARY KEY,
+      through_id BIGINT NOT NULL UNIQUE,
+      through_hash TEXT NOT NULL,
+      dropped BIGINT NOT NULL,
+      ts TEXT COLLATE "C" NOT NULL,
+      prev_checkpoint_hash TEXT NOT NULL,
+      hash TEXT NOT NULL
+    );
+    CREATE OR REPLACE FUNCTION zero_ha_audit_append_only() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'audit log is append-only'; END;
+    $$ LANGUAGE plpgsql;
+    CREATE TRIGGER zero_ha_audit_events_no_update BEFORE UPDATE ON zero_ha_audit_events FOR EACH ROW EXECUTE FUNCTION zero_ha_audit_append_only();
+    CREATE TRIGGER zero_ha_audit_checkpoints_no_update BEFORE UPDATE ON zero_ha_audit_checkpoints FOR EACH ROW EXECUTE FUNCTION zero_ha_audit_append_only();`,
+  },
+  {
+    version: 7,
+    name: "findings keys, collaboration and webhook secrets",
+    sql: `CREATE TABLE IF NOT EXISTS zero_ha_findings_access_tokens (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      scopes JSONB NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT,
+      revoked_at TEXT,
+      token_hash TEXT NOT NULL UNIQUE
+    );
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_access_workspace ON zero_ha_findings_access_tokens(workspace_id, created_at, id);
+    CREATE TABLE IF NOT EXISTS zero_ha_collaboration (
+      workspace_id TEXT PRIMARY KEY,
+      rooms JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS zero_ha_webhook_secrets (
+      name TEXT PRIMARY KEY,
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

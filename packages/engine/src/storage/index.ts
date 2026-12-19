@@ -114,11 +114,27 @@ export { SENTINEL_CLAIM_STALE_MS, SentinelStore, SentinelStoreError, defaultSent
 
 export type { RankedFindingOptions, FindingFamilyPrioritySummary, LatestFindingMetadata } from "./finding-priority.js";
 export { ScimTable, type ScimGroupRecord, type ScimTokenRecord } from "./scim-store.js";
+export { SqliteScimStore, scimStoreFromTable, type ScimStore } from "./scim-token-store.js";
 export { TeamUserConflictError, TeamUserTable, type TeamRoleSource, type TeamUserInput, type TeamUserRow, type TeamUserSource } from "./team-users.js";
+export { SqliteTeamUserStore, teamUserStoreFromTable, type TeamUserStore } from "./team-user-store.js";
 export { AUDIT_DETAIL_KEYS, AUDIT_MAX_ROWS, closeAuditLog, verifyAuditLog, auditHashAtId, queryAuditChainRows, queryAuditChainEvents, oldestAuditId, planAuditPrune, pruneAuditLog, auditCheckpointHashAt, type AuditPruneResult, isSecretName, latestAuditId, listAudit, queryAuditEvents, scrubAuditText, type AuditRangeQuery, recordAudit, redactAuditDetail, type AuditEvent, type AuditInput, type AuditOutcome, type AuditPage, type AuditQuery, type AuditTarget } from "./audit-log.js";
 export * from "./findings-source/index.js";
 export { AUDIT_CHAIN_SCHEMA, checkAuditChainFile, formatAuditChainFile, type AuditChainFileReport, type AuditChainTrailer } from "./audit-chain-file.js";
 export { type AuditChainRow } from "./audit-chain.js";
+export { AUDIT_CHAIN_KIT, SqliteAuditLogStore, type AuditChainEvent, type AuditChainKit, type AuditChainRange, type AuditLogStore } from "./audit-log-store.js";
+export {
+  FileFindingsAccessKeyStore, FindingsAccessError, FINDINGS_KEY_LIMIT, FINDINGS_KEY_SCOPES, MemoryFindingsAccessKeyStore,
+  findingsAccessPublicSchema, findingsAccessRecordSchema, hashFindingsKey, redactFindingsKey,
+  type FindingsAccessKey, type FindingsAccessKeyRecord, type FindingsAccessKeyStore, type FindingsKeyScope,
+} from "./findings-access-store.js";
+export {
+  FileCollaborationRoomStore, MemoryCollaborationRoomStore, CollaborationStoreError, collaborationRoomSchema,
+  type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomStore,
+} from "./collaboration-store.js";
+export {
+  AsyncWebhookSecretStore, FileWebhookSecretBackend, MemoryWebhookSecretBackend, WEBHOOK_ROTATION_GRACE_MS,
+  type WebhookSecretBackend, type WebhookSecretFile,
+} from "./webhook-secret-store.js";
 export { AUDIT_GENESIS_HASH, auditRowHash, checkAuditChain, type AuditChainBreak, type AuditChainReport } from "./audit-chain.js";
 export { AUDIT_EXPORT_FORMATS, AUDIT_EXPORT_SCHEMA, SYSLOG_SD_ID, formatAuditEvent, parseAuditTime, toExportEvent, type AuditExportEvent, type AuditExportFormat, type AuditFormatContext } from "./audit-format.js";
 export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditSinkConfigError, createAuditSink, parseAuditSinkConfig, startAuditSinkFromEnv, type AuditSink, type AuditSinkConfig, type AuditSinkOptions, type AuditSinkStatus } from "./audit-sink.js";

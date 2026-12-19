@@ -38,7 +38,7 @@ async function fixture(extra: Partial<TeamConfig> = {}) {
   servers.push(server);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const token = auth.scim!.createToken("test idp").token;
+  const token = (await auth.scim!.createToken("test idp")).token;
   const call = (method: string, path: string, body?: unknown, bearer: string | null = token): Promise<Reply> => new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = request({ host: "127.0.0.1", port, path: `${SCIM_BASE}${path}`, method, headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(payload ? { "Content-Type": "application/scim+json" } : {}) } }, res => {
@@ -61,7 +61,7 @@ describe("SCIM with the scim license", () => {
     expect(none.json).toMatchObject({ schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], status: "401" });
     expect((await call("GET", "/Users", undefined, "scim_wrong")).status).toBe(401);
     expect((await call("GET", "/Users")).status).toBe(200);
-    auth.scim!.revokeToken(auth.scim!.listTokens()[0]!.id);
+    await auth.scim!.revokeToken((await auth.scim!.listTokens())[0]!.id);
     expect((await call("GET", "/Users", undefined, token)).status).toBe(401);
     expect(listAudit({ q: "scim.auth_failed" }, { dbPath }).events.length).toBeGreaterThanOrEqual(3);
   });
@@ -387,7 +387,7 @@ describe("SCIM with the scim license", () => {
       ]) { expect(reply.status).toBe(409); expect(reply.json.detail).toContain("manage users"); stays(); }
       const group = (await f.call("GET", `/Groups/${f.gid}`)).json;
       expect(group).toMatchObject({ displayName: "sec-admins", members: [{ value: f.boss }] });
-      expect(f.auth.scim!.getGroup(f.gid)?.memberIds).toEqual([f.boss]);
+      expect((await f.auth.scim!.getGroup(f.gid))?.memberIds).toEqual([f.boss]);
     });
 
     it("allows it when another account can still manage users", async () => {
@@ -477,7 +477,7 @@ describe("SCIM past the license grace period", () => {
     const call = (method: string, path: string, body?: unknown) => handleTeamRequest({ method, headers: { cookie }, socket: { remoteAddress: "127.0.0.1" } } as never, new URL(`/api/team/${path}`, origin), f.auth, {} as never, {} as never, async () => body);
     expect(((await call("GET", "scim-tokens"))!.data as { tokens: unknown[] }).tokens).toHaveLength(1);
     await expect(call("POST", "scim-tokens", { name: "new" })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("expired") });
-    const id = f.auth.scim!.listTokens()[0]!.id;
+    const id = (await f.auth.scim!.listTokens())[0]!.id;
     expect((await call("DELETE", `scim-tokens/${id}`))!.status).toBe(200);
     expect((await f.call("GET", "/Users")).status).toBe(401);
   });

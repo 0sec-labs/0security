@@ -111,9 +111,9 @@ describe("SIEM push (server wiring)", () => {
     expect(verifyAuditLog({ dbPath }).ok).toBe(true);
     expect(openSiemQueue(dbPath).count()).toBe(0);
 
-    const health = handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: false });
+    const health = await handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: false });
     expect(health).toMatchObject({ status: 200, data: { schema: "0.siem.health.v1", sinks: [{ name: "hook", state: "ok", lastDeliveredId: 9, lagEvents: 0 }] } });
-    const denied = handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: true, role: "member", permissions: [] });
+    const denied = await handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: true, role: "member", permissions: [] });
     expect(denied?.status).toBe(403);
 
     // Backfill from another process (the CLI command), picked up by the running server.
@@ -124,8 +124,8 @@ describe("SIEM push (server wiring)", () => {
     expect(c.state.hits.map(hit => hit.seq).slice(7)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
-  it("siem-health answers 404 when the push is off", () => {
-    expect(handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: false })?.status).toBe(404);
+  it("siem-health answers 404 when the push is off", async () => {
+    expect((await handleAuditLogRequest("siem-health", "GET", new URLSearchParams(), { teamEnabled: false }))?.status).toBe(404);
   });
 
   it("backfill: refuses an unknown sink, a bad id and an unlicensed install", async () => {

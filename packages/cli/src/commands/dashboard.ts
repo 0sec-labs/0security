@@ -64,7 +64,7 @@ import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
-import { listAudit, TeamUserTable, type AuditSink } from "@0/engine/storage";
+import { listAudit, SqliteTeamUserStore, type AuditSink } from "@0/engine/storage";
 import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "../web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signedWebhookTriggerId } from "../web/signed-webhook.js";
 
@@ -241,12 +241,14 @@ export function registerDashboardCommand(program: Command): void {
       let collaboration = teamAuth.enabled ? new CollaborationService({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory!, "collaboration"), resolveSession: sessionId => teamAuth.resolveSessionId(sessionId) }) : undefined;
       // Never recover another live host's database while opening a second UI.
       assertLocalEngineAvailable(opts.dbPath);
-      configureAudit(opts.dbPath);
+      configureAudit(haSessions ? haSessions.audit : opts.dbPath);
       // Outbound webhooks: nothing is sent until the owner adds a subscription under Settings > Notifications > Webhooks.
       configureOutboundWebhooks(new OutboundWebhookDispatcher(new OutboundWebhookStore(homeStateDir()), new DeliveryLog(homeStateDir()), { warn: line => console.error(chalk.yellow(`  ${line}`)) }));
-      // Team accounts live in the server database. Users in the team file are imported once; the database wins afterwards.
+      // Team accounts live in the server database (or the shared HA database). Users in the team file are imported once; the database wins afterwards.
       if (teamAuth.enabled) {
-        const accounts = await teamAuth.attachStore(new TeamUserTable(opts.dbPath));
+        const accounts = haSessions
+          ? await teamAuth.attachStore(haSessions.teamUsers, haSessions.scim)
+          : await teamAuth.attachStore(new SqliteTeamUserStore(opts.dbPath));
         if (accounts.imported > 0) console.error(chalk.dim(`  Imported ${accounts.imported} team account${accounts.imported === 1 ? "" : "s"} from the team file into the server database.`));
       }
       // Optional SIEM push (ZERO_AUDIT_SINK_URL, environment only). A refused setting stops the start: a feed the operator thinks is on must not be silently off.
@@ -398,7 +400,7 @@ export function registerDashboardCommand(program: Command): void {
               stopHostReconnect?.();
               await localProviderSessions.dispose();
               modelBackends.dispose(); backends.dispose(); unregisterLocalEngine?.();
-              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
+              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
               ({ skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = next); engine = next.engine; findingsAccess = nextAccess; findingsRead = nextRead; serviceAccounts = nextServiceAccounts;
               startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
               stopHostReconnect = watchManagedHosts();

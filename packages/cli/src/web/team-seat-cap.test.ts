@@ -59,15 +59,18 @@ async function workspace(count: number, jit = true) {
   return { auth, signIn };
 }
 const add = (auth: TeamAuth, id: string) => auth.addMember({ id, name: id, role: "viewer", passwordHash: hash });
-const refusal = (run: () => unknown): TeamAuthError => { try { run(); } catch (error) { return error as TeamAuthError; } throw new Error("expected a refusal"); };
+const refusal = async (run: () => unknown): Promise<TeamAuthError> => {
+  try { await run(); } catch (error) { return error as TeamAuthError; }
+  throw new Error("expected a refusal");
+};
 
 describe("free edition: up to five accounts", () => {
   it("allows the fifth account and refuses the sixth naming the number, the feature and both pages", async () => {
     const { auth } = await workspace(4, false);
     expect(auth.seatUsage()).toMatchObject({ used: 4, allowed: 5, source: "free", atLimit: false });
-    expect(add(auth, "fifth").userId).toBe("fifth");
+    expect((await add(auth, "fifth")).userId).toBe("fifth");
     expect(auth.seatUsage()).toMatchObject({ used: 5, allowed: 5, atLimit: true });
-    const error = refusal(() => add(auth, "sixth"));
+    const error = await refusal(() => add(auth, "sixth"));
     expect(error.statusCode).toBe(403);
     expect(error.reason).toBe("seat_limit");
     expect(error.message).toContain("up to 5 accounts");
@@ -81,7 +84,7 @@ describe("free edition: up to five accounts", () => {
     const { auth, signIn } = await workspace(8, false);
     expect(auth.seatUsage()).toMatchObject({ used: 8, allowed: 5, atLimit: true });
     for (const i of [0, 4, 7]) expect((await signIn(`sub-${i}`)).user.userId).toBe(`user-${i}`);
-    expect(refusal(() => add(auth, "late")).reason).toBe("seat_limit");
+    expect((await refusal(() => add(auth, "late"))).reason).toBe("seat_limit");
   });
 });
 
@@ -90,11 +93,11 @@ describe("licensed seats", () => {
     restore = applyTestLicense(["rbac"], { seats: 7 });
     expect(teamSeatLimit()).toMatchObject({ allowed: 7, source: "license", state: "valid" });
     const { auth, signIn } = await workspace(5);
-    add(auth, "sixth");
+    await add(auth, "sixth");
     expect(auth.seatUsage()).toMatchObject({ used: 6, allowed: 7, atLimit: false });
     expect((await signIn("newcomer")).provisioned).toBe(true);
     expect(auth.seatUsage()).toMatchObject({ used: 7, allowed: 7, source: "license", atLimit: true });
-    for (const refused of [refusal(() => add(auth, "eighth")), refusal(() => auth.scimCreate({ userName: "s", name: "S", externalId: null, email: null, active: true }))]) {
+    for (const refused of [await refusal(() => add(auth, "eighth")), await refusal(() => auth.scimCreate({ userName: "s", name: "S", externalId: null, email: null, active: true }))]) {
       expect(refused.reason).toBe("seat_limit");
       expect(refused.message).toContain("all 7 seats");
       expect(refused.message).toContain("https://0.security/enterprise/");
@@ -111,12 +114,12 @@ describe("licensed seats", () => {
 
   it("frees a seat when an account is disabled and takes it back when the account is switched on", async () => {
     const { auth } = await workspace(1, false);
-    const made = Array.from({ length: 4 }, (_, i) => auth.scimCreate({ userName: `s${i}`, name: `S${i}`, externalId: null, email: null, active: true }));
+    const made: Array<{ id: string }> = []; for (let i = 0; i < 4; i++) made.push(await auth.scimCreate({ userName: `s${i}`, name: `S${i}`, externalId: null, email: null, active: true }));
     expect(auth.seatsUsed()).toBe(5);
-    auth.scimUpdate(made[0]!.id, { active: false });
+    await auth.scimUpdate(made[0]!.id, { active: false });
     expect(auth.seatsUsed()).toBe(4);
-    auth.scimCreate({ userName: "extra", name: "Extra", externalId: null, email: null, active: true });
-    expect(refusal(() => auth.scimUpdate(made[0]!.id, { active: true })).reason).toBe("seat_limit");
+    await auth.scimCreate({ userName: "extra", name: "Extra", externalId: null, email: null, active: true });
+    expect((await refusal(() => auth.scimUpdate(made[0]!.id, { active: true }))).reason).toBe("seat_limit");
   });
 
   it("gives a key that does not verify the free number", async () => {
@@ -124,7 +127,7 @@ describe("licensed seats", () => {
     try {
       expect(teamSeatLimit()).toMatchObject({ allowed: 5, source: "free", state: "invalid" });
       const { auth } = await workspace(5, false);
-      expect(refusal(() => add(auth, "sixth")).message).toContain("not valid");
+      expect((await refusal(() => add(auth, "sixth"))).message).toContain("not valid");
     } finally { if (before === undefined) delete process.env.ZERO_LICENSE; else process.env.ZERO_LICENSE = before; }
   });
 
@@ -132,8 +135,8 @@ describe("licensed seats", () => {
     restore = applyTestLicense(["rbac"], { seats: 7, issuedAt: iso(Date.now() - 60 * DAY), expires: iso(Date.now() - 5 * DAY) });
     expect(teamSeatLimit()).toMatchObject({ allowed: 7, source: "license", state: "grace" });
     const { auth } = await workspace(6, false);
-    expect(add(auth, "seventh").userId).toBe("seventh");
-    expect(refusal(() => add(auth, "eighth")).message).toContain("grace period");
+    expect((await add(auth, "seventh")).userId).toBe("seventh");
+    expect((await refusal(() => add(auth, "eighth"))).message).toContain("grace period");
   });
 
   it("returns to the free five after grace, stops new accounts, and never locks an existing one out", async () => {
@@ -142,7 +145,7 @@ describe("licensed seats", () => {
     const { auth, signIn } = await workspace(8);
     expect(auth.seatUsage()).toMatchObject({ used: 8, allowed: 5, atLimit: true });
     for (const i of [0, 4, 7]) expect((await signIn(`sub-${i}`)).user.userId).toBe(`user-${i}`);
-    expect(refusal(() => add(auth, "late")).message).toContain("has expired");
+    expect((await refusal(() => add(auth, "late"))).message).toContain("has expired");
     await expect(signIn("stranger")).rejects.toBeInstanceOf(TeamAuthError);
     expect(auth.seatsUsed()).toBe(8);
   });

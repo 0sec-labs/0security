@@ -96,7 +96,7 @@ describe("permission table matches the three fixed roles", () => {
   it("keeps the audit log owner-only for the three fixed roles", async () => {
     const free = await start(); restore = applyTestLicense(["rbac"]);
     const identities = await Promise.all(["owner", "editor", "viewer"].map(async id => { const c = await cookiesFor(free, [id]); return (await free.resolveSession(req("GET", c[id])!))!; }));
-    const status = identities.map(user => handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: user.role, permissions: user.permissions })!.status);
+    const status = await Promise.all(identities.map(async user => (await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: user.role, permissions: user.permissions }))!.status));
     expect(status).toEqual([200, 403, 403]);
   });
 });
@@ -113,8 +113,8 @@ describe("licensed roles", () => {
     expect(await decision(auth, c.auditor!, "GET", "/api/console/audit-log")).toBe("allow");
     for (const [method, path] of [["GET", "/api/console/sessions"], ["GET", "/api/console/settings"], ["POST", "/api/finding-family/x/triage"], ["POST", "/api/console/sessions"], ["GET", "/api/skills"]] as const) expect(await decision(auth, c.auditor!, method, path), `${method} ${path}`).toBe(403);
     const auditor = (await auth.resolveSession(req("GET", c.auditor)))!;
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: auditor.role, permissions: auditor.permissions })!.status).toBe(200);
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "viewer", permissions: (await auth.resolveSession(req("GET", c.viewer)))!.permissions })!.status).toBe(403);
+    expect((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: auditor.role, permissions: auditor.permissions }))!.status).toBe(200);
+    expect((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "viewer", permissions: (await auth.resolveSession(req("GET", c.viewer)))!.permissions }))!.status).toBe(403);
   });
 
   it("refuses a route that has no permission rule, for every role including the owner", async () => {
@@ -168,7 +168,7 @@ describe("without a license", () => {
     expect(await decision(auth, c.triager!, "POST", "/api/finding-family/x/triage")).toBe(403);
     expect(await decision(auth, c["legacy-power"]!, "PATCH", "/api/console/settings")).toBe(403);
     expect(await decision(auth, c.auditor!, "GET", "/api/console/sessions")).toBe("allow");
-    expect(() => auth.addMember({ id: "n", name: "n", role: "triager", passwordHash: hash })).toThrow("enterprise license");
+    await expect(auth.addMember({ id: "n", name: "n", role: "triager", passwordHash: hash })).rejects.toThrow("enterprise license");
   });
 
   it("falls back after the grace period ends and never raises anyone", async () => {
