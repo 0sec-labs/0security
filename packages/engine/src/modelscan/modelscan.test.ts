@@ -136,6 +136,14 @@ describe("pickle opcode walker", () => {
     expect(scan.stop).toBeUndefined();
     expect(scan.trailing).toMatch(/unknown opcode/);
   });
+  it("names how many pickles were read before the data it could not parse", () => {
+    // An old torch file: several pickles, then raw tensor storage. The warning must not say only the first was read.
+    const oldTorch = bytes(PROTO(2), "J", le(1, 4), STOP, benignTorch, Buffer.from([0xff, 0xfe, 0xfd, 0xfc]));
+    const result = scanModelFile(file("old.pth", oldTorch));
+    expect(result.warnings).toEqual([expect.stringMatching(/^data after the 2 pickles that were read was not parsed: unknown opcode/)]);
+    const single = scanModelFile(file("one.pkl", bytes(benignTorch, Buffer.from([0xff]))));
+    expect(single.warnings).toEqual([expect.stringMatching(/^data after the first pickle was not parsed/)]);
+  });
 });
 
 describe("classification", () => {

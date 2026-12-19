@@ -97,6 +97,7 @@ on the GitHub Release tag.
 - Red team audio without your own endpoint: `S105` with no `endpointEnv` in `audio:` is spoken by 0security Cloud (`cloud.0.security` or `ZERO_CLOUD_URL`; only text, language, voice and format are sent), in each test's language (`audio.language`, `audio.voices`); `audio.reply` asks chat targets to answer in audio and judges the transcript; results record `audio.source` and `replyAudio`; the console's result sheet plays cached attack and reply clips (and S107 videos) through a read-only route.
 
 ### Fixed
+- `0 sbom scan-models` no longer says only the first pickle was read when an old torch file (several pickles, then raw tensor storage) is scanned; the warning names how many pickles were read before the data it could not parse.
 
 - SBOM: in an npm workspace, a workspace whose folder has the same name as the package (npm then leaves `name` out of `package-lock.json`) was reported under its folder path, as `pkg:npm/packages/api`, and a workspace's dependency on another workspace was missing from the dependency graph. Workspaces now keep their package name and their links to each other.
 - SBOM: a yarn.lock npm alias (`"string-width-cjs@npm:string-width@^4.2.0"`, common through `@isaacs/cliui`) was reported under a made-up name such as `string-width-cjs@npm:string-width`, and because Yarn merges the plain specs into the same entry, the real package was missing from the SBOM and from advisory and license checks. Alias entries are now named after the package they install, in classic and Berry lockfiles.
