@@ -99,7 +99,8 @@ test("PyPI publishing stays in one trusted-publishing job for real stable releas
   fails(rel.replace(/^  pypi-publish:/m, "  pypi-upload:"), /pypi-publish` job is missing/);
   fails(rel.replace("needs: [release, pypi-build]", "needs: [pypi-build]"), /must need `release` and `pypi-build`/);
   fails(rel.replace("needs.pypi-build.outputs.publish == 'true' && ", ""), /skip when pypi-build says not to publish/);
-  fails(rel.replace(/^( {4}if: \$\{\{ needs\.pypi-build\.outputs\.publish == 'true') && .*$/m, "$1 }}"), /only for a tag push/);
+  fails(rel.replace("vars.PYPI_PUBLISH_ENABLED == 'true' && needs.pypi-build", "needs.pypi-build"), /behind vars\.PYPI_PUBLISH_ENABLED/);
+  fails(rel.replace(/^( {4}if: \$\{\{ vars\.PYPI_PUBLISH_ENABLED == 'true' && needs\.pypi-build\.outputs\.publish == 'true') && .*$/m, "$1 }}"), /only for a tag push/);
   fails(rel.replace("      name: pypi\n", "      name: release\n"), /`pypi` environment/);
   const job = rel.slice(rel.indexOf("\n  pypi-publish:"));
   fails(rel.replace(job, job.replace("      id-token: write\n", "")), /id-token: write/);

@@ -700,8 +700,10 @@ jobs:
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           REAL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+          PYPI_PUBLISH_ENABLED: ${{ vars.PYPI_PUBLISH_ENABLED }}
         # The same policy as npm (scripts/npm-pack.mjs): only stable x.y.z releases are published. A
-        # prerelease tag builds and smokes the package but skips the upload with a notice.
+        # prerelease tag builds and smokes the package but skips the upload with a notice. Publishing also stays off
+        # until the repository variable PYPI_PUBLISH_ENABLED is "true" (set once PyPI trusts this workflow).
         run: |
           set -euo pipefail
           npm_version="$(jq -r .version package.json)"
@@ -714,7 +716,11 @@ jobs:
               echo "::notice::$TAG is a prerelease; only stable x.y.z releases are published to PyPI (as for npm). Skipping the upload."
             else
               [ "$py_version" = "${TAG#v}" ] || { echo "::error::tag $TAG does not match pyproject.toml ($py_version); build from the tagged commit"; exit 1; }
-              publish=true
+              if [ "$PYPI_PUBLISH_ENABLED" = "true" ]; then
+                publish=true
+              else
+                echo "::notice::PyPI publishing is off, so 0security $py_version is not uploaded. To enable it: on pypi.org add a pending trusted publisher (project 0security, owner 0sec-labs, repository 0security, workflow release.yml, environment pypi), then set the repository variable PYPI_PUBLISH_ENABLED to true (see docs/RELEASING.md)."
+              fi
             fi
           fi
           echo "version=$py_version" >> "$GITHUB_OUTPUT"
@@ -749,9 +755,10 @@ jobs:
     # PyPI Trusted Publishing: the job's OIDC identity is the only credential; no PyPI token exists anywhere.
     # PyPI trusts this workflow file in the `pypi` environment for the project `0security` (see docs/RELEASING.md).
     # Runs after the GitHub Release, only for a real release from a tag (or a non-dry-run dispatch from main or a
-    # tag), and only for a stable x.y.z version; pypi-build skips prereleases with a notice.
+    # tag), and only for a stable x.y.z version; pypi-build skips prereleases with a notice. It stays off until the
+    # repository variable PYPI_PUBLISH_ENABLED is "true"; while it is off, pypi-build says so and how to enable it.
     needs: [release, pypi-build]
-    if: ${{ needs.pypi-build.outputs.publish == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
+    if: ${{ vars.PYPI_PUBLISH_ENABLED == 'true' && needs.pypi-build.outputs.publish == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
     environment:
       name: pypi
       url: https://pypi.org/project/0security/

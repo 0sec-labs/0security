@@ -6,7 +6,7 @@
 //  - release.yml keeps its Main gate: a `main-gate` job that polls `0: Main` for the
 //    tag's own run and commit, and the publishing `release` job needs it (and `build`).
 //  - release.yml uploads to PyPI only from its pypi-publish job: trusted publishing (id-token, no token) in the
-//    `pypi` environment, after the GitHub Release, for real stable releases only.
+//    `pypi` environment, after the GitHub Release, for real stable releases only, behind vars.PYPI_PUBLISH_ENABLED.
 //  - docker-publish.yml publishes only after a successful Main on the tag commit and
 //    still refuses any image name other than ghcr.io/<owner>/0security.
 //  - Every image must use the engine name and publish from docker-publish.yml.
@@ -120,6 +120,7 @@ export function checkWorkflows(files) {
       const body = pypi.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
       const needs = (body.match(/^ {4}needs:\s*(.*)$/m) ?? [])[1] ?? "";
       if (!/\brelease\b/.test(needs) || !/\bpypi-build\b/.test(needs)) errors.push("release.yml: pypi-publish must need `release` and `pypi-build`");
+      if (!/vars\.PYPI_PUBLISH_ENABLED\s*==\s*'true'/.test(body)) errors.push("release.yml: pypi-publish must stay behind vars.PYPI_PUBLISH_ENABLED == 'true'");
       if (!/needs\.pypi-build\.outputs\.publish == 'true'/.test(body)) errors.push("release.yml: pypi-publish must skip when pypi-build says not to publish (prereleases)");
       if (!/startsWith\(github\.ref,\s*'refs\/tags\/'\)/.test(body) || !/!inputs\.dry_run\s*&&\s*\(github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(github\.ref,\s*'refs\/tags\/'\)\)/.test(body)) errors.push("release.yml: pypi-publish must run only for a tag push or a non-dry-run dispatch from main or a tag");
       if (!/^ {6}name:\s*pypi\s*$/m.test(body) && !/^ {4}environment:\s*pypi\s*$/m.test(body)) errors.push("release.yml: pypi-publish must run in the `pypi` environment (PyPI trusts that environment)");

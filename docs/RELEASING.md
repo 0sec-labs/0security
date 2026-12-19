@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds and smoke-tests the native binaries, publishes the GitHub Release with the notes from `docs/CHANGELOG.md`, (when enabled) the npm wrappers, and the `0security` Python package to PyPI. This file is the process around that tag.
+A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds and smoke-tests the native binaries, publishes the GitHub Release with the notes from `docs/CHANGELOG.md`, (when enabled) the npm wrappers, and (when enabled) the `0security` Python package on PyPI. This file is the process around that tag.
 
 ## Cadence
 
@@ -85,12 +85,13 @@ A pin is found by shape, not by file. Historical sentences ("failed on v0.47.0")
 
 ## The Python package on PyPI
 
-`packages/python` (distribution `0security`, import `zerosecurity`) is published by two jobs of `release.yml`. `pypi-build` runs on every release run, dry runs included: it fails when `pyproject.toml` differs from `package.json` (or, for a real release, from the tag), builds the sdist and wheel with `uv build`, and installs and imports the wheel in a fresh venv. `pypi-publish` uploads those files after the GitHub Release with PyPI Trusted Publishing (OIDC, no API token) in the `pypi` environment. As for npm, only stable `x.y.z` releases are published: a prerelease tag builds the package and skips the upload with a notice. A rerun skips files already on PyPI. A version on PyPI can never be replaced; to pull a bad one, yank it on pypi.org and fix forward.
+`packages/python` (distribution `0security`, import `zerosecurity`) is published by two jobs of `release.yml`. `pypi-build` runs on every release run, dry runs included: it fails when `pyproject.toml` differs from `package.json` (or, for a real release, from the tag), builds the sdist and wheel with `uv build`, and installs and imports the wheel in a fresh venv. `pypi-publish` uploads those files after the GitHub Release with PyPI Trusted Publishing (OIDC, no API token) in the `pypi` environment. It stays off until the repository variable `PYPI_PUBLISH_ENABLED` is `true`; while it is off, `pypi-build` still runs and its notice says how to enable publishing. As for npm, only stable `x.y.z` releases are published: a prerelease tag builds the package and skips the upload with a notice. A rerun skips files already on PyPI. A version on PyPI can never be replaced; to pull a bad one, yank it on pypi.org and fix forward.
 
-One-time setup, before the first release that publishes (until then `pypi-publish` fails after the GitHub Release is out):
+One-time setup to turn publishing on:
 
 1. On pypi.org (Account settings, Publishing, "Add a new pending publisher", GitHub tab), add a pending trusted publisher: PyPI project name `0security`, owner `0sec-labs`, repository `0security`, workflow name `release.yml`, environment `pypi`. The first publish creates the project; then add the other maintainers on pypi.org.
-2. Optional: GitHub creates the `pypi` environment on first use; to gate it, create it first in the repository settings, limit it to `v*` tags and add required reviewers.
+2. Set the repository variable (Settings, Secrets and variables, Actions, Variables): `PYPI_PUBLISH_ENABLED` = `true`. The next stable release publishes.
+3. Optional: GitHub creates the `pypi` environment on first use; to gate it, create it first in the repository settings, limit it to `v*` tags and add required reviewers.
 
 ## Shipping a patch from an older release (hotfix path)
 
