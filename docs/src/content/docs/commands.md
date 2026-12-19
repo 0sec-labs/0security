@@ -36,7 +36,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `evals`, `generate`, `list`, `attack` |
 | `0security eval` | Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot. | `run`, `validate`, `example` |
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
-| `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
+| `0security findings` | Browse findings and change their status. `findings export --format <json\|md\|sarif\|html\|pdf\|defectdojo\|sheet>` exports, `findings import <file>` loads a SARIF or Nuclei report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
 | `0security verify` | Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers shipped with 0. It cannot model your code yet. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |

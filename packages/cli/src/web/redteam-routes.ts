@@ -20,7 +20,7 @@ import { redact } from "../commands/redteam-run.js";
 import { MAX_PUBLISH_BYTES, publishRun, PublishError, runPagePath, SHARING_ENV, sharingEnabled } from "./redteam-publish.js";
 import { loadReviews, ReviewFileError, reviewsCsv } from "./redteam-reviews.js";
 import { configFromForm, discoverSetupTarget, formFromConfig, IMPORT_TEXT_BYTES, importEntries, setupOptions, testTarget, toYaml, type SetupDiscoverDeps, type TestTargetDeps } from "./redteam-setup-form.js";
-import { assertMayOwn, configVisible, memberTeamsOf, teamFilter, teamVisible, type MemberTeams } from "./redteam-teams.js";
+import { assertMayOwn, configTeam, configVisible, memberTeamsOf, teamFilter, teamVisible, type MemberTeams } from "./redteam-teams.js";
 
 export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv", "burp", "failed", "dpo", "otlp", "reviews", "config", "labels", "labels-yaml", "frameworks"] as const;
 type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -69,6 +69,8 @@ const isInside = (root: string, target: string): boolean => {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
+const isDanglingLink = (path: string): boolean => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
+
 /**
  * A path given by the browser, resolved against the project folder. Refused when it leaves the folder, also through a symbolic
  * link on the way: the nearest folder of the path that exists is resolved to its real path and checked again.
@@ -83,6 +85,8 @@ export function resolveInProject(root: string, given: string, label: string, opt
   while (!existsSync(existing)) { const parent = dirname(existing); if (parent === existing) break; rest.unshift(basename(existing)); existing = parent; }
   let real = join(realpathSync(existing), ...rest);
   if (options.followLeaf && existsSync(real)) real = realpathSync(real);
+  // A dangling symbolic link would be created through on the first write, wherever it points.
+  else if (options.followLeaf && isDanglingLink(real)) throw new WebRequestError(`${label} must be inside the project folder.`, 400);
   if (!isInside(realRoot, real)) throw new WebRequestError(`${label} must be inside the project folder.`, 400);
   return real;
 }
@@ -381,7 +385,8 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     const sentId = typeof rawRun === "object" && rawRun !== null && !Array.isArray(rawRun) ? (rawRun as Record<string, unknown>)["id"] : undefined;
     if (runHidden(dir, sentId)) { notFound(); return true; }
     try {
-      const published = publishRun(dir, body);
+      const owner = configTeam(configPath);
+      const published = publishRun(dir, body, nodeHistoryFs, "team" in owner ? owner.team : undefined);
       const path = runPagePath(published.id, config);
       json(res, published.status, { id: published.id, path, ...(context.publicOrigin ? { url: new URL(path, context.publicOrigin).href } : {}) });
     } catch (error) {
@@ -414,8 +419,17 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
       if (typeof top["team"] === "string") assertMayOwn(top["team"], teams);
     }
     const name = typeof body["name"] === "string" ? basename(body["name"].slice(0, 200)) : "upload.json";
+    // The run belongs to the config's team, never to a team named in the file; a replaced run keeps the team it had.
+    const owner = configTeam(configPath);
+    let team = "team" in owner ? owner.team : undefined;
+    if (body["force"] === true && body["newId"] !== true) {
+      let targetId: unknown;
+      try { const parsed = JSON.parse(body["text"]) as unknown; if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) targetId = (parsed as Record<string, unknown>)["id"]; } catch { /* importRun reports parse error */ }
+      const existing = typeof targetId === "string" && RUN_ID.test(targetId) ? loadRun(dir, targetId) : undefined;
+      if (existing && "run" in existing && existing.run.team) team = existing.run.team;
+    }
     try {
-      const done = importRun(body["text"], { dir, fs: nodeHistoryFs, redact: text => redact(text, ""), sourceName: name, ...(body["newId"] === true ? { newId: true } : {}), ...(body["force"] === true ? { force: true } : {}) });
+      const done = importRun(body["text"], { dir, fs: nodeHistoryFs, redact: text => redact(text, ""), sourceName: name, team: team ?? null, ...(body["newId"] === true ? { newId: true } : {}), ...(body["force"] === true ? { force: true } : {}) });
       json(res, 200, { id: done.id, kind: done.kind, source: done.source, replaced: done.replaced });
     } catch (error) {
       if (error instanceof HistoryError) { json(res, /already in the history/.test(error.message) ? 409 : 400, { error: error.message }); return true; }

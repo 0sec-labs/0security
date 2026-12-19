@@ -316,7 +316,7 @@ A scan run with `--serve-ledger` (or `--workers <n>`) is the coordinator: it own
 # scan scan-1a2b3c4d: ...
 
 # on each worker, at the coordinator's commit
-export ZERO_LEDGER_TOKEN=<the coordinator console's control token>
+export ZERO_LEDGER_TOKEN=<the coordinator's engine token, or its console's control token>
 0security scan ./repo --join http://127.0.0.1:4000 --scan-id scan-1a2b3c4d
 ```
 
@@ -324,7 +324,7 @@ export ZERO_LEDGER_TOKEN=<the coordinator console's control token>
 - The coordinator owns the budget: each claim carries a share of what is left of the coordinator's `--budget`, after the shares in flight. A worker's own `--budget` does not add money. A worker stops when the coordinator says the money is used up or nothing is left to claim.
 - A worker that dies stops renewing. Its lease lapses (17 minutes after the last renewal: the default batch time limit of 900 seconds plus 120) and the batch goes back to pending for the next claim; the lapse counts as a failed attempt of its units.
 - A worker on a different git `HEAD` is refused before it claims anything (exit 2). Uncommitted changes are reviewed as they are on disk, with a warning.
-- The token: `ZERO_LEDGER_TOKEN`, or, for a console on the same machine at the `--join` address, found without it. Plain `http://` to another machine needs `--allow-insecure-http`.
+- The token: `ZERO_LEDGER_TOKEN`, sent as `Authorization: Bearer`, or, for a console on the same machine at the `--join` address, found without it. When the coordinator's console runs in server mode or team mode, use its engine token: the value of the environment variable it names with `--engine-token-env`. The engine token reaches only the claim, lease and result routes of the ledger, and needs no sign-in; on a licensed server a signed-in account needs the `threads.run` permission for them. Plain `http://` to another machine needs `--allow-insecure-http`.
 - `--join` cannot be combined with `--serve-ledger`, `--workers`, `--resume`, `--rescan`, `--passes`, `--diff`, `--engine-url` or `--computer`. Exit 3 when a claimed batch was not reviewed or the worker stopped on time, budget or an interrupt.
 - The coordinator stores a worker's findings in its own findings database, so its report, `findings list` and `findings export --scan` include them. A flaw that two workers both report is stored once (same fingerprint), and the report merges the batches as it does for local ones. Findings count only for a batch the worker reviewed and only when its lease marked units reviewed: a late result for a batch another worker already finished adds none. A malformed finding refuses the whole result (HTTP 400) before anything is recorded. Imported findings are descriptive only: they arrive as `discovered` and `new`, without verification results. A worker on the same machine that shares the coordinator's console keeps its own thread.
 

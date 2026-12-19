@@ -14,7 +14,7 @@ import {
   unifiedLineDiff, type FixSource, type ProofRecord,
 } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
-import { runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
+import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { loadRun } from "./redteam-store.js";
 import { memberTeamsOf, teamVisible } from "./redteam-teams.js";
 import { loadConfig } from "../commands/redteam-config-run.js";
@@ -31,7 +31,7 @@ export async function handleRedteamProofRequest(req: IncomingMessage, res: Serve
   const method = req.method ?? "GET";
   const reading = method === "GET" || method === "HEAD";
   const { configPath, dir: runsDir } = runsLocation(context.root, url.searchParams.get("config"));
-  const dir = proofsDirOf(runsDir);
+  const dir = resolveInProject(context.root, proofsDirOf(runsDir), "proofs directory", { followLeaf: true });
   const teams = memberTeamsOf(context, req);
   // A proof follows its run: another team's run, or one whose owner cannot be read, answers like a proof that does not exist.
   const visible = (runId: string): boolean => {

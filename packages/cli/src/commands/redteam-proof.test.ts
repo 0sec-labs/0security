@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -154,6 +154,19 @@ describe("redteam proof", () => {
     await runProofReproduce(undefined, { config: config(), run: runId, result: KEY, repeat: 1 }, h.deps);
     await expect(runProofVerify(proofIdOf(runId, KEY), { config: config() }, h.deps)).rejects.toThrow(/record the fix first/);
     await expect(runProofReproduce(undefined, { config: config(), run: runId, result: KEY, repeat: 60 }, h.deps)).rejects.toThrow(UsageError);
+  });
+
+  it("refuses a .redteam/proofs that is a symbolic link, so a proof is never read or written through it", async () => {
+    const runId = saveFailure();
+    const outside = mkdtempSync(join(tmpdir(), "proof-outside-"));
+    try {
+      mkdirSync(join(outside, "proofs"));
+      symlinkSync(join(outside, "proofs"), join(dir, ".redteam", "proofs"));
+      const h = harness([]);
+      await expect(runProofReproduce(undefined, { config: config(), run: runId, result: KEY, repeat: 1 }, h.deps)).rejects.toThrow(/symbolic link/);
+      expect(() => runProofList({ config: config() }, h.deps)).toThrow(/symbolic link/);
+      expect(readdirSync(join(outside, "proofs"))).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("exports the record and signs it only with the evidence-signing entitlement", async () => {
