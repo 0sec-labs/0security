@@ -10,13 +10,22 @@
 <h1 align="center">Open-source code security and AI testing</h1>
 
 <p align="center">
-  Review code changes, compare prompts and models, and red team AI applications and agents. Run 0security locally or in CI.
+  <sub>By the Swiss Applied AI &amp; Cybersecurity Research Lab</sub>
+</p>
+
+<p align="center">
+  <sub>Backed by</sub>
+  <a href="https://www.ycombinator.com/companies/0security"><img src="docs/assets/readme/y-combinator.png" alt="Y Combinator" width="116" height="24" align="middle"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/0sec-labs/0security/releases/latest"><img src="https://img.shields.io/github/v/release/0sec-labs/0security" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <a href="https://github.com/0sec-labs/0security/stargazers"><img src="https://img.shields.io/github/stars/0sec-labs/0security?style=flat" alt="GitHub stars"></a>
+</p>
+
+<p align="center">
+  Review code changes, compare prompts and models, and red team AI applications and agents. Run 0security locally or in CI.
 </p>
 
 <p align="center">
@@ -27,14 +36,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/evaluations-dark.png">
-      <img src="docs/assets/readme/evaluations-light.png" alt="Support ticket evaluation. The candidate passes three cases instead of two, but now misroutes password resets." width="900">
-    </picture>
-  </a>
-  <br>
-  <sub>The new prompt scores higher. It also misroutes password reset requests. See both before you ship.</sub>
+  <img src="docs/assets/readme-cli-demo.gif" alt="Terminal recording: 0security scans a small vulnerable Express app, lists three findings, then fixes the SQL injection on a branch and runs the tests" width="100%">
 </p>
 
 ## Quick start
@@ -43,17 +45,30 @@
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-Run `0security` (or `0`) in your project to open the console. To try the example above without an API key, select **AI Evaluations → Evaluations → View example**. [Windows, Docker and source installs](https://docs.0.security/)
+The installer adds `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
 
-### Review code
+### Use the CLI
 
 ```bash
-0security scan ./your-repo
+0security scan ./your-repo   # Review code in the terminal
+0security                    # Open the web console
 ```
 
-Without a model, the local scanner reports unverified leads. For model review, run `0security models connect`, use an existing Codex login or set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://docs.0.security/models/)
+Without a model, the local scanner reports unverified leads. For model review, connect a provider or use an existing Codex login.
 
-To open a pull request that adds security checks to GitHub Actions, run `0security ci init --pr`. Only scan code you own or are authorized to test.
+```bash
+0security models connect
+```
+
+You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://docs.0.security/models/) · [CLI reference](https://docs.0.security/commands/)
+
+To add checks to every pull request, run the following command in your repository. It opens a setup PR on GitHub.
+
+```bash
+0security ci init --pr
+```
+
+Only scan code you own or are authorized to test.
 
 ### Test AI behavior
 
@@ -72,6 +87,19 @@ For your app, include both requests the assistant should refuse and ones it shou
 
 The command exits with `0` when the configured thresholds are met, `1` when a target falls short, and `2` when the run is inconclusive.
 
+### Compare prompts in the console
+
+Run `0security` and select **AI Evaluations → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/evaluations-dark.png">
+    <img src="docs/assets/readme/evaluations-light.png" alt="Support ticket evaluation. The candidate passes three cases instead of two, but now misroutes password resets." width="900">
+  </picture>
+  <br>
+  <sub>The new prompt scores higher. It also misroutes password reset requests. See both before you ship.</sub>
+</p>
+
 ## Choose a workspace
 
 | Workspace | What you can do |
@@ -80,11 +108,7 @@ The command exits with `0` when the configured thresholds are met, `1` when a ta
 | **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
 | **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
 
-## See a code review
-
-<p align="center">
-  <img src="docs/assets/readme-cli-demo.gif" alt="Terminal recording: 0security scans a small vulnerable Express app, lists three findings, then fixes the SQL injection on a branch and runs the tests" width="100%">
-</p>
+## Review code in the console
 
 <p align="center">
   <a href="docs/assets/readme-ui-demo.mp4">
@@ -111,15 +135,6 @@ Report bugs in [issues](https://github.com/0sec-labs/0security/issues), improve 
 <a href="https://github.com/0sec-labs/0security/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=0sec-labs/0security" alt="Contributors to 0sec-labs/0security" />
 </a>
-
-<p align="center">
-  <sub>By the Swiss Applied AI &amp; Cybersecurity Research Lab</sub>
-</p>
-
-<p align="center">
-  <sub>Backed by</sub>
-  <a href="https://www.ycombinator.com/companies/0security"><img src="docs/assets/readme/y-combinator.png" alt="Y Combinator" width="116" height="24" align="middle"></a>
-</p>
 
 ## License
 
