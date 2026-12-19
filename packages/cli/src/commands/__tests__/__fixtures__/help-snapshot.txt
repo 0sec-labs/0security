@@ -2953,6 +2953,8 @@ Options:
                                    folder); the function beforeAll, afterEach or afterAll runs at
                                    that point, any other name runs at all three. Adds to the
                                    config's hooks: (repeatable)
+  --require-complete               With --model-outputs, reject missing replies for any selected
+                                   prompt and case on each recorded target
   --model-outputs <file>           Grade recorded replies from this JSON file instead of calling any
                                    target: a list of outputs (each graded against every case), a
                                    list of { case, prompt?, target?, output } records, or a saved
