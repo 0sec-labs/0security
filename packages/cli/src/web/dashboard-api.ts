@@ -24,7 +24,7 @@ import { CollaborationService } from "./collaboration.js";
 import { assertTeamConsoleMutation } from "./team-web.js";
 import { MAX_SNAPSHOT_WINDOW, MAX_EVENTS_WAIT_SECONDS, parseSnapshotWindow, parseMessagePage, summarizeConsoleWorker } from "./console-snapshot-window.js";
 import { openSharedDb, evictSharedDb } from "./shared-db.js";
-import { findingsServiceFor } from "./findings-service.js";
+import { findingsServiceFor, mainRecordPath, refreshSharedFindings } from "./findings-service.js";
 import { labelFamilies } from "./findings-ranking.js";
 import { handleFindingFamilyRequest } from "./finding-family-routes.js";
 import { handleOutboundWebhookRequest } from "./outbound-webhooks.js";
@@ -442,7 +442,8 @@ export async function handleApiRequest(
       return true;
     }
 
-    const db = await openSharedDb(dbPath);
+    // With replicas, every replica's scan events (the copy is kept current in the background).
+    const db = await openSharedDb(await mainRecordPath(dbPath));
     let sequence = 0;
     let cursor = decodePresentationCursor(req.headers["last-event-id"]);
     const sendPersisted = () => {
@@ -526,6 +527,8 @@ export async function handleApiRequest(
       } finally {
         resetDb.close();
       }
+      // With replicas, the reset database's rows leave the shared record before the next read here.
+      await refreshSharedFindings();
       return true;
     }
   }
@@ -534,6 +537,8 @@ export async function handleApiRequest(
     // Three pollers (3-5 s) hit this; share one computation per ~1 s window.
     const body = await readThrough(`dashboard:${dbPath ?? process.env["ZERO_DB_PATH"] ?? ""}`, async () => {
       const db = await openSharedDb(dbPath);
+      // Cases and work items come from the main database; with replicas, from every replica's (workers stay per replica).
+      const record = await openSharedDb(await mainRecordPath(dbPath));
       try {
         // Findings live in the shared database and in one database per `0 scan` run: show them as one list.
         const merged = await findingsServiceFor(dbPath).list();
@@ -547,10 +552,10 @@ export async function handleApiRequest(
           return { fingerprint: family.key, latest, count: family.count, scanCount: family.scanCount, sourceScanIds: family.sourceScanIds,
             provenance: family.provenance, workflow: buildWorkflowSummary([latest], [], family.activeSessions, family.verdictCounts) };
         });
-        const workItems = (db.listWorkItems?.({ limit: 5000 }) ?? []) as DBWorkItemRow[];
+        const workItems = (record.listWorkItems?.({ limit: 5000 }) ?? []) as DBWorkItemRow[];
         const workers = (db.listWorkers?.(50) ?? []) as DBWorkerRow[];
         const derivedCases = buildCases(scans, groups);
-        const persistedCases = (db.listCases?.(200) ?? []) as Array<{
+        const persistedCases = (record.listCases?.(200) ?? []) as Array<{
           id: string;
           target: string;
           targetType: string;
@@ -576,6 +581,7 @@ export async function handleApiRequest(
         };
       } finally {
         db.close();
+        record.close();
       }
     });
     json(res, 200, scope ? { ...scopeDashboardBody(body, scope), queue: summarizeQueue([], []) } : body, { conditional: true });
@@ -596,7 +602,7 @@ export async function handleApiRequest(
     const url = new URL(req.url ?? pathname, "http://localhost");
     const rawLimit = Number(url.searchParams.get("limit") ?? "20");
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 20;
-    const db = await openSharedDb(dbPath);
+    const db = await openSharedDb(await mainRecordPath(dbPath));
     try {
       const events = (db.listRecentEvents(limit) as DashboardRecentEventRow[])
         .filter(event => !scope || (typeof event.scanTarget === "string" && scope(event.scanTarget)))

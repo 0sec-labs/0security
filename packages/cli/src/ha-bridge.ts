@@ -51,6 +51,11 @@ import type { HaRuntimeOptions, Job, JobHandler, JobQueue, JobWorkerOptions, Sto
 export { HaConfigError };
 export type { Job, JobHandler, JobQueue, StopResult };
 
+/** Whether the environment names a shared database (this host runs a server replica). Reads nothing else. */
+export function haDatabaseNamed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseHaDatabaseConfig(env) !== null;
+}
+
 /** Drop the throwaway schema a test made. The product never calls this. */
 export async function dropTestSchema(env: NodeJS.ProcessEnv, schema: string): Promise<void> {
   const config = parseHaDatabaseConfig(env);

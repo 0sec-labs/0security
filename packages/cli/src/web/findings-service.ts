@@ -7,8 +7,6 @@ import type { FindingsRecordSync } from "./findings-record-sync.js";
 const services = new Map<string, FindingsService>();
 let shared: { sync: FindingsRecordSync; service: FindingsService } | undefined;
 
-/** Message for findings changes that are not shared across replicas yet. */
-export const NOT_SHARED_YET = "This change is not available with a shared database yet: it would not reach the other replicas.";
 
 /** The local view, ignoring any shared record: the databases this process writes. */
 export function localFindingsServiceFor(dbPath: string | undefined): FindingsService {
@@ -40,6 +38,16 @@ export function configureSharedFindings(sync: FindingsRecordSync | undefined): v
 /** The shared record sync, when this replica uses one. */
 export function sharedFindings(): FindingsRecordSync | undefined {
   return shared?.sync;
+}
+
+/**
+ * The database the dashboard reads cases, work items and scan events from. One server reads its main database there;
+ * with a shared database this is the read copy that holds every replica's main databases, brought up to date first.
+ */
+export async function mainRecordPath(dbPath: string | undefined): Promise<string | undefined> {
+  if (!shared) return dbPath;
+  await shared.sync.sync();
+  return shared.sync.mainCopyPath;
 }
 
 /** Bring the copy of the shared record up to date before a read that does not go through the view. No-op without one. */

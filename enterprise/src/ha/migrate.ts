@@ -238,6 +238,33 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE TABLE zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
+  {
+    version: 10,
+    name: "findings record: tombstones, origins, references and case graph kinds",
+    // A deleted row stays as a tombstone (deleted, its row reduced to the id) so a replica that still holds it cannot
+    // publish it again; `blocks` names the local database it came from. `origin` names the local database that
+    // published a row last. `refs` holds `field=value` pairs a change through the record selects rows by.
+    sql: `ALTER TABLE zero_ha_findings_record DROP CONSTRAINT IF EXISTS zero_ha_findings_record_kind_check;
+    ALTER TABLE zero_ha_findings_record ADD CONSTRAINT zero_ha_findings_record_kind_check
+      CHECK (kind IN ('scan', 'case', 'finding', 'verdict', 'history', 'event', 'work_item', 'artifact'));
+    ALTER TABLE zero_ha_findings_record
+      ADD COLUMN IF NOT EXISTS origin TEXT,
+      ADD COLUMN IF NOT EXISTS deleted BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS blocks TEXT,
+      ADD COLUMN IF NOT EXISTS refs TEXT[] NOT NULL DEFAULT '{}';
+    -- JSON text may hold escaped NUL characters, which ->> refuses; the references never need them.
+    UPDATE zero_ha_findings_record r SET refs = array_remove(ARRAY[
+      'scanId=' || NULLIF(j.v->>'scanId', ''), 'findingId=' || NULLIF(j.v->>'findingId', ''),
+      'fingerprint=' || NULLIF(j.v->>'fingerprint', ''), 'findingFingerprint=' || NULLIF(j.v->>'findingFingerprint', ''),
+      'caseId=' || NULLIF(j.v->>'caseId', ''), 'repo=' || NULLIF(j.v->>'repo', ''),
+      'target=' || NULLIF(j.v->>'target', ''), 'mode=' || NULLIF(j.v->>'mode', '')], NULL)
+      FROM (SELECT kind, id, replace(row, '\\u0000', '\\u0001')::json AS v FROM zero_ha_findings_record) j
+     WHERE j.kind = r.kind AND j.id = r.id;
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_record_refs ON zero_ha_findings_record USING GIN (refs);
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_record_origin ON zero_ha_findings_record(origin) WHERE NOT deleted;
+    DROP INDEX IF EXISTS zero_ha_findings_record_family;
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_record_family ON zero_ha_findings_record(fingerprint) WHERE kind = 'finding' AND NOT deleted;`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

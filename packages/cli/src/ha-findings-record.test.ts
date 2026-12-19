@@ -1,13 +1,14 @@
 // The shared findings record (HA phase 4): the store contract, and two replicas that publish their own databases and
 // read each other's findings. Runs on the in-memory store always and on PostgreSQL when ZERO_TEST_POSTGRES_URL is set.
-import { createServer, request, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type Server } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryFindingsRecordStore, RECORD_COPY_READ_ONLY, osecDB, type FindingsRecordStore } from "@0/engine/storage";
+import { MemoryFindingsRecordStore, RECORD_COPY_READ_ONLY, osecDB, resetOsecDatabase, type FindingsRecordStore } from "@0/engine/storage";
 import type { Finding } from "@0/engine/shared";
 
 // Licensed findings server, so triage writes history rows. Only the license answer is replaced.
@@ -17,11 +18,26 @@ vi.mock("./findings-server-bridge.js", async importOriginal => ({
   canReadFindingsServer: () => true,
 }));
 
+// Commands on a replica's host open the shared record through the bridge; a test hands them its store instead.
+let commandStore: FindingsRecordStore | undefined;
+vi.mock("./ha-bridge.js", async importOriginal => {
+  const bridge = await importOriginal<typeof import("./ha-bridge.js")>();
+  return {
+    ...bridge,
+    openHaFindingsRecord: (env?: NodeJS.ProcessEnv, options?: { schema?: string }) => commandStore
+      ? Promise.resolve({ store: commandStore, label: "test", migrated: [], close: async () => undefined })
+      : bridge.openHaFindingsRecord(env, options),
+  };
+});
+
 import { dropTestSchema, openHaFindingsRecord } from "./ha-bridge.js";
+import { defaultVerifyDeps } from "./commands/verify.js";
 import { applyTestLicense } from "./web/__fixtures__/test-license.js";
 import { findingsRecordContract, type FindingsRecordHarness } from "./web/__fixtures__/findings-record-contract.js";
 import { FindingsRecordSync } from "./web/findings-record-sync.js";
-import { NOT_SHARED_YET, configureSharedFindings, findingsServiceFor } from "./web/findings-service.js";
+import { configureSharedFindings, findingsServiceFor } from "./web/findings-service.js";
+import { handleFindingImpactOnRecord } from "./web/finding-impact.js";
+import { FindingsReadApi } from "./web/findings-read-api.js";
 import { handleFindingFamilyRequest } from "./web/finding-family-routes.js";
 import { handleFindingsIngest } from "./web/findings-ingest.js";
 import { handleFindingsDeleteRequest, pruneFindingsServer } from "./web/findings-delete.js";
@@ -59,10 +75,30 @@ function replica(store: FindingsRecordStore, name: string): Replica {
   const dbPath = join(dir, "data.db");
   const runPath = join(dir, "runs", "r1", "state.db");
   mkdirSync(join(dir, "runs", "r1"), { recursive: true });
-  const sync = new FindingsRecordSync({ store, copyPath: join(dir, "ha-findings-record.db"), localPaths: () => [dbPath, runPath] });
+  const sync = new FindingsRecordSync({ store, copyPath: join(dir, "ha-findings-record.db"), localPaths: () => [dbPath, runPath], mainPath: dbPath });
   cleanups.push(async () => { await sync.stop(); rmSync(dir, { recursive: true, force: true }); });
   return { dir, dbPath, runPath, sync };
 }
+
+/** The same replica after a restart: a new sync on the same files, which publishes everything its databases hold. */
+function restart(store: FindingsRecordStore, previous: Replica): Replica {
+  const sync = new FindingsRecordSync({ store, copyPath: previous.sync.copyPath, localPaths: () => [previous.dbPath, previous.runPath], mainPath: previous.dbPath });
+  cleanups.push(() => sync.stop());
+  return { ...previous, sync };
+}
+
+function read<T>(path: string, fn: (db: osecDB) => T): T {
+  const db = new osecDB(path, { readOnly: true });
+  try { return fn(db); } finally { db.close(); }
+}
+
+/** An upload as a CI job sends it. */
+function upload(body: unknown): IncomingMessage {
+  const text = JSON.stringify(body);
+  return Object.assign(Readable.from([Buffer.from(text)]), { method: "POST", headers: { "content-length": String(Buffer.byteLength(text)) } }) as unknown as IncomingMessage;
+}
+const ingestUrl = (repo: string) => new URL(`http://localhost/api/v1/findings/ingest?repo=${repo}&source=ci`);
+const uploaded = (title: string, severity = "high") => ({ findings: [{ title, severity, templateId: "rule", evidence: { request: `src/${title}.ts:1` } }] });
 
 function scan(path: string, scanId: string, findings: Finding[]): void {
   const db = new osecDB(path);
@@ -173,19 +209,188 @@ describe.each(stores)("two replicas on one findings record (%s)", (_name, open, 
     expect(onA.history.filter(row => row.prevState === "new")).toHaveLength(1);
   });
 
-  it.skipIf(skip)("changes that would stay on one replica are refused, never written locally", async () => {
+  it.skipIf(skip)("uploads from two replicas at once are stored once, and a known finding is recognised on the other replica", async () => {
     const stores = await open();
     cleanups.push(() => stores.close());
+    const a = replica(stores.a, "a");
     const b = replica(stores.b, "b");
-    scan(b.dbPath, "scan-1", [finding("f1", "fp")]);
-    await b.sync.sync();
     configureSharedFindings(b.sync);
-    const ingest = Object.assign([] as never, { method: "POST", headers: {} });
-    await expect(handleFindingsIngest(ingest, new URL("http://localhost/api/v1/findings/ingest?repo=acme/app"), { name: "ci" }, undefined)).rejects.toMatchObject({ message: NOT_SHARED_YET, statusCode: 409 });
-    await expect(handleFindingsDeleteRequest(new URL("http://localhost/api/findings/f1"), { kind: "finding", id: "f1" }, { dbPath: undefined, account: null, actor: "owner" })).rejects.toMatchObject({ statusCode: 409 });
-    await expect(pruneFindingsServer(undefined, 30, Date.now())).rejects.toMatchObject({ statusCode: 409 });
-    // A route that was not moved and writes through the view fails loudly instead of changing only this copy.
-    const source = await findingsServiceFor(undefined).sourceOfFinding("f1");
+    const body = uploaded("sqli");
+    const replies = await Promise.all([
+      handleFindingsIngest(upload(body), ingestUrl("acme/app"), { name: "ci" }, a.dbPath),
+      handleFindingsIngest(upload(body), ingestUrl("acme/app"), { name: "ci" }, b.dbPath),
+    ]);
+    expect(replies.map(reply => reply.status).sort()).toEqual([200, 201]);
+    // A different upload naming the same finding: known in this repository, so only its last-seen time moves.
+    const second = await handleFindingsIngest(upload({ findings: [...body.findings, ...uploaded("xss", "low").findings] }), ingestUrl("acme/app"), { name: "ci" }, b.dbPath);
+    expect(second.data).toMatchObject({ created: 1, known: 1 });
+    await a.sync.sync();
+    await b.sync.sync();
+    for (const copy of [a.sync.copyPath, b.sync.copyPath, a.sync.mainCopyPath]) {
+      expect(read(copy, db => db.listOrgFindings().map(row => row.title).sort())).toEqual(["sqli", "xss"]);
+    }
+    // Nothing was written to either replica's own database.
+    expect([existsSync(a.dbPath), existsSync(b.dbPath)]).toEqual([false, false]);
+  });
+
+  it.skipIf(skip)("a delete on one replica holds when the replica that holds the rows publishes them again; retention too", async () => {
+    const stores = await open();
+    cleanups.push(() => stores.close());
+    let a = replica(stores.a, "a");
+    const b = replica(stores.b, "b");
+    // Replica A stored uploads in its own database before it joined (one server, then replicas).
+    const local = new osecDB(a.dbPath);
+    const fp = (name: string) => `fx:${name.padEnd(32, "0")}`;
+    try {
+      local.ingestFindings({ scanId: "fx-old", digest: "old", repo: "acme/app", source: "ci", actor: "key:ci", format: "findings-json",
+        findings: [finding("fx-1", fp("one")), finding("fx-2", fp("two"), { timestamp: 1_000 }), finding("fx-3", fp("three"))] });
+    } finally { local.close(); }
+    await a.sync.sync();
+    configureSharedFindings(b.sync);
+    const deleted = await handleFindingsDeleteRequest(new URL("http://localhost/api/findings/fx-1"), { kind: "finding", id: "fx-1" }, { dbPath: b.dbPath, account: null, actor: "owner" });
+    expect(deleted).toMatchObject({ status: 200, data: { deleted: { fingerprint: fp("one"), findings: 1 } } });
+    // Retention on B: the family last seen long ago goes.
+    expect(await pruneFindingsServer(b.dbPath, 30, 1_000_000)).toMatchObject({ findings: 1, families: 1 });
+    // A restarts and publishes everything its database still holds.
+    a = restart(stores.a, a);
+    await a.sync.sync();
+    await b.sync.sync();
+    for (const copy of [a.sync.copyPath, b.sync.copyPath]) {
+      expect(read(copy, db => db.listOrgFindings().map(row => row.id))).toEqual(["fx-3"]);
+      expect(read(copy, db => [db.getFinding("fx-1"), db.getFinding("fx-2")])).toEqual([undefined, undefined]);
+    }
+    // A finding that is not there, or not an ingested one, is a 404 as on one server.
+    await expect(handleFindingsDeleteRequest(new URL("http://localhost/api/findings/fx-1"), { kind: "finding", id: "fx-1" }, { dbPath: b.dbPath, account: null, actor: "owner" })).rejects.toMatchObject({ statusCode: 404 });
+    // The whole repository: its findings and its upload record.
+    const repo = await handleFindingsDeleteRequest(new URL("http://localhost/api/findings?repo=acme/app"), { kind: "repo" }, { dbPath: b.dbPath, account: null, actor: "owner" });
+    expect(repo.data).toMatchObject({ deleted: { findings: 1, uploads: 1 } });
+    await a.sync.sync();
+    expect(read(a.sync.copyPath, db => [db.listOrgFindings(), db.getScan("fx-old")])).toEqual([[], undefined]);
+  });
+
+  it.skipIf(skip)("an impact assessment made on replica B for replica A's finding is shared, and A's later changes keep it", async () => {
+    const stores = await open();
+    cleanups.push(() => stores.close());
+    const a = replica(stores.a, "a");
+    const b = replica(stores.b, "b");
+    scan(a.dbPath, "scan-a1", [finding("f1", "fp-1")]);
+    await a.sync.sync();
+    const assessment = { reachability_tier: "remote-unauth", blast_radius: "Customer records", weaponizability: "info-leak", business_impact: "headline", rationale: "Customer records" };
+    const path = "/api/findings/f1/impact-assessment";
+    const result = await handleFindingImpactOnRecord(path, "POST", assessment, stores.b);
+    expect(result).toMatchObject({ status: 200 });
+    expect(await handleFindingImpactOnRecord("/api/findings/nope/impact-assessment", "POST", assessment, stores.b)).toMatchObject({ status: 404 });
+    const local = new osecDB(a.dbPath);
+    try { local.updateFindingStatus("f1", "verified"); } finally { local.close(); }
+    await a.sync.sync();
+    await b.sync.sync();
+    const row = read(b.sync.copyPath, db => db.getFinding("f1"));
+    expect(row).toMatchObject({ status: "verified" });
+    expect(JSON.parse(String(row?.impactAssessment))).toMatchObject({ business_impact: "headline", assessment_source: "provided" });
+    expect(read(a.sync.copyPath, db => db.getFinding("f1")?.impactAssessment)).toBe(row?.impactAssessment);
+    // Clearing it is shared the same way.
+    expect(await handleFindingImpactOnRecord(path, "DELETE", undefined, stores.a)).toMatchObject({ status: 200 });
+    await b.sync.pull();
+    expect(read(b.sync.copyPath, db => db.getFinding("f1")?.impactAssessment)).toBeNull();
+  });
+
+  it.skipIf(skip)("verification run on replica B's host is stored on the record for replica A's finding", async () => {
+    const stores = await open();
+    cleanups.push(() => stores.close());
+    const a = replica(stores.a, "a");
+    const b = replica(stores.b, "b");
+    scan(a.dbPath, "scan-a1", [finding("f1", "fp-1", { severity: "low" })]);
+    await a.sync.sync();
+    await b.sync.sync();
+    // B's host: the shared database is named in the environment and B's main database sits next to its read copy.
+    vi.stubEnv("ZERO_HA_DATABASE_URL", "postgres://db.internal:5432/zero?sslmode=require");
+    vi.stubEnv("ZERO_DB_PATH", b.dbPath);
+    commandStore = stores.b;
+    try {
+      const candidate = defaultVerifyDeps.loadCandidates(undefined).find(row => row.id === "f1")!;
+      expect(candidate.dbPath).toBe(b.sync.copyPath);
+      const verdict = { verdict: "false-positive" as const, reasoning: "Guarded.", control: "guard.ts:2", confidence: "high" as const, claimMatchesCode: true, verifiedAt: "2026-12-19T00:00:00Z" };
+      expect(await defaultVerifyDeps.saveAndSuppress!(candidate, verdict, "Pinned control", () => true)).toBeUndefined();
+    } finally {
+      commandStore = undefined;
+      vi.unstubAllEnvs();
+    }
+    await a.sync.sync();
+    const onA = read(a.sync.copyPath, db => ({ row: db.getFinding("f1"), verification: db.getFindingModelVerification("f1") }));
+    expect(onA.row).toMatchObject({ triageStatus: "suppressed" });
+    expect(onA.verification).toMatchObject({ verdict: "false-positive", applied: true });
+    // B's own databases were not written.
+    expect(existsSync(b.dbPath)).toBe(false);
+  });
+
+  it.skipIf(skip)("local deletes, a reset database and a removed run database leave the record", async () => {
+    const stores = await open();
+    cleanups.push(() => stores.close());
+    let a = replica(stores.a, "a");
+    const b = replica(stores.b, "b");
+    scan(a.dbPath, "scan-1", [finding("f1", "fp-1")]);
+    scan(a.dbPath, "scan-2", [finding("f2", "fp-2")]);
+    scan(a.runPath, "run-1", [finding("r1", "fp-run")]);
+    await a.sync.sync();
+    await b.sync.pull();
+    expect(read(b.sync.copyPath, db => db.listFindings().map(row => row.id).sort())).toEqual(["f1", "f2", "r1"]);
+    // A scan deleted on A, with its findings, events and its case once no scan of the target is left.
+    const local = new osecDB(a.dbPath);
+    try { expect(local.deleteScan("scan-1")).toBe(true); } finally { local.close(); }
+    await a.sync.sync();
+    await b.sync.pull();
+    expect(read(b.sync.copyPath, db => [db.getScan("scan-1"), db.getFinding("f1"), db.listFindings().map(row => row.id).sort()])).toEqual([undefined, undefined, ["f2", "r1"]]);
+    // A's main database is reset while A is down, then holds one new scan.
+    await a.sync.stop();
+    resetOsecDatabase(a.dbPath);
+    scan(a.dbPath, "scan-3", [finding("f3", "fp-3")]);
+    a = restart(stores.a, a);
+    await a.sync.sync();
+    await b.sync.pull();
+    expect(read(b.sync.copyPath, db => db.listFindings().map(row => row.id).sort())).toEqual(["f3", "r1"]);
+    // The run database is removed.
+    rmSync(join(a.dir, "runs"), { recursive: true, force: true });
+    await a.sync.sync();
+    await b.sync.pull();
+    expect(read(b.sync.copyPath, db => db.listFindings().map(row => row.id))).toEqual(["f3"]);
+    expect(read(b.sync.copyPath, db => db.listCases().map(row => row.id))).toEqual(["case:https%3A%2F%2Fapp.example"]);
+  });
+
+  it.skipIf(skip)("scan events, cases and work items agree on both replicas; the findings API reads main databases only", async () => {
+    const stores = await open();
+    cleanups.push(() => stores.close());
+    const a = replica(stores.a, "a");
+    const b = replica(stores.b, "b");
+    scan(a.dbPath, "scan-a", [finding("f1", "fp-1")]);
+    scan(a.runPath, "run-a", [finding("r1", "fp-run")]);
+    const local = new osecDB(a.dbPath);
+    try {
+      local.logEvent({ scanId: "scan-a", stage: "attack", eventType: "probe_sent", findingId: "f1", payload: { n: 1 }, timestamp: 1_800_000_000_500 });
+      local.transitionCaseWorkItem("scan-a", "poc_build", "in_progress", { owner: "agent-a" });
+    } finally { local.close(); }
+    scan(b.dbPath, "scan-b", [finding("f2", "fp-2")]);
+    await a.sync.sync();
+    await b.sync.sync();
+    await a.sync.pull();
+    const view = (db: osecDB) => ({
+      cases: db.listCases().map(row => `${row.id}:${row.latestScanId}`).sort(),
+      work: db.listWorkItems({ limit: 5000 }).map(row => `${row.id}:${row.status}`).sort(),
+      events: db.listRecentEvents(100).map(row => `${row.id}`).sort(),
+    });
+    const onA = read(a.sync.mainCopyPath, view);
+    const onB = read(b.sync.mainCopyPath, view);
+    expect(onA).toEqual(onB);
+    expect(onB.work).toContain("case:https%3A%2F%2Fapp.example:poc_build:in_progress");
+    expect(onB.events.length).toBeGreaterThan(0);
+    // What one server would show: A's and B's main databases together.
+    const single = read(a.dbPath, view);
+    for (const event of single.events) expect(onB.events).toContain(event);
+    // The findings API on any replica: main databases only, as one server reads its main database.
+    const api = new FindingsReadApi({ workspaceId: "w", dbPath: b.sync.mainCopyPath });
+    expect(api.list(new URLSearchParams()).findings.map(item => item.finding.id).sort()).toEqual(["f1", "f2"]);
+    expect(read(b.sync.copyPath, db => db.listFindings().map(row => row.id).sort())).toEqual(["f1", "f2", "r1"]);
+    // The read copies refuse every other writer.
+    const source = await (async () => { configureSharedFindings(b.sync); return findingsServiceFor(undefined).sourceOfFinding("f1"); })();
     await expect(source!.withDatabase("write", db => db.setFindingScope("f1", { scope: "in-scope", reason: "listed", source: "test" }))).rejects.toThrow(RECORD_COPY_READ_ONLY);
   });
 });
