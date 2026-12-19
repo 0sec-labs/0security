@@ -32,7 +32,7 @@ export interface PickleScan {
   opcodes: number;
   /** Set when the first pickle did not end cleanly: what stopped the walk and where. */
   stop?: { kind: "truncated" | "malformed" | "limit"; message: string; offset: number };
-  /** Set when data after the first pickle could not be parsed (raw tensor storage follows the pickles of old torch files). */
+  /** Set when data after the last pickle that was read could not be parsed (raw tensor storage follows the pickles of old torch files). */
   trailing?: string;
 }
 
