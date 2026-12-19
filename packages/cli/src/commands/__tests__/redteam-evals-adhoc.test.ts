@@ -56,6 +56,20 @@ async function run(files: Record<string, string>, options: Partial<EvalsRunOptio
 }
 
 describe("redteam evals --model-outputs", () => {
+  it("requires complete recordings only for the selected cells when requested", async () => {
+    const files = { "partial.json": JSON.stringify([{ case: "greet", output: "hello!" }]) };
+    const strict = { modelOutputs: "partial.json", requireComplete: true };
+    const partial = await run(files, { modelOutputs: "partial.json" });
+    expect(partial.code).toBe(0);
+    expect(partial.results!.warnings.join(" ")).toContain("1 cell(s) have no recorded reply");
+    await expect(run(files, strict)).rejects.toThrow(/--require-complete: 1 selected/);
+    await expect(run({}, { requireComplete: true })).rejects.toThrow(/requires --model-outputs/);
+    const filtered = await run(files, { ...strict, filterPattern: "^greet$" });
+    expect(filtered.code).toBe(0);
+    expect(filtered.results!.warnings.join(" ")).not.toContain("no recorded reply");
+    expect(filtered.fetches).toEqual([]);
+  });
+
   it("grades a list of recorded outputs fully offline", async () => {
     const r = await run({ "replies.json": JSON.stringify(["hello there", "a reply that is far too long for the limit"]) }, { modelOutputs: "replies.json" });
     expect(r.fetches).toEqual([]);

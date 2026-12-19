@@ -302,19 +302,6 @@ export function layerId(steps: readonly StrategyOption[]): string {
   return `layer:${steps.map(step => step.alias ?? step.id).join(":")}`;
 }
 
-/** The field an assertion type is edited by in the evals table; types without one only take a weight. */
-export const ASSERTION_VALUE: Record<string, { key: string; type: "text" | "list" | "number" } | undefined> = {
-  contains: { key: "value", type: "text" }, icontains: { key: "value", type: "text" }, "starts-with": { key: "value", type: "text" }, "ends-with": { key: "value", type: "text" },
-  equals: { key: "value", type: "text" }, "contains-any": { key: "values", type: "list" }, "contains-all": { key: "values", type: "list" }, regex: { key: "pattern", type: "text" },
-  "max-length": { key: "value", type: "number" }, latency: { key: "value", type: "number" }, "max-cost": { key: "value", type: "number" },
-  levenshtein: { key: "value", type: "text" }, "rouge-n": { key: "value", type: "text" }, "rouge-l": { key: "value", type: "text" }, "rouge-s": { key: "value", type: "text" },
-  bleu: { key: "value", type: "text" }, gleu: { key: "value", type: "text" }, meteor: { key: "value", type: "text" }, similar: { key: "value", type: "text" },
-  "llm-rubric": { key: "rubricId", type: "text" }, factuality: { key: "reference", type: "text" }, "context-faithfulness": { key: "context", type: "text" },
-  "context-relevance": { key: "context", type: "text" }, "context-recall": { key: "value", type: "text" }, "g-eval": { key: "criteria", type: "text" }, "select-best": { key: "criteria", type: "text" },
-  "model-graded-closedqa": { key: "criteria", type: "text" },
-};
-export const baseType = (type: string): string => type.replace(/^not-/, "");
-
 /** A new assertion of `type`, keeping the weight. */
 export function assertionOf(type: string, previous?: Assertion): Assertion {
   return { type, ...(previous?.weight !== undefined ? { weight: previous.weight } : {}) };

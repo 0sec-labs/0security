@@ -1,0 +1,6 @@
+[
+  {"case":"duplicate-charge","prompt":"baseline","output":"billing"},
+  {"case":"duplicate-charge","prompt":"candidate","output":"billing"},
+  {"case":"reset","prompt":"baseline","output":"billing"},
+  {"case":"reset","prompt":"candidate","output":"access"}
+]

@@ -295,6 +295,16 @@ describe("form <-> config", () => {
 });
 
 describe("setup options", () => {
+  it("exposes each check and its accepted editor field, including negated forms", () => {
+    const { assertionTypes, assertionRegistry } = setupOptions();
+    for (const [id, definition] of Object.entries(assertionRegistry)) {
+      expect(assertionTypes).toEqual(expect.arrayContaining([id, `not-${id}`]));
+      if (definition.editor) expect(definition.fields, id).toContain(definition.editor.key);
+    }
+    expect(assertionRegistry.regex.editor).toEqual({ key: "pattern", type: "text" });
+    expect(assertionRegistry.similar.scored).toBe(true);
+  });
+
   it("offers the catalog, framework presets, every strategy, providers and kinds", () => {
     const options = setupOptions();
     expect(options.generators.length).toBeGreaterThan(200);

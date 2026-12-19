@@ -1,33 +1,62 @@
+import { useState } from "react";
+import type { AssertionDefinition } from "@0/engine";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { AddButton, Field, patchAt, RemoveButton, removeAt } from "./fields";
-import { ASSERTION_VALUE, assertionOf, baseType } from "./model";
-import type { Assertion, FormEvals } from "./types";
+import { assertionOf } from "./model";
+import type { Assertion, BuilderOptions, FormEvals } from "./types";
+
+type CheckOption = { value: string; label: string; definition?: AssertionDefinition };
+type CheckOptions = Pick<BuilderOptions, "assertionTypes" | "assertionRegistry">;
+
+export function checkOptions(options: CheckOptions): CheckOption[] {
+  return options.assertionTypes.map(value => ({
+    value, label: value, definition: options.assertionRegistry[value.replace(/^not-/, "")],
+  }));
+}
 
 type Case = FormEvals["cases"][number];
 const numberOrNull = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 
-export function AssertionRow({ assertion, types, onChange, onRemove }: { assertion: Assertion; types: { value: string; label: string }[]; onChange: (next: Assertion) => void; onRemove: () => void }) {
-  const field = ASSERTION_VALUE[baseType(assertion.type)];
+export function AssertionRow({ assertion, types, onChange, onRemove }: { assertion: Assertion; types: CheckOption[]; onChange: (next: Assertion) => void; onRemove: () => void }) {
+  const definition = types.find(option => option.value === assertion.type)?.definition;
+  const field = definition?.editor;
   const raw = field ? assertion[field.key] : undefined;
   const text = Array.isArray(raw) ? raw.join(", ") : raw === undefined ? "" : String(raw);
+  // Keep a trailing comma while typing a list. Only normalized items reach the config.
+  const [draft, setDraft] = useState<{ type: string; normalized: string; text: string }>();
+  const displayed = draft?.type === assertion.type && draft.normalized === text ? draft.text : text;
   const setValue = (value: string) => {
     if (!field) return;
     const next = field.type === "list" ? value.split(",").map(item => item.trim()).filter(Boolean) : field.type === "number" ? numberOrNull(value) ?? undefined : value;
+    if (Array.isArray(next)) setDraft({ type: assertion.type, normalized: next.join(", "), text: value });
     onChange({ ...assertion, [field.key]: next });
   };
-  return <div className="grid items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,5rem)_auto]">
-    <Select aria-label="Assertion type" value={assertion.type} onValueChange={type => onChange(assertionOf(type, assertion))} options={types} />
-    {field ? <Input aria-label={field.key} type={field.type === "number" ? "number" : "text"} value={text} placeholder={field.key} onChange={event => setValue(event.target.value)} /> : <span />}
-    <Input aria-label="Weight" type="number" min={0} step={0.1} placeholder="weight" value={assertion.weight === undefined ? "" : String(assertion.weight)}
-      onChange={event => { const weight = numberOrNull(event.target.value); const { weight: _old, ...rest } = assertion; onChange(weight === null ? rest as Assertion : { ...rest, weight } as Assertion); }} />
-    <RemoveButton label="Remove assertion" onClick={onRemove} />
+  return <div className="flex min-w-0 flex-col gap-1">
+    <div className="grid items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,5rem)_auto]">
+      <Select aria-label="Assertion type" value={assertion.type} onValueChange={type => onChange(assertionOf(type, assertion))} options={types} />
+      {field ? <Input aria-label={field.key} type={field.type === "number" ? "number" : "text"} value={displayed} onBlur={() => setDraft(undefined)} placeholder={field.type === "list" ? "Comma-separated values" : field.key} onChange={event => setValue(event.target.value)} /> : <span />}
+      <Input aria-label="Weight" type="number" min={0} step={0.1} placeholder="weight" value={assertion.weight === undefined ? "" : String(assertion.weight)}
+        onChange={event => { const weight = numberOrNull(event.target.value); const { weight: _old, ...rest } = assertion; onChange(weight === null ? rest as Assertion : { ...rest, weight } as Assertion); }} />
+      <RemoveButton label="Remove assertion" onClick={onRemove} />
+    </div>
+    {definition && <details className="text-xs text-muted-foreground-1">
+      <summary className="cursor-pointer">Check details</summary>
+      <p className="my-1">{assertion.type.startsWith("not-") ? "Inverts this check. " : ""}{definition.summary}</p>
+      <code className="break-all">{definition.example}</code>
+      {definition.scored && <Field label="Score threshold">{id => <Input id={id} type="number" min={0} step="any" placeholder="Default"
+        value={String(assertion.threshold ?? "")} onChange={event => {
+          const threshold = numberOrNull(event.target.value);
+          const { threshold: _old, ...rest } = assertion;
+          onChange(threshold === null ? rest : { ...rest, threshold });
+        }} />}</Field>}
+    </details>}
   </div>;
 }
 
-function CaseCard({ item, types, onChange, onRemove }: { item: Case; types: { value: string; label: string }[]; onChange: (next: Case) => void; onRemove: () => void }) {
+function CaseCard({ item, types, onChange, onRemove }: { item: Case; types: CheckOption[]; onChange: (next: Case) => void; onRemove: () => void }) {
   const patch = (next: Partial<Case>) => onChange({ ...item, ...next });
   return <Card className="gap-3 p-3">
     <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,8rem)_minmax(0,1fr)_minmax(0,6rem)_auto]">
@@ -51,8 +80,8 @@ function CaseCard({ item, types, onChange, onRemove }: { item: Case; types: { va
   </Card>;
 }
 
-export function EvalsEditor({ evals, assertionTypes, onChange }: { evals: FormEvals; assertionTypes: string[]; onChange: (next: FormEvals) => void }) {
-  const types = assertionTypes.map(value => ({ value, label: value }));
+export function EvalsEditor({ evals, options, onChange }: { evals: FormEvals; options: CheckOptions; onChange: (next: FormEvals) => void }) {
+  const types = checkOptions(options);
   const kept = Object.keys(evals.extra);
   return <div className="flex flex-col gap-4">
     <div className="flex flex-col gap-2">

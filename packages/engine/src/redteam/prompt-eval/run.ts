@@ -225,7 +225,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   };
   const limiters = new Map<string, Limiter>(options.targets.map(target => [target.name, new Limiter(options.rateLimit ?? {}, options.clock ?? {})]));
   const tasks: { target: EvalTargetRun; evalCase: EvalsConfig["cases"][number]; prompt: EvalsConfig["prompts"][number] }[] = [];
-  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) if (selected(evalCase, target.name, prompt.id) && (!prompt.targets || prompt.targets.includes(target.name)) && (!options.include || options.include({ prompt: prompt.id, case: evalCase.id, target: target.name }))) tasks.push({ target, evalCase, prompt });
+  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) if (selectedCell(evalCase, target.name, prompt) && (!options.include || options.include({ prompt: prompt.id, case: evalCase.id, target: target.name }))) tasks.push({ target, evalCase, prompt });
 
   /** One request through the target's rate limiter and the retry policy. Returns undefined when the run was stopped before it went out. */
   const attempt = async (target: EvalTargetRun, call: () => Promise<EvalSendResult>): Promise<{ sent: EvalSendResult; retries: number; latencyMs?: number } | undefined> => {
@@ -492,8 +492,8 @@ export function transformVars(evalCase: EvalsConfig["cases"][number]): { ok: tru
 }
 
 /** A case with `targets:` or `prompts:` runs only in those cells. */
-function selected(evalCase: EvalsConfig["cases"][number], target: string, prompt: string): boolean {
-  return (!evalCase.targets || evalCase.targets.includes(target)) && (!evalCase.prompts || evalCase.prompts.includes(prompt));
+export function selectedCell(evalCase: EvalsConfig["cases"][number], target: string, prompt: EvalsConfig["prompts"][number]): boolean {
+  return (!evalCase.targets || evalCase.targets.includes(target)) && (!evalCase.prompts || evalCase.prompts.includes(prompt.id)) && (!prompt.targets || prompt.targets.includes(target));
 }
 
 async function send(target: EvalTargetRun, prompt: string, context: EvalSendContext): Promise<EvalSendResult> {

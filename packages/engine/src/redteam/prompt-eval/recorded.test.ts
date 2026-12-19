@@ -38,6 +38,24 @@ describe("recorded replies", () => {
     expect(plan.notes.join("\n")).toMatch(/cell\(s\) have no recorded reply/);
   });
 
+  it("defers missing counts until the selected prompts and target cells are known", () => {
+    const plan = planRecorded(evals, parseRecordedReplies(JSON.stringify([
+      { target: "a", case: "c1", prompt: "p1", output: "hi" },
+      { target: "b", case: "c1", output: "hi" },
+    ])), { deferCoverage: true });
+    expect(plan.notes).toEqual([]);
+    expect(plan.countMissing!(evals)).toBe(5);
+    expect(plan.countMissing!({
+      ...evals,
+      cases: [{ ...evals.cases[0]!, prompts: ["p1"] }, { ...evals.cases[1]!, targets: ["b"] }],
+      prompts: evals.prompts.map(prompt => ({ ...prompt, targets: ["a"] })),
+    })).toBe(0);
+    const selected = { ...evals, prompts: evals.prompts.slice(0, 1) };
+    expect(plan.countMissing!(selected)).toBe(2);
+    expect(plan.countMissing!(selected, cell => cell.target === "b")).toBe(1);
+    expect(plan.countMissing!(selected, cell => cell.case === "c1")).toBe(0);
+  });
+
   it("re-grades a saved results file, leaving out errored and transformed cells", () => {
     const replies = parseRecordedReplies(JSON.stringify({ schema: "0.redteam.eval.v1", cells: [
       { prompt: "p1", case: "c1", target: "bot", reply: "hi", latencyMs: 5 },
