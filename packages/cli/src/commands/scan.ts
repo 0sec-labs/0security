@@ -1020,7 +1020,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       prePass = leads.length || options.scanner?.length || options.rules?.length ? { ...prePass, leads, total: leads.length } : undefined;
     }
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
-    const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check" || ((options.engineUrl || options.computer) && (options.diff || options.onlyFiles || options.matchers || options.repoMatchers)))) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
+    // A directory or worktree snapshot is the review scope: using reviewScopeFiles here can drop
+    // captured paths (size/text filters) and then every pinned batch is marked ineligible because
+    // worktree batches cannot fall back to the console.
+    const scopeFiles = worktreeSource
+      ? [...new Set(worktreeSource.files.map(file => file.path))].sort()
+      : pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check" || ((options.engineUrl || options.computer) && (options.diff || options.onlyFiles || options.matchers || options.repoMatchers)))) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
     const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : joining ? JOIN_DEFAULT_BATCHES : 1 });
     if (pinnedBatch) scopeFiles.push(...(workbenchSource?.deletedPaths ?? localDeletions ?? []));
     const ctx: PassContext = { attachedMultipassId: total > 1 && (options.engineUrl || options.computer) ? crypto.randomUUID().replaceAll("-", "") : undefined, omittedPrPaths, emptyMirroredPr, deletedPaths: localDeletions, sourceBase: emptyMirroredPr?.base ?? pinnedBase, ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(batchScope ? { scope: batchScope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
