@@ -6,7 +6,8 @@ import { PostgresChangeFeed, type HaChangeNotice } from "./change-feed.js";
 import { HA_DATABASE_URL_ENV, parseHaDatabaseConfig } from "./config.js";
 import { createHaPool } from "./postgres.js";
 
-const until = async (check: () => boolean, ms = 3_000) => {
+// A deadline, not a delay: under a full parallel run a LISTEN connection can take seconds to come up.
+const until = async (check: () => boolean, ms = 15_000) => {
   const deadline = Date.now() + ms;
   while (!check() && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
   return check();
