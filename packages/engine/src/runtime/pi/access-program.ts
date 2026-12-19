@@ -56,7 +56,7 @@ const TERMINAL = new Set(["response.completed", "response.failed", "response.inc
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 
 function eventOfBlock(block: string): Record<string, unknown> | "[DONE]" | undefined {
-  const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+  const data = block.split(/\r\n|\r|\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
   if (!data) return undefined;
   if (data === "[DONE]") return data;
   try {
@@ -65,8 +65,9 @@ function eventOfBlock(block: string): Record<string, unknown> | "[DONE]" | undef
   } catch { return undefined; /* a malformed event is the stream consumer's concern, not the observer's */ }
 }
 
-const SSE_EVENT_END = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
-const SSE_EVENT_END_AT_START = /^(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
+// A CR followed by LF is one line break, never a lone CR and then an LF.
+const SSE_EVENT_END = /(?:\r\n|\r(?!\n)|\n){2}/;
+const SSE_EVENT_END_AT_START = /^(?:\r\n|\r(?!\n)|\n){2}/;
 /** Pass a successful SSE reply through untouched while `onEvent` sees every parsed `data:` event. */
 export function observeSseEvents(response: Response, onEvent: (event: Record<string, unknown>) => void, onDone?: () => void): Response {
   if (!response.ok || !response.body) return response;

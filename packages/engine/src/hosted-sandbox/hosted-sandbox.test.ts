@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { admitHostedSandbox, hostedSandboxConfigPath, loadHostedSandboxConfig, saveHostedSandboxConfig, type HostedSandboxConfig } from "./config.js";
 import { createE2bProvider } from "./e2b.js";
 import { createVercelProvider, type VercelSdk } from "./vercel.js";
-import { boxdExecScript, createBoxdProvider, type BoxdOptions, type BoxdSdk } from "./boxd.js";
+import { BOXD_KEEPALIVE, boxdExecScript, createBoxdProvider, type BoxdOptions, type BoxdSdk } from "./boxd.js";
 import { createHostedSandboxProvider } from "./provider.js";
 import { runInHostedSandbox } from "./session.js";
 import { collectHostedWorkspace, renderHostedManifest } from "./workspace.js";
@@ -224,6 +224,7 @@ describe("boxd adapter against a fake SDK", () => {
     commands: string[][];
     deleted: string[];
     stdout: (command: string) => Uint8Array[];
+    stderr: Uint8Array[];
     exitCode: number;
     hang: boolean;
     failWriteAt?: number;
@@ -244,6 +245,8 @@ describe("boxd adapter against a fake SDK", () => {
       clients: [], created: [], calls: [], files: new Map(), commands: [], deleted: [], exitCode: 0, hang: false, createDelayMs: 0, closed: 0,
       extraEgress: [], notIsolated: false, readyParams: [], reads: [], clientsClosed: 0,
       stdout: () => [Buffer.from("hello from boxd\n")],
+      // Keepalive markers, one split across two chunks, around the command's own stderr.
+      stderr: [Buffer.concat([Buffer.from("wa"), BOXD_KEEPALIVE.subarray(0, 5)]), Buffer.concat([BOXD_KEEPALIVE.subarray(5), Buffer.from("rn\n"), BOXD_KEEPALIVE])],
       sdk: undefined as unknown as BoxdSdk,
     };
     let writes = 0;
@@ -269,7 +272,7 @@ describe("boxd adapter against a fake SDK", () => {
         const cancelled = closed.then(() => { if (wasClosed) throw Object.assign(new Error("Cancelled on client"), { name: "APIStatusError" }); });
         return {
           stdout: (async function* () { if (f.streamError) throw f.streamError; yield* chunks(f.stdout(params.command.join(" ")), done); if (wasClosed) await cancelled; })(),
-          stderr: (async function* () { yield* chunks([Buffer.from("wa\0rn\n\0")], done); if (wasClosed) await cancelled; })(),
+          stderr: (async function* () { yield* chunks(f.stderr, done); if (wasClosed) await cancelled; })(),
           wait: async () => { if (f.streamError) { await closed; throw f.streamError; } await done; if (wasClosed) await cancelled; return f.exitCode; },
           close: () => { wasClosed = true; f.closed++; close(); },
         };
@@ -365,9 +368,19 @@ describe("boxd adapter against a fake SDK", () => {
     expect(ran.status).toBe(5);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(ran.stdout.toString()).toBe("out\n");
-    expect(ran.stderr.filter(b => b === 0).length).toBeGreaterThanOrEqual(2);
-    expect(ran.stderr.filter(b => b !== 0).toString()).toBe("err\n");
+    const text = ran.stderr.toString("latin1");
+    const marker = BOXD_KEEPALIVE.toString("latin1");
+    expect(text.split(marker).length - 1).toBeGreaterThanOrEqual(2);
+    expect(text.split(marker).join("")).toBe("err\n");
     expect(boxdExecScript("true").split("\n")[0]).toBe("mkdir -p /home/boxd/workspace && cd /home/boxd/workspace || exit 1");
+  });
+
+  it("keeps NUL bytes of the command's own stderr and removes only the keepalive markers", async () => {
+    const f = fakeBoxd();
+    const binary = Buffer.from([0x00, 0x01, 0x00, 0xff, 0x0a]);
+    f.stderr = [Buffer.concat([binary, BOXD_KEEPALIVE.subarray(0, 1)]), Buffer.concat([BOXD_KEEPALIVE.subarray(1), Buffer.from("end\0"), BOXD_KEEPALIVE.subarray(0, 3)])];
+    const result = await runInHostedSandbox({ provider: boxd(f), workspace: workspaceFixture(), command: "true", lifetimeMs: 60_000 });
+    expect(result.stderr).toBe(Buffer.concat([binary, Buffer.from("end\0"), BOXD_KEEPALIVE.subarray(0, 3)]).toString("utf8"));
   });
 
   it("names machines the way boxd accepts them: a lowercase letter first", () => {

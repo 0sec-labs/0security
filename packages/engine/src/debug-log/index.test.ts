@@ -22,6 +22,24 @@ describe("redactLogText", () => {
     expect(out).toContain("provider error");
   });
 
+  it("removes secrets from URL query strings, the identity header and AWS secret keys, and keeps hashes", () => {
+    const aws = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    for (const name of ["token", "api-key", "api_key", "apikey", "key", "sig", "signature", "access_token", "code"]) {
+      const out = redactLogText(`GET https://host/path?a=1&${name}=s3cr3tValue%2F9&b=2#frag`);
+      expect(out).not.toContain("s3cr3tValue");
+      expect(out).toContain("a=1&");
+      expect(out).toContain("&b=2#frag");
+    }
+    expect(redactLogText("GET https://host/path?page=2&sort=name")).toBe("GET https://host/path?page=2&sort=name");
+    for (const line of ["X-IDENTITY-HEADER: 0123456789abcdef0123", "x-identity-header=0123456789abcdef0123", '{"headers":{"X-IDENTITY-HEADER":"0123456789abcdef0123"}}']) {
+      expect(redactLogText(line)).not.toContain("0123456789abcdef0123");
+    }
+    expect(redactLogText(`aws secret access key ${aws} was rejected`)).not.toContain(aws);
+    expect(redactLogText(`AWS credentials: AKIAIOSFODNN7EXAMPLE ${aws}`)).not.toContain(aws);
+    const hashes = "commit 0123456789abcdef0123456789abcdef01234567 sha256 n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg= aws";
+    expect(redactLogText(hashes)).toBe(hashes);
+  });
+
   it("strips terminal escapes", () => {
     expect(redactLogText("\u001b[31mred\u001b[0m")).toBe("red");
   });

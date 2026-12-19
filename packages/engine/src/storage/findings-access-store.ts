@@ -5,6 +5,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { takePidLockFile } from "./stale-lock.js";
 
 export class FindingsAccessError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "FindingsAccessError"; }
@@ -125,12 +126,10 @@ export class FileFindingsAccessKeyStore implements FindingsAccessKeyStore {
     finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
   }
   #mutate<T>(action: () => T): T {
-    const path = this.#path + ".lock";
-    let fd: number;
-    try { fd = openSync(path, "wx", 0o600); }
-    catch { throw new FindingsAccessError("API access storage is busy or requires lock recovery; retry after the writer finishes.", 409); }
-    try { writeFileSync(fd, String(process.pid)); return action(); }
-    finally { closeSync(fd); unlinkSync(path); }
+    const release = takePidLockFile(this.#path + ".lock");
+    if (!release) throw new FindingsAccessError("API access storage is busy or requires lock recovery; retry after the writer finishes.", 409);
+    try { return action(); }
+    finally { release(); }
   }
   listSync(): FindingsAccessKeyRecord[] { return this.#read(); }
   createSync(record: FindingsAccessKeyRecord): void {

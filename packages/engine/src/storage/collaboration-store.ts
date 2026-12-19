@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { takePidLockFile } from "./stale-lock.js";
 
 export class CollaborationStoreError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "CollaborationStoreError"; }
@@ -77,11 +78,10 @@ export class FileCollaborationRoomStore implements CollaborationRoomStore {
     finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
   }
   #mutate<T>(action: () => T): T {
-    let fd: number;
-    try { fd = openSync(this.#lock, "wx", 0o600); }
-    catch { throw new CollaborationStoreError("Collaboration storage is busy; retry after the writer finishes.", 409); }
-    try { writeFileSync(fd, String(process.pid)); return action(); }
-    finally { closeSync(fd); unlinkSync(this.#lock); }
+    const release = takePidLockFile(this.#lock);
+    if (!release) throw new CollaborationStoreError("Collaboration storage is busy; retry after the writer finishes.", 409);
+    try { return action(); }
+    finally { release(); }
   }
   async loadRooms(): Promise<CollaborationRoom[]> { return this.#read(); }
   async saveRooms(rooms: CollaborationRoom[]): Promise<void> { this.#mutate(() => this.#write(rooms)); }

@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, ren
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
+import { takePidLockFile } from "@0/engine/storage";
 import { TeamAuth, TeamAuthError } from "./team-auth.js";
 import { canReadFindingsServer, findingsServerMessage, hasFindingsServer } from "../findings-server-bridge.js";
 
@@ -83,12 +84,10 @@ export class FindingsAccessTokenStore {
     finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
   }
   #mutate<T>(action: () => T): T {
-    const path = this.#path + ".lock";
-    let fd: number;
-    try { fd = openSync(path, "wx", 0o600); }
-    catch { throw new FindingsAccessError("API access storage is busy or requires lock recovery; retry after the writer finishes.", 409); }
-    try { writeFileSync(fd, String(process.pid)); return action(); }
-    finally { closeSync(fd); unlinkSync(path); }
+    const release = takePidLockFile(this.#path + ".lock");
+    if (!release) throw new FindingsAccessError("API access storage is busy or requires lock recovery; retry after the writer finishes.", 409);
+    try { return action(); }
+    finally { release(); }
   }
   list(): FindingsAccessToken[] { return this.#read().map(redact); }
   /** Caller supplies a verified owner identity, never createdBy from the HTTP body. */

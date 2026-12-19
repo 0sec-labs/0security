@@ -135,6 +135,7 @@ export {
   FileCollaborationRoomStore, MemoryCollaborationRoomStore, CollaborationStoreError, collaborationRoomSchema,
   type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomStore,
 } from "./collaboration-store.js";
+export { takePidLockFile } from "./stale-lock.js";
 export {
   AsyncWebhookSecretStore, FileWebhookSecretBackend, MemoryWebhookSecretBackend, WEBHOOK_ROTATION_GRACE_MS,
   type WebhookSecretBackend, type WebhookSecretFile,

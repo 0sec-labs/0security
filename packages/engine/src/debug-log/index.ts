@@ -21,7 +21,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, st
 import { join } from "node:path";
 import { redactAuthValues } from "../agent/auth-redaction.js";
 import { homeStateDir } from "../shared/paths.js";
-import { redactContent } from "../telemetry/redaction.js";
+import { REDACTED_SECRET, redactContent } from "../telemetry/redaction.js";
 
 export type DebugLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -60,12 +60,24 @@ const ANSI_RE = /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 
+// Query parameters that carry a credential: API keys, signed-URL signatures, OAuth tokens and codes.
+const URL_SECRET_PARAM_RE = /([?&](?:token|api[-_]?key|apikey|key|sig|signature|access[-_]?token|code)=)[^&#\s"'<>]+/gi;
+// The managed-identity endpoint's header (App Service, Container Apps); its value authorizes token requests.
+const IDENTITY_HEADER_RE = /(\bx-identity-header\b["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi;
+// A bare AWS secret access key: 40 base64 characters with upper and lower case letters and a digit (so hex hashes stay),
+// redacted only on a line that talks about AWS or a secret.
+const AWS_SECRET_RE = /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[0-9])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g;
+const AWS_CONTEXT_RE = /\baws|amazon|secret/i;
+
 /** Strip terminal escapes and redact secrets. Returns "" if redaction fails (never the raw text). */
 export function redactLogText(text: string, secrets: readonly string[] = []): string {
   const plain = text.replace(ANSI_RE, "").replace(CONTROL_RE, "");
   if (plain.length === 0) return "";
   const exact = secrets.length ? redactAuthValues(plain, secrets) : plain;
-  return redactContent(exact, { maxChars: Number.POSITIVE_INFINITY });
+  const redacted = redactContent(exact, { maxChars: Number.POSITIVE_INFINITY });
+  if (!redacted) return "";
+  const scrubbed = redacted.replace(URL_SECRET_PARAM_RE, `$1${REDACTED_SECRET}`).replace(IDENTITY_HEADER_RE, `$1${REDACTED_SECRET}`);
+  return scrubbed.split("\n").map(line => (AWS_CONTEXT_RE.test(line) ? line.replace(AWS_SECRET_RE, REDACTED_SECRET) : line)).join("\n");
 }
 
 export interface DebugLogFile {

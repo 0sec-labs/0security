@@ -52,7 +52,7 @@ import {
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
 import { closeSync, openSync, realpathSync } from "node:fs";
-import { clearLockHolder, noteLockHolder, registerLocalConnection, recoverStaleDatabaseLock, withStaleLockRecovery } from "./stale-lock.js";
+import { clearLockHolder, noteLockHolder, registerLocalConnection, registerLockReader, recoverStaleDatabaseLock, withStaleLockRecovery } from "./stale-lock.js";
 import { assertAgentChildMayWrite, registerDatabaseOwnerBestEffort } from "./database-ownership.js";
 import { prepareWalDatabaseForWasm } from "./wal-conversion.js";
 
@@ -310,7 +310,11 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
     if (!readOnly) noteLockHolder(canonical);
     return withStaleLockRecovery(canonical, operation);
   };
-  const wasm: WasmDatabase = new WasmDatabaseCtor(canonical, readOnly ? { readOnly: true } : {});
+  // Read-only connections take the same lock, so they register too and stale-lock recovery leaves their lock alone.
+  const releaseReader = onDisk && readOnly ? registerLockReader(canonical) : () => {};
+  let wasm: WasmDatabase;
+  try { wasm = new WasmDatabaseCtor(canonical, readOnly ? { readOnly: true } : {}); }
+  catch (error) { releaseReader(); throw error; }
   // node-sqlite3-wasm's get() stops at SQLITE_ROW without resetting the
   // cursor. Its close_v2() also defers closing while statements survive.
   // Finish every execution, then reprepare transparently on reuse so read
@@ -368,7 +372,10 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
       for (const statement of prepared) statement.finalize();
       prepared.clear();
       unregister();
-      try { wasm.close(); } finally { if (onDisk && !readOnly) clearLockHolder(canonical); }
+      try { wasm.close(); } finally {
+        if (onDisk && !readOnly) clearLockHolder(canonical);
+        releaseReader();
+      }
     },
     get inTransaction() {
       return wasm.inTransaction;

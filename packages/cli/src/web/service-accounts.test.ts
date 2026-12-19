@@ -113,6 +113,18 @@ describe("service account store", () => {
     expect(() => accounts.authenticate(bearer(last.token), url("/x"), policy)).toThrow(expect.objectContaining({ statusCode: 401 }));
   });
 
+  it("waits for a live writer's lock file and recovers one left by a dead process", () => {
+    const dir = temp("sa-");
+    const accounts = new ServiceAccountStore({ workspaceId: "ws-1", stateDir: dir });
+    accounts.create({ name: "ci" }, "o", policy);
+    const lock = join(dir, readdirSync(dir)[0]! + ".lock");
+    writeFileSync(lock, String(process.ppid));
+    expect(() => accounts.create({ name: "ci-2" }, "o", policy)).toThrow("busy");
+    writeFileSync(lock, String(2 ** 22 + 12345));
+    accounts.create({ name: "ci-2" }, "o", policy);
+    expect(accounts.list()).toHaveLength(2);
+  });
+
   it("keeps the state file private and refuses a file of another workspace", () => {
     const dir = temp("sa-");
     const accounts = new ServiceAccountStore({ workspaceId: "ws-1", stateDir: dir });
