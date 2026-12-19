@@ -132,3 +132,29 @@ describe("evals.repeat", () => {
     }
   });
 });
+
+describe("eval cost provenance", () => {
+  it("distinguishes provider charges, calculated prices and unknown prices", async () => {
+    const usage = { prompt: 1000, completion: 1000, total: 2000 };
+    const targets: EvalTargetRun[] = ["reported", "estimated", "unknown"].map(name => ({
+      name, kind: "chat", send: async () => ({ ok: true, reply: "ok", usage, model: name, ...(name === "reported" ? { costUsd: 0 } : {}) }),
+    }));
+    const { cells } = await runEvals({ evals: evals(), targets, pricing: { estimated: { input: 10, output: 10 } } });
+    expect(cells.find(c => c.target === "reported")).toMatchObject({ costSource: "reported", costUsd: 0 });
+    expect(cells.find(c => c.target === "estimated")).toMatchObject({ costSource: "estimated", costUsd: 0.02 });
+    expect(cells.find(c => c.target === "unknown")?.costUsd).toBeUndefined();
+  });
+
+  it("does not report partial costs as totals across attempts or turns", async () => {
+    const base = { status: "pass" as const, assertions: [] };
+    expect(foldAttempts([{ ...base, costUsd: 1 }, base]).costUsd).toBeUndefined();
+    const config = evals();
+    config.cases[0]!.turns = [{ content: "next" }];
+    config.cases[0]!.assert = [{ type: "max-cost", value: 1 }];
+    const target = scripted([]);
+    target.converse = () => ({ send: async () => ({ ok: true, reply: "ok", ...(target.calls++ ? { costUsd: 0.1 } : {}) }) });
+    const { cells } = await runEvals({ evals: config, targets: [target] });
+    expect(cells[0]?.costUsd).toBeUndefined();
+    expect(cells[0]?.status).toBe("inconclusive");
+  });
+});

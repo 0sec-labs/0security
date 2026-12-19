@@ -718,7 +718,7 @@ export function registerDashboardCommand(program: Command): void {
               if (requestUrl.pathname === "/api/prompts" || requestUrl.pathname.startsWith("/api/prompts/")) {
                 const { handlePromptsRequest } = await import("../web/prompts-routes.js");
                 const promptsMember = engineRequest ? undefined : await teamAuth.resolveSession(req);
-                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: () => promptsMember?.displayName })) return;
+                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: () => promptsMember?.displayName, teams: () => (engineRequest ? null : promptsMember?.teams ?? null) })) return;
               }
               const consoleHandled = await handleWebConsoleApiRequest(req, res, requestUrl, consoleGateway, operator, workflows, github, sentinels, engineRequest ? undefined : { auth: teamAuth, collaboration }, skills, webhookConsole);
               if (consoleHandled) return;

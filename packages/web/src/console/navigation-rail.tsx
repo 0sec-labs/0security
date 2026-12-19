@@ -1,4 +1,4 @@
-import { Boxes, KeyRound, ShieldCheck, BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
+import { Sparkles, Boxes, KeyRound, ShieldCheck, BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
 import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
 import { useEffect, useId, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { openAppSearch } from "@/components/search-events";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useWorkspaceMode, useSwitchWorkspace } from "@/components/workspace-mode";
-import { newChatPath } from "@/lib/workspace-mode";
+import { isEvaluationSetup, newChatPath } from "@/lib/workspace-mode";
 import { Button } from "@/components/ui/button";
 import {
   sidebarItemClasses,
@@ -80,7 +80,8 @@ function useNewChatHref() {
 
 const modes = {
   appsec: { label: "AppSec", description: "Code, dependencies and cryptography", icon: CodeXml },
-  ai: { label: "AI Security", description: "Models, applications and agents", icon: FlaskConical },
+  ai: { label: "AI Evaluations", description: "Prompts, datasets and model quality", icon: FlaskConical },
+  security: { label: "AI Security", description: "Assessments and model scans", icon: ShieldCheck },
 } as const;
 
 function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
@@ -94,7 +95,7 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Content container={mobile ? portal : undefined} align="start" className="w-72 max-w-[90vw]">
-      {(["appsec", "ai"] as const).map(key => {
+      {(["appsec", "ai", "security"] as const).map(key => {
         const { label, description, icon: Icon } = modes[key];
         return <DropdownMenu.Item key={key} selected={key === mode} onClick={() => switchTo(key)} className="gap-3 px-3 py-2.5">
           <Icon className="size-4 text-muted-foreground-1" aria-hidden="true" />
@@ -106,7 +107,7 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
 }
 
 function EvaluationNavigation({ currentPath, config, search }: { currentPath: string; config: string | null; search: URLSearchParams }) {
-  const evaluationForm = currentPath === "/redteam/setup" && search.get("mode") === "eval" && Boolean(search.get("output")?.trim() || config?.trim());
+  const evaluationForm = currentPath === "/redteam/setup" && isEvaluationSetup(search);
   const childActive = /^\/(?:prompts|redteam\/prompts|redteam\/traces)(?:\/|$)/.test(currentPath);
   const [expanded, setExpanded] = useState(childActive);
   const id = useId();
@@ -135,10 +136,7 @@ function EvaluationNavigation({ currentPath, config, search }: { currentPath: st
       <NavLink className={sidebarItemClasses} to={withConfig("/redteam/traces", config)}>Production traces</NavLink>
       </div>
     </div>
-    <Link className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}
-      aria-current={currentPath === "/redteam/setup" && !evaluationForm ? "page" : undefined}>
-      <ShieldCheck aria-hidden="true" />Red teaming
-    </Link>
+
   </>;
 }
 
@@ -159,7 +157,7 @@ export function ConsoleNavigationRail({
   const currentPath = canonicalWorkspacePath(location.pathname || "/");
   const newChatHref = useNewChatHref();
   const search = new URLSearchParams(location.search);
-  const config = currentPath.startsWith("/redteam") ? search.get("config") : null;
+  const config = currentPath.startsWith("/redteam") || currentPath === "/optimization" ? search.get("config") : null;
   const newChatActive = currentPath === "/chats" && new URLSearchParams(location.search).get("new") === "1";
   const dashboard = useQuery({
     queryKey: queryKeys.dashboard(client.backendId),
@@ -210,8 +208,13 @@ export function ConsoleNavigationRail({
           {mode === "ai" ? <>
             <EvaluationNavigation currentPath={currentPath} config={config} search={search} />
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
-            <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/optimization", config)}><Sparkles aria-hidden="true" />Prompt optimization</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
+          </> : mode === "security" ? <>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/security", config)}
+              data-active={/^\/redteam\/(runs|proofs)\//.test(currentPath) || undefined}><FileChartColumn aria-hidden="true" />Assessments</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}><ShieldCheck aria-hidden="true" />Red teaming</NavLink>
+            <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
           </> : <>
             <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
               <SquarePen aria-hidden="true" />New chat

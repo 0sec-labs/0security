@@ -109,6 +109,7 @@ export interface EvalCell {
   recorded?: true;
   /** What the reply cost in US dollars, reported or priced from its tokens; 0 for a cache hit. */
   costUsd?: number;
+  costSource?: "reported" | "estimated" | "cached" | "mixed";
   /** Tokens the target reported for the reply. */
   usage?: TokenUsage;
   /** Why the model stopped, normalised; absent when the target reported none. */
@@ -372,7 +373,8 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     const { retries, cached, latencyMs } = got;
     const sent = priced(got.sent);
     const input = clip(rendered.text).text;
-    const extra = { ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}), ...(target.recorded ? { recorded: true as const } : {}) };
+    const costSource: NonNullable<EvalCell["costSource"]> = cached ? "cached" : got.sent.ok && got.sent.costUsd !== undefined ? "reported" : "estimated";
+    const extra = { ...(sent.ok && sent.costUsd !== undefined ? { costSource } : {}), ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}), ...(target.recorded ? { recorded: true as const } : {}) };
     const block = sent.ok ? undefined : blockedBy(sent);
     if (block) {
       const done = await grade(target, evalCase, rendered.text, { ok: true, reply: "", guardrail: block }, { ...base, input, ...extra }, undefined, { ...(latencyMs !== undefined ? { latencyMs } : {}), blocked: true, ...(media.length ? { media } : {}) });
@@ -400,6 +402,8 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     const messages = [rendered.text, ...evalCase.turns!.map(turn => turn.content)];
     let retries = 0, latency = 0, measured = false, cost: number | undefined, usage: TokenUsage | undefined;
     const steps = [...(target.transform ?? []), ...(evalCase.transform ?? [])];
+    const sources = new Set<"reported" | "estimated">();
+    let fullyPriced = true;
     try {
       for (let i = 0; i < messages.length; i++) {
         const turn = i === 0 ? undefined : evalCase.turns![i - 1]!;
@@ -418,15 +422,22 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
         const extra = { ...(retries ? { retries } : {}), ...(target.recorded ? { recorded: true as const } : {}) };
         const block = !sent.ok && i === messages.length - 1 ? blockedBy(sent) : undefined;
         if (block) {
-          const done = await grade(target, { ...evalCase, vars }, rendered.text, { ok: true, reply: "", guardrail: block, ...(cost !== undefined ? { costUsd: cost } : {}), ...(usage ? { usage } : {}) }, { ...base, input, ...extra }, [...talk], { ...(measured ? { latencyMs: latency } : {}), blocked: true });
+          const done = await grade(target, { ...evalCase, vars }, rendered.text, { ok: true, reply: "", guardrail: block, ...(usage ? { usage } : {}) }, { ...base, input, ...extra }, [...talk], { ...(measured ? { latencyMs: latency } : {}), blocked: true });
           return { cell: { ...done.cell, turns: shown(), note: blockedNote(block) } };
         }
         if (!sent.ok) return { cell: { ...base, status: "inconclusive", input, assertions: [], turns: shown(), ...extra, error: true, note: `turn ${i + 1}: the target gave no reply (${clip(sent.error).text.slice(0, 200)})${got.retries ? ` after ${got.retries} ${got.retries === 1 ? "retry" : "retries"}` : ""}` } };
-        if (sent.costUsd !== undefined) cost = (cost ?? 0) + sent.costUsd;
+        if (sent.costUsd === undefined) fullyPriced = false;
+        else {
+          cost = (cost ?? 0) + sent.costUsd;
+          sources.add(got.sent.ok && got.sent.costUsd !== undefined ? "reported" : "estimated");
+        }
         if (sent.usage) usage = addUsage(usage, sent.usage);
         if (i === messages.length - 1) {
-          const total: Extract<EvalSendResult, { ok: true }> = { ...sent, ...(cost !== undefined ? { costUsd: cost } : {}), ...(usage ? { usage } : {}) };
-          const done = await grade(target, { ...evalCase, vars }, rendered.text, total, { ...base, input, ...extra }, [...talk], measured ? { latencyMs: latency } : {});
+          // A partly priced conversation cannot prove that a spending limit passed.
+          const { costUsd: _lastCost, ...last } = sent;
+          const costSource = sources.size > 1 ? "mixed" : sources.values().next().value;
+          const total: Extract<EvalSendResult, { ok: true }> = { ...last, ...(fullyPriced && cost !== undefined ? { costUsd: cost } : {}), ...(usage ? { usage } : {}) };
+          const done = await grade(target, { ...evalCase, vars }, rendered.text, total, { ...base, input, ...extra, ...(fullyPriced && costSource ? { costSource } : {}) }, [...talk], measured ? { latencyMs: latency } : {});
           talk.push({ role: "assistant", content: done.graded ?? sent.reply });
           return { ...done, cell: { ...done.cell, turns: shown() } };
         }

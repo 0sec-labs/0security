@@ -34,9 +34,13 @@
 | [Software supply chain](https://docs.0.security/dependency-audit/) | Inventory dependencies, check advisories and licenses, and export a software bill of materials (SBOM). |
 | [Cryptography and PQC readiness](packages/foxguard/README.md#security-modes) | Use the separate Foxguard CLI to identify post-quantum migration work and export a cryptographic bill of materials (CBOM). |
 
+| AI Evaluations | What you can do |
+| --- | --- |
+| [Evaluations](https://docs.0.security/prompt-evals/) | Compare quality, latency and available cost data across models and prompts. |
+| [Prompt optimization](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model) | Generate variants, inspect which cases got worse, then promote a version or roll back. |
+
 | AI Security | What you can do |
 | --- | --- |
-| [Evaluations](https://docs.0.security/prompt-evals/) | Compare models and prompts on the same cases. Measure quality and latency, then check for regressions. |
 | [Red teaming](https://docs.0.security/ai-security/#red-team-from-a-config-file) | Test an LLM directly, an application through its API, or an agent through its tool calls. Check whether safeguards hold and ordinary tasks still work. |
 | [Model files and agent configuration](https://docs.0.security/ai-security/#check-model-files) | Inspect model files without loading them and review the permissions granted to agents and MCP servers. |
 

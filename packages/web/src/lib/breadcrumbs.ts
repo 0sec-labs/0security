@@ -1,4 +1,5 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { isEvaluationSetup } from "./workspace-mode";
 import { VOCAB } from "@/lib/vocabulary";
 import { settingsPageId, settingsPages } from "@/components/console-control/settings-index";
 
@@ -48,9 +49,13 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "cryptography": return list("Cryptography", "/cryptography");
     case "reports": return list("Reports", "/reports");
     case "runs": return list("Runs", "/runs");
+    case "optimization": return list("Prompt optimization", "/optimization");
     case "redteam":
+      if (second === "security") return [{ label: "Assessments" }];
+      if (second === "proofs" || (second === "runs" && new URLSearchParams(search).get("workspace") === "security"))
+        return list("Assessments", "/redteam/security", second === "proofs" ? "Proof" : "Run");
       if (second === "reports") return list("Reports", "/redteam/reports");
-      if (second === "setup" && new URLSearchParams(search).get("mode") !== "eval") return [{ label: "Red teaming" }];
+      if (second === "setup" && !isEvaluationSetup(new URLSearchParams(search))) return [{ label: "Red teaming" }];
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
       if (second === "traces") return [{ label: "Evaluations", to: "/redteam" }, { label: "Production traces" }];
       if (second === "models") return third ? [{ label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Model scans" }];
