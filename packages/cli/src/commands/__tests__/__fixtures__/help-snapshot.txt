@@ -29,6 +29,8 @@ Work:
   findings [options]               Browse findings and change their status
   evidence                         Check that an evidence folder was signed with your key and is
                                    unchanged
+  verify [options] [target]        Refutation-first formal verification: solvers search for
+                                   counterexamples; only replay-confirmed violations become findings
   threads                          Start, follow and stop threads
   sentinels                        Create, run and change Sentinels
 
@@ -5772,6 +5774,27 @@ Options:
   --computers-config <path>  Operator computer connection registry JSON file
   --db-path <path>           Control database of the local engine to attach to
   -h, --help                 display help for command
+
+### 0security verify
+Usage: 0security verify [options] [target]
+
+Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed
+violations become findings
+
+Arguments:
+  target                 Directory with formal.verify.json or any path (runs built-in security cases
+                         against fixture handlers)
+
+Options:
+  --backend <name>       Solver backend: auto|z3|quint|tlc|apalache (default: "auto")
+  --max-refinements <n>  Max model-refinement iterations after spurious counterexamples (default 3)
+  --timeout <ms>         Per-query solver timeout in milliseconds (default 15000)
+  --budget <ms>          Wall-clock budget for the whole run in milliseconds (default 300000)
+  --cases <ids>          Comma-separated case ids to run
+  --variant <name>       vulnerable|patched (default vulnerable)
+  --check-solvers        Probe installed solvers (z3, quint, tlc, apalache) and exit
+  --json                 Print the full report as JSON
+  -h, --help             display help for command
 
 ### 0security web (hidden)
 Usage: 0security web [options]

@@ -66,3 +66,6 @@ copyYamlTree("src/agent/skills", "dist/agent/skills");
 // Attack-template YAMLs: the templates loader (src/templates/loader.ts) looks
 // for an `attacks/` dir beside its own module, so mirror it into dist/templates.
 copyDir("src/templates/attacks", "dist/templates/attacks");
+
+// Formal-verify Quint/TLA fixtures referenced at runtime via import.meta.url.
+copyDir("src/formal-verify/__fixtures__", "dist/formal-verify/__fixtures__");
