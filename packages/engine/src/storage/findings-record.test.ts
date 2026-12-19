@@ -36,10 +36,22 @@ describe("local outbox", () => {
       db.completeScan("s1", {});
       const outbox = db.readRecordOutbox();
       expect(outbox.maxSeq).toBeGreaterThan(0);
-      expect(outbox.entries.map(entry => `${entry.kind}:${entry.id}`)).toEqual(["scan:s1", "finding:f1"]);
-      expect(outbox.entries[1]!.row).toMatchObject({ id: "f1", status: "verified", scanId: "s1" });
+      expect(outbox.entries.filter(entry => entry.kind === "scan" || entry.kind === "finding").map(entry => `${entry.kind}:${entry.id}`)).toEqual(["scan:s1", "finding:f1"]);
+      expect(outbox.entries.find(entry => entry.id === "f1")!.row).toMatchObject({ id: "f1", status: "verified", scanId: "s1" });
+      // The case graph the finding updates goes with it.
+      expect(outbox.entries.map(entry => entry.kind)).toEqual(expect.arrayContaining(["case", "work_item", "artifact"]));
       db.clearRecordOutbox(outbox.maxSeq);
-      expect(db.readRecordOutbox()).toEqual({ maxSeq: 0, entries: [] });
+      expect(db.readRecordOutbox()).toEqual({ maxSeq: 0, entries: [], deletes: [] });
+      // A deleted row is listed by its key.
+      const origin = db.recordOrigin();
+      db.createScan({ target: "repo", depth: "quick", format: "json" }, "s2");
+      db.clearRecordOutbox(db.readRecordOutbox().maxSeq);
+      expect(db.deleteScan("s1")).toBe(true);
+      const deleted = db.readRecordOutbox();
+      expect(deleted.entries.map(entry => `${entry.kind}:${entry.id}`)).toEqual(["case:case:repo"]);
+      expect(deleted.deletes).toEqual([{ kind: "scan", id: "s1" }, { kind: "finding", id: "f1" }]);
+      db.installRecordOutbox();
+      expect(db.recordOrigin()).toBe(origin);
     } finally { db.close(); }
   });
 
@@ -55,7 +67,7 @@ describe("local outbox", () => {
       expect(first.entries.filter(entry => entry.kind === "verdict")).toHaveLength(1);
       const second = db.readRecordPage(first.lastRowid, 2);
       expect(second.done).toBe(true);
-      expect(second.entries.map(entry => entry.kind)).toEqual(["scan", "finding", "history"]);
+      expect([...new Set(second.entries.map(entry => entry.kind))]).toEqual(["scan", "finding", "history", "case", "work_item", "artifact"]);
     } finally { db.close(); }
   });
 });
@@ -69,7 +81,7 @@ describe("read copy", () => {
       source.saveFinding("s1", finding("f1"));
       copy.installRecordCopyGuard();
       expect(copy.recordCopyCursor()).toBe("0");
-      const entries: PulledEntry[] = source.readRecordPage(0).entries.map((entry, index) => ({ ...entry, seq: String(index + 1) }));
+      const entries: PulledEntry[] = source.readRecordPage(0).entries.filter(entry => entry.kind === "scan" || entry.kind === "finding").map((entry, index) => ({ ...entry, seq: String(index + 1) }));
       // A column this build does not know (a newer replica's) is skipped.
       entries[1] = { ...entries[1]!, row: { ...entries[1]!.row, columnFromTheFuture: "x" } };
       expect(copy.applyRecordEntries(entries, "2")).toBe(2);
@@ -82,6 +94,10 @@ describe("read copy", () => {
       copy.applyRecordEntries([{ ...entries[1]!, row: { ...entries[1]!.row, triageStatus: "accepted" }, seq: "3" }], "3");
       expect(copy.getFinding("f1")?.triageStatus).toBe("accepted");
       expect(copy.listFindings()).toHaveLength(1);
+      // A tombstone removes the row; the guard still refuses a delete outside the pull.
+      expect(() => copy.deleteScan("s1")).toThrow(RECORD_COPY_READ_ONLY);
+      copy.applyRecordEntries([{ kind: "finding", id: "f1", row: { id: "f1" }, seq: "4", deleted: true }], "4");
+      expect(copy.getFinding("f1")).toBeUndefined();
     } finally { source.close(); copy.close(); }
   });
 

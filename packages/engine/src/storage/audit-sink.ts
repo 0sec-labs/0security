@@ -15,7 +15,7 @@ import tls from "node:tls";
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 import { AUDIT_EXPORT_FORMATS, formatAuditEvent, type AuditExportFormat } from "./audit-format.js";
-import { latestAuditId, queryAuditEvents } from "./audit-log.js";
+import { latestAuditId, queryAuditEvents, type AuditEvent } from "./audit-log.js";
 
 export const AUDIT_SINK_URL_ENV = "ZERO_AUDIT_SINK_URL";
 export const AUDIT_SINK_FORMAT_ENV = "ZERO_AUDIT_SINK_FORMAT";
@@ -87,6 +87,15 @@ export interface AuditSinkOptions {
   config: AuditSinkConfig;
   /** The database to read. Called on every poll, so a database switch is followed. */
   getDbPath: () => string | undefined;
+  /**
+   * Read from here instead of the local database (several replicas on one shared audit log). Asked on every poll; null
+   * means nothing to read. `key` names the log, so a switch to another log starts after its newest event.
+   */
+  source?: () => AuditSinkSource | null;
+  /** False on a replica that does not send (it is not the leader). It reads and sends nothing and keeps no place of its own. */
+  mayRun?: () => boolean;
+  /** Where the place is kept when several replicas take turns sending, so the next sender continues after the last one. */
+  cursor?: AuditSinkCursor;
   version?: string;
   host?: string;
   intervalMs?: number;
@@ -105,6 +114,19 @@ export interface AuditSinkOptions {
    * what was written in the meantime. The engine takes no license decision itself: the server supplies this.
    */
   pausedReason?: () => string | null;
+}
+
+/** An audit log the sink reads that is not a local database file. */
+export interface AuditSinkSource {
+  key: string;
+  latestId(): Promise<number> | number;
+  read(afterId: number, limit: number): Promise<AuditEvent[]> | AuditEvent[];
+}
+
+/** The sink's place, shared by the replicas that may send. Null when nothing was saved yet. */
+export interface AuditSinkCursor {
+  load(): Promise<number | null>;
+  save(id: number): Promise<void>;
 }
 
 export interface AuditSink {
@@ -191,6 +213,13 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
   let reportedDropped = 0;
   let lastReportAt = 0;
   let pausedFor: string | null = null;
+  let standby = false;
+  const localSource = (path: string): AuditSinkSource => ({ key: path, latestId: () => latestAuditId({ dbPath: path }), read: (afterId, limit) => queryAuditEvents({ afterId, limit }, { dbPath: path }) });
+  const currentSource = (): AuditSinkSource | null => {
+    if (options.source) return options.source();
+    const path = options.getDbPath();
+    return path ? localSource(path) : null;
+  };
 
   const statusLine = (): string => {
     const parts = [`audit sink ${state.label}: sent ${state.sent}`, `dropped ${state.dropped}`];
@@ -228,14 +257,28 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
       try { onStatus(reason ?? (resumed ? `audit sink ${state.label}: push resumed` : "")); } catch { /* reporting must not throw */ }
     }
     if (reason) return;
-    const path = options.getDbPath();
-    if (!path) return;
-    const target = { dbPath: path };
-    if (path !== activePath) { activePath = path; cursor = latestAuditId(target); } // follow a database switch without replaying history
-    else if (latestAuditId(target) < cursor) cursor = 0; // the log was reset: start over with its new events
+    const source = currentSource();
+    if (!source) return;
+    // A replica that does not send keeps no place: the next time it sends, it takes the shared one.
+    if (options.mayRun && !options.mayRun()) { standby = true; return; }
+    try {
+      if (source.key !== activePath || standby) {
+        const saved = options.cursor ? await options.cursor.load() : null;
+        const changed = source.key !== activePath;
+        activePath = source.key; standby = false;
+        // Continue after the last sender, or, for a log not seen before, after its newest event without replaying history.
+        if (saved !== null) cursor = saved;
+        else if (changed || !options.cursor) {
+          cursor = await source.latestId();
+          // Saved at once, so a sender that stops before its first batch hands over this place, not a later one.
+          if (options.cursor) await options.cursor.save(cursor);
+        }
+      }
+      else if (await source.latestId() < cursor) cursor = 0; // the log was reset: start over with its new events
+    } catch { return; }
     for (;;) {
       let events;
-      try { events = queryAuditEvents({ afterId: cursor, limit: batchSize }, target); } catch { return; }
+      try { events = await source.read(cursor, batchSize); } catch { return; }
       if (!events.length) return;
       const lines = events.map(event => formatAuditEvent(event, config.format, { host: options.host ?? "-", ...(options.version ? { version: options.version } : {}) }));
       if (await deliver(lines, attempts)) state.sent += events.length;
@@ -245,6 +288,7 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
         if (stopped) return;
       }
       cursor = events.at(-1)!.id;
+      if (options.cursor) { try { await options.cursor.save(cursor); } catch { /* saved again after the next batch */ } }
       if (events.length < batchSize || stopped) return;
     }
   }
@@ -254,8 +298,8 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
     return running;
   };
 
-  // Start after the newest existing event: history is the export command's job.
-  const startPath = options.getDbPath();
+  // Start after the newest existing event: history is the export command's job. A shared log takes its place on the first poll.
+  const startPath = options.source ? undefined : options.getDbPath();
   if (startPath) { activePath = startPath; cursor = latestAuditId({ dbPath: startPath }); }
   const timer = setInterval(() => { void poll(); }, intervalMs);
   timer.unref?.();

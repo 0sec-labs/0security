@@ -24,7 +24,27 @@ export type QueuedWorkflowRequest = {
   status: "queued" | "awaiting-approval" | "starting" | "launched" | "failed" | "cancelled"; runId?: string; error?: string;
 };
 
+/**
+ * Hooks for a server whose Threads several replicas share (docs/design/ha-server.md, Phase 6). The gateway calls them
+ * after the local change; each returns at once and does its shared-storage work in the background, in order per Thread.
+ * Without them (one server) nothing changes.
+ */
+export interface ConsoleThreadReplication {
+  /** A live Thread was opened on this replica: created, or resumed from a saved transcript. */
+  opened(threadId: string, savedId: string): void;
+  /** A transcript was written to this replica's disk. `threadId` is the live Thread that wrote it, absent for a snapshot or an archive change. */
+  saved(threadId: string | undefined, transcript: StoredSession, turnInFlight: boolean): void;
+  /** The live Thread was closed here after its last save; another replica may open it at once. */
+  closed(threadId: string): void;
+  /** A saved transcript was deleted here. */
+  deleted(savedId: string): void;
+  /** Resolves when the shared work queued for this Thread (or for every Thread) is done. */
+  flush(threadId?: string): Promise<void>;
+}
+
 export interface ConsoleGatewayOptions {
+  /** Shared Thread leases and transcripts when replicas share a database. */
+  threadReplication?: ConsoleThreadReplication;
   /** Test seam: the container runner for verifier skills. Defaults to Docker or podman. */
   verifierRunner?: ContainerRunner;
   /** Local OSS ChatGPT plan registration is unavailable on hosted/team workspaces. */
@@ -112,7 +132,8 @@ export interface GatewayHost {
   chargeAuxiliary(managed: ManagedSession, usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number } | undefined, model: string | undefined): void;
   clearCancellation(managed: ManagedSession): void;
   configure(id: string, value: unknown): Promise<DesktopConsoleSession>;
-  createRecord(value: unknown): DesktopConsoleSession;
+  /** `liveId` keeps a Thread's id when another replica's Thread is taken over. */
+  createRecord(value: unknown, liveId?: string): DesktopConsoleSession;
   decisionCallbacks(managed: ManagedSession): Pick<ConsoleSessionConfig, "approveTool" | "askOperator">;
   denyDecisions(managed: ManagedSession, ownerId?: string): void;
   drainWorkflowRequest(managed: ManagedSession, request: QueuedWorkflowRequest): Promise<void>;

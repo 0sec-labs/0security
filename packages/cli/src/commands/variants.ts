@@ -14,6 +14,7 @@ import {
   linesWithin, normalizeAttackCategory, parseRescan, parseRootCauseReply, parseVariantReport, variantHuntPrompt, variantRescanPrompt, variantRootCausePrompt,
   type Finding, type ParsedVariant, type PromptCandidate, type RescanState, type RootCause,
 } from "@0/engine/shared";
+import { refuseReplicaLocalWrite } from "../ha-finding-edits.js";
 import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
@@ -392,6 +393,7 @@ export async function runVariants(id: string, options: VariantsOptions, deps: Va
   if (options.computer || options.engineUrl) throw new UsageError("0security findings variants reads files on this machine; run it against the local console.");
   const folder = resolve(options.folder ?? process.cwd());
   if (!deps.exists(folder)) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
+  refuseReplicaLocalWrite("A variant hunt", options.dbPath);
   const parent = deps.loadParent(id, options.dbPath);
   if (parent.variantOf) throw new UsageError(`Finding ${shortFindingId(parent.id)} is itself a variant of ${shortFindingId(parent.variantOf)}; hunt from that one.`);
   const run: VariantRunOptions = { timeout: options.timeout, budget: options.budget, ...(options.model ? { model: options.model } : {}) };

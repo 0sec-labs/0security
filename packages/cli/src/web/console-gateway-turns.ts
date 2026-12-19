@@ -124,10 +124,9 @@ export function saveTurnStart(host: GatewayHost, managed: ManagedSession, prompt
     const transcript = host.privateTranscript(managed, managed.savedId ?? managed.id);
     const last = transcript.messages.at(-1) as NativeMessage | undefined;
     const present = last?.role === "user" && Array.isArray(last.content) && last.content.some(block => block.type === "text" && block.text === prompt);
-    if (!present && prompt.trim()) {
-      const messages = [...transcript.messages, { role: "user", content: [{ type: "text", text: prompt }] } as NativeMessage];
-      saveSession({ ...transcript, messages, messageCount: messages.length }, host.options.homeDir);
-    } else saveSession(transcript, host.options.homeDir);
+    const messages = !present && prompt.trim() ? [...transcript.messages, { role: "user", content: [{ type: "text", text: prompt }] } as NativeMessage] : transcript.messages;
+    const written = { ...transcript, messages, messageCount: messages.length };
+    if (saveSession(written, host.options.homeDir)) host.options.threadReplication?.saved(managed.id, written, true);
   } catch { /* the end-of-turn save is authoritative */ }
 }
 

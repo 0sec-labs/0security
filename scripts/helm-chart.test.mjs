@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -78,10 +79,13 @@ test("DO_NOT_TRACK reaches the pod through extraEnv", { skip }, () => {
   assert.match(out.stdout, /name: DO_NOT_TRACK\n\s+value: "1"/);
 });
 
-test("the replica count cannot be raised", { skip }, () => {
+test("the replica count cannot be raised without a shared database", { skip }, () => {
   const out = template("--set", "replicaCount=2");
   assert.notEqual(out.status, 0);
-  assert.match(out.stderr, /replicaCount/);
+  assert.match(out.stderr, /replicaCount above 1 needs a shared database/);
+  const one = template("--set", "replicaCount=1");
+  assert.equal(one.status, 0, one.stderr);
+  assert.match(one.stdout, /replicas: 1\n/);
 });
 
 test("an ingress needs a host, and the host becomes the allowed host and public URL", { skip }, () => {
@@ -149,6 +153,63 @@ test("high availability refuses settings that would start replicas that cannot w
   assert.match(template(...haValues, "--set", "highAvailability.replicas=1").stderr, /replicas/);
 });
 
-test("replicaCount stays refused when high availability is on", { skip }, () => {
-  assert.notEqual(template(...haValues, "--set", "replicaCount=3").status, 0);
+test("with high availability, replicaCount sets the count and must be at least 2", { skip }, () => {
+  const out = template(...haValues, "--set", "replicaCount=3");
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /kind: StatefulSet[\s\S]*replicas: 3\n/);
+  assert.match(template(...haValues, "--set", "replicaCount=1").stderr, /replicaCount must be at least 2/);
 });
+
+test("high availability spreads replicas, keeps one ready during a rollout and leaves migrations to the replicas", { skip }, () => {
+  const out = template(...haValues);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /podManagementPolicy: OrderedReady/);
+  assert.match(out.stdout, /updateStrategy:\n\s+type: RollingUpdate/);
+  assert.match(out.stdout, /minReadySeconds: 10\n/);
+  assert.match(out.stdout, /preferredDuringSchedulingIgnoredDuringExecution/);
+  assert.match(out.stdout, /topologyKey: topology\.kubernetes\.io\/zone/);
+  assert.doesNotMatch(out.stdout, /kind: Job/);
+  const hard = template(...haValues, "--set", "highAvailability.antiAffinity=hard");
+  assert.match(hard.stdout, /requiredDuringSchedulingIgnoredDuringExecution/);
+  const none = template(...haValues, "--set", "highAvailability.antiAffinity=none");
+  assert.doesNotMatch(none.stdout, /podAntiAffinity/);
+  assert.notEqual(template(...haValues, "--set", "highAvailability.antiAffinity=sometimes").status, 0);
+  const own = template(...haValues, "--set", "affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool",
+    "--set", "affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=Exists");
+  assert.equal(own.status, 0, own.stderr);
+  assert.doesNotMatch(own.stdout, /podAntiAffinity|topologySpreadConstraints/);
+  assert.match(own.stdout, /nodeAffinity/);
+});
+
+test("the drain deadline reaches the server and the grace period must cover it", { skip }, () => {
+  const out = template(...haValues, "--set", "shutdownTimeoutSeconds=60", "--set", "terminationGracePeriodSeconds=80");
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /"--shutdown-timeout", "60"/);
+  assert.match(template(...haValues, "--set", "shutdownTimeoutSeconds=60").stderr, /terminationGracePeriodSeconds/);
+  assert.doesNotMatch(template().stdout, /--shutdown-timeout|minReadySeconds|podAntiAffinity/);
+});
+
+// CI values files (deploy/helm/zero/ci/*-values.yaml): each one must lint and render.
+const ciValues = readdirSync(join(chart, "ci")).filter(name => name.endsWith("-values.yaml"));
+
+test("the chart has CI values files, including high availability", () => {
+  assert.ok(ciValues.includes("ha-values.yaml"), "deploy/helm/zero/ci/ha-values.yaml is missing");
+});
+
+for (const name of ciValues) {
+  test(`ci/${name} lints and renders`, { skip }, () => {
+    const file = join(chart, "ci", name);
+    const lint = spawnSync("helm", ["lint", chart, "-f", file], { encoding: "utf8" });
+    assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+    const out = spawnSync("helm", ["template", "zero", chart, "-f", file], { encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /kind: StatefulSet/);
+    if (name === "ha-values.yaml") {
+      assert.match(out.stdout, /replicas: 3\n/);
+      assert.match(out.stdout, /kind: PodDisruptionBudget/);
+      assert.match(out.stdout, /requiredDuringSchedulingIgnoredDuringExecution/);
+      assert.match(out.stdout, /nginx\.ingress\.kubernetes\.io\/affinity: cookie/);
+      assert.match(out.stdout, /ZERO_HA_DATABASE_URL_FILE/);
+    }
+  });
+}

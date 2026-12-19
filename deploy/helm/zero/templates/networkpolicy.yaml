@@ -23,7 +23,27 @@ spec:
       ports:
         - protocol: TCP
           port: 48123
+    {{- if .Values.highAvailability.enabled }}
+    # The other replicas forward requests for a Thread to the replica that owns it.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "zero.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 48123
+    {{- end }}
   egress:
+    {{- if .Values.highAvailability.enabled }}
+    # Forwarding a Thread request to the replica that owns it.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "zero.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 48123
+    {{- end }}
     {{- if .Values.networkPolicy.allowDNS }}
     - to:
         - namespaceSelector:

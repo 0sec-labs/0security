@@ -13,6 +13,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
+import { editFinding, haFindingsReadPath } from "../ha-finding-edits.js";
 import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { trapInterrupts } from "../scan-interrupt.js";
@@ -63,9 +64,9 @@ export interface VerifyCandidate {
 export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole" | "gitRemote"> {
   out(text: string): void;
   loadCandidates(dbPath: string | undefined): VerifyCandidate[];
-  save(candidate: VerifyCandidate, record: FindingModelVerification): void;
+  save(candidate: VerifyCandidate, record: FindingModelVerification): void | Promise<void>;
   /** Store a replay recipe and/or live verdict next to the finding (`--live`). Never touches the static verdict. */
-  saveLive?(candidate: VerifyCandidate, patch: FindingLiveVerification): void;
+  saveLive?(candidate: VerifyCandidate, patch: FindingLiveVerification): void | Promise<void>;
   /** Read a small text file (the targets file, a recipe). */
   readText?(path: string): string;
   /** Replaces DNS for the live target, for tests. */
@@ -77,7 +78,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   /** Replaces reading the operator triageModel setting from the settings file, for tests. */
   loadTriageSetting?(): string | undefined;
   /** Atomically retain the bounded verdict and apply family triage when source and finding still match. */
-  saveAndSuppress?(candidate: VerifyCandidate, record: FindingModelVerification, note: string, sourceCurrent: () => boolean): string | undefined;
+  saveAndSuppress?(candidate: VerifyCandidate, record: FindingModelVerification, note: string, sourceCurrent: () => boolean): string | undefined | Promise<string | undefined>;
   /** Is there a file or folder at this path inside the folder? Never follows the path out of it. */
   exists(folder: string, relative: string): boolean;
   now(): Date;
@@ -127,9 +128,14 @@ const parseNumber = (name: string, text: string, rule: (n: number) => boolean, e
   return value;
 };
 
-/** Where verification looks for findings: the one database named, or the shared one and every scan's. */
+/**
+ * Where verification looks for findings: the one database named, or the shared one and every scan's. On a server
+ * replica's host, the read copy of the shared record, which holds every replica's; edits then go to the record.
+ */
 function databasePaths(dbPath: string | undefined): string[] {
   if (dbPath) return [resolveOsecDbPath(dbPath)];
+  const shared = haFindingsReadPath(dbPath);
+  if (shared) return [shared];
   return [...new Set([...listOsecRunDatabasePaths(), resolveOsecDbPath()])];
 }
 
@@ -191,21 +197,18 @@ export const defaultVerifyDeps: VerifyDeps = {
   out: text => process.stdout.write(`${text}\n`),
   loadCandidates: readCandidates,
   piVerify: input => consoleExecutionProfile() === "local" ? verifyOnPi({ ...input, allowDirectorySnapshot: true }) : Promise.resolve(undefined),
-  save(candidate, record) {
-    const db = new osecDB(candidate.dbPath);
-    try { db.setFindingModelVerification(candidate.id, record); } finally { db.close(); }
+  async save(candidate, record) {
+    await editFinding(candidate.dbPath, candidate.id, db => db.setFindingModelVerification(candidate.id, record));
   },
-  saveLive(candidate, patch) {
-    const db = new osecDB(candidate.dbPath);
-    try { db.setFindingLiveVerification(candidate.id, patch); } finally { db.close(); }
+  async saveLive(candidate, patch) {
+    await editFinding(candidate.dbPath, candidate.id, db => db.setFindingLiveVerification(candidate.id, patch));
   },
   readText: path => readFileSync(path, "utf8"),
-  saveAndSuppress(candidate, record, note, sourceCurrent) {
-    const db = new osecDB(candidate.dbPath);
+  async saveAndSuppress(candidate, record, note, sourceCurrent) {
     const staleSource = "the verified source is no longer the clean current commit";
     const changedInTransaction = new Error(staleSource);
     try {
-      return db.transaction(() => {
+      return await editFinding(candidate.dbPath, candidate.id, db => db.transaction(() => {
         const current = db.getFinding(candidate.id);
         const annotation = current ? db.getFindingReviewFields(candidate.id).reviewAnnotation : undefined;
         if (!current || (current.fingerprint ?? current.id) !== candidate.fingerprint || current.severity !== candidate.severity
@@ -229,11 +232,11 @@ export const defaultVerifyDeps: VerifyDeps = {
         db.setFindingModelVerification(candidate.id, { ...record, applied: true });
         if (!sourceCurrent()) throw changedInTransaction;
         return undefined;
-      });
+      }), { family: true });
     } catch (error) {
       if (error !== changedInTransaction) throw error;
       return staleSource;
-    } finally { db.close(); }
+    }
   },
   exists(folder, relative) {
     const root = resolve(folder);
@@ -422,7 +425,7 @@ export async function runVerifyLive(ids: string[], options: VerifyOptions, deps:
   }
 
   const { run } = select(deps.loadCandidates(options.dbPath), ids, { ...options, force: true });
-  if (recipe) { run[0]!.live = { ...run[0]!.live, recipe }; deps.saveLive?.(run[0]!, { recipe }); }
+  if (recipe) { run[0]!.live = { ...run[0]!.live, recipe }; await deps.saveLive?.(run[0]!, { recipe }); }
   const withRecipe = run.filter(c => c.live?.recipe);
   if (ids.length && withRecipe.length < run.length) throw new UsageError(`Finding ${shortFindingId(run.find(c => !c.live?.recipe)!.id)} has no replay recipe. Attach one with --recipe <file>.`);
   const limit = options.limit === undefined ? Infinity : parseNumber("--limit", options.limit, n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
@@ -598,7 +601,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     if (notice) deps.err(notice);
   }
 
-  const record = (c: VerifyCandidate, group: VerifyCandidate[], thread: ThreadOutcome, parsed: ReturnType<typeof parseVerdicts>, modelLabel: string): { item: VerifyItem; failed: boolean } => {
+  const record = async (c: VerifyCandidate, group: VerifyCandidate[], thread: ThreadOutcome, parsed: ReturnType<typeof parseVerdicts>, modelLabel: string): Promise<{ item: VerifyItem; failed: boolean }> => {
     const share = thread.costUsd !== undefined ? Number((thread.costUsd / group.length).toFixed(6)) : undefined;
     const got = parsed.get(c.id);
     let verdict: ModelVerdict; let reasoning: string; let failed = false;
@@ -637,13 +640,13 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         const sourceCurrent = thread.evidence?.applyCurrent;
         if (!sourceCurrent || !deps.saveAndSuppress) applyRefused = "verification had no complete pinned source for automatic suppression";
         else {
-          applyRefused = deps.saveAndSuppress(c, stored, `False positive (model-verified): ${firstSentence(reasoning)}`, sourceCurrent);
+          applyRefused = await deps.saveAndSuppress(c, stored, `False positive (model-verified): ${firstSentence(reasoning)}`, sourceCurrent);
           applied = !applyRefused;
           storedTransactionally = true;
         }
       }
     }
-    if (!storedTransactionally) deps.save(c, stored);
+    if (!storedTransactionally) await deps.save(c, stored);
     // The root cause of a real finding seeds the variant hunt; it is stored whether or not a hunt follows.
     const rootCause = verdict === "true-positive" ? got?.rootCause : undefined;
     if (rootCause && deps.variants) {
@@ -688,14 +691,14 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         const escalate: VerifyCandidate[] = [];
         for (const c of group) {
           if (!smallFirst) {
-            const outcome = record(c, group, thread, parsed, fullLabel);
+            const outcome = await record(c, group, thread, parsed, fullLabel);
             items.set(c.id, outcome.item);
             if (outcome.failed) failed = true;
             continue;
           }
           const clarity = classifyVerifyClarity(parsed.get(c.id));
           if (clarity.clarity === "clear") {
-            const outcome = record(c, group, thread, parsed, smallLabel);
+            const outcome = await record(c, group, thread, parsed, smallLabel);
             items.set(c.id, outcome.item);
             if (outcome.failed) failed = true;
           } else {
@@ -707,7 +710,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
           if (escalateAllowance < 0.01) {
             // No budget left for the full model: keep the small-model reply as recorded uncertain/failed.
             for (const c of escalate) {
-              const outcome = record(c, escalate, thread, parsed, smallLabel);
+              const outcome = await record(c, escalate, thread, parsed, smallLabel);
               items.set(c.id, outcome.item);
               if (outcome.failed) failed = true;
             }
@@ -727,7 +730,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
             } else {
               const fullParsed = readVerdicts(fullThread, escalate);
               for (const c of escalate) {
-                const outcome = record(c, escalate, fullThread, fullParsed, fullLabel);
+                const outcome = await record(c, escalate, fullThread, fullParsed, fullLabel);
                 items.set(c.id, outcome.item);
                 if (outcome.failed) failed = true;
               }

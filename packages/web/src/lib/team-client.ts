@@ -11,7 +11,9 @@ export interface TeamWorkspacePresence {
   workspaceId: string; viewer: TeamViewer;
   rooms: Array<{ kind: TeamRoomKind; id: string; presence: TeamPresence[] }>;
 }
-export type TeamChange = { kind: TeamRoomKind; id: string } | { all: true };
+/** Something shared to read again. With several server replicas Sentinel and findings changes arrive here too. */
+export type TeamChangeKind = TeamRoomKind | "sentinel" | "findings";
+export type TeamChange = { kind: TeamChangeKind; id: string } | { all: true };
 export type TeamStreamEvent = { type: "presence"; overview: TeamWorkspacePresence } | { type: "changed"; change: TeamChange };
 export interface TeamClient {
   readonly backendId: string;
@@ -54,7 +56,7 @@ export class TeamPresenceEventParser {
         if (event === "changed" && value && typeof value === "object") {
           const change = value as Record<string, unknown>;
           if (change.all === true) output.push({ type: "changed", change: { all: true } });
-          else if (["conversation", "report", "workflow"].includes(String(change.kind)) && typeof change.id === "string" && change.id) output.push({ type: "changed", change: { kind: change.kind as TeamRoomKind, id: change.id } });
+          else if (["conversation", "report", "workflow", "sentinel", "findings"].includes(String(change.kind)) && typeof change.id === "string" && change.id) output.push({ type: "changed", change: { kind: change.kind as TeamChangeKind, id: change.id } });
         } else if (validOverview(value)) output.push({ type: "presence", overview: value });
       } catch { /* Malformed frames cannot break the live feed. */ }
     }

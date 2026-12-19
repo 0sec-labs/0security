@@ -29,11 +29,15 @@ export async function search(host: GatewayHost, value: unknown = {}): Promise<{ 
   return { results: all.slice(offset as number, end), hasMore, nextOffset: hasMore ? end : null, truncated: saved.truncated };
 }
 
-export async function resume(host: GatewayHost, id: string, value: unknown = {}): Promise<DesktopConsoleSession> {
+/**
+ * `takeover.liveId` resumes a Thread another replica owned under its own id, so the console's links keep working
+ * (docs/design/ha-server.md, Phase 6). The caller already holds the Thread's lease.
+ */
+export async function resume(host: GatewayHost, id: string, value: unknown = {}, takeover?: { liveId: string }): Promise<DesktopConsoleSession> {
   // Idempotent per saved id: a live session already bound to it is reused, and
   // the (potentially multi-MB) transcript is only read when none exists.
   if (host.deleting.has(id)) throw new ConsoleGatewayError("This thread is being deleted.", 409);
-  const live = [...host.sessions.values()].find((managed) => managed.status !== "closed" && (managed.savedId === id || managed.id === id));
+  const live = [...host.sessions.values()].find((managed) => managed.status !== "closed" && (managed.savedId === id || managed.id === id || (takeover !== undefined && managed.id === takeover.liveId)));
   const stored = live ? undefined : host.stored(id);
   const raw = object(value, "Resume configuration"); allowedKeys(raw, ["title", "role", "runtime", "autonomyMode", "webSearchEnabled", "workerPolicy"]);
   if (raw.title !== undefined) text(raw.title, "Title", 200);
@@ -70,7 +74,8 @@ export async function resume(host: GatewayHost, id: string, value: unknown = {})
     ...(configuration?.parentSessionId && host.sessions.has(configuration.parentSessionId) ? { parentSessionId: configuration.parentSessionId } : {}),
     ...(configuration ? { role: configuration.role, runtime: savedRuntime } : stored.model && !emptyDraft ? { runtime: { model: stored.model } } : {}),
   };
-  const created = host.createRecord({ ...defaults, ...raw, ...(configuration || raw.runtime !== undefined ? { runtime: restoredRuntime } : {}), ...((configuration?.workerPolicy !== undefined || requestedPolicy !== undefined) ? { workerPolicy: intersectWorkerPolicy(configuration?.workerPolicy, requestedPolicy) } : {}) }); const managed = host.require(created.id);
+  const created = host.createRecord({ ...defaults, ...raw, ...(configuration || raw.runtime !== undefined ? { runtime: restoredRuntime } : {}), ...((configuration?.workerPolicy !== undefined || requestedPolicy !== undefined) ? { workerPolicy: intersectWorkerPolicy(configuration?.workerPolicy, requestedPolicy) } : {}) }, takeover?.liveId); const managed = host.require(created.id);
+  if (!takeover) host.options.threadReplication?.opened(managed.id, id);
   if (configuration?.analysisOnly) {
     managed.analysisOnly = true;
     managed.role = "report";
@@ -79,7 +84,9 @@ export async function resume(host: GatewayHost, id: string, value: unknown = {})
   if (restoredRuntime.cyberAccessProgram != null && overrides.cyberAccessProgram === undefined) managed.requiredProgramConnectionIdentity = savedConnectionIdentity ?? null;
   
   if (Number.isFinite(stored.savedAt) && stored.savedAt > 0) { managed.activityAt = stored.savedAt; }
-  managed.initialMessages = initialMessages; managed.workspacePath = stored.cwd; managed.savedId = id; managed.resumePending = true; managed.title = raw.title === undefined ? stored.summary ?? stored.preview ?? "Resumed chat" : managed.title;
+  managed.initialMessages = initialMessages; managed.workspacePath = stored.cwd; managed.resumePending = true;
+  // A Thread taken over under its own id writes to its own transcript, as before; only a resumed one names a saved id.
+  if (takeover?.liveId !== id) managed.savedId = id; managed.title = raw.title === undefined ? stored.summary ?? stored.preview ?? "Resumed chat" : managed.title;
   // Older records carry no source: their title is the operator's unless blank.
   if (raw.title === undefined) managed.titleSource = inferTitleSource(managed.title);
   if (configuration?.modelSource === "local") {
@@ -160,12 +167,17 @@ export function save(host: GatewayHost, managed: ManagedSession): boolean {
     const stored = loadSession(managed.savedId ?? managed.id, host.options.homeDir);
     if (!stored) return false;
     const state = stored.consoleState ?? { version: 1 as const, title: stored.summary ?? "Quarantined chat", objective: "", usage: { inputTokens: 0, outputTokens: 0 }, lastOutcome: null, todos: null, workers: [], compaction: null, queuedMessages: [] };
-    return saveSession({ ...stored, consoleState: { ...state, executionQuarantine: {
+    const quarantined: StoredSession = { ...stored, consoleState: { ...state, executionQuarantine: {
       reason: managed.forceStopBlocked.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 2000), recordedAt: managed.cancellation?.requestedAt ?? host.now().toISOString(),
-    } } }, host.options.homeDir);
+    } } };
+    const written = saveSession(quarantined, host.options.homeDir);
+    if (written) host.options.threadReplication?.saved(managed.id, quarantined, false);
+    return written;
   }
-  const saved = saveSession(host.privateTranscript(managed, managed.savedId ?? managed.id), host.options.homeDir);
+  const transcript = host.privateTranscript(managed, managed.savedId ?? managed.id);
+  const saved = saveSession(transcript, host.options.homeDir);
   if (!saved) host.emit(managed, { type: "notice", text: "Private transcript could not be saved; the live conversation is still intact." });
+  else host.options.threadReplication?.saved(managed.id, transcript, Boolean(managed.turn));
   return saved;
 }
 

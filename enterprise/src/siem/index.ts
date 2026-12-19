@@ -9,4 +9,4 @@ export type { ChainProof, SiemContext, SiemEvent, SiemOutcome } from "./mappers.
 export { classify, createConnector, httpPost } from "./connectors.js";
 export type { Connector, DeliveryResult, HttpPost, HttpReply } from "./connectors.js";
 export { BACKFILL_PREFIX, createSiemPush, requestSiemBackfill } from "./push.js";
-export type { SiemHealth, SiemPush, SiemPushOptions, SiemQueue, SiemSource, SinkHealth, SinkHealthState } from "./push.js";
+export type { SiemHandover, SiemHealth, SiemPush, SiemPushOptions, SiemQueue, SiemSource, SinkHealth, SinkHealthState } from "./push.js";

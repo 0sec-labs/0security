@@ -6,6 +6,7 @@
  * repository is read as instructions. The recipe never touches a live URL: the request goes to the loopback inside
  * the container. A result of not reproduced never means the code is safe.
  */
+import { editFinding, haFindingsReadPath } from "../ha-finding-edits.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
@@ -51,7 +52,9 @@ export interface ReproduceOutcome { findingId: string; result: ReproductionResul
 export async function runReproduce(id: string, options: ReproduceOptions, deps: ReproduceDeps = defaults): Promise<ReproduceOutcome> {
   if (!options.image || !isPinnedImage(options.image)) throw new UsageError("--image must be pinned by digest, like node:24-bookworm-slim@sha256:<64 hex digits>. Tags are not accepted.");
   const folder = resolve(options.folder ?? ".");
-  const db = new osecDB(resolveOsecDbPath(options.dbPath));
+  // On a server replica's host the finding may be another replica's: read the shared record's copy, edit the record.
+  const path = haFindingsReadPath(options.dbPath) ?? resolveOsecDbPath(options.dbPath);
+  const db = new osecDB(path, path === resolveOsecDbPath(options.dbPath) ? {} : { readOnly: true });
   try {
     let row: Record<string, unknown> | undefined;
     try { row = resolveFindingId(db.listFindings({ limit: 5000 }) as unknown as Array<{ id: string } & Record<string, unknown>>, id); }
@@ -70,7 +73,11 @@ export async function runReproduce(id: string, options: ReproduceOptions, deps: 
 
     // An error says nothing about the finding, so it never replaces an earlier result.
     const stored = result.status !== "error";
-    if (stored) db.setFindingReproduction(findingId, { ...(rep?.proof ? { proof: rep.proof } : {}), result } as FindingReproduction);
+    if (stored) {
+      const reproduction = { ...(rep?.proof ? { proof: rep.proof } : {}), result } as FindingReproduction;
+      if (path === resolveOsecDbPath(options.dbPath)) db.setFindingReproduction(findingId, reproduction);
+      else await editFinding(path, findingId, edit => edit.setFindingReproduction(findingId, reproduction));
+    }
     const note = head.dirty ? "The run used the committed tree. Uncommitted changes are not included." : undefined;
     return { findingId, result, stored, line: reproductionLine(result), ...(note ? { note } : {}) };
   } finally { db.close(); }

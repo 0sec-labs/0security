@@ -16,6 +16,26 @@ export class WebRequestError extends Error {
 
 const WEB_HOST_ALIASES: Record<string, true> = { localhost: true, "127.0.0.1": true, "[::1]": true };
 
+// Socket errors and the PostgreSQL connection failures (SQLSTATE class 08, server shutdown 57P01-57P03, too many
+// connections 53300) that mean a database this server needs cannot be reached right now.
+const UNAVAILABLE_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "EPIPE", "57P01", "57P02", "57P03", "53300"]);
+const UNAVAILABLE_MESSAGE = /Connection terminated|timeout exceeded when trying to connect|connection error|Connection refused|not currently accepting connections|the database system is (starting up|shutting down)/i;
+
+/**
+ * Whether a request failed because a service the server depends on (in practice the shared database) is unreachable.
+ * Such a failure is answered 503 with a fixed message: the driver's text can name hosts and databases.
+ */
+export function isServiceUnavailable(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== "object" || depth > 4) return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && (UNAVAILABLE_CODES.has(code) || /^08[0-9A-Z]{3}$/.test(code))) return true;
+  if (error instanceof Error && !("statusCode" in error) && UNAVAILABLE_MESSAGE.test(error.message)) return true;
+  if (error instanceof AggregateError && error.errors.some(inner => isServiceUnavailable(inner, depth + 1))) return true;
+  return isServiceUnavailable((error as { cause?: unknown }).cause, depth + 1);
+}
+
+export const SERVICE_UNAVAILABLE_MESSAGE = "A service this server depends on (such as its shared database) is unavailable. Try again shortly.";
+
 export function errorStatusCode(error: unknown): number {
   if (error instanceof z.ZodError || error instanceof URIError) return 400;
   if (error && typeof error === "object" && "statusCode" in error &&
