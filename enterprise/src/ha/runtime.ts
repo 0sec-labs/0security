@@ -7,6 +7,7 @@ import type { Pool } from "pg";
 import { PostgresJobQueue, type JobQueue } from "./job-queue.js";
 import { JobWorker, type JobWorkerOptions } from "./job-worker.js";
 import { LEADER_KEYS, LeaderElector } from "./leader.js";
+import { PostgresChangeFeed } from "./change-feed.js";
 import { PostgresReplicaLeaseStore } from "./replica-lease.js";
 
 const PROBE_TIMEOUT_MS = 2_000;
@@ -35,6 +36,8 @@ export interface HaRuntimeOptions {
   leaseTtlMs?: number;
   /** How often the lease is renewed. Default a third of its length. */
   leaseIntervalMs?: number;
+  /** The LISTEN and NOTIFY channel for change notices. Tests use their own, because channels span the whole database. */
+  changeChannel?: string;
   onLeaderChange?: (leader: boolean) => void;
   onError?: (error: unknown) => void;
 }
@@ -44,6 +47,8 @@ export class HaRuntime {
   readonly migrated: number[];
   readonly instanceId: string;
   readonly queue: JobQueue;
+  /** Change notices to and from the other replicas (LISTEN and NOTIFY). */
+  readonly changes: PostgresChangeFeed;
   readonly #pool: Pool;
   readonly #scheduler: LeaderElector;
   readonly #workers = new Set<JobWorker>();
@@ -71,6 +76,7 @@ export class HaRuntime {
     this.#healthIntervalMs = options.healthIntervalMs ?? 2_000;
     if (this.#healthIntervalMs < 20) throw new Error("The health interval must be at least 20 milliseconds.");
     this.#leases = new PostgresReplicaLeaseStore(pool);
+    this.changes = new PostgresChangeFeed(pool, { replicaId: this.instanceId, ...(options.changeChannel ? { channel: options.changeChannel } : {}), ...(options.onError ? { onError: options.onError } : {}) });
     this.#leaseTtlMs = options.leaseTtlMs ?? 30_000;
     this.#leaseIntervalMs = options.leaseIntervalMs ?? Math.floor(this.#leaseTtlMs / 3);
     if (this.#leaseIntervalMs < 10 || this.#leaseIntervalMs >= this.#leaseTtlMs) throw new Error("The lease must be renewed more often than it lasts, and at most every 10 milliseconds.");
@@ -93,6 +99,7 @@ export class HaRuntime {
     this.#healthTimer.unref();
     await this.#probe();
     await this.#scheduler.start();
+    await this.changes.start();
   }
 
   /** This replica's lease id. Work it starts in the shared stores names it. */
@@ -187,6 +194,7 @@ export class HaRuntime {
     await this.#scheduler.stop();
     await Promise.all([...this.#workers].map(worker => worker.stop(options.graceMs ?? 0)));
     this.#workers.clear();
+    await this.changes.close();
     await this.#endLease();
     await this.#pool.end().catch(() => undefined);
   }

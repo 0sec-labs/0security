@@ -37,3 +37,5 @@ export { PostgresSharedSql, SHARED_STORE_LOCK_KEYS, numberPlaceholders } from ".
 export type { HaSql, HaSqlRow } from "./postgres-shared-sql.js";
 export { PostgresReplicaLeaseStore } from "./replica-lease.js";
 export { PostgresCursorStore } from "./postgres-cursors.js";
+export { CHANGE_CHANNEL, PostgresChangeFeed } from "./change-feed.js";
+export type { HaChangeKind, HaChangeNotice, PostgresChangeFeedOptions } from "./change-feed.js";

@@ -33,6 +33,7 @@ import {
   SharedWebhookDeliveryStore,
   SharedWorkflowTriggerStore,
   type AuditLogStore,
+  type ChangeFeed,
   type AuthStateStore,
   type CollaborationRoomStore,
   type CounterStore,
@@ -174,6 +175,9 @@ export type HaRuntimeHandle = HaRuntime;
 /** A new replica id for this process. The runtime renews a lease under it and the shared stores stamp it on new work. */
 export function newReplicaId(): string { return `replica-${randomUUID()}`; }
 
+/** The runtime's LISTEN and NOTIFY channel as the open engine's change feed. The assignment is the compile-time proof. */
+export function changeFeed(runtime: HaRuntime): ChangeFeed { const feed: ChangeFeed = runtime.changes; return feed; }
+
 /** The runtime's lease as the open engine's liveness check, for the Sentinel runner. */
 export function replicaLiveness(runtime: HaRuntime): ReplicaLiveness {
   return { replicaId: runtime.replicaId, lapsedReplicas: ids => runtime.lapsedReplicas(ids) };
@@ -183,7 +187,7 @@ export function replicaLiveness(runtime: HaRuntime): ReplicaLiveness {
  * Open what a server replica runs against the shared database: the job queue and the scheduler election.
  * Returns null when no shared database is named. The caller calls `start()` and later `close()`.
  */
-export async function openHaRuntime(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } & Pick<HaRuntimeOptions, "instanceId" | "leaderIntervalMs" | "healthIntervalMs" | "schedulerKey" | "leaseTtlMs" | "leaseIntervalMs" | "onLeaderChange" | "onError"> = {}): Promise<HaRuntimeHandle | null> {
+export async function openHaRuntime(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } & Pick<HaRuntimeOptions, "instanceId" | "leaderIntervalMs" | "healthIntervalMs" | "schedulerKey" | "leaseTtlMs" | "leaseIntervalMs" | "changeChannel" | "onLeaderChange" | "onError"> = {}): Promise<HaRuntimeHandle | null> {
   const { schema, ...runtimeOptions } = options;
   const opened = await openPool(env, schema ? { schema } : {});
   if (!opened) return null;

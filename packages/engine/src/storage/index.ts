@@ -165,3 +165,4 @@ export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook
 export { SharedSentinelStore } from "./shared-sentinels.js";
 export { ReplicaLeaseKeeper, SharedReplicaLeaseStore, lapsedReplicaReason, type ReplicaLeaseKeeperOptions, type ReplicaLeaseStore, type ReplicaLiveness } from "./replica-lease.js";
 export { SharedSecurityWorkflowStore, SharedWorkflowTriggerStore } from "./shared-workflows.js";
+export { CHANGE_KINDS, MemoryChangeHub, parseChangeNotice, type ChangeFeed, type ChangeKind, type ChangeNotice } from "./change-feed.js";

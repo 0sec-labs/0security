@@ -61,7 +61,8 @@ import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-a
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
-import { newReplicaId, openHaFindingsRecord, openHaRuntime, openHaSessionStore, replicaLiveness, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
+import { changeFeed, newReplicaId, openHaFindingsRecord, openHaRuntime, openHaSessionStore, replicaLiveness, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
+import { ChangeNotifier, notifyingFindingsRecord, notifyingSentinelStore, receiveChanges } from "../web/change-fanout.js";
 import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
@@ -288,6 +289,7 @@ export function registerDashboardCommand(program: Command): void {
       // Shared database (ZERO_HA_DATABASE_URL, environment only). A named database that cannot be used stops the start:
       // falling back to a different database would hide data from the other replicas.
       let haFindings: HaFindingsRecordHandle | null = null;
+      let changes: ChangeNotifier | undefined;
       if (serverMode) {
         try {
           ha = await openHaRuntime(process.env, {
@@ -300,11 +302,17 @@ export function registerDashboardCommand(program: Command): void {
             haHealthy = () => runtime.healthy();
             await ha.start();
             console.log(chalk.gray(`  Shared database: ${ha.label}, ${ha.isLeader() ? "this replica leads" : "another replica leads"}`));
+            // Live updates across replicas: changes made here are announced on the shared database, and changes announced
+            // by the others reach the browsers this replica serves. Polling stays the fallback.
+            const feed = changeFeed(ha);
+            changes = new ChangeNotifier(feed, () => collaboration);
+            collaboration?.relayChanges((kind, id) => feed.publish({ kind, id }));
+            receiveChanges(feed, { collaboration: () => collaboration, findings: () => sharedFindings() });
             // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
             haFindings = await openHaFindingsRecord(process.env);
             if (haFindings) {
               const sync = new FindingsRecordSync({
-                store: haFindings.store,
+                store: changes ? notifyingFindingsRecord(haFindings.store, changes) : haFindings.store,
                 copyPath: join(dirname(resolveOsecDbPath(opts.dbPath)), "ha-findings-record.db"),
                 localPaths: () => localFindingsServiceFor(opts.dbPath).sources().sources.map(source => source.id),
                 openLocal: async path => {
@@ -378,7 +386,9 @@ export function registerDashboardCommand(program: Command): void {
           console.log(chalk.gray("  Dashboard assets not found: serving the API only."));
         }
         startupAssetCleanup = cleanupAssetDir;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: haSessions.sentinels, workflows: haSessions.workflows } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
+        // Sentinel writes on this replica are announced to the others, so their Sentinel pages refresh.
+        const sharedSentinels = haSessions && changes ? notifyingSentinelStore(haSessions.sentinels, changes) : undefined;
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;
@@ -432,7 +442,7 @@ export function registerDashboardCommand(program: Command): void {
               stopHostReconnect?.();
               await localProviderSessions.dispose();
               modelBackends.dispose(); backends.dispose(); unregisterLocalEngine?.();
-              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
+              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; if (ha) { const feed = changeFeed(ha); collaboration.relayChanges((kind, id) => feed.publish({ kind, id })); } localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
               ({ skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = next); engine = next.engine; findingsAccess = nextAccess; findingsRead = nextRead; serviceAccounts = nextServiceAccounts;
               startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
               stopHostReconnect = watchManagedHosts();
