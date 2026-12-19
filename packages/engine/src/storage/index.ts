@@ -154,10 +154,12 @@ export {
 } from "./database-concurrency-policy.js";
 export { MemoryAuthStateStore, MemoryCounterStore, authStateKey, type AuthStateEntry, type AuthStateKind, type AuthStateStore, type CounterKind, type CounterRow, type CounterStore } from "./auth-state-store.js";
 export {
-  FINDINGS_RECORD_KIT, MemoryFindingsRecordStore, RECORD_KIND_ORDER, RECORD_TABLES, TRIAGE_COLUMNS,
+  APPEND_ONLY_KINDS, DERIVED_KINDS, FINDINGS_RECORD_KIT, MemoryFindingsRecordStore, OWNED_KEY, RECORD_KIND_ORDER, RECORD_REF_FIELDS, RECORD_TABLES, TRIAGE_COLUMNS, recordScope,
   type FamilyChange, type FamilyHistory, type FamilyLabels, type FamilyTriageInput, type FamilyWorkflowInput, type FindingsRecordKit, type FindingsRecordStore,
-  type PulledEntry, type PulledRecord, type RecordEntry, type RecordKind, type RecordRow,
+  type PublishOptions, type PulledEntry, type PulledRecord, type RecordEdit, type RecordEntry, type RecordField, type RecordKey, type RecordKind, type RecordRow,
+  type RecordScope, type RecordTransaction,
 } from "./findings-record.js";
+export { RECORD_LOADS, runOnRecord, type RecordLoad } from "./record-transaction.js";
 export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
 export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
 export type { EitherSyncOrAsync, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";

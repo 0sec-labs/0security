@@ -49,7 +49,7 @@ import type { FindingLiveVerification } from "./live-verification.js";
 import type { FindingModelVerification, PersistedFindingReviewFields, WorkflowStatus } from "./finding-helpers.js";
 import type { TriageDetails } from "./repositories/finding-repository.js";
 import { createRepositories, type Repositories } from "./repositories/index.js";
-import type { PulledEntry, RecordEntry } from "./findings-record.js";
+import type { PulledEntry, RecordEntry, RecordKey, RecordKind } from "./findings-record.js";
 import type { ScanRepository } from "./repositories/scan-repository.js";
 import type { FindingHistoryInput, FindingHistoryRow, FindingsRemovalResult, IngestedFindingRef, IngestFindingsInput, IngestFindingsResult, OrgFindingRow } from "./repositories/findings-server-repository.js";
 
@@ -627,7 +627,12 @@ export class osecDB {
   // ── Shared findings record (server replicas with a shared database only) ──
 
   installRecordOutbox(): void { this.repos.record.installRecordOutbox(); }
-  readRecordOutbox(limit?: number): { maxSeq: number; entries: RecordEntry[] } { return this.repos.record.readRecordOutbox(limit); }
+  readRecordOutbox(limit?: number): { maxSeq: number; entries: RecordEntry[]; deletes: RecordKey[] } { return this.repos.record.readRecordOutbox(limit); }
+  recordOrigin(): string { return this.repos.record.recordOrigin(); }
+  readRecordRows(kind: RecordKind, ids: readonly string[]): RecordEntry[] { return this.repos.record.readRecordRows(kind, ids); }
+  seedRecordRows(entries: readonly RecordEntry[]): void { this.repos.record.seedRecordRows(entries); }
+  listPublishedSources(): Map<string, string> { return this.repos.record.listPublishedSources(); }
+  setPublishedSource(path: string, origin: string | null): void { this.repos.record.setPublishedSource(path, origin); }
   clearRecordOutbox(maxSeq: number): void { this.repos.record.clearRecordOutbox(maxSeq); }
   readRecordPage(afterRowid: number, limit?: number): { entries: RecordEntry[]; lastRowid: number; done: boolean } { return this.repos.record.readRecordPage(afterRowid, limit); }
   installRecordCopyGuard(): void { this.repos.record.installRecordCopyGuard(); }
