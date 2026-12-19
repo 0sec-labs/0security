@@ -1,0 +1,11 @@
+{
+  "cwd": "/path/to/private-benchmark-repo",
+  "fixtures": ["java-ledger", "ts-workspace"],
+  "heldOut": ["variants-tenant"],
+  "command": ["node", "bench/code-index/run.mjs", "--run", "--mode", "scan", "--fixtures", "{fixture}", "--fixtures-dir", "bench/code-index-hard/fixtures", "--repeat", "1", "--out", "{runDir}"],
+  "env": {},
+  "normalize": ["node", "/path/to/private-benchmark-repo/normalize-for-cost-loop.mjs", "{runDir}", "{resultFile}"],
+  "resultFile": "{runDir}/normalized.json",
+  "timeoutSeconds": 3600,
+  "passScanFlags": true
+}
