@@ -30,7 +30,7 @@ function deps(): { deps: ScanDeps; out: string[]; err: string[] } {
   return {
     out, err,
     deps: {
-      runPiSourceScan: vi.fn(async ({ source, beforeDispatch }) => {
+      runPiSourceScan: vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
         expect(source.head).toBeUndefined();
         expect(source.worktreeDigest).toMatch(/^[a-f0-9]{64}$/);
         expect(beforeDispatch?.(0.02)).toBe(true);
