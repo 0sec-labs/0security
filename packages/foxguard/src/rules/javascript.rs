@@ -8,6 +8,7 @@ use crate::rules::common::{
     get_source_line, hardcoded_secret_re, is_high_signal_secret_name, is_secret_value_long_enough,
     looks_like_secret_value, make_finding, walk_tree,
 };
+use crate::rules::javascript_precision::{eval_arg_is_generated_math, path_arg_is_guarded};
 use crate::rules::FileContext;
 use crate::{Finding, Language, Severity};
 
@@ -632,7 +633,7 @@ impl_rule! {
             if node.kind() == "call_expression" {
                 if let Some(func) = node.child_by_field_name("function") {
                     let func_text = &src[func.byte_range()];
-                    if func_text == "eval" {
+                    if func_text == "eval" && !eval_arg_is_generated_math(node, src) {
                         findings.push(make_finding(
                             _self.id(),
                             _self.severity(),
@@ -1367,7 +1368,9 @@ impl_rule! {
                             if let Some(first_arg) = args.named_child(0) {
                                 // Flag if path argument uses concatenation or template
                                 let kind = first_arg.kind();
-                                if kind == "binary_expression" || kind == "template_string" {
+                                if (kind == "binary_expression" || kind == "template_string")
+                                    && !path_arg_is_guarded(node, first_arg, src)
+                                {
                                     findings.push(make_finding(
                                         _self.id(),
                                         _self.severity(),
@@ -1384,7 +1387,11 @@ impl_rule! {
                         }
                     }
 
-                    if func_name == "sendFile" || func_name == "download" {
+                    // Express/Koa/Fastify response methods are member calls (e.g. res.sendFile, res.download),
+                    // not bare HTTP helper functions like download(url).
+                    if func.kind() == "member_expression"
+                        && (func_name == "sendFile" || func_name == "download")
+                    {
                         if let Some(args) = node.child_by_field_name("arguments") {
                             if let Some(first_arg) = args.named_child(0) {
                                 let is_dynamic = match first_arg.kind() {
@@ -1419,7 +1426,7 @@ impl_rule! {
                                     | "subscript_expression" => true,
                                     _ => false,
                                 };
-                                if is_dynamic {
+                                if is_dynamic && !path_arg_is_guarded(node, first_arg, src) {
                                     findings.push(make_finding(
                                         _self.id(),
                                         _self.severity(),

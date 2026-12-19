@@ -27,6 +27,7 @@ pub mod java_taint;
 #[cfg(test)]
 mod java_xxe_tests;
 pub mod javascript;
+pub mod javascript_precision;
 pub mod javascript_taint;
 pub mod kotlin;
 pub mod kotlin_taint;
