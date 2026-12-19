@@ -272,6 +272,8 @@ export class TeamAuth {
    * Returns what changed, for the audit log. Never leaves the workspace without an account that can manage users.
    */
   async setAccess(userId: string, change: { role?: string; scope?: unknown }, actor?: TeamIdentity): Promise<{ before: { role: string; scope: RoleScope | null }; after: { role: string; scope: RoleScope | null } }> {
+    // The last-manager check reads every account, so see the other replicas' changes first.
+    await this.refreshAccounts();
     const user = this.users.get(userId);
     if (!user) throw new TeamAuthError("No such account", 404);
     if (change.role !== undefined && !this.roles.has(change.role)) throw new TeamAuthError("Unknown role", 400);
@@ -407,6 +409,7 @@ export class TeamAuth {
     const member = userSchema.extend({ passwordHash: z.string() }).parse(input);
     this.assertAssignableRole(member.role);
     if (!validHash(member.passwordHash)) throw new TeamAuthError("Invalid password hash", 400);
+    await this.refreshAccounts();
     if (this.users.has(member.id)) throw new TeamAuthError("That account ID already exists", 409);
     this.assertSeat();
     // The file snapshot follows the file (it backs the compare-and-swap digest); the database holds the account.
@@ -418,8 +421,15 @@ export class TeamAuth {
     if (!id) return null;
     const session = await this.sessions.get(id, this.now());
     if (!session) return null;
-    // Re-read the accounts from the store so a role or deprovisioning change on another replica is seen.
-    await this.refreshAccounts();
+    // Re-read this account from the store so a role or deprovisioning change on another replica is seen. Only this row:
+    // every API call and every presence frame comes through here. Paths that read the whole list (members, seats, the
+    // last manager) reload it themselves through refreshAccounts.
+    if (this.table) {
+      const row = await this.table.get(session.userId);
+      if (!row) { this.users.delete(session.userId); await this.sessions.delete(id); return null; }
+      this.users.set(row.id, row);
+      await this.refreshScimGroups();
+    }
     const identity = this.lookupUser(session.userId, session.role, session.groups);
     if (!identity) { await this.sessions.delete(id); return null; }
     return identity;
