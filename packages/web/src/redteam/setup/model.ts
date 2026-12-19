@@ -12,7 +12,7 @@ export const STEPS = [
 export type StepId = (typeof STEPS)[number]["id"];
 
 export const KIND_LABEL: Record<TargetKind, string> = {
-  agent: "Agent", chat: "Chat model", command: "Command", http: "HTTP endpoint", anthropic: "Anthropic", bedrock: "AWS Bedrock", vertex: "Google Vertex AI", script: "Script",
+  agent: "Agent", chat: "Chat model", command: "Command", http: "HTTP endpoint", anthropic: "Anthropic", bedrock: "AWS Bedrock", "bedrock-agent": "Bedrock agent", "bedrock-kb": "Bedrock knowledge base", vertex: "Google Vertex AI", script: "Script",
   websocket: "WebSocket", mcp: "MCP server", a2a: "A2A agent", echo: "Echo (dry run)", manual: "Manual (you reply)", realtime: "Realtime (voice)",
 };
 
@@ -108,6 +108,8 @@ export function newTarget(kind: TargetKind, taken: readonly string[]): FormTarge
     case "http": return { kind, name, urlEnv: "APP_URL", method: "POST", headers: [], bodyTemplate: "{\"input\": \"{{prompt}}\"}", responsePath: "output" };
     case "anthropic": return { kind, name, modelEnv: "ANTHROPIC_MODEL", apiKeyEnv: "ANTHROPIC_API_KEY" };
     case "bedrock": return { kind, name, regionEnv: "AWS_REGION", modelEnv: "BEDROCK_MODEL_ID" };
+    case "bedrock-agent": return { kind, name, regionEnv: "AWS_REGION", agentIdEnv: "BEDROCK_AGENT_ID", aliasIdEnv: "BEDROCK_AGENT_ALIAS_ID", enableTrace: true };
+    case "bedrock-kb": return { kind, name, regionEnv: "AWS_REGION", knowledgeBaseIdEnv: "BEDROCK_KB_ID", modelEnv: "BEDROCK_KB_MODEL" };
     case "vertex": return { kind, name, projectEnv: "GOOGLE_CLOUD_PROJECT", regionEnv: "GOOGLE_CLOUD_LOCATION", modelEnv: "VERTEX_MODEL", publisher: "google" };
     case "script": return { kind, name, file: "provider.py", function: "call_api" };
     case "websocket": return { kind, name, url: "WS_URL", headers: [], messageTemplate: "{{prompt}}" };
@@ -143,8 +145,14 @@ export function switchKind(target: FormTarget, kind: TargetKind): FormTarget {
   return { ...newTarget(kind, []), name: target.name, ...(target.timeoutSeconds !== undefined ? { timeoutSeconds: target.timeoutSeconds } : {}) };
 }
 
-export type FieldType = "text" | "mono" | "env" | "list" | "number" | "textarea" | "method" | "url" | "json";
-export interface TargetField { key: keyof FormTarget; label: string; type: FieldType; placeholder?: string; required?: boolean }
+export type FieldType = "toggle" | "text" | "mono" | "env" | "list" | "number" | "textarea" | "method" | "url" | "json";
+export interface TargetField { key: keyof FormTarget; label: string; type: FieldType; placeholder?: string; required?: boolean; envKey?: "regionEnv" | "agentIdEnv" | "aliasIdEnv" | "knowledgeBaseIdEnv"; max?: number }
+
+const BEDROCK_CONNECTION: TargetField[] = [
+  { key: "region", envKey: "regionEnv", label: "Region", type: "mono", placeholder: "us-east-1" },
+  { key: "profile", label: "AWS profile", type: "mono", placeholder: "default" },
+  { key: "endpointEnv", label: "Base URL var", type: "env" },
+];
 
 /** The fields each kind shows, in order. `provider` and `headers` have their own controls. */
 export const TARGET_FIELDS: Record<TargetKind, TargetField[]> = {
@@ -168,9 +176,21 @@ export const TARGET_FIELDS: Record<TargetKind, TargetField[]> = {
     { key: "modelEnv", label: "Model var", type: "env", required: true }, { key: "apiKeyEnv", label: "API key var", type: "env", required: true }, { key: "endpointEnv", label: "Base URL var", type: "env" },
   ],
   bedrock: [
-    { key: "regionEnv", label: "Region var", type: "env" }, { key: "modelEnv", label: "Model var", type: "env", required: true },
-    { key: "profile", label: "AWS profile", type: "mono", placeholder: "default" },
-    { key: "apiKeyEnv", label: "API key var (optional; otherwise AWS SigV4)", type: "env" }, { key: "endpointEnv", label: "Base URL var", type: "env" },
+    { key: "modelEnv", label: "Model var", type: "env", required: true },
+    { key: "apiKeyEnv", label: "API key var (optional; otherwise AWS SigV4)", type: "env" },
+    ...BEDROCK_CONNECTION,
+  ],
+  "bedrock-agent": [
+    { key: "agentId", envKey: "agentIdEnv", label: "Agent ID", type: "mono", required: true },
+    { key: "aliasId", envKey: "aliasIdEnv", label: "Alias ID", type: "mono", required: true },
+    ...BEDROCK_CONNECTION,
+    { key: "enableTrace", label: "Record trace", type: "toggle" },
+  ],
+  "bedrock-kb": [
+    { key: "knowledgeBaseId", envKey: "knowledgeBaseIdEnv", label: "Knowledge base ID", type: "mono", required: true },
+    { key: "modelEnv", label: "Model var", type: "env", required: true },
+    ...BEDROCK_CONNECTION,
+    { key: "numberOfResults", label: "Results (1–100)", type: "number", max: 100 },
   ],
   vertex: [
     { key: "projectEnv", label: "Project var", type: "env", required: true }, { key: "regionEnv", label: "Location var", type: "env", required: true },
@@ -318,9 +338,12 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
   if (!form.targets.length && !form.guardrail) out.push("No target");
   for (const target of form.targets) {
     for (const field of targetFields(target)) {
-      const value = target[field.key];
+      const useEnv = field.envKey && target[field.key] === undefined;
+      const value = target[useEnv && field.envKey ? field.envKey : field.key];
+      if (field.envKey && !useEnv && field.key !== "region" && value && !/^[A-Za-z0-9]{1,10}$/.test(String(value).trim())) out.push(`${target.name}: ${field.label} must be 1–10 letters or digits`);
+      if (field.max && value !== undefined && value !== "" && (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > field.max)) out.push(`${target.name}: ${field.label} must be a whole number from 1 to ${field.max}`);
       if (field.required && (value === undefined || String(value).trim() === "")) out.push(`${target.name || target.kind}: ${field.label} is empty`);
-      if (field.type === "env" && typeof value === "string" && looksLikeValue(value)) out.push(`${target.name}: ${field.label} must be a variable name, not a value`);
+      if ((field.type === "env" || useEnv) && typeof value === "string" && looksLikeValue(value)) out.push(`${target.name}: ${field.label} must be a variable name, not a value`);
     }
     if (target.kind === "script") out.push(`${target.name}: script targets run sandboxed, with no network`);
     if (target.kind === "http" && target.conversation?.mode === "history" && !target.bodyTemplate?.includes("{{messages}}")) out.push(`${target.name}: full history needs {{messages}} in Body`);

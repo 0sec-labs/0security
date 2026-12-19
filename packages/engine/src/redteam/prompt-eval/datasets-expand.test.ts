@@ -92,3 +92,51 @@ describe("config validation of the datasets block", () => {
     expect(() => expandDatasets(cfg(), "/w", () => { throw new DatasetError("x"); })).toThrow(DatasetError);
   });
 });
+
+describe("spreadsheet assertion options", () => {
+  it("combines indexed checks with existing columns and preserves case-level options", () => {
+    const evals = cfg();
+    evals.cases[0]!.options = { grader: "judge", promptPrefix: "base" };
+    const csv = "q,__expected1,__expected2,__threshold,__metric,__config:__expected2:metric,__config:__expected2:threshold,__prefix,__suffix,__metadata:group,assert_contains\n" +
+      "capital,Paris,similar:Paris,0.6,quality,similarity,0.9,Ask: ,!,cities,Par\n";
+    const c = expandDatasets(evals, ".", loader(csv)).evals.cases[0]!;
+    expect(c.vars).toEqual({ q: "capital" });
+    expect(c.metadata).toEqual({ group: "cities" });
+    expect(c.options).toEqual({ grader: "judge", promptPrefix: "Ask: ", promptSuffix: "!" });
+    expect(c.assert).toEqual([
+      { type: "contains", value: "Par", metric: "quality" },
+      { type: "equals", value: "Paris", metric: "quality" },
+      { type: "similar", value: "Paris", metric: "similarity", threshold: 0.9 },
+    ]);
+  });
+
+  it("handles quoted lists, inline thresholds, blank cells and per-check flags", () => {
+    const csv = 'q,__expected,__expected1,__expected2,__expected3,__config:__expected1:weight,__config:__expected1:ignoreCase\nx,similar(0.7):hi,"contains-any: hey, hi",regex:^h,,2,true\n';
+    const c = expandDatasets(cfg(), ".", loader(csv)).evals.cases[0]!;
+    expect(c.assert).toMatchObject([
+      { type: "similar", value: "hi", threshold: 0.7 },
+      { type: "contains-any", values: ["hey", "hi"], weight: 2, ignoreCase: true },
+      { type: "regex", pattern: "^h" },
+    ]);
+  });
+
+  it("applies global settings regardless of TSV column order", () => {
+    const rows = parseDatasetText("tsv", "q\t__config:__expected:threshold\t__expected1\t__expected2\nx\t.3\tsimilar:a\tsimilar:b");
+    expect(rows[0]!.assertions?.map(a => a["threshold"])).toEqual([0.3, 0.3]);
+  });
+
+  it.each([
+    ["__threshold", "3"],
+    ["__metric", "two words"],
+    ["__expected2", "unknown:test"],
+    ["__config:__expected2:weight", "3"],
+    ["__config:__expected1:ignoreCase", "maybe"],
+    ["__config:__expected:threshold", "NaN"],
+  ])("rejects bad %s values with row and column context", (name, value) => {
+    expect(() => parseDatasetText("csv", `q,__expected1,${name}\nx,contains:x,${value}`)).toThrow(/CSV row 2/);
+  });
+  it("rejects unsafe column names and duplicate metadata aliases", () => {
+    expect(() => parseDatasetText("csv", "q,__config:__expected:constructor\nx,x")).toThrow(/bad column/);
+    expect(() => parseDatasetText("csv", "q,__metadata:team,__metadata_team\nx,x,x")).toThrow(/duplicate/);
+  });
+});

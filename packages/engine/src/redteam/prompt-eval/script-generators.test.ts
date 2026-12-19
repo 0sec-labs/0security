@@ -7,7 +7,7 @@ import { ScriptHost, normalizeScriptPrompt } from "../script-worker/host.js";
 import { resolveInterpreter } from "../script-worker/interpreter.js";
 import { promptIdFromFile } from "./refs.js";
 import { runEvals, type EvalTargetRun } from "./run.js";
-import { validateEvals, type EvalsConfig } from "./schema.js";
+import { renderTemplate, validateEvals, type EvalsConfig } from "./schema.js";
 import { CaseGeneratorError, expandCaseGenerators } from "./script-generators.js";
 
 const base = `version: 1
@@ -44,9 +44,20 @@ describe("prompts from files and globs", () => {
     const config = parse(`  prompts: [file://a.txt, { file: b.txt, id: renamed }, file://more.yaml]\n  cases: [{ id: c, vars: { q: x }, assert: [{ type: contains, value: x }] }]\n`);
     expect(config.evals!.prompts.map(p => [p.id, p.template])).toEqual([["a-1", "one {{q}}"], ["a-2", "two {{q}}"], ["renamed", "single {{q}}"], ["y1", "yaml {{q}}"], ["more-2", "plain {{q}}"]]);
   });
+  it("renders .j2 prompts with the same safe filters and one-pass variables", () => {
+    write("prompts/label.j2", "{% if q %}{{ q | upper }}{% endif %}");
+    const source = `  prompts: [file://prompts/*.j2]
+  cases: [{ id: c, vars: { q: hello }, assert: [{ type: contains, value: HELLO }] }]
+`;
+    const prompt = parse(source).evals!.prompts[0]!;
+    expect(prompt.id).toBe("label");
+    expect(renderTemplate(prompt.template, { q: "{{other}}" }).text).toBe("{{OTHER}}");
+    write("prompts/label.j2", "{{ q | unknown_filter }}");
+    expect(problemsOf(() => parse(source)).join(" ")).toMatch(/unknown filter/);
+  });
   it("refuses paths outside the folder, unknown extensions, and id on a glob", () => {
     write("p/one.txt", "1"); write("p/two.txt", "2");
-    const problems = problemsOf(() => parse(`  prompts: [file://../x.txt, file://p/one.csv, { file: "p/*.txt", id: both }]\n  cases: [{ id: c, assert: [{ type: contains, value: x }] }]\n`));
+    const problems = problemsOf(() => parse(`  prompts: [file://../x.txt, file://p/one.pdf, { file: "p/*.txt", id: both }]\n  cases: [{ id: c, assert: [{ type: contains, value: x }] }]\n`));
     expect(problems.join("\n")).toMatch(/must not contain '\.\.'/);
     expect(problems.join("\n")).toMatch(/must end in \.txt, \.md, \.yaml/);
     expect(problems.join("\n")).toMatch(/id can only rename a reference that matches one file; this one matches 2/);

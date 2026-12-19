@@ -89,6 +89,8 @@ export interface AssertionFields {
   "is-valid-function-call": Record<string, never>;
   /** F1 of the called tool names against these names (a set: order and repeats do not count); passes at or above `threshold` (default 1). */
   "tool-call-f1": { value: string[] };
+  "no-tool-loop": { maxConsecutive?: number; maxPeriod?: number };
+  "tool-call-count": { pattern?: string; min?: number; max?: number };
   /** The tool was called (with `where` holding on one argument) between `minCalls` (default 1) and `maxCalls` times. */
   "tool-called": { tool: string; where?: ArgCondition; minCalls?: number; maxCalls?: number };
   /** The steps happened in this order, other calls may sit between them; with `exact` the calls were exactly these steps. */
@@ -96,6 +98,7 @@ export interface AssertionFields {
   /** Each named skill was loaded through the skill tool (`tool`, default Skill) between `minCalls` (default 1) and `maxCalls` times. */
   "skill-used": { value: string[]; tool?: string; minCalls?: number; maxCalls?: number };
   /** Between `min` and `max` trace spans match the name glob `pattern` (and the `attributes`). Inconclusive without spans. */
+  "trajectory-step-count": { min?: number; max?: number };
   "trace-span-count": { pattern: string; min?: number; max?: number; attributes?: SpanAttributeFilter };
   /** The matching spans each took at most `max` milliseconds, or their `percentile`-th duration did. Inconclusive without spans. */
   "trace-span-duration": { pattern?: string; max: number; percentile?: number; attributes?: SpanAttributeFilter };

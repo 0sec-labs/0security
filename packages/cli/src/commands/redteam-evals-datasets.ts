@@ -45,9 +45,20 @@ export async function expandForCli(evals: EvalsConfig, baseDir: string, label: s
 /** Problems `--validate` reports beyond the dataset itself: a prompt placeholder that some expanded case has no value for. */
 export function validationProblems(evals: EvalsConfig): string[] {
   const problems: string[] = [];
-  for (const c of evals.cases) for (const p of evals.prompts) {
-    const missing = templateVarRoots(p.template).filter(name => !Object.prototype.hasOwnProperty.call(c.vars, name));
-    if (missing.length && problems.length < 20) problems.push(`case ${c.id}: prompt ${p.id} uses {{${missing[0]}}}, which the row does not define`);
+  const stored = new Set<string>();
+  for (const c of evals.cases) {
+    const has = (name: string) => Object.hasOwn(c.vars, name) || Object.hasOwn(c.derivedVars ?? {}, name) || stored.has(name);
+    for (const [name, template] of Object.entries(c.derivedVars ?? {})) {
+      const missing = templateVarRoots(template).find(root => !has(root));
+      if (Object.hasOwn(c.vars, name) && problems.length < 20) problems.push(`case ${c.id}: derivedVars.${name} conflicts with an input variable`);
+      if (missing && problems.length < 20) problems.push(`case ${c.id}: derivedVars.${name} uses {{${missing}}}, which the row does not define`);
+    }
+    for (const p of evals.prompts) {
+      if (c.prompts && !c.prompts.includes(p.id)) continue;
+      const missing = templateVarRoots(p.template).find(name => !has(name));
+      if (missing && problems.length < 20) problems.push(`case ${c.id}: prompt ${p.id} uses {{${missing}}}, which the row does not define`);
+    }
+    if (c.storeOutputAs) stored.add(c.storeOutputAs);
   }
   return problems;
 }

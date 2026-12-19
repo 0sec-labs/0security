@@ -437,7 +437,7 @@ export function chipFilter(rows: readonly Row[], chips: readonly Chip[], selecte
 export interface ScoreBin { from: number; to: number; count: number; failed: number }
 /** Distribution of the eval score (0-1) in equal bins; null when no row has a score. */
 export function scoreHistogram(rows: readonly Row[], bins = 10): { bins: ScoreBin[]; n: number } | null {
-  const scored = rows.filter((row): row is Row & { score: number } => typeof row.score === "number");
+  const scored = rows.filter((row): row is Row & { score: number } => Number.isFinite(row.score));
   if (!scored.length) return null;
   const out = Array.from({ length: bins }, (_, i) => ({ from: i / bins, to: (i + 1) / bins, count: 0, failed: 0 }));
   for (const row of scored) { const bin = out[Math.min(bins - 1, Math.max(0, Math.floor(row.score * bins)))]!; bin.count++; if (row.verdict === "fail") bin.failed++; }
@@ -447,23 +447,26 @@ export function scoreHistogram(rows: readonly Row[], bins = 10): { bins: ScoreBi
 export interface HeadToHead { axis: "prompt" | "target"; a: string; b: string; points: { key: string; label: string; x: number; y: number }[] }
 /**
  * Two prompts (else two targets) score against each other per case: x = score under A, y = under B. Only pairs where both
- * cells have a score; null when there are not exactly two prompts or targets or no pair is scored.
+ * cells have a score. Explicit selections support runs with more than two prompts or targets.
  */
-export function headToHead(rows: readonly Row[]): HeadToHead | null {
+export function headToHead(rows: readonly Row[], selection?: Pick<HeadToHead, "axis" | "a" | "b">): HeadToHead | null {
   const prompts = [...new Set(rows.map(row => row.strategy))]; const targets = [...new Set(rows.map(row => row.target))];
-  const axis = prompts.length === 2 ? "prompt" : targets.length === 2 ? "target" : null;
+  const axis = selection?.axis ?? (prompts.length === 2 ? "prompt" : targets.length === 2 ? "target" : null);
   if (!axis) return null;
-  const [a, b] = (axis === "prompt" ? prompts : targets) as [string, string];
+  const [a, b] = selection ? [selection.a, selection.b] : axis === "prompt" ? prompts : targets;
+  if (a === undefined || b === undefined || a === b) return null;
   const side = (row: Row) => (axis === "prompt" ? row.strategy : row.target);
-  const pairKey = (row: Row) => (axis === "prompt" ? `${row.test}|${row.target}` : `${row.test}|${row.strategy}`);
-  const scores = new Map<string, { x?: number; y?: number; label: string }>();
+  const pairKey = (row: Row) => (JSON.stringify([row.test, axis === "prompt" ? row.target : row.strategy]));
+  const scores = new Map<string, { x?: number | null; y?: number | null; label: string }>();
   for (const row of rows) {
-    if (typeof row.score !== "number") continue;
+    if (side(row) !== a && side(row) !== b) continue;
     const entry = scores.get(pairKey(row)) ?? { label: axis === "prompt" && targets.length > 1 ? `${row.test} (${row.target})` : axis === "target" && prompts.length > 1 ? `${row.test} (${row.strategy})` : row.test };
-    if (side(row) === a) entry.x ??= row.score; else entry.y ??= row.score;
+    // A duplicate on either side makes the match ambiguous, even if one reply has no score.
+    const key = side(row) === a ? "x" : "y";
+    entry[key] = entry[key] === undefined && Number.isFinite(row.score) ? row.score! : null;
     scores.set(pairKey(row), entry);
   }
-  const points = [...scores.entries()].filter(([, p]) => p.x !== undefined && p.y !== undefined).map(([key, p]) => ({ key, label: p.label, x: p.x!, y: p.y! }));
+  const points = [...scores.entries()].filter(([, p]) => p.x != null && p.y != null).map(([key, p]) => ({ key, label: p.label, x: p.x!, y: p.y! }));
   return points.length ? { axis, a, b, points } : null;
 }
 

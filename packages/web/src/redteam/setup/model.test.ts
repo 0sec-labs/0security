@@ -14,6 +14,29 @@ describe("setup builder model", () => {
     expect(isUntouched(withDefaults({ targets: [{ kind: "command", name: "echo", command: "cat" }] }))).toBe(false);
   });
 
+  it("sets up Bedrock agents and knowledge bases using variable names and clears resources on a kind switch", () => {
+    const agent = newTarget("bedrock-agent", []);
+    expect(agent).toMatchObject({ agentIdEnv: "BEDROCK_AGENT_ID", aliasIdEnv: "BEDROCK_AGENT_ALIAS_ID", enableTrace: true });
+    expect(targetFields(agent).map(f => f.key)).toEqual(["agentId", "aliasId", "region", "profile", "endpointEnv", "enableTrace"]);
+    const kb = switchKind(agent, "bedrock-kb");
+    expect(kb).toEqual({ name: agent.name, kind: "bedrock-kb", regionEnv: "AWS_REGION", modelEnv: "BEDROCK_KB_MODEL", knowledgeBaseIdEnv: "BEDROCK_KB_ID" });
+    expect(targetFields(kb).map(f => f.key)).toEqual(["knowledgeBaseId", "modelEnv", "region", "profile", "endpointEnv", "numberOfResults"]);
+  });
+
+  it("checks Bedrock literals, variable names and retrieval limits", () => {
+    const warnings = (target: ReturnType<typeof newTarget>) => localWarnings({ ...emptyForm(), purpose: "test", targets: [target] }, { strategies: [] }).filter(w => w.startsWith(target.name + ":"));
+    const kb = newTarget("bedrock-kb", []);
+    expect(warnings({ ...kb, numberOfResults: "100" })).toEqual([]);
+    expect(warnings({ ...kb, knowledgeBaseIdEnv: "", numberOfResults: 101 })).toHaveLength(2);
+    expect(warnings({ ...kb, knowledgeBaseIdEnv: "invalid-name", numberOfResults: "1.5" })).toHaveLength(2);
+    const agent = { ...newTarget("bedrock-agent", []), agentId: "ABC123", aliasId: "TSTALIASID", region: "us-east-1" };
+    delete agent.agentIdEnv;
+    delete agent.aliasIdEnv;
+    delete agent.regionEnv;
+    expect(warnings(agent)).toEqual([]);
+    expect(warnings({ ...agent, aliasId: "invalid-id" })).toHaveLength(1);
+  });
+
   it("names new targets uniquely and keeps the name when the kind changes", () => {
     expect(uniqueName("chat", ["chat", "chat-2"])).toBe("chat-3");
     const chat = newTarget("chat", []);

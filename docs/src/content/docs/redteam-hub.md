@@ -20,6 +20,12 @@ export ZERO_FINDINGS_API_KEY=0_find_...   # a findings write key made on the hub
 - A plain `http://` URL is refused unless the hub runs on this machine or `--allow-insecure-http` is passed. Redirects are not followed.
 - The upload happens once, after the results file is written. A failed upload is reported on stderr and does not change the exit code: the gate still reflects the run, not the network.
 
+## Check the destination
+
+Before enabling `--upload`, confirm the hub URL and the workspace that issued the findings write key. The CLI cannot look up the workspace or verify your membership with this key before sending results. A console team name or a config's `team` field does not select a hub workspace.
+
+If you cannot confirm the destination, omit `--upload` to keep the results local.
+
 ## What is sent
 
 One `redteam.result.v1` event per result, in batches of at most 5000:

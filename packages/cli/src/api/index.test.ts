@@ -58,6 +58,27 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("memory response caching", () => {
+  it("reuses successful replies only within this run and overrides configured disk persistence", async () => {
+    const options = {
+      config: {
+        purpose: "cache", judge: "deterministic",
+        targets: ["one", "two"].map(name => ({ name, kind: "chat", endpointEnv: "API_URL", modelEnv: "API_MODEL" })),
+        evals: { ...EVALS, cache: { enabled: true, dir: "mem-test" }, cases: [EVALS.cases[0], { ...EVALS.cases[0], id: "again" }] },
+      },
+      baseDir: dir, env: { API_URL: url, API_MODEL: "m" }, memoryCache: {}, concurrency: 1,
+    };
+    const start = hits;
+    for (let run = 1; run <= 2; run++) {
+      const result = await runEvals(options);
+      expect(result.exitCode).toBe(0);
+      expect(result.cells.filter(cell => cell["cached"])).toHaveLength(2);
+      expect(hits - start).toBe(2 * run);
+      expect(readdirSync(dir)).not.toContain("mem-test");
+    }
+  });
+});
+
 describe("loadConfig", () => {
   it("reads a path, YAML text and an object", () => {
     writeFileSync(join(dir, "load.yaml"), "purpose: p\ntargets:\n  - {name: bot, kind: chat, endpointEnv: X_URL, modelEnv: X_MODEL}\n");
@@ -104,6 +125,35 @@ describe("runEvals", () => {
     expect(only.exitCode).toBe(0);
     expect(only.targets.map(t => t.target)).toEqual(["bot"]);
     expect(readdirSync(dir).some(name => name.startsWith(".redteam") || name.includes("results"))).toBe(false);
+  });
+
+  it("grades tool calls and trace spans from the same function reply", async () => {
+    const config = { purpose: "observe", evals: { prompts: EVALS.prompts, cases: [{ id: "one", vars: { q: "where" }, assert: [
+      { type: "tool-called", tool: "lookup", where: { arg: "id", equals: "42" } },
+      { type: "trace-span-count", pattern: "lookup", attributes: { cached: true }, min: 1 },
+      { type: "trace-span-duration", pattern: "lookup", max: 20 },
+      { type: "trace-error-spans", maxCount: 0 },
+    ] }] } };
+    const result = await runEvals({ config, targets: [
+      { name: "observed", send: () => ({ reply: "in transit", toolCalls: [{ name: "lookup", arguments: { id: "42" } }],
+        spans: [{ name: "lookup", startMs: 1000, endMs: 1020, status: "ok", attributes: { cached: true } }] }) },
+      { name: "empty", send: () => ({ reply: "unknown", toolCalls: [] }) },
+      { name: "unobserved", send: () => "unknown" },
+    ] });
+    const statuses = (name: string) => result.cells.find(cell => cell.target === name)!.assertions.map(a => a.status);
+    expect(statuses("observed")).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(statuses("empty")[0]).toBe("fail");
+    expect(statuses("unobserved")).toEqual(Array(4).fill("inconclusive"));
+  });
+
+  it("makes invalid function observations inconclusive instead of silently dropping them", async () => {
+    const invalid = [{ spans: [{ name: "lookup", startMs: 2, endMs: 1 }] }, { spans: [{ name: "lookup", attributes: { rank: Infinity } }] },
+      { spans: [{ name: "lookup", status: "unknown" }] }, { toolCalls: [{ name: "" }] }, { toolCalls: [{ name: "lookup", arguments: "bad" }] },
+      { toolCalls: [{ name: "lookup", arguments: { rank: NaN } }] }];
+    const targets = invalid.map((extra, index) => ({ name: "bad" + index, send: () => ({ reply: "hello Paris", ...extra }) })) as unknown as FunctionTarget[];
+    const result = await runEvals({ config: { purpose: "p", evals: EVALS }, targets });
+    expect(result.cells.every(cell => cell.status === "inconclusive" && /invalid (spans|toolCalls)/.test(cell.note ?? ""))).toBe(true);
+    expect(result.exitCode).toBe(2);
   });
 
   it("makes a throwing or malformed function target inconclusive, never a pass", async () => {

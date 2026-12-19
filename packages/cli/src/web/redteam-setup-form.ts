@@ -13,7 +13,7 @@
  */
 import { stringify } from "yaml";
 import {
-  CATALOG, DATASET_SOURCES, IMAGE_DATASET_SOURCES, REDTEAM_EXAMPLES, parseConfigText, ASSERTION_REGISTRY, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, RECOMMENDED_STRATEGIES, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
+  CATALOG, DATASET_SOURCES, IMAGE_DATASET_SOURCES, REDTEAM_EXAMPLES, parseConfigText, ASSERTION_REGISTRY, EVAL_ASSERTION_TYPES, REASONING_EFFORTS, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, RECOMMENDED_STRATEGIES, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
   DEFAULT_AUDIO_VOICE, isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, type AudioOptions,
   a2aTargetToRaw, flattenMessages, isMultiTurnStrategyId, listFrameworks, looksLikeMessages, mcpAuthToRaw, mcpServerToRaw, mcpServers, mcpStartsProcess, listStrategies, validateConfig, validateEntries, entryFileExtension, entryItemsFromText, CONFIG_LIMITS, type ConfigTarget, type EvalMessage, type EvalsConfig, generatorEntries, type GeneratorOverride, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
@@ -163,6 +163,7 @@ export function setupOptions() {
     recommendedStrategies: RECOMMENDED_STRATEGIES.map(id => (id === "S00" ? "baseline" : id)),
     providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, baseUrl: p.defaultBaseUrl, endpointEnv: p.endpointEnv ?? null, modelEnv: p.defaultModelEnv, apiKeyEnv: p.apiKeyEnv, loopback: p.loopback })),
     targetKinds: [...TARGET_KINDS], testableKinds: [...TESTABLE_KINDS],
+    reasoningEfforts: [...REASONING_EFFORTS],
     assertionTypes: [...EVAL_ASSERTION_TYPES],
     assertionRegistry: ASSERTION_REGISTRY,
     guardrailKinds: ["openai-moderation", "http"],
@@ -249,7 +250,7 @@ function guardrailToRaw(value: unknown): unknown {
 }
 
 // `transform` is left out: its normalised steps do not read back as written (a separate, older gap).
-const CASE_EXTRA_KEYS = ["targets", "prompts", "options", "metadata"];
+const CASE_EXTRA_KEYS = ["targets", "prompts", "options", "metadata", "derivedVars"];
 /** The form's audio block to the config's, blanks dropped. No block, or an empty one, means S105 uses 0security Cloud. */
 function audioToRaw(value: unknown): unknown {
   if (value === undefined || value === null) return undefined;

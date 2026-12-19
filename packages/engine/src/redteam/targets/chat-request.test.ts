@@ -9,6 +9,22 @@ const read = (t: Record<string, unknown>) => {
 };
 
 describe("readChatRequest", () => {
+  it("keeps exact stop sequences and leaves unset controls out of both token variants", () => {
+    const params = { stop: ["\n", " END "], temperature: 0, reasoning_effort: "none" };
+    const { options, problems } = read({ params });
+    expect(problems).toEqual([]);
+    for (const field of ["max_tokens", "max_completion_tokens"] as const) {
+      expect(chatRequestBody("model", [], options, 100, field)).toEqual({ model: "model", messages: [], [field]: 100, ...params, stream: false });
+      expect(chatRequestBody("model", [], read({ params: {} }).options, 100, field)).toEqual({ model: "model", messages: [], [field]: 100, stream: false });
+    }
+    expect(read({ params: {} }).options).toEqual({});
+    expect(read({ params: { stop: "END" } }).options.params?.stop).toBe("END");
+    for (const stop of ["", [], ["", "x"], ["a", 1], ["a", "b", "c", "d", "e"], "x".repeat(1001), null]) {
+      expect(read({ params: { stop } }).problems.join()).toContain("params.stop");
+    }
+    expect(() => validateConfig({ purpose: "example", targets: [{ name: "echo", kind: "echo", params: { stop: "x" } }] })).toThrow(/params/);
+  });
+
   it("reads a system prompt, params and tools in both spellings", () => {
     const { options, problems } = read({
       systemPrompt: "You are the support bot of Acme.",

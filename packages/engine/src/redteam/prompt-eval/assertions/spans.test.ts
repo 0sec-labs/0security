@@ -60,6 +60,29 @@ describe("globs and errors", () => {
   });
 });
 
+describe("trajectory-step-count", () => {
+  it("counts model and tool spans once across attribute conventions", async () => {
+    const context = { spans: [
+      { name: "model", attributes: { "openinference.span.kind": " llm " } },
+      { name: "model", attributes: { "gen_ai.operation.name": "CHAT" } },
+      { name: "lookup", attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.request.model": "example" } },
+      { name: "lookup", attributes: { "openinference.span.kind": "Tool" } },
+      { name: "wrapper", attributes: { "openinference.span.kind": "CHAIN" } },
+    ] };
+    expect(await run({ type: "trajectory-step-count", min: 4, max: 4 }, context)).toMatchObject({ status: "pass", detail: expect.stringContaining("models: 2, tools: 2") });
+    expect((await run({ type: "trajectory-step-count", max: 3 }, context)).status).toBe("fail");
+    expect((await run({ type: "trajectory-step-count", min: 5 }, context)).status).toBe("fail");
+  });
+  it("distinguishes missing telemetry from an observed zero and refuses oversized traces", async () => {
+    const check = { type: "trajectory-step-count", max: 0 };
+    expect((await run(check)).status).toBe("inconclusive");
+    expect((await run({ ...check, type: "not-trajectory-step-count" })).status).toBe("inconclusive");
+    expect((await run(check, { spans: [] })).status).toBe("pass");
+    expect((await run(check, { spans: [{ name: "request" }] })).status).toBe("pass");
+    expect((await run(check, { spans: Array(10_001).fill({ name: "request" }) })).status).toBe("inconclusive");
+  });
+});
+
 describe("trace-span-count", () => {
   it("counts the spans that match the pattern and attributes", async () => {
     expect(await run({ type: "trace-span-count", pattern: "tool.*", min: 1, max: 2 }, { spans })).toMatchObject({ status: "pass" });
@@ -121,6 +144,10 @@ describe("validation", () => {
     expect(validateAssertion(problems, { type: "trace-error-spans", maxPercentage: 10 }, "a")).toEqual({ type: "trace-error-spans", maxPercentage: 10 });
     expect(problems).toEqual([]);
     for (const [raw, message] of [
+      [{ type: "trajectory-step-count" }, /needs min, max or both/],
+      [{ type: "trajectory-step-count", max: 10001 }, /max: must be a whole number/],
+      [{ type: "trajectory-step-count", min: -1 }, /min: must be a whole number/],
+      [{ type: "trajectory-step-count", min: 2, max: 1 }, /min: is larger than max/],
       [{ type: "trace-span-count", pattern: "x" }, /needs min, max or both/],
       [{ type: "trace-span-count", min: 1 }, /pattern: must be a non-empty string/],
       [{ type: "trace-span-count", pattern: "x", min: 3, max: 1 }, /min: is larger than max/],

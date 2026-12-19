@@ -28,6 +28,8 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
+import { DatasetError, parseCsv } from "../history/dataset.js";
+import { EVAL_LIMITS } from "./schema.js";
 import { EVAL_MEDIA_LIMITS, MEDIA_EXTENSIONS, mediaFromFile } from "./media.js";
 import { looksLikeMessages } from "./messages.js";
 
@@ -49,8 +51,8 @@ export const nodeRefFs: RefFs = {
 export const REF_LIMITS = { bytes: 1_000_000, totalBytes: 5_000_000, files: 200, ref: 300 } as const;
 export const REF_PREFIX = "file://";
 const EXTENSIONS = /\.(?:ya?ml|json)$/i;
-/** Prompt and variable files may also be plain text or Markdown: the file's text is the template or the value. */
-const PROMPT_EXTENSIONS = /\.(?:ya?ml|json|txt|md)$/i;
+/** Prompt files may also be text, Markdown, a .j2 template using the same safe renderer, or a CSV of templates with optional labels. */
+const PROMPT_EXTENSIONS = /\.(?:ya?ml|json|txt|md|csv|j2)$/i;
 /** A single variable may also be an image or audio file (see media.ts): its value becomes a checked data URI. */
 const VAR_EXTENSIONS = /\.(?:ya?ml|json|txt|md|png|jpe?g|gif|webp|wav|mp3)$/i;
 const GLOB = /[*?]/;
@@ -80,7 +82,7 @@ function refSegments(ref: string, extensions: RegExp = EXTENSIONS): string[] {
   if (parts.some(part => part === "..")) return fail("the path must not contain '..' (files must stay inside the config's folder)");
   const last = parts[parts.length - 1]!;
   // A glob such as `*.y*ml` is checked per match instead.
-  if (!GLOB.test(last) && !extensions.test(last)) return fail(extensions === EXTENSIONS ? "the file must end in .yaml, .yml or .json" : extensions === VAR_EXTENSIONS ? "the file must end in .txt, .md, .yaml, .yml, .json or be an image or audio file (.png, .jpg, .gif, .webp, .wav, .mp3)" : "the file must end in .txt, .md, .yaml, .yml or .json");
+  if (!GLOB.test(last) && !extensions.test(last)) return fail(extensions === EXTENSIONS ? "the file must end in .yaml, .yml or .json" : extensions === VAR_EXTENSIONS ? "the file must end in .txt, .md, .yaml, .yml, .json or be an image or audio file (.png, .jpg, .gif, .webp, .wav, .mp3)" : "the file must end in .txt, .md, .yaml, .yml, .json, .csv or .j2");
   return parts;
 }
 
@@ -129,11 +131,37 @@ function parseFile(text: string): unknown {
   try { return doc.toJS({ maxAliasCount: 20 }); } catch (error) { return fail(`YAML: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`); }
 }
 
+const promptName = (name: string): string => name.replace(/[^A-Za-z0-9_.:-]/g, "-").replace(/^[^A-Za-z0-9]+/, "");
+
 /** A prompt id from a file name: the name without its extension, with characters an id cannot hold turned into '-'. */
 export function promptIdFromFile(file: string): string {
   const name = (file.split(/[\\/]/).pop() ?? "").replace(/\.[^.]*$/, "");
-  const id = name.replace(/[^A-Za-z0-9_.:-]/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 60);
+  const id = promptName(name).slice(0, 60);
   return id || "prompt";
+}
+
+/** Parse a prompt table as data only. A template cell never becomes another file reference. */
+function promptTable(text: string, file: string): { id: string; template: string }[] {
+  let rows: string[][];
+  try { rows = parseCsv(text, ",", { rows: EVAL_LIMITS.prompts, fieldChars: EVAL_LIMITS.template }); }
+  catch (error) {
+    if (!(error instanceof DatasetError)) throw error;
+    return fail(error.message.replace(/^dataset: /, ""));
+  }
+  const headers = rows.shift()?.map(value => value.trim().toLowerCase()) ?? [];
+  const prompt = headers.indexOf("prompt");
+  const label = headers.indexOf("label");
+  if (prompt < 0 || headers.length !== (label < 0 ? 1 : 2)) return fail("CSV needs a prompt column and optionally a label column");
+  if (!rows.length) return fail("CSV contains no prompts");
+  const stem = promptIdFromFile(file);
+  return rows.map((row, index) => {
+    if (row.length !== headers.length) return fail(`CSV record ${index + 2} has ${row.length} fields, expected ${headers.length}`);
+    const template = row[prompt]!;
+    if (!template.trim()) return fail(`CSV record ${index + 2} has an empty prompt`);
+    const name = promptName(row[label]?.trim() ?? "");
+    const id = name || (rows.length > 1 ? `${stem}-${index + 1}` : stem);
+    return { id, template };
+  });
 }
 
 /** Reads `file://` references. One instance per config, so the size budget covers every file it reads. */
@@ -173,6 +201,7 @@ class Resolver {
         if (this.total > REF_LIMITS.totalBytes) fail(`referenced files add up to more than ${REF_LIMITS.totalBytes} bytes`);
         let text: string;
         try { text = this.fs.readText(file); } catch { return fail("cannot read the file"); }
+        if (/\.csv$/i.test(file)) return { file, text, parsed: promptTable(text, file) };
         return EXTENSIONS.test(file) ? { file, text, parsed: parseFile(text) } : { file, text };
       });
     } catch (error) {
@@ -237,7 +266,7 @@ class Resolver {
     const out: unknown[] = [];
     for (const { file, text, parsed } of files) {
       const stem = promptIdFromFile(file);
-      if (!EXTENSIONS.test(file)) {
+      if (/\.(?:txt|md|j2)$/i.test(file)) {
         const parts = /\.txt$/i.test(file) ? text.split(/\r?\n---\r?\n/).map(part => part.trim()).filter(Boolean) : [text.trim()];
         parts.forEach((template, n) => out.push({ id: parts.length > 1 ? `${stem}-${n + 1}` : stem, template }));
         continue;

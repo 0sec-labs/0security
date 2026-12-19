@@ -2420,6 +2420,8 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--grader <names>` | — | With --config: Judge endpoint for this run, as ENDPOINT_ENV:MODEL_ENV or ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV (names of environment variables): replaces the config's judge, and turns on model grading when judge mode is deterministic. Without a key name, REDTEAM_JUDGE_API_KEY is used, as for a judge block with no apiKeyEnv |
 | `--otlp-receive [port]` | — | With --config: listen for OpenTelemetry traces (OTLP/HTTP, JSON or protobuf) on 127.0.0.1 at this port (default 4318; 0 picks a free one) during the run; http targets get a traceparent header per test, and the spans your app exports for it are stored with that result and shown to the model judge |
 | `--otlp-host <host>` | — | With --otlp-receive: the address to listen on (default 127.0.0.1); anything that can reach it can post spans |
+| `--otlp-exclude-attributes <keys>` | — | With --otlp-receive: drop comma-separated attribute names from spans and logs before storage |
+| `--otlp-logs` | — | With --otlp-receive: accept bounded OTLP JSON logs on /v1/logs for matching spans |
 | `--otlp-wait <ms>` | — | With --otlp-receive: how long to wait for a test's spans before judging it (default 2000) |
 | `--retry-errors [run]` | — | With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again |
 | `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
@@ -2489,6 +2491,8 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
 | `--config <file>` | — | The redteam.yaml with an evals: block (see `0 redteam init`); required |
 | `--target <name>` | — | Evaluate only this target; repeat it (or separate names with commas) for several (default: every target except agents) |
+| `--checkpoint <dir>` | — | Save each completed evaluation cell in a new private local directory (up to 10000 cells and 64 MiB) |
+| `--resume <dir>` | — | Resume an interrupted evaluation from a trusted local checkpoint with the same settings |
 | `--filter-targets <regex>` | — | Evaluate only targets whose name matches this regular expression (safe subset, case-insensitive) |
 | `--filter-prompts <regex>` | — | Run only prompts whose id matches this regular expression (safe subset, case-insensitive) |
 | `--format <format>` | — | text, json, md, junit, csv or html (one self-contained file, no external requests); default text, or the -o file's extension |
@@ -2526,6 +2530,8 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--tolerance <pct>` | — | With --baseline: percentage points a rate may rise before it counts as a regression (0 to 100, default 0) |
 | `--judge-samples <k>` | — | Ask the model judge k times (odd, 1 to 9) and take the majority verdict (default 1) |
 | `--no-judge-cache` | — | Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off) |
+| `--otlp-receive [port]` | — | Accept application spans on loopback for live HTTP evaluation requests (default 4318, 0 for a free port) |
+| `--otlp-wait <ms>` | — | With --otlp-receive: wait up to this many milliseconds per request for spans (default 2000, maximum 60000) |
 | `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
 | `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
 | `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
@@ -7145,7 +7151,9 @@ Removes the stored account token.
 | `-l, --list` | — | List the logs, newest first |
 | `-f, --follow` | — | Keep printing new lines until Ctrl-C |
 | `-g, --grep <pattern>` | — | Only lines that match this pattern (case-insensitive regular expression) |
-| `-n, --lines <count>` | — | Only the last &lt;count&gt; lines |
+| `-n, --lines <count>` | — | Only the last &lt;count&gt; matching lines (with --follow, also show new matches) |
+| `--head <count>` | — | First matching lines (1 to 10000, incompatible with --lines and --follow) |
+| `--level <levels>` | — | Match debug, info, warn or error (comma-separated, also applies with --grep and --follow) |
 | `--json` | — | With --list: print JSON |
 
 Subcommands: [export](#logs-export).

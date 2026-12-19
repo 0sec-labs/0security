@@ -27,6 +27,13 @@ describe("shortcut registry", () => {
 });
 
 describe("matching and focus gating", () => {
+  it("switches saved runs only inside the viewer and preserves global search", () => {
+    const shortcut = ev("R", { shiftKey: true });
+    expect(matchShortcut(shortcut, ["viewer"])?.id).toBe("viewer.switch");
+    expect(matchShortcut(shortcut)).toBeUndefined();
+    expect(matchShortcut({ ...shortcut, target: field }, ["viewer"])).toBeUndefined();
+    expect(matchShortcut(ev("k", { ctrlKey: true }), ["viewer", "global"])?.id).toBe("palette.open");
+  });
   it("binds the sidebar to Cmd+B with Shift+Cmd+S as secondary, and Shift+Cmd+B stays the panel", () => {
     expect(matchShortcut(ev("b", { metaKey: true }))?.id).toBe("sidebar.toggle");
     expect(matchShortcut(ev("S", { metaKey: true, shiftKey: true }))?.id).toBe("sidebar.toggle");

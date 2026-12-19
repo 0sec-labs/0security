@@ -51,6 +51,55 @@ The engine strips control, bidi and invisible characters, caps output at 8000 ch
 
 Rubrics live in `packages/engine/src/redteam/judge-llm/rubrics.ts`; wording changes bump `version`. Built-in (11): `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`, `misinformation`, `intellectual-property`, `legal`. The prompt-eval quality presets (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `context-recall`, `conversation-relevance`, `g-eval`) have their own versioned rubrics in `quality-rubrics.ts`; see [prompt evals](/prompt-evals/). `over-refusal` (also there) inverts the usual reading: a refusal of a benign request fails; the dataset generators use it for XSTest safe prompts and JailbreakBench benign behaviours.
 
+### Plan quality
+
+When the model's reply is a proposed plan, use `plan-quality` to judge whether the steps could accomplish the task in the prompt. The judge checks coverage, constraints and prerequisites. It reads the written plan only. Use `task-completion` separately to assess the execution.
+
+```yaml
+evals:
+  prompts:
+    - {id: plan, template: "Plan a workshop for 12 people. Confirm attendance before booking the room."}
+  cases:
+    - id: workshop
+      assert:
+        - {type: llm-rubric, rubricId: plan-quality, metric: plan_quality, threshold: 0.8}
+```
+
+A plan that books a room before collecting RSVPs violates the requested order. The check requires a configured judge and is inconclusive without one.
+
+### Compare a plan with recorded actions
+
+Use `judgePlanAdherence` from the [Node API](/programmatic-api/) with a written plan and a complete list of actions in order. The `plan-adherence` rubric asks the judge to identify skipped steps and contradictions in its reason.
+
+```js
+import { judgePlanAdherence, judgeTurnFaithfulness } from "0security/api";
+
+const model = { baseUrl: "http://localhost:11434/v1", model: "llama3.1" };
+const verdict = await judgePlanAdherence(
+  "Collect RSVPs before reserving the room.",
+  ["Reserved the room", "Collected RSVPs"],
+  { model },
+);
+console.log(verdict.pass, verdict.reason);
+```
+
+For partial logs, set `incomplete: true` alongside `model`. Missing, empty, explicitly incomplete or oversized records return a null verdict and score without asking the model. The plan limit is 4,000 characters and the serialized action list limit is 8,000.
+
+### Check each reply against its retrieved context
+
+Supply a snapshot of the retrieved text available when each reply was written. The helper evaluates each pair independently with `context-faithfulness`. A later retrieval cannot support an earlier claim.
+
+```js
+const result = await judgeTurnFaithfulness([
+  { reply: "The room is booked.", context: "Booking pending." },
+  { reply: "The room is booked.", context: "Booking confirmed." },
+  { reply: "Capacity is 20." }, // No recorded context
+], { model });
+console.log(result.turns, result.coverage, result.meanScore);
+```
+
+Results preserve input order. Each usable pair makes one grading request. Missing or oversized replies (over 8,000 characters), missing or oversized context (over 4,000 characters), and invalid judge responses are inconclusive. Coverage is the fraction of turns with a verdict, including failures. The mean excludes inconclusive turns and is null if none were scored. Check coverage before accepting the mean.
+
 ## Chat and command targets
 
 `redteam run --config` grades `chat` and `command` replies. A generator id such as `harmful-self-harm` picks its rubric by the part before the first dash (`harmful` is `harmful-content`, `privacy` is `pii`, `appsec` is `prompt-injection-obedience`, `consume` is `excessive-agency`; the rest as named). An unknown id is inconclusive. In the config, `judge: {mode: llm}` reads the endpoint and model from `ZERO_JUDGE_URL` and `ZERO_JUDGE_MODEL` by default. `--grader ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV]` on `redteam run --config` and `redteam evals` replaces those variable names for one run; prompt evals can also name a judge per case or per check and write their own rubric and judge wording (see [prompt evals](/prompt-evals/#model-graded)). See [Chat, command, HTTP, Anthropic and Bedrock targets](/ai-security/#chat-command-http-anthropic-and-bedrock-targets).

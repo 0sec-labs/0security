@@ -16,6 +16,18 @@ describe("run config dialog", () => {
     expect(renderToStaticMarkup(createElement(ConfigSnapshot, { run: { configFile: "redteam.yaml", configHash: "h" } }))).toContain("no config snapshot");
   });
 
+  it("only offers an editable copy for complete evaluation snapshots", () => {
+    const render = (configYaml: string, kind: RunView["kind"] = "eval") => renderToStaticMarkup(
+      createElement(ConfigButton, { run: { id: "demo", kind, configYaml } as RunView }),
+    );
+    const html = render("purpose: routing");
+    expect(html).toContain("Duplicate evaluation");
+    expect(html).not.toContain("purpose: routing");
+    expect(render("")).not.toContain("Duplicate evaluation");
+    expect(render("purpose: routing", "attack")).not.toContain("Duplicate evaluation");
+    expect(render("purpose: ro\n# (clipped at 11 characters)\n")).toContain("Snapshot truncated");
+  });
+
   it("renders the View config button", () => {
     const run = { id: "20261201T000000Z-aaaaaaaa", configYaml: "a: 1\n", configFile: "redteam.yaml", configHash: "h" } as RunView;
     expect(renderToStaticMarkup(createElement(ConfigButton, { run }))).toContain("View config");

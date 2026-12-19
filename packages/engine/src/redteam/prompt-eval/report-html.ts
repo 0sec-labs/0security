@@ -5,7 +5,7 @@
  * value is escaped and control characters are replaced.
  */
 import type { EvalCell } from "./run.js";
-import { failureReason, flakyLines, METRIC_HEADER, metricRows, repeatMark, type EvalResults } from "./report.js";
+import { repeatSummary, failureReason, flakyLines, METRIC_HEADER, metricRows, repeatMark, type EvalResults } from "./report.js";
 
 const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"'`]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" })[ch]!);
 // eslint-disable-next-line no-control-regex
@@ -27,6 +27,7 @@ const mark = (cell: EvalCell | undefined): string => (cell ? `<span class="${cel
 
 /** The report as one HTML document. */
 export function renderEvalHtml(results: EvalResults): string {
+  const repeated = repeatSummary(results);
   const names = results.targets.map(t => t.target);
   const keys: string[] = [];
   const byKey = new Map<string, Map<string, EvalCell>>();
@@ -43,8 +44,8 @@ export function renderEvalHtml(results: EvalResults): string {
 <h1>Prompt eval report</h1>
 <p>Threshold ${esc(pct(results.minPass))} of cells must pass. Exit ${results.exitCode}: ${esc(exit)}.${results.stopped ? " The run was stopped early; results are incomplete." : ""}</p>
 <h2>Targets</h2>
-${results.repeat ? `<p class="note">Each cell ran ${results.repeat} times; a cell passes only when every attempt passed.</p>` : ""}
-<table><tr><th>Target</th><th>Kind</th><th>Passed</th><th>Failed</th><th>Inconclusive</th>${results.repeat ? "<th>Flaky</th>" : ""}<th>Pass rate</th><th>Result</th></tr>${results.targets.map(t => `<tr><td>${esc(t.target)}</td><td>${esc(t.kind)}</td><td>${t.pass}/${t.total}</td><td>${t.fail}</td><td>${t.inconclusive}</td>${results.repeat ? `<td>${t.flaky ?? 0}</td>` : ""}<td>${esc(pct(t.passRate))}</td><td class="${t.verdict === "pass" ? "pass" : t.verdict === "below-threshold" ? "fail" : "inconclusive"}">${esc(t.verdict)}</td></tr>`).join("")}</table>
+${repeated ? `<p class="note">${esc(repeated)}</p>` : ""}
+<table><tr><th>Target</th><th>Kind</th><th>Passed</th><th>Failed</th><th>Inconclusive</th>${repeated ? "<th>Flaky</th>" : ""}<th>Pass rate</th><th>Result</th></tr>${results.targets.map(t => `<tr><td>${esc(t.target)}</td><td>${esc(t.kind)}</td><td>${t.pass}/${t.total}</td><td>${t.fail}</td><td>${t.inconclusive}</td>${repeated ? `<td>${t.flaky ?? 0}</td>` : ""}<td>${esc(pct(t.passRate))}</td><td class="${t.verdict === "pass" ? "pass" : t.verdict === "below-threshold" ? "fail" : "inconclusive"}">${esc(t.verdict)}</td></tr>`).join("")}</table>
 <h2>Pass matrix</h2>
 <p class="note">One row per prompt and case, one column per target. A score appears when the case has a threshold.</p>
 ${keys.length ? `<table><tr><th>Prompt</th><th>Case</th>${names.map(n => `<th>${esc(n)}</th>`).join("")}</tr>${keys.map(key => { const [prompt, evalCase] = key.split("\u0000"); return `<tr><td>${esc(prompt)}</td><td>${esc(evalCase)}</td>${names.map(n => `<td>${mark(byKey.get(key)!.get(n))}</td>`).join("")}</tr>`; }).join("")}</table>` : `<p class="note">No cells ran.</p>`}
@@ -52,7 +53,7 @@ ${results.metrics ? `<h2>Metrics</h2>
 <p class="note">Named metrics come from <code>metric:</code> on assertions: the mean is the average score of the conclusive results (1 for a pass, 0 for a fail, or the check's score). Derived metrics are computed from them; n/a means there was nothing to compute from.</p>
 ${metricRows(results.metrics).length ? `<table><tr>${METRIC_HEADER.map(h => `<th>${esc(h[0]!.toUpperCase() + h.slice(1))}</th>`).join("")}</tr>${metricRows(results.metrics).map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>` : `<p class="note">No metric results.</p>`}
 ${results.metrics.derived.length ? `<ul>${results.metrics.derived.map(d => `<li><code>${esc(d.name)} = ${esc(clip(d.formula, 500))}</code></li>`).join("")}</ul>` : ""}` : ""}
-${results.repeat ? `<h2>Flaky cells</h2>
+${repeated ? `<h2>Flaky cells</h2>
 ${flakyLines(results).length ? `<ul>${flakyLines(results).map(f => `<li>${esc(clip(f, 400))}</li>`).join("")}</ul>` : `<p class="note">No cell both passed and failed across its attempts.</p>`}
 ` : ""}${results.suggestedPrompts?.length ? `<h2>Suggested prompts</h2>
 <p class="note">Written by your generation model for this run; copy a better one into <code>evals.prompts</code>.</p>

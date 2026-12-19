@@ -17,7 +17,34 @@ const QUIET_MS = 250;
 const FINAL_GRACE_MS = 1000;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
-export interface OtlpReceiveOptions { port: number; host?: string; waitMs?: number }
+export interface OtlpCliOptions {
+  /** Start a local OTLP receiver on this port (0 picks one) and link each http test to the spans its traceparent produced. */
+  otlpReceive?: number;
+  /** Where the receiver listens; default 127.0.0.1. */
+  otlpHost?: string;
+  /** Milliseconds to wait for a test's spans before judging it; default 2000. */
+  otlpWait?: number;
+  otlpLogs?: boolean;
+  otlpExcludeAttributes?: string;
+}
+
+export function otlpOptions(options: OtlpCliOptions): OtlpReceiveOptions | undefined {
+  const { otlpReceive: port, otlpHost: host, otlpWait: waitMs, otlpLogs: logs, otlpExcludeAttributes: excludeAttributes } = options;
+  if (port === undefined) {
+    if (host !== undefined || waitMs !== undefined || logs || excludeAttributes !== undefined) {
+      throw new UsageError("--otlp-host, --otlp-wait, --otlp-logs and --otlp-exclude-attributes work with --otlp-receive only.");
+    }
+    return undefined;
+  }
+  const settings = {
+    port, ...(host !== undefined ? { host } : {}), ...(waitMs !== undefined ? { waitMs } : {}),
+    ...(logs ? { logs } : {}), ...(excludeAttributes !== undefined ? { excludeAttributes } : {}),
+  };
+  checkOtlpOptions(settings);
+  return settings;
+}
+
+export interface OtlpReceiveOptions { port: number; host?: string; waitMs?: number; logs?: boolean; excludeAttributes?: string }
 export interface TestTrace { record: TraceRecord; calls: RecordedCall[]; summary: string }
 export interface RunTracing {
   url: string;
@@ -43,6 +70,10 @@ export function checkOtlpOptions(options: OtlpReceiveOptions): { port: number; h
   if (!Number.isFinite(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) throw new UsageError(`--otlp-wait must be a number of milliseconds from 0 to ${MAX_WAIT_MS}.`);
   const host = options.host?.trim() || "127.0.0.1";
   if (!/^[A-Za-z0-9.:-]+$/.test(host)) throw new UsageError("--otlp-host must be a host name or an IP address.");
+  if (options.excludeAttributes !== undefined) {
+    const keys = options.excludeAttributes.split(",").map(key => key.trim());
+    if (keys.length > 64 || keys.some(key => !key || key.length > 128)) throw new UsageError("--otlp-exclude-attributes expects 1 to 64 keys of 1 to 128 characters each.");
+  }
   return { port, host, waitMs };
 }
 
@@ -50,7 +81,12 @@ export async function startRunTracing(options: OtlpReceiveOptions, err: (line: s
   const { port, host, waitMs } = checkOtlpOptions(options);
   if (!LOOPBACK.has(host)) err(`warning: the OTLP receiver listens on ${host}, not loopback: anything that can reach this address can post spans into the run.`);
   let receiver: OtlpReceiver;
-  try { receiver = await startOtlpReceiver({ port, host }); }
+  try {
+    receiver = await startOtlpReceiver({
+      port, host, ...(options.logs ? { logs: true } : {}),
+      ...(options.excludeAttributes ? { excludeAttributes: options.excludeAttributes.split(",").map(key => key.trim()) } : {}),
+    });
+  }
   catch (error) {
     const code = (error as { code?: string }).code;
     throw new UsageError(`--otlp-receive: cannot listen on ${host}:${port}${code === "EADDRINUSE" ? " (the port is in use; pick another or 0 for a free one)" : code ? ` (${code})` : ""}.`);
@@ -75,7 +111,7 @@ export async function startRunTracing(options: OtlpReceiveOptions, err: (line: s
       for (const entry of entries) {
         if (!entry.trace) continue;
         const spans = receiver.spans(entry.trace.traceId);
-        if (spans.length <= entry.trace.spans.length) continue;
+        if (!options.logs && spans.length <= entry.trace.spans.length) continue;
         entry.trace = shape(entry.trace.traceId, entry.trace.spanId, spans, canaries.get(entry.trace.traceId) ?? entry.canary);
         entry.evidence.calls = spansToCalls(entry.trace.spans);
       }

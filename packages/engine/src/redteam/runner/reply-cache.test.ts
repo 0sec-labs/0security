@@ -2,13 +2,48 @@ import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DiskEvalCache, cacheKey, clearCacheDir } from "./cache.js";
+import { MemoryEvalCache, DiskEvalCache, cacheKey, clearCacheDir } from "./cache.js";
 import { configHash, parseConfigText } from "../config/schema.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "replycache-")); dirs.push(d); return d; };
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const key = cacheKey({ identity: "redteam|chat", prompt: "hi", vars: {} });
+
+describe("in-memory replies", () => {
+  const other = cacheKey({ identity: "another", prompt: "hi", vars: {} });
+  const third = cacheKey({ identity: "redteam|chat", prompt: "bye", vars: {} });
+
+  it("separates targets, refreshes LRU order without resetting TTL, and evicts the oldest access", () => {
+    let now = 0;
+    const cache = new MemoryEvalCache({ maxEntries: 2, ttlMs: 10 }, () => now);
+    cache.set(key, { reply: "first" });
+    expect(cache.get(other)).toBeUndefined();
+    cache.set(other, { reply: "second" });
+    now = 5;
+    expect(cache.get(key)?.reply).toBe("first");
+    cache.set(third, { reply: "third" });
+    expect(cache.get(other)).toBeUndefined();
+    now = 10;
+    expect(cache.get(key)).toBeUndefined();
+    expect(cache.get(third)?.reply).toBe("third");
+  });
+
+  it("snapshots replies and rejects oversized values and invalid bounds", () => {
+    const cache = new MemoryEvalCache({});
+    const value = { reply: "answer", toolCalls: [{ name: "get_weather", arguments: { city: "Bern" } }] };
+    cache.set(key, value);
+    value.toolCalls[0]!.name = "changed";
+    cache.get(key)!.toolCalls![0]!.name = "mutated";
+    expect(cache.get(key)!.toolCalls![0]!.name).toBe("get_weather");
+    cache.set(other, { reply: "a".repeat(1024 * 1024 + 1) });
+    expect(cache.get(other)).toBeUndefined();
+    for (const invalid of [0, Infinity, 1.5, -1]) {
+      expect(() => new MemoryEvalCache({ maxEntries: invalid })).toThrow(/maxEntries/);
+      expect(() => new MemoryEvalCache({ ttlMs: invalid })).toThrow(/ttlMs/);
+    }
+  });
+});
 
 describe("reply cache entries", () => {
   it("keeps tool calls with the reply, and drops malformed ones", () => {

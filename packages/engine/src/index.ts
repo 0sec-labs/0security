@@ -361,6 +361,7 @@ export * from "./engine-service.js";
 export * from "./report-export.js";
 
 export { sanitizedEnv } from "./shared/sanitized-env.js";
+export { isHoldoutCase } from "./shared/eval-holdout.js";
 // Captured request (Burp, raw HTTP, curl) to an http red-team target; also used by the console paste box.
 export * from "./shared/http-request-import.js";
 

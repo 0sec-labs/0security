@@ -7,7 +7,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { resolveInterpreter, type ScriptRuntime } from "./interpreter.js";
-import { NODE_WRAPPER, PYTHON_WRAPPER, SCRIPT_PREFIX } from "./wrappers.js";
+import { NODE_WRAPPER, PYTHON_WRAPPER, RUBY_WRAPPER, SCRIPT_PREFIX } from "./wrappers.js";
 
 export const SCRIPT_LIMITS = { responseBytes: 1_000_000, requestBytes: 2_000_000, stderrBytes: 4000, timeoutMs: 30_000, startupMs: 20_000, maxRestarts: 3, workers: 8 } as const;
 /** Environment variables every script gets. Anything else must be named in the script's `env` list. */
@@ -148,7 +148,7 @@ export class ScriptWorker {
     catch (error) { this.broken = new ScriptWorkerError(error instanceof Error ? error.message : String(error), "broken"); throw this.broken; }
     installExitHook();
     this.tail = "";
-    const code = runtime === "python" ? PYTHON_WRAPPER : NODE_WRAPPER;
+    const code = runtime === "python" ? PYTHON_WRAPPER : runtime === "ruby" ? RUBY_WRAPPER : NODE_WRAPPER;
     const argv = runtime === "python" ? ["-c", code, this.options.file, this.options.function] : ["-e", code, this.options.file, this.options.function];
     let command: ScriptCommand & { cleanup?: () => void } = { command: interpreter.command, args: [...interpreter.args, ...argv], cwd: this.options.cwd, env: buildScriptEnv(parentEnv, this.options.env ?? [], runtime) };
     if (this.options.launch) {

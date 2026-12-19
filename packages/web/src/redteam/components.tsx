@@ -6,7 +6,7 @@ import { Tooltip } from "@/ui/components/tooltip";
 import { cn } from "@/lib/utils";
 import { displayTime } from "@/lib/display-time";
 import { percent, SERIES_LABEL, trendSeries, verdictLabel, withConfig } from "./model";
-import type { HeadToHead, ScoreBin } from "./report";
+import { snippet, type HeadToHead, type ScoreBin } from "./report";
 import type { RunKind, RunMeta, Verdict } from "./types";
 
 const TONE: Record<Verdict, StatusTone> = { fail: "danger", pass: "success", inconclusive: "neutral" };
@@ -143,21 +143,21 @@ export function HeadToHeadChart({ data }: { data: HeadToHead }) {
   const ticks = [0, 0.5, 1];
   return <figure className="flex min-w-0 flex-col gap-2">
     <div ref={ref} className="w-full min-w-0">
-      <svg width={side + M.left + M.right} height={side + M.top + M.bottom} role="img" aria-label={`Scores of ${data.points.length} cases: ${data.a} higher in ${better.a}, ${data.b} higher in ${better.b}, equal in ${data.points.length - better.a - better.b}.`} className="block max-w-full overflow-visible">
+      <svg width={side + M.left + M.right} height={side + M.top + M.bottom} role="img" aria-label={`Scores of ${data.points.length} matched pairs: ${data.a} higher in ${better.a}, ${data.b} higher in ${better.b}, equal in ${data.points.length - better.a - better.b}.`} className="block max-w-full overflow-visible">
         <rect x={M.left} y={M.top} width={side} height={side} className="fill-none stroke-border" strokeWidth={0.75} />
         <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(1)} className="stroke-muted-foreground-2" strokeWidth={1} strokeDasharray="3 3" />
         {ticks.map(tick => <g key={tick}>
           <text x={x(tick)} y={M.top + side + 14} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1 tabular-nums">{tick}</text>
           <text x={M.left - 6} y={y(tick) + 4} fontSize={11} textAnchor="end" className="fill-muted-foreground-1 tabular-nums">{tick}</text>
         </g>)}
-        <text x={M.left + side / 2} y={M.top + side + 30} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{data.a}</text>
-        <text transform={`translate(${M.left - 28} ${M.top + side / 2}) rotate(-90)`} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{data.b}</text>
-        {data.points.map(point => <circle key={point.key} cx={x(point.x)} cy={y(point.y)} r={4} strokeWidth={1.5} fillOpacity={0.8} className={cn("stroke-card", BLUE.fill)}>
+        <text x={M.left + side / 2} y={M.top + side + 30} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{snippet(data.a, Math.floor(side / 8))}</text>
+        <text transform={`translate(${M.left - 28} ${M.top + side / 2}) rotate(-90)`} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{snippet(data.b, Math.floor(side / 8))}</text>
+        {data.points.map(point => <circle key={point.key} cx={x(point.x)} cy={y(point.y)} r={4} strokeWidth={1.5} fillOpacity={0.8} className={cn("stroke-card", point.x === point.y ? "fill-muted-foreground-1" : point.x > point.y ? BLUE.fill : "fill-(--success-ink)")}>
           <title>{`${point.label}: ${data.a} ${fixed2(point.x)}, ${data.b} ${fixed2(point.y)}`}</title>
         </circle>)}
       </svg>
     </div>
-    <figcaption className="flex flex-wrap gap-x-4 text-xs text-muted-foreground-1 tabular-nums"><span>{data.a} higher {better.a}</span><span>{data.b} higher {better.b}</span><span>equal {data.points.length - better.a - better.b}</span></figcaption>
+    <figcaption className="flex flex-wrap gap-x-4 break-all text-xs text-muted-foreground-1 tabular-nums"><span>{data.a} higher {better.a}</span><span>{data.b} higher {better.b}</span><span>equal {data.points.length - better.a - better.b}</span></figcaption>
   </figure>;
 }
 

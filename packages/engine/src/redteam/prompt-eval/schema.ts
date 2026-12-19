@@ -8,11 +8,12 @@ import { validateGraderProvider, type GraderProvider } from "./assertions/grader
 import { parseTransform, type TransformStep } from "./transform.js";
 import { validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
 import { metricNames, validateDerivedMetrics, type DerivedMetric } from "./metrics.js";
-import { EXECUTION_KEYS, validateExecution, type EvalExecutionConfig } from "../runner/options.js";
+import { EXECUTION_KEYS, REPEAT_MAX, validateExecution, type EvalExecutionConfig } from "../runner/options.js";
 import { parseToolSpecs, type ToolSpec } from "../runner/tool-calls.js";
 import { isPromptSource, parsePromptSource, validatePromptSourcesConfig, type PromptSourceRecord, type PromptSourcesConfig } from "./prompt-sources.js";
 import { expandTemplates, readAssertionTemplates, type AssertionTemplates } from "./templates.js";
 import { readScriptSpec, SCRIPT_SPEC_KEYS, type ScriptSpec } from "../script-worker/spec.js";
+import { derivedOrder } from "./derived-vars.js";
 import { renderTemplateText, templateNames, templateProblem, type RenderResult } from "./template.js";
 import { looksLikeMedia, mediaUriProblem } from "./media.js";
 import { combinationCount, expandVars, readVarValue, VAR_LIMITS, VAR_PATH, varRoot, type VarSpec } from "./vars.js";
@@ -41,6 +42,7 @@ export const CASE_GENERATOR_FUNCTION = "create_cases";
 /** One follow-up user message of a multi-turn case: a template ({{name}} from the case's vars and earlier stored replies), and optionally a name to store the reply under for later turns. */
 export interface EvalTurn { content: string; storeOutputAs?: string }
 export interface EvalCase { id: string; /** Applied to the reply before the assertions (after the target's own transform). */ transform?: TransformStep[];
+  derivedVars?: Record<string, string>;
   /** Declarative steps applied to named variables before the prompt is rendered (`evals.defaultTest.transformVars`, then the case's, by name). */
   transformVars?: Record<string, TransformStep[]>; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
   /** The judge endpoint for this case's model-graded checks (names of environment variables); a check's own `provider:` still wins. */
@@ -62,9 +64,9 @@ export interface EvalCase { id: string; /** Applied to the reply before the asse
   /** Grader model and prompt prefix or suffix, merged from `evals.defaultTest.options` and the case's own. */
   options?: EvalCaseOptions }
 /** Per-case options. `grader` names the model that grades this case's model-graded assertions, on the configured judge endpoint. */
-export interface EvalCaseOptions { grader?: string; promptPrefix?: string; promptSuffix?: string }
+export interface EvalCaseOptions { repeat?: number; grader?: string; promptPrefix?: string; promptSuffix?: string }
 /** `evals.defaultTest`: merged into every case when the config is read (see mergeDefaultTest), so it is not kept in the normalised block. */
-export interface EvalDefaultTest { /** A list value expands every case that inherits it. */ vars: VarSpec; assert: EvalAssertion[]; options: EvalCaseOptions; metadata: Record<string, string>; transformVars?: Record<string, TransformStep[]> }
+export interface EvalDefaultTest { /** A list value expands every case that inherits it. */ vars: VarSpec; assert: EvalAssertion[]; options: EvalCaseOptions; metadata: Record<string, string>; transformVars?: Record<string, TransformStep[]>; derivedVars?: Record<string, string> }
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
 export interface EmbeddingsConfig { baseUrlEnv: string; modelEnv: string; apiKeyEnv: string }
 export const DEFAULT_EMBEDDINGS_ENV: EmbeddingsConfig = { baseUrlEnv: "REDTEAM_EMBEDDING_BASE_URL", modelEnv: "REDTEAM_EMBEDDING_MODEL", apiKeyEnv: "REDTEAM_EMBEDDING_API_KEY" };
@@ -84,11 +86,11 @@ const PROMPT_REF = /^[a-z0-9][a-z0-9_-]{0,63}(?:@[0-9a-fA-F]{4,64}|:[a-z][a-z0-9
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 // A model name as an OpenAI-compatible endpoint takes it: no spaces, no control characters.
 const GRADER = /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,127}$/;
-export const CASE_KEYS = ["id", "vars", "assert", "dataset", "threshold", "transform", "transformVars", "targets", "prompts", "options", "metadata", "provider", "turns", "storeOutputAs", "tools"] as const;
+export const CASE_KEYS = ["id", "vars", "assert", "dataset", "threshold", "transform", "transformVars", "derivedVars", "targets", "prompts", "options", "metadata", "provider", "turns", "storeOutputAs", "tools"] as const;
 /** The keys `evals:` takes, and the keys of one prompt; the JSON Schema lists exactly these. */
 export const EVALS_KEYS = ["prompts", "promptsDir", "cases", "scenarios", "defaultTest", "thresholds", "embeddings", "datasets", "derivedMetrics", "assertionTemplates", "promptSources", ...EXECUTION_KEYS] as const;
 export const PROMPT_KEYS = ["id", "template", "script", "ref", "targets", "source", "vars", "sha256"] as const;
-const SCENARIO_CONFIG_KEYS = ["id", "vars", "assert", "options", "metadata", "transformVars"] as const;
+const SCENARIO_CONFIG_KEYS = ["id", "vars", "assert", "options", "metadata", "transformVars", "derivedVars"] as const;
 // Newline and tab are fine in a template; every other control character is not.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
@@ -329,8 +331,13 @@ function readTransformVars(problems: string[], raw: unknown, path: string): Reco
 /** Reads `options: { grader, promptPrefix, promptSuffix }`; a case may also set `disableDefaultAsserts`. */
 function readOptions(problems: string[], raw: unknown, path: string, allowDisable: boolean): { options: EvalCaseOptions; disableDefaultAsserts: boolean; disableVarExpansion: boolean } {
   const options: EvalCaseOptions = {};
-  const o = keys(problems, raw, path, allowDisable ? ["grader", "promptPrefix", "promptSuffix", "disableDefaultAsserts", "disableVarExpansion"] : ["grader", "promptPrefix", "promptSuffix"]);
+  const o = keys(problems, raw, path, allowDisable ? ["repeat", "grader", "promptPrefix", "promptSuffix", "disableDefaultAsserts", "disableVarExpansion"] : ["repeat", "grader", "promptPrefix", "promptSuffix"]);
   if (!o) return { options, disableDefaultAsserts: false, disableVarExpansion: false };
+  if (o["repeat"] !== undefined) {
+    const count = o["repeat"];
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > REPEAT_MAX) problems.push(`${path}.repeat: must be an integer from 1 to ${REPEAT_MAX}`);
+    else options.repeat = count;
+  }
   if (o["grader"] !== undefined) {
     const grader = text(problems, o["grader"], `${path}.grader`, EVAL_LIMITS.grader);
     if (grader !== undefined && !GRADER.test(grader)) problems.push(`${path}.grader: must be a model name (letters, digits and _ . : / @ + -), served by the judge endpoint`);
@@ -359,9 +366,30 @@ function readSelection(problems: string[], raw: unknown, path: string, max: numb
   return out.length ? out : undefined;
 }
 
+function readDerivedVars(problems: string[], raw: unknown, path: string): Record<string, string> | undefined {
+  if (raw === undefined) return;
+  if (!isObject(raw) || Object.keys(raw).length > EVAL_LIMITS.vars) {
+    problems.push(`${path}: must be a map of at most ${EVAL_LIMITS.vars} templates`);
+    return;
+  }
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (!VAR_NAME.test(name) || ["__proto__", "prototype", "constructor"].includes(name)) {
+      problems.push(`${path}.${name.slice(0, 64)}: invalid derived variable name`);
+      continue;
+    }
+    const template = text(problems, value, `${path}.${name}`, EVAL_LIMITS.template, { multiline: true });
+    if (template === undefined) continue;
+    const error = templateProblem(template);
+    if (error) problems.push(`${path}.${name}: ${error}`);
+    else result[name] = template;
+  }
+  return result;
+}
+
 /** Reads `evals.defaultTest: { vars, assert, options, metadata }`. */
 export function validateDefaultTest(problems: string[], raw: unknown): EvalDefaultTest | undefined {
-  const d = keys(problems, raw, "evals.defaultTest", ["vars", "assert", "options", "metadata", "transformVars"]);
+  const d = keys(problems, raw, "evals.defaultTest", ["vars", "assert", "options", "metadata", "transformVars", "derivedVars"]);
   if (!d) return undefined;
   const vars = readVars(problems, d["vars"], "evals.defaultTest.vars");
   const assert = list(problems, d["assert"], "evals.defaultTest.assert", EVAL_LIMITS.assertions)
@@ -369,7 +397,8 @@ export function validateDefaultTest(problems: string[], raw: unknown): EvalDefau
   const { options } = d["options"] === undefined ? { options: {} } : readOptions(problems, d["options"], "evals.defaultTest.options", false);
   const metadata = readMetadata(problems, d["metadata"], "evals.defaultTest.metadata");
   const transformVars = d["transformVars"] === undefined ? undefined : readTransformVars(problems, d["transformVars"], "evals.defaultTest.transformVars");
-  return { vars, assert, options, metadata, ...(transformVars ? { transformVars } : {}) };
+  const derivedVars = readDerivedVars(problems, d["derivedVars"], "evals.defaultTest.derivedVars");
+  return { vars, assert, options, metadata, ...(derivedVars ? { derivedVars } : {}), ...(transformVars ? { transformVars } : {}) };
 }
 
 /**
@@ -385,7 +414,8 @@ export function mergeDefaultTest(evalCase: EvalCase, defaults: EvalDefaultTest |
   const metadata = { ...defaults.metadata, ...(evalCase.metadata ?? {}) };
   const options = { ...defaults.options, ...(evalCase.options ?? {}) };
   const transformVars = { ...(defaults.transformVars ?? {}), ...(evalCase.transformVars ?? {}) };
-  return { ...evalCase, vars, assert, ...(Object.keys(metadata).length ? { metadata } : {}), ...(Object.keys(options).length ? { options } : {}), ...(Object.keys(transformVars).length ? { transformVars } : {}) };
+  const derivedVars = { ...defaults.derivedVars, ...evalCase.derivedVars };
+  return { ...evalCase, vars, assert, ...(Object.keys(derivedVars).length ? { derivedVars } : {}), ...(Object.keys(metadata).length ? { metadata } : {}), ...(Object.keys(options).length ? { options } : {}), ...(Object.keys(transformVars).length ? { transformVars } : {}) };
 }
 
 /**
@@ -437,7 +467,8 @@ export function readCase(problems: string[], raw: unknown, path: string, default
     else storeOutputAs = c["storeOutputAs"];
   }
   const tools = c["tools"] === undefined ? undefined : parseToolSpecs(c["tools"], `${path}.tools`, problems);
-  const own: EvalCase = { id: id ?? "", vars: {}, assert: asserts, ...(transform ? { transform } : {}),
+  const derivedVars = readDerivedVars(problems, c["derivedVars"], `${path}.derivedVars`);
+  const own: EvalCase = { ...(derivedVars ? { derivedVars } : {}), id: id ?? "", vars: {}, assert: asserts, ...(transform ? { transform } : {}),
     ...(tools ? { tools } : {}), ...(provider ? { provider } : {}), ...(turns ? { turns } : {}), ...(storeOutputAs ? { storeOutputAs } : {}), ...(transformVars && Object.keys(transformVars).length ? { transformVars } : {}), ...(caseThreshold !== undefined ? { threshold: caseThreshold } : {}), ...(dataset ? { dataset } : {}),
     ...(targets ? { targets } : {}), ...(promptIds ? { prompts: promptIds } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}), ...(read && Object.keys(read.options).length ? { options: read.options } : {}) };
   if (id === undefined || !ID.test(id)) return [];
@@ -467,7 +498,18 @@ export function checkCases(problems: string[], cases: readonly EvalCase[], promp
   // A sourced prompt's variables are only known once it is fetched; resolvePromptSources checks them then.
   const stored = new Set<string>();
   for (const c of cases) {
-    const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(c.vars, name) || stored.has(name);
+    const has = (name: string): boolean => Object.hasOwn(c.vars, name) || stored.has(name) || Object.hasOwn(c.derivedVars ?? {}, name);
+    if (c.derivedVars) {
+      const order = derivedOrder(c.derivedVars);
+      if ("error" in order) problems.push(`${label}[${c.id}].${order.error}`);
+      if (Object.keys(c.derivedVars).length > EVAL_LIMITS.vars) problems.push(`${label}[${c.id}].derivedVars: more than ${EVAL_LIMITS.vars} entries after merging defaults`);
+      for (const [name, template] of Object.entries(c.derivedVars)) {
+        const path = `${label}[${c.id}].derivedVars.${name}`;
+        if (Object.hasOwn(c.vars, name) || stored.has(name)) problems.push(`${path}: conflicts with an input variable`);
+        const missing = !c.dataset && templateVarRoots(template).find(root => !has(root));
+        if (missing) problems.push(`${path}: missing {{${missing}}}`);
+      }
+    }
     if (!c.dataset) {
       for (const p of prompts.filter(p => !c.prompts || c.prompts.includes(p.id))) {
         const missing = templateVarRoots(p.template).filter(name => VAR_NAME.test(name) && !has(name));
@@ -676,7 +718,7 @@ function readScenarios(problems: string[], raw: unknown, defaultTest: EvalDefaul
         if (test["script"] !== undefined) { if (j === 0) problems.push(`${tpath}.script: case generators go in evals.cases, not in a scenario`); return; }
         const merged: Record<string, unknown> = { ...test, metadata: mergeMaps({ scenario: scenarioId }, mergeMaps(config["metadata"], test["metadata"])) };
         if (typeof test["id"] === "string") merged["id"] = `${scenarioId}.${key}.${test["id"]}`;
-        for (const field of ["vars", "options", "transformVars"] as const) { const value = mergeMaps(config[field], test[field]); if (value !== undefined) merged[field] = value; }
+        for (const field of ["vars", "options", "transformVars", "derivedVars"] as const) { const value = mergeMaps(config[field], test[field]); if (value !== undefined) merged[field] = value; }
         if (config["assert"] !== undefined || test["assert"] !== undefined) merged["assert"] = [...asList(config["assert"]), ...asList(test["assert"])];
         out.push(...readCase(problems, withTemplates(merged, tpath), `${tpath} (with ${cpath})`, defaultTest, notes));
         // Past the cap nothing more is read; validateEvals cuts the list and says so.

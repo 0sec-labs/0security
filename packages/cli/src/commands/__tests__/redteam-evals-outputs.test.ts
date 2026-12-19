@@ -42,7 +42,7 @@ async function run(options: Partial<EvalsRunOptions>, files: string[] = []) {
 
 describe("redteam evals outputs", () => {
   it("writes each -o file by extension and streams one JSONL line per cell", async () => {
-    const r = await run({}, ["r.json", "r.jsonl", "r.yaml", "r.html", "r.csv", "r.xml", "r.md", "r.txt"]);
+    const r = await run({}, ["r.json", "r.jsonl", "r.yaml", "r.html", "r.csv", "r.xml", "r.eval.xml", "r.md", "r.txt"]);
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
     const lines = r.get("r.jsonl")!.trim().split("\n").map(line => JSON.parse(line) as { case: string; status: string });
@@ -52,6 +52,9 @@ describe("redteam evals outputs", () => {
     expect(r.get("r.yaml")).toMatch(/^schema: 0\.redteam\.eval\.v1/);
     expect(r.get("r.html")).toMatch(/<html/i);
     expect(r.get("r.xml")).toContain("<testsuites");
+    expect(r.get("r.eval.xml")).toContain('<evaluation version="1"');
+    expect(r.get("r.eval.xml")).toContain('<input>Be terse. one</input>');
+    expect(r.get("r.eval.xml")).not.toContain("https://a.test");
     expect(r.get("r.csv")).toContain(",");
     expect(r.get("r.md")).toContain("# Prompt eval");
     expect(r.get("r.txt")).toMatch(/prompt\s+case\s+bot-a/);

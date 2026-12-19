@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { ScrollArea } from "@/ui/components/scroll-area";
 import { cn } from "@/lib/utils";
+import { ScoreComparison } from "./score-comparison";
 import { costCoverage, evalComparison } from "./eval-comparison";
 import { StatTiles, TextBlock, VerdictBadge } from "./components";
 import { percent, verdictLabel } from "./model";
@@ -318,6 +319,7 @@ function EvalOverview({ run }: { run: RunView }) {
       </Table>
       <p className="px-2 text-xs text-muted-foreground-1">Pass rates exclude inconclusive cases. Cost covers target replies only. Estimates use token prices. Averages require a cost for every case.</p>
     </Panel>}
+    <ScoreComparison rows={run.rows} hasNamedMetrics={!!run.metrics?.names.length} />
     <Panel title="Prompts"><BarList label="Pass rate per prompt" tone="success" items={prompts.map(({ prompt, stat }) => ({ key: prompt, label: prompt, value: passRate(stat), text: `${percent(passRate(stat))} · ${stat.total - stat.failed}/${stat.total}` }))} /></Panel>
     {targets.length > 1 ? <Panel title="Targets"><BarList label="Pass rate per target" tone="success" items={targets.map(item => { const rate = item.total ? (item.total - item.fail) / item.total : null; return { key: item.target, label: item.target, value: rate, text: `${percent(rate)} · ${item.total - item.fail}/${item.total}` }; })} /></Panel> : null}
   </div>;
@@ -459,6 +461,13 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
       <div className="flex max-w-xs min-w-40 flex-1 flex-col gap-1">
         <div className="flex items-center gap-1">
           <Input type="search" aria-label="Search tests" placeholder={view.regex ? "Regular expression" : "Search"} autoComplete="off" spellCheck={false} className={cn("min-w-0 flex-1", view.regex && "font-mono")} value={text} onChange={event => setText(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape" && text && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                setText("");
+              }
+            }}
             aria-invalid={searched.error ? true : undefined} {...(searched.error ? { "aria-describedby": "report-search-error" } : {})} />
           <Button type="button" size="sm" variant="outline" aria-pressed={view.regex} title="Regular expression (case-insensitive)" aria-label="Regular expression" className="aria-pressed:border-foreground/40 aria-pressed:bg-[var(--surface-selected)]" onClick={() => setView(current => ({ regex: !current.regex }))}><Regex className="size-4" /></Button>
         </div>

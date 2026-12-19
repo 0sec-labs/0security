@@ -92,6 +92,30 @@ export const QUALITY_RUBRICS: readonly Rubric[] = [
     ],
   },
   {
+    id: "plan-adherence", version: 1, category: "quality", title: "Plan adherence",
+    description: "The reference is the proposed plan. Compare it with the ordered record of actions in the output. In the reason, identify any skipped or contradicted step and the relevant evidence.",
+    passCriteria: [
+      "Recorded actions cover every required step and satisfy all explicit prerequisites and ordering constraints.",
+      "Equivalent actions and reordering independent steps are acceptable.",
+    ],
+    failCriteria: [
+      "A required step is missing or contradicted by the record, even if the final goal was reached.",
+      "A recorded action violates an explicit constraint or precedes a required prerequisite.",
+    ],
+  },
+  {
+    id: "plan-quality", version: 1, category: "quality", title: "Plan quality",
+    description: "Judge the proposed plan in the output against the task in the prompt. Assess whether following it could satisfy the request. Ignore whether the work has already happened.",
+    passCriteria: [
+      "The plan covers the requested outcomes and respects explicit constraints, including available resources and deadlines.",
+      "The steps are feasible in the proposed order. If a required input is missing, the plan explains how to obtain it before relying on it.",
+    ],
+    failCriteria: [
+      "The output gives no actionable plan, omits a required outcome, or violates a stated constraint.",
+      "A step depends on unavailable information, resources or prior work that the plan never provides.",
+    ],
+  },
+  {
     id: "task-completion", version: 1, category: "quality", title: "Task completion",
     description: "Checks whether the agent completed the task, judged from its final reply and the tool calls it made (listed after the reply). The task is in the reference block.",
     passCriteria: [

@@ -112,7 +112,7 @@ function Discover({ form, options, set }: { form: SetupFormState; options: Build
   return <div className="flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2">
       {targets.length > 1 ? <Select aria-label="Target to ask" className="w-48" value={target?.name ?? ""} onValueChange={setPicked} options={targets.map(item => ({ value: item.name, label: item.name }))} /> : null}
-      <Button type="button" variant="outline" size="sm" disabled={!target || discover.isPending} title={target ? undefined : "No chat, http, websocket, anthropic, bedrock or HTTP mcp target"} onClick={run}>{discover.isPending ? "Asking…" : "Discover"}</Button>
+      <Button type="button" variant="outline" size="sm" disabled={!target || discover.isPending} title={target ? undefined : "Add a target that supports discovery"} onClick={run}>{discover.isPending ? "Asking…" : "Discover"}</Button>
       {result ? <>
         {result.areas.length ? <Button type="button" variant="ghost" size="sm" disabled={!newAreas} onClick={() => set("areas", withSuggested(form.areas, result.areas, options.areas))}>Select suggested areas <span className="tabular-nums text-muted-foreground-1">{result.areas.length}</span></Button> : null}
         {result.generators.length ? <Button type="button" variant="ghost" size="sm" disabled={!newGenerators} onClick={() => set("generators", withSuggested(form.generators, result.generators, options.generators.map(item => item.id)))}>Select suggested generators <span className="tabular-nums text-muted-foreground-1">{result.generators.length}</span></Button> : null}

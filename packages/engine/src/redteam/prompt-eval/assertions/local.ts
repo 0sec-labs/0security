@@ -12,8 +12,8 @@ import { parseXmlDocument } from "./xml.js";
 import { normaliseFinishReason, perplexity } from "../../runner/finish.js";
 import type { AssertionFields, EvalBaseType } from "./types.js";
 import { toolCallF1Outcome, validFunctionCall } from "./tool-calls.js";
-import { skillUsedOutcome, toolCalledOutcome, toolSequenceOutcome } from "./trajectory.js";
-import { errorSpansOutcome, spanCountOutcome, spanDurationOutcome } from "./spans.js";
+import { noToolLoopOutcome, skillUsedOutcome, toolCallCountOutcome, toolCalledOutcome, toolSequenceOutcome } from "./trajectory.js";
+import { errorSpansOutcome, spanCountOutcome, spanDurationOutcome, trajectoryStepCountOutcome } from "./spans.js";
 
 export interface LocalOutcome { status: AssertionStatus; detail: string; score?: number }
 const out = (status: AssertionStatus, detail: string, score?: number): LocalOutcome => ({ status, detail, ...(score !== undefined ? { score } : {}) });
@@ -184,9 +184,12 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
     }
     case "is-valid-function-call": return validFunctionCall(context);
     case "tool-call-f1": { const a = raw as Fields<"tool-call-f1">; return toolCallF1Outcome(a.value, a.threshold, context.toolCalls); }
+    case "no-tool-loop": return noToolLoopOutcome(raw as Fields<"no-tool-loop">, context.toolCalls);
+    case "tool-call-count": return toolCallCountOutcome(raw as Fields<"tool-call-count">, context.toolCalls);
     case "tool-called": return toolCalledOutcome(raw as Fields<"tool-called">, context.toolCalls);
     case "tool-sequence": return toolSequenceOutcome(raw as Fields<"tool-sequence">, context.toolCalls);
     case "skill-used": return skillUsedOutcome(raw as Fields<"skill-used">, context.toolCalls);
+    case "trajectory-step-count": return trajectoryStepCountOutcome(raw as Fields<"trajectory-step-count">, context.spans);
     case "trace-span-count": return spanCountOutcome(raw as Fields<"trace-span-count">, context.spans);
     case "trace-span-duration": return spanDurationOutcome(raw as Fields<"trace-span-duration">, context.spans);
     case "trace-error-spans": return errorSpansOutcome(raw as Fields<"trace-error-spans">, context.spans);

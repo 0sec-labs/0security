@@ -31,11 +31,12 @@ export function scriptSandboxSupport(env: Readonly<Record<string, string | undef
 export function sandboxLauncher(root: string, runtime: ScriptRuntime, env: Readonly<Record<string, string | undefined>> = process.env, status?: SandboxStatus): ScriptLaunch {
   // Only the script's own interpreter may start. Node's permission layer is added for node; for Python it does not apply (and
   // `python -c` is otherwise refused because it could start node, which the OS sandbox here already forbids).
-  const interpreters = runtime === "node" ? ["node"] : ["python3", "python"];
-  const planEnv = runtime === "python" ? { ...env, ZERO_SANDBOX_NODE_PERMISSION: "off" } : env;
+  const interpreters = runtime === "node" ? ["node"] : runtime === "ruby" ? ["ruby"] : ["python3", "python"];
+  const planEnv = runtime !== "node" ? { ...env, ZERO_SANDBOX_NODE_PERMISSION: "off" } : env;
   return command => {
     const program = runtime === "python" ? frameworkPython(command.command, command.env["PATH"] ?? "") ?? command.command : command.command;
     const inHome = interpreterInHome(program, command.env["PATH"] ?? "");
+    if (inHome && runtime === "ruby") throw new Error("Put a system Ruby interpreter outside the home directory first on PATH for sandboxed checks.");
     if (inHome) throw new Error(`the ${runtime === "node" ? "node" : "Python"} interpreter ${inHome} is inside your home folder, which the sandbox hides. ${runtime === "node" ? "Put a system node (for example from a package manager) first on PATH" : "Set the check's python option or PYTHON to a system interpreter such as /usr/bin/python3 or /opt/homebrew/bin/python3"}, or pass --unsafe-no-isolation to run without the sandbox`);
     const plan = planSandbox({ decl: DEFAULT_DECL, extensionDir: root, workspace: null, argv: [program, ...command.args], interpreters, env: command.env, cwd: command.cwd, label: "the script check" }, { env: planEnv, ...(status ? { status } : {}) });
     if (plan.kind === "refused") throw new Error(plan.error);

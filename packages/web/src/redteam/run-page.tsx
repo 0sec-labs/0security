@@ -2,6 +2,9 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Check, ChevronDown, Download, Link2, Printer } from "lucide-react";
+import { Command } from "cmdk";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { matchShortcut, shortcutAria, shortcutHint } from "@/lib/shortcuts";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -177,10 +180,50 @@ function ShareButton() {
 function RunSwitcher({ run, config }: { run: RunMeta; config: string | undefined }) {
   const runs = useRedteamRuns(config);
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const list = runs.data?.runs ?? [];
-  if (list.length < 2 || !list.some(item => item.id === run.id)) return null;
-  return <Select aria-label="Switch run" size="sm" className="w-64 max-w-full" value={run.id} onValueChange={id => { if (id !== run.id) navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }}
-    options={list.map(item => ({ value: item.id, label: runLabel(item) }))} />;
+  const available = list.length > 1 && list.some(item => item.id === run.id);
+  useEffect(() => {
+    if (!available || open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || matchShortcut(event, ["viewer"])?.id !== "viewer.switch") return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      event.preventDefault();
+      setQuery("");
+      setOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [available, open]);
+  if (!available) return null;
+  return <>
+    <Button size="sm" variant="outline" aria-haspopup="dialog" aria-keyshortcuts={shortcutAria("viewer.switch")}
+      onClick={() => { setQuery(""); setOpen(true); }}>
+      Switch run <kbd className="text-xs text-muted-foreground-1">{shortcutHint("viewer.switch")}</kbd>
+    </Button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent onEscapeKeyDown={event => { if (query) { event.preventDefault(); setQuery(""); } }}>
+        <DialogTitle>Switch run</DialogTitle>
+        <Command label="Switch run" loop>
+          <Command.Input className="w-full border-b border-border-1 py-2 text-sm outline-none" placeholder="Search runs by name, target or ID" value={query} onValueChange={setQuery} />
+          <Command.List className="mt-2 max-h-[50vh] overflow-y-auto">
+            <Command.Empty className="p-3 text-sm text-muted-foreground-1">No matching runs</Command.Empty>
+            {list.filter(item => item.id !== run.id).map(item => <Command.Item key={item.id} value={item.id}
+              keywords={[runLabel(item), item.description ?? "", ...item.targets]} className="cursor-pointer rounded-md px-3 py-2 text-sm data-[selected=true]:bg-muted"
+              onSelect={() => {
+                setOpen(false);
+                navigate(withConfig(`/redteam/runs/${encodeURIComponent(item.id)}`, config, { workspace: item.kind === "attack" ? "security" : undefined }));
+              }}>
+              {item.description && <div className="truncate font-medium">{item.description}</div>}
+              <div>{runLabel(item)}</div>
+              <div className="truncate text-xs text-muted-foreground-1">{item.targets.join(", ")}</div>
+            </Command.Item>)}
+          </Command.List>
+        </Command>
+      </DialogContent>
+    </Dialog>
+  </>;
 }
 
 function ExportMenu({ run, config }: { run: RunView; config: string | undefined }) {

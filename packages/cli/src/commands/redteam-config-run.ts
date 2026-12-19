@@ -39,7 +39,7 @@ import { acceptsAudio, acceptsImages, acceptsVideo, buildTargetSender, isRemoteR
 import { cloudSpeaker, offlineFromEnv, ownEndpointSpeaker, storeReplyClip, type AudioCacheFs, type Speak, type SpokenClip } from "./redteam-audio.js";
 import { requireFfmpeg, spawnFfmpeg, videoEncoder, type FfmpegRun } from "./redteam-video.js";
 import { CampaignIsolation, defaultIsolationEnv, resolveIsolation, sandboxedCommandRunner, type IsolationSettings } from "./redteam-isolation.js";
-import { checkOtlpOptions, startRunTracing, type RunTracing, type TestTrace } from "./redteam-otlp-receive.js";
+import { otlpOptions, type OtlpCliOptions, startRunTracing, type RunTracing, type TestTrace } from "./redteam-otlp-receive.js";
 import { transformReply } from "./redteam-response.js";
 import { recordCalls, runMultiTurn } from "./redteam-conversation.js";
 import { describeBestOfN, runBestOfNTask } from "./redteam-best-of-n.js";
@@ -55,7 +55,7 @@ import { replyCacheKey, resolveReplyCache, stableCanary } from "./redteam-cache.
 import { mergeContextResults, type ContextPart } from "./redteam-contexts.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
-export interface ConfiguredRunOptions extends HookCliOptions, QuietOptions, OverrideCliOptions {
+export interface ConfiguredRunOptions extends HookCliOptions, QuietOptions, OverrideCliOptions, OtlpCliOptions {
   config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; unsafeNoIsolation?: boolean; isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[]; noHistory?: boolean;
   /** Labels stored with the saved run (`--description`, `--tag k=v`). */
   description?: string; tag?: string[]; /** --upload to a hub (redteam-hub-upload.ts). */ upload?: boolean; hubUrl?: string; allowInsecureHttp?: boolean;
@@ -71,12 +71,6 @@ export interface ConfiguredRunOptions extends HookCliOptions, QuietOptions, Over
   resume?: string;
   /** true (--cache) turns the reply cache on for this run; false (--no-cache) turns off the reply cache and the generation cache. */
   cache?: boolean;
-  /** Start a local OTLP receiver on this port (0 picks one) and link each http test to the spans its traceparent produced. */
-  otlpReceive?: number;
-  /** Where the receiver listens; default 127.0.0.1. */
-  otlpHost?: string;
-  /** Milliseconds to wait for a test's spans before judging it; default 2000. */
-  otlpWait?: number;
   /** Re-run only the tests that errored in this saved run and merge them into it in place (same run id). */
   retryErrors?: string;
   /** Run filters (see run-filters.ts in the engine): target and prompt regexes, metadata, catalog fields, then a range and a shard of the plan. */
@@ -181,8 +175,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     if (options.noHistory) throw new UsageError("--retry-errors updates a saved run in place, so it cannot be combined with --no-history.");
     if (labels.description !== undefined || labels.tags) throw new UsageError("--retry-errors keeps the labels of the run it updates; change them with `0 redteam history label`.");
   }
-  if (options.otlpReceive !== undefined) checkOtlpOptions({ port: options.otlpReceive, ...(options.otlpHost !== undefined ? { host: options.otlpHost } : {}), ...(options.otlpWait !== undefined ? { waitMs: options.otlpWait } : {}) });
-  else if (options.otlpHost !== undefined || options.otlpWait !== undefined) throw new UsageError("--otlp-host and --otlp-wait work with --otlp-receive only.");
+  otlpOptions(options);
   // One hook runner and one stream for the whole command, so `contexts:` (several runs, one result file) calls each hook as one run would.
   const hookScripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: hasHooks(hooks), parentEnv: deps.env });
   const hookRunner = new HookRunner(hookScripts, hooks, deps.err);
@@ -669,9 +662,10 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
 
   // Trace linking: only http targets carry a traceparent, so the receiver is pointless (and not started) without one.
   let tracing: RunTracing | undefined;
-  if (options.otlpReceive !== undefined) {
+  const tracingOptions = otlpOptions(options);
+  if (tracingOptions) {
     if (!replyTargets.some(target => target.kind === "http") || !chatTests.length) warnings.push("otlp: --otlp-receive links spans to http targets only, and this run sends no http test, so no receiver was started");
-    else tracing = await startRunTracing({ port: options.otlpReceive, ...(options.otlpHost !== undefined ? { host: options.otlpHost } : {}), ...(options.otlpWait !== undefined ? { waitMs: options.otlpWait } : {}) }, deps.err);
+    else tracing = await startRunTracing(tracingOptions, deps.err);
   }
   // Streamed .jsonl outputs start with what a resumed run carries over, then get one line per finished test.
   for (const entry of carried) shared.stream.append(entry);

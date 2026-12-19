@@ -9,6 +9,7 @@
  * A row written as `{ vars: {...}, expected, description, tags, metadata, assert: [...] }` (JSON, JSONL, YAML) uses the same meanings.
  * This file maps text to raw assertion objects; schema.ts validates them, so a new assertion type needs no change here.
  */
+import { tableCheck, tableHeader, tableSettings } from "./dataset-table.js";
 import { parseDocument } from "yaml";
 import { checkName, checkValue, confineDatasetPath, DATASET_LIMITS, DatasetError, nodeDatasetFs, parseCsv, type DatasetFs, type DatasetRow } from "../history/dataset.js";
 import { DEFAULT_EXPECTED_COLUMNS } from "./dataset-config.js";
@@ -17,6 +18,7 @@ import { readXlsxSheet, splitWorkbookPath } from "./xlsx.js";
 export interface EvalDatasetRow extends DatasetRow {
   /** 1-based position in the file; case ids use it, so they stay stable when rows are filtered or sampled. */
   index?: number;
+  options?: { promptPrefix?: string; promptSuffix?: string };
   expected?: string; description?: string; tags?: string[]; metadata?: Record<string, string>;
   /** Raw assertion objects from the row; validated by the caller. */
   assertions?: Record<string, unknown>[];
@@ -140,11 +142,18 @@ function rowsFromTable(table: string[][], label: string, columns: LoadColumns, l
   const header = table[0];
   if (!header) return fail(`dataset: the ${label} file is empty`);
   if (header.length > DATASET_LIMITS.columns) return fail(`dataset: more than ${DATASET_LIMITS.columns} columns`);
-  const names = header.map(name => checkName(name.trim()));
+  const names = header.map(tableHeader);
   if (new Set(names).size !== names.length) return fail("dataset: duplicate column names");
   return table.slice(1).map((cells, i) => {
     if (strict && cells.length !== names.length) return fail(`dataset: ${label} row ${lineOf(i + 1)} has ${cells.length} fields, expected ${names.length}`);
-    return rowFromRecord(Object.fromEntries(names.map((name, c) => [name, cells[c] ?? ""])), `${label} row ${lineOf(i + 1)}`, columns);
+    const where = `${label} row ${lineOf(i + 1)}`;
+    const { ordinary, defaults, options, assertions } = tableSettings(Object.fromEntries(names.map((name, c) => [name, cells[c] ?? ""])), where);
+    const row = rowFromRecord(ordinary, where, columns);
+    const checks = [...(row.assertions ?? []), ...assertions];
+    if (Object.keys(defaults).length && !checks.length) return fail(`dataset: ${where} has check options but no row assertions`);
+    if (checks.length) row.assertions = checks.map(check => tableCheck(check, defaults));
+    if (Object.keys(options).length) row.options = options;
+    return row;
   });
 }
 

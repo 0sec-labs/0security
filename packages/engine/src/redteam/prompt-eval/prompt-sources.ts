@@ -263,7 +263,7 @@ function templateProblem(template: string, evals: EvalsConfig): string | undefin
   const bad = names.find(name => !VAR_NAME.test(name));
   if (bad !== undefined) return `placeholder {{${bad.slice(0, 40)}}} must be a name of letters, digits and '_'`;
   for (const c of evals.cases) if (!c.dataset) {
-    const missing = names.find(name => !Object.prototype.hasOwnProperty.call(c.vars, name));
+    const missing = names.find(name => !Object.hasOwn(c.vars, name) && !Object.hasOwn(c.derivedVars ?? {}, name));
     if (missing) return `uses {{${missing}}}, which case ${c.id} does not define`;
   }
   return undefined;

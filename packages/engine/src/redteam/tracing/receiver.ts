@@ -3,7 +3,7 @@
  * here (point its OTLP exporter at http://127.0.0.1:<port>), and each span is filed under its trace id; because every test sends its
  * own `traceparent` (context.ts), a test's spans can be looked up by the trace id it sent.
  *
- * Scope and safety: the receiver binds to loopback unless the caller names another host, accepts only POST /v1/traces with
+ * Scope and safety: the receiver binds to loopback unless the caller names another host, accepts POST /v1/traces (plus opt-in JSON logs) with
  * `application/json` or `application/x-protobuf` (optionally gzip), caps the body before and after decompression, keeps only spans of
  * trace ids the run registered with `expect` (anything else is counted and dropped), and caps spans per trace and in total. It makes
  * no outbound connection. Span content is untrusted: decode.ts cleans and clips every string.
@@ -15,7 +15,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { gunzipSync, inflateSync } from "node:zlib";
 import { isLoopbackHost } from "../web/page.js";
-import { decodeOtlpJson, decodeOtlpProtobuf, type ReceivedSpan } from "./decode.js";
+import { defaultRedact } from "../history/store.js";
+import { cleanText, decodeLogRecords, type ReceivedLog, decodeOtlpJson, decodeOtlpProtobuf, type ReceivedSpan } from "./decode.js";
 
 /** The standard OTLP/HTTP port. */
 export const DEFAULT_OTLP_PORT = 4318;
@@ -27,6 +28,10 @@ export interface OtlpReceiverOptions {
   port?: number;
   /** Default 127.0.0.1. */
   host?: string;
+  /** Case-insensitive, exact attribute keys to remove before any span or log is retained. */
+  excludeAttributes?: readonly string[];
+  /** Accept OTLP JSON logs associated with registered traces. Off by default. */
+  logs?: boolean;
   bodyBytes?: number; spansPerTrace?: number; totalSpans?: number;
   /** Keep spans of every trace id, not only those registered with `expect` (production trace scoring). Default false. */
   acceptAll?: boolean;
@@ -40,6 +45,8 @@ export interface OtlpReceiver {
   url: string;
   /** Registers a trace id this run sent; spans of other trace ids are dropped. */
   expect(traceId: string): void;
+  /** Forget a completed request and stop accepting late arrivals for its trace ID. */
+  release(traceId: string): void;
   /** The spans received so far for one trace id, in arrival order. */
   spans(traceId: string): ReceivedSpan[];
   /** Every trace id with at least one kept span, in the order the first span arrived. */
@@ -99,6 +106,9 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
   const perTrace = options.spansPerTrace ?? RECEIVER_LIMITS.spansPerTrace;
   const totalLimit = options.totalSpans ?? RECEIVER_LIMITS.totalSpans;
   const traceLimit = options.maxTraces ?? RECEIVER_LIMITS.traces;
+  const excluded = new Set(options.excludeAttributes?.map(key => key.toLowerCase()));
+  const logs = new Map<string, Map<string, ReceivedLog[]>>();
+  let logCount = 0;
   const store = new Map<string, ReceivedSpan[]>();
   const full = new Set<string>();
   const listeners = new Map<string, Set<() => void>>();
@@ -116,6 +126,8 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
       }
       if (!list) { counts.unmatched += 1; continue; }
       if (list.length >= perTrace || total >= totalLimit) { counts.overLimit += 1; full.add(span.traceId); continue; }
+      if (excluded.has("service.name")) delete span.service;
+      for (const key of Object.keys(span.attributes)) if (excluded.has(key.toLowerCase())) delete span.attributes[key];
       list.push(span); total += 1; counts.accepted += 1; touched.add(span.traceId);
     }
     const at = Date.now();
@@ -123,12 +135,46 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
     for (const traceId of touched) for (const listener of listeners.get(traceId) ?? []) listener();
   };
 
+  // Exporters batch logs separately. Hold events until both IDs match a span, regardless of arrival order.
+  const fileLogs = (body: unknown): void => {
+    for (const { traceId, spanId, log } of decodeLogRecords(body)) {
+      if (!store.has(traceId)) continue;
+      const bySpan = logs.get(traceId) ?? new Map<string, ReceivedLog[]>();
+      const events = bySpan.get(spanId) ?? [];
+      if (logCount >= 2000 || events.length >= 8 || (!events.length && bySpan.size >= 64)) {
+        counts.overLimit++; full.add(traceId); continue;
+      }
+      if (log.body) log.body = defaultRedact(log.body);
+      if (log.severity) log.severity = defaultRedact(log.severity);
+      log.attributes = Object.fromEntries(Object.entries(log.attributes)
+        .filter(([key]) => !excluded.has(key.toLowerCase()))
+        .slice(0, 8).map(([key, value]) => [key, typeof value === "string" ? cleanText(defaultRedact(value), 256) : value]));
+      events.push(log); bySpan.set(spanId, events); logs.set(traceId, bySpan); logCount++;
+    }
+  };
+  const snapshot = (traceId: string): ReceivedSpan[] => {
+    const events = logs.get(traceId);
+    return (store.get(traceId) ?? []).map(span => {
+      const matched = events?.get(span.spanId);
+      return matched ? { ...span, logs: [...matched] } : span;
+    });
+  };
+
+  const release = (traceId: string): void => {
+    total -= store.get(traceId)?.length ?? 0;
+    for (const entries of logs.get(traceId)?.values() ?? []) logCount -= entries.length;
+    logs.delete(traceId); store.delete(traceId); lastSeen.delete(traceId); full.delete(traceId);
+    if (!listeners.get(traceId)?.size) listeners.delete(traceId);
+  };
+
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     counts.requests += 1;
     const path = (request.url ?? "").split("?")[0];
-    if (path !== "/v1/traces") throw new HttpError(404, "only /v1/traces is served");
+    const logRequest = options.logs && path === "/v1/logs";
+    if (path !== "/v1/traces" && !logRequest) throw new HttpError(404, "unknown OTLP endpoint");
     if (request.method !== "POST") throw new HttpError(405, "use POST");
     const type = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    if (logRequest && type !== "application/json") throw new HttpError(415, "logs require application/json");
     if (type !== "application/json" && type !== "application/x-protobuf") throw new HttpError(415, "send application/json or application/x-protobuf");
     const body = decompress(await readBody(request, bodyLimit), request.headers["content-encoding"], bodyLimit);
     let spans: ReceivedSpan[];
@@ -136,7 +182,8 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
       if (type === "application/json") {
         let parsed: unknown;
         try { parsed = JSON.parse(body.toString("utf8")); } catch { throw new Error("the body is not JSON"); }
-        spans = decodeOtlpJson(parsed);
+        if (logRequest) { fileLogs(parsed); spans = []; }
+        else spans = decodeOtlpJson(parsed);
       } else spans = decodeOtlpProtobuf(new Uint8Array(body.buffer, body.byteOffset, body.length));
     } catch (error) {
       throw new HttpError(400, error instanceof Error && !(error instanceof RangeError) ? error.message.slice(0, 120) : "malformed request");
@@ -167,15 +214,14 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
   return {
     host: address.address, port: address.port, url: `http://${urlHost}:${address.port}/v1/traces`,
     expect: traceId => { if (!store.has(traceId)) store.set(traceId, []); },
-    spans: traceId => [...(store.get(traceId) ?? [])],
+    release, spans: snapshot,
     traceIds: () => [...store.entries()].filter(([, list]) => list.length).map(([id]) => id),
     drain: quietMs => {
       const cutoff = Date.now() - quietMs;
       const out: ReceivedSpan[] = [];
       for (const [traceId, list] of [...store.entries()]) {
         if (!list.length || (quietMs > 0 && (lastSeen.get(traceId) ?? 0) > cutoff)) continue;
-        out.push(...list); total -= list.length;
-        store.delete(traceId); lastSeen.delete(traceId); full.delete(traceId);
+        out.push(...snapshot(traceId)); release(traceId);
       }
       return out;
     },
@@ -185,7 +231,7 @@ export async function startOtlpReceiver(options: OtlpReceiverOptions = {}): Prom
       const finish = () => {
         clearTimeout(deadline); clearTimeout(quiet);
         listeners.get(traceId)?.delete(onSpan); pending.delete(finish);
-        resolve([...(store.get(traceId) ?? [])]);
+        resolve(snapshot(traceId));
       };
       const onSpan = () => { clearTimeout(quiet); quiet = setTimeout(finish, wait.quietMs); };
       const deadline = setTimeout(finish, wait.timeoutMs);

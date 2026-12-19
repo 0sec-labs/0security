@@ -1,7 +1,7 @@
 /** Finds the interpreter for a script runtime. Python: the configured value, else $PYTHON, else python3, python, `py -3`. A candidate must really run Python 3, which also skips the Windows Store stubs. */
 import { execFile } from "node:child_process";
 
-export type ScriptRuntime = "python" | "node";
+export type ScriptRuntime = "python" | "node" | "ruby";
 export interface Interpreter { command: string; args: string[] }
 
 const probe = (candidate: Interpreter, probeArgs: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> => new Promise(resolve => {
@@ -31,6 +31,11 @@ export async function resolveInterpreter(runtime: ScriptRuntime, options: { conf
 }
 
 async function find(runtime: ScriptRuntime, configured: string | undefined, env: NodeJS.ProcessEnv): Promise<Interpreter> {
+  if (runtime === "ruby") {
+    const ruby = { command: "ruby", args: ["--disable-gems"] };
+    if (await probe(ruby, ["--version"], { PATH: env["PATH"] })) return ruby;
+    throw new Error("Ruby was not found on PATH, so the verifier cannot run");
+  }
   if (runtime === "node") {
     const node = { command: "node", args: [] as string[] };
     if (await probe(node, ["--version"], { ...env })) return node;

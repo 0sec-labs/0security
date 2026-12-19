@@ -9,6 +9,7 @@
  * every check is inconclusive, never a pass. `spansFromOtlp` reads the OTLP/JSON encoding into the shape these checks read; it is a
  * pure function of untrusted data and caps what it keeps.
  */
+import { trajectoryStepKind } from "../../tracing/calls.js";
 import type { LocalOutcome } from "./local.js";
 
 /** One span, as the checks read it. Times are milliseconds since the epoch; `status` follows OTLP (unset, ok, error). */
@@ -64,6 +65,22 @@ export function isErrorSpan(span: EvalSpan): boolean {
 const durationMs = (span: EvalSpan): number | undefined => (span.startMs !== undefined && span.endMs !== undefined && span.endMs >= span.startMs ? span.endMs - span.startMs : undefined);
 const filterText = (attributes?: SpanAttributeFilter): string => { const keys = Object.keys(attributes ?? {}); return keys.length ? ` with ${keys.slice(0, 5).map(k => oneLine(k, 40)).join(", ")} as given` : ""; };
 const names = (spans: readonly EvalSpan[]): string => { const list = [...new Set(spans.map(s => oneLine(s.name, 40)))]; return list.slice(0, 5).join(", ") + (list.length > 5 ? ", ..." : ""); };
+
+/** Count the operations, excluding unrelated spans and counting a tool with model metadata once. */
+export function trajectoryStepCountOutcome(a: { min?: number; max?: number }, spans: readonly EvalSpan[] | undefined): LocalOutcome {
+  if (!spans) return out("inconclusive", NO_SPANS);
+  if (spans.length > SPAN_LIMITS.spans) return out("inconclusive", `more than ${SPAN_LIMITS.spans} spans for this cell`);
+  let models = 0;
+  let tools = 0;
+  for (const span of spans) {
+    const kind = trajectoryStepKind(span.attributes ?? {});
+    if (kind === "model") models++;
+    if (kind === "tool") tools++;
+  }
+  const total = models + tools;
+  const ok = total >= (a.min ?? 0) && total <= (a.max ?? SPAN_LIMITS.spans);
+  return out(ok ? "pass" : "fail", `${total} trajectory steps (models: ${models}, tools: ${tools}), expected ${a.min ?? 0} to ${a.max ?? "any"}`);
+}
 
 /** `trace-span-count`: between min and max spans match. */
 export function spanCountOutcome(a: { pattern: string; min?: number; max?: number; attributes?: SpanAttributeFilter }, spans: readonly EvalSpan[] | undefined): LocalOutcome {

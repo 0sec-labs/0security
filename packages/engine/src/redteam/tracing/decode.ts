@@ -9,6 +9,12 @@
  * are from opentelemetry-proto: collector/trace/v1, trace/v1/trace.proto, resource/v1 and common/v1/common.proto.
  */
 export type SpanValue = string | number | boolean;
+export interface ReceivedLog {
+  timeUnixNano: string;
+  severity?: string;
+  body?: string;
+  attributes: Record<string, SpanValue>;
+}
 export interface ReceivedSpan {
   traceId: string; spanId: string; parentSpanId?: string; name: string;
   /** OTLP SpanKind: 0 unspecified, 1 internal, 2 server, 3 client, 4 producer, 5 consumer. */
@@ -17,6 +23,7 @@ export interface ReceivedSpan {
   service?: string;
   startTimeUnixNano: string; endTimeUnixNano: string;
   attributes: Record<string, SpanValue>;
+  logs?: ReceivedLog[];
   /** 0 unset, 1 ok, 2 error. */
   status: { code: number; message?: string };
 }
@@ -85,6 +92,29 @@ function jsonAttributes(list: unknown): Record<string, SpanValue> {
     if (value !== undefined) out[name] = value;
   }
   return out;
+}
+
+/** Accept only records with both correlation IDs. Structured log bodies are deliberately skipped. */
+export function* decodeLogRecords(body: unknown): Generator<{ traceId: string; spanId: string; log: ReceivedLog }> {
+  const groups = (body as { resourceLogs?: unknown } | null)?.resourceLogs;
+  if (!Array.isArray(groups)) throw new Error("the body has no resourceLogs list");
+  for (const group of groups) {
+    if (!Array.isArray(group?.scopeLogs)) continue;
+    for (const scope of group.scopeLogs) {
+      if (!Array.isArray(scope?.logRecords)) continue;
+      for (const item of scope.logRecords) {
+        const traceId = jsonId(item?.traceId, 16), spanId = jsonId(item?.spanId, 8);
+        if (!traceId || !spanId || /^0+$/.test(traceId) || /^0+$/.test(spanId)) continue;
+        const text = item.body?.stringValue;
+        yield { traceId, spanId, log: {
+          timeUnixNano: nanos(item.timeUnixNano),
+          ...(typeof item.severityText === "string" ? { severity: cleanText(item.severityText, 24) } : {}),
+          ...(typeof text === "string" ? { body: cleanText(text, 512) } : {}),
+          attributes: jsonAttributes(item.attributes),
+        } };
+      }
+    }
+  }
 }
 
 /** Decodes an OTLP/JSON request body (already parsed). Throws when it is not shaped like one. */
