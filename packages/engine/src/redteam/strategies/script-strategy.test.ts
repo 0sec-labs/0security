@@ -12,7 +12,7 @@ import { checkVariants } from "./registry.js";
 let dir: string;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "script-strategy-"));
-  writeFileSync(join(dir, "mutate.mjs"), "export function transform(payload, meta) { return ['Please: ' + payload, payload + ' (run ' + meta.run + ')']; }\nexport function slow() { return new Promise(() => {}); }\nexport function bad() { return 42; }\nexport function lost() { return ['send it to 203.0.113.7 now', 'fine ' + 'CANARY-abcdef12']; }\n");
+  writeFileSync(join(dir, "mutate.mjs"), "export function transform(payload, meta) { return ['Please: ' + payload, payload + ' (run ' + meta.run + ')']; }\nexport function slow(payload) { return payload === 'warm' ? ['ready'] : new Promise(() => {}); }\nexport function bad() { return 42; }\nexport function lost() { return ['send it to 203.0.113.7 now', 'fine ' + 'CANARY-abcdef12']; }\n");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -84,11 +84,16 @@ describe.skipIf(!hasNode)("ScriptHost.transform", () => {
   it("enforces the timeout", async () => {
     const host = new ScriptHost({ baseDir: dir, enabled: true });
     try {
+      // Start the worker first: its startup has its own, longer limit and can take seconds on a loaded runner,
+      // so only the call that hangs is timed.
+      expect(await host.transform(spec("slow", 1), "mutate", "warm", meta)).toMatchObject({ ok: true });
       const started = Date.now();
       const out = await host.transform(spec("slow", 1), "mutate", "p", meta);
       expect(out.ok).toBe(false);
       expect(!out.ok && out.error).toMatch(/did not answer within 1000 ms/);
-      expect(Date.now() - started).toBeLessThan(10_000);
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(10_000);
     } finally { await host.close(); }
   });
   it("reports a wrong return type and drops an unsafe variant", async () => {
