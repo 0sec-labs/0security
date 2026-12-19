@@ -621,9 +621,9 @@ describe("GitHub pull request polling", () => {
   it("webhook checks use the poller's routine: targets match repo and base only, one head SHA launches once across webhook and poll, drafts and forks keep their rules", async () => {
     let listing = [pr(1, "aaa")];
     const { f, id, triggerId } = await armedPr(gh(() => listing));
-    expect(f.service.webhookTargets("O/R", "main")).toEqual([{ id: triggerId }]);
-    expect(f.service.webhookTargets("o/r", "develop")).toEqual([]);
-    expect(f.service.webhookTargets("o/other", "main")).toEqual([]);
+    expect(await f.service.webhookTargets("O/R", "main")).toEqual([{ id: triggerId }]);
+    expect(await f.service.webhookTargets("o/r", "develop")).toEqual([]);
+    expect(await f.service.webhookTargets("o/other", "main")).toEqual([]);
     await poll(f, 0); // baseline
     listing = [pr(1, "aaa"), pr(2, "bbb"), pr(3, "ccc", { isDraft: true }), pr(4, "ddd", { isCrossRepository: true })];
     expect(await f.service.checkTrigger(triggerId)).toBe(true);
@@ -637,9 +637,9 @@ describe("GitHub pull request polling", () => {
     listing = [pr(1, "aaa"), pr(2, "bbb"), pr(3, "ccc"), pr(4, "ddd", { isCrossRepository: true, state: "CLOSED" })];
     await f.service.checkTrigger(triggerId); await f.service.checkTrigger(triggerId);
     expect((await f.activations(id)).filter(activation => activation.status === "running" && activation.trigger.event.pr === 3)).toHaveLength(1);
-    expect(f.service.webhookTargets("o/r", "main")).toHaveLength(1);
+    expect(await f.service.webhookTargets("o/r", "main")).toHaveLength(1);
     await f.call("PATCH", `${P}/${id}/triggers/${triggerId}`, { enabled: false });
-    expect(f.service.webhookTargets("o/r", "main")).toEqual([]);
+    expect(await f.service.webhookTargets("o/r", "main")).toEqual([]);
   });
 });
 

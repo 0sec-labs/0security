@@ -1,5 +1,5 @@
 import { appendRunMetric } from "../run-metrics.js";
-import { osecDB, SentinelStore } from "@0/engine/storage";
+import { osecDB, SentinelStore, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { homeStateDir, toShareSafeFindings } from "@0/engine/shared";
 import { findingFromRow } from "../state/findings-data.js";
@@ -33,26 +33,26 @@ export function createMission(gateway: Pick<ConsoleGateway, "create" | "configur
 }
 
 /** Opt-in idle archive that never touches a Sentinel's standing thread. */
-export function archiveIdleExceptAgentThreads(days: number, dbPath: string | undefined, stateDir: string | undefined): number {
-  const store = new SentinelStore(dbPath);
+export async function archiveIdleExceptAgentThreads(days: number, dbPath: string | undefined, stateDir: string | undefined, shared?: SentinelDataStore): Promise<number> {
+  const store = shared ?? new SentinelStore(dbPath);
   try {
-    const protectedIds = new Set(store.list().flatMap(agent => agent.status !== "archived" && agent.homeMissionId ? [agent.homeMissionId] : []));
+    const protectedIds = new Set((await store.list()).flatMap(agent => agent.status !== "archived" && agent.homeMissionId ? [agent.homeMissionId] : []));
     return archiveIdleSessions(days, stateDir, { protectedIds });
-  } finally { store.close(); }
+  } finally { if (!shared) await store.close(); }
 }
 
-type Options = { mayPollSentinels?: () => boolean; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
+type Options = { mayPollSentinels?: () => boolean; /** Sentinel and workflow stores shared by several replicas; owned by the caller. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
 export async function createWorkspaceServices(options: Options) {
   const skills = new SkillsStore({ workspace: options.workspace ?? process.cwd(), stateDir: options.stateDir ?? homeStateDir(), team: options.auth.enabled });
   const remoteProviderRelays = new RemoteProviderRelayBroker({ epoch: options.relayEpoch ?? randomUUID() });
-  const gateway = new ConsoleGateway({ allowChatGptPlan: !options.auth.enabled, remoteProviderRelays, dbPath: options.dbPath, projectPath: options.workspace, sourceReviewTimeoutMs: options.timeCapMs,
+  const gateway = new ConsoleGateway({ allowChatGptPlan: !options.auth.enabled, remoteProviderRelays, dbPath: options.dbPath, ...(options.stores ? { workflowStore: options.stores.workflows } : {}), projectPath: options.workspace, sourceReviewTimeoutMs: options.timeCapMs,
     sourceReviewCostCapUsd: options.costCapUsd, sourceReviewWorkspace: options.workspace, sourceReviewScanners: options.sourceReviewScanners, sourceReviewRules: options.sourceReviewRules,
     skillAuthoring: (author, workspaceRoot) => { const actor = author ? options.auth.lookupUser(author.userId) : null; return skills.authoring({ canWrite: !options.auth.enabled || Boolean(actor && actor.role !== "viewer"), allowHostEdits: !options.auth.enabled || actor?.role === "owner" }, options.auth.enabled ? undefined : workspaceRoot); },
     skillDiscoveryOptions: workspaceRoot => ({ ...skills.discoveryOptions(), ...(options.auth.enabled ? {} : { projectRoot: workspaceRoot }) }),
     ...(options.stateDir ? { homeDir: options.stateDir } : {}),
   });
   // Opt-in sweep (archiveIdleDays; 0 = off). Deferred so it never delays startup; failures are ignored.
-  setTimeout(() => { try { archiveIdleExceptAgentThreads(getSettings().archiveIdleDays, options.dbPath, options.stateDir); } catch { /* best effort */ } }, 0).unref();
+  setTimeout(() => { try { void archiveIdleExceptAgentThreads(getSettings().archiveIdleDays, options.dbPath, options.stateDir, options.stores?.sentinels).catch(() => undefined); } catch { /* best effort */ } }, 0).unref();
   const engagements = new EngagementStore({ workspace: options.workspace ?? process.cwd(), dbPath: options.dbPath, ...(options.stateDir ? { stateDir: options.stateDir } : {}) });
   const operator = new WebOperatorServices({ allowChatGptPlan: !options.auth.enabled, updates: options.updates });
   let workflows: WebWorkflowService | undefined;
@@ -66,13 +66,13 @@ export async function createWorkspaceServices(options: Options) {
     if (failure) throw failure;
   };
   try {
-    workflows = new WebWorkflowService({ dbPath: options.dbPath });
+    workflows = new WebWorkflowService({ dbPath: options.dbPath, ...(options.stores ? { store: options.stores.workflows } : {}) });
     const workflow = workflows;
     gateway.attachWorkflowLifecycle({ invoke: (sessionId, name, args, capabilities) => workflow.invokeLifecycle(sessionId, name, args) });
     engine = new WorkflowEngineService({ token: options.engineBearer ?? options.controlToken, workspace: options.workspace, allowApply: options.allowApply, dbPath: options.dbPath, timeCapMs: options.timeCapMs, costCapUsd: options.costCapUsd }, { gateway, workflows: workflow });
     await engine.ready;
     github = new GitHubPublicationAuth();
-    sentinels = new WebSentinelService({ ...(options.mayPollSentinels ? { mayPoll: options.mayPollSentinels } : {}), metrics: appendRunMetric, dbPath: options.dbPath, missions: {
+    sentinels = new WebSentinelService({ ...(options.mayPollSentinels ? { mayPoll: options.mayPollSentinels } : {}), ...(options.stores ? { stores: options.stores } : {}), metrics: appendRunMetric, dbPath: options.dbPath, missions: {
       // `workspacePath` is not a create-time field of the gateway; it is applied right after, and the first send waits for it.
       create: input => createMission(gateway, input),
       send: (id, text, author, mode, automated) => sendToMission(gateway, id, text, author, mode, automated),

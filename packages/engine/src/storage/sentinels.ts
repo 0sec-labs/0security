@@ -16,24 +16,24 @@ import {
 export class SentinelStoreError extends Error {
   constructor(message: string, readonly statusCode: number) { super(message); this.name = "SentinelStoreError"; }
 }
-const MAX_REVISIONS_PER_FILE = 100;
-const MAX_ACTIVATIONS_LIST = 200;
-const MAX_TRIGGERS_PER_SENTINEL = 50;
+export const MAX_REVISIONS_PER_FILE = 100;
+export const MAX_ACTIVATIONS_LIST = 200;
+export const MAX_TRIGGERS_PER_SENTINEL = 50;
 /** Per trigger: oldest entries are dropped first. Room for the 1,000 open pull requests one poll reads, with headroom for ones that fell out of that window. */
-const MAX_CURSOR_ENTRIES = 3000;
+export const MAX_CURSOR_ENTRIES = 3000;
 /** A trigger claim only covers the launch itself; an older one belongs to a crashed engine. */
 export const SENTINEL_CLAIM_STALE_MS = 600_000;
-const MAX_TURNS_LIST = 200;
-interface SkippedTurnInput { agentId: string; origin: Exclude<AgentTurnOrigin, "legacy">; detail: AgentTurnOriginDetail; triggerId?: string; sessionId?: string; idempotencyKey?: string; reason: string; nowIso: string }
-const parseRow = <T>(value: unknown, key: string): T => JSON.parse(String((value as Record<string, unknown>)[key])) as T;
+export const MAX_TURNS_LIST = 200;
+export interface SkippedTurnInput { agentId: string; origin: Exclude<AgentTurnOrigin, "legacy">; detail: AgentTurnOriginDetail; triggerId?: string; sessionId?: string; idempotencyKey?: string; reason: string; nowIso: string }
+export const parseRow = <T>(value: unknown, key: string): T => JSON.parse(String((value as Record<string, unknown>)[key])) as T;
 /** Files from removed features: stored rows stay untouched but are not listed. */
-const HIDDEN_FILES = new Set(["CREW.md"]);
+export const HIDDEN_FILES = new Set(["CREW.md"]);
 /** Stored Sentinels may carry removed fields (budget caps, pause reason, scope, an old settings block); they are dropped on read. Rows are never rewritten here. */
-const parseSentinelRow = (value: unknown): Sentinel => { const { crew: _removed, ...sentinel } = parseRow<Sentinel & { crew?: unknown }>(value, "sentinel_json"); const folder = folderFromRetiredScope(sentinel as { folder?: unknown; scope?: unknown }); const kept = { ...dropAccessFields(sentinel), folder } as unknown as Sentinel & { memory?: { enabled?: boolean; autoLearn?: unknown } }; const memory = kept.memory && "autoLearn" in kept.memory ? (({ autoLearn: _dropped, ...rest }) => rest)(kept.memory) : kept.memory; return { ...kept, ...(memory ? { memory } : {}), ...(kept.reviewedFingerprint ? { reviewedFingerprint: dropScopeFromFingerprint(kept.reviewedFingerprint) } : {}), ...(kept.homeFingerprint ? { homeFingerprint: dropScopeFromFingerprint(kept.homeFingerprint) } : {}) } as Sentinel; };
-const invalid = (error: unknown): never => { throw new SentinelStoreError(error instanceof Error ? error.message : "Invalid Sentinel.", 400); };
+export const parseSentinelRow = (value: unknown): Sentinel => { const { crew: _removed, ...sentinel } = parseRow<Sentinel & { crew?: unknown }>(value, "sentinel_json"); const folder = folderFromRetiredScope(sentinel as { folder?: unknown; scope?: unknown }); const kept = { ...dropAccessFields(sentinel), folder } as unknown as Sentinel & { memory?: { enabled?: boolean; autoLearn?: unknown } }; const memory = kept.memory && "autoLearn" in kept.memory ? (({ autoLearn: _dropped, ...rest }) => rest)(kept.memory) : kept.memory; return { ...kept, ...(memory ? { memory } : {}), ...(kept.reviewedFingerprint ? { reviewedFingerprint: dropScopeFromFingerprint(kept.reviewedFingerprint) } : {}), ...(kept.homeFingerprint ? { homeFingerprint: dropScopeFromFingerprint(kept.homeFingerprint) } : {}) } as Sentinel; };
+export const invalid = (error: unknown): never => { throw new SentinelStoreError(error instanceof Error ? error.message : "Invalid Sentinel.", 400); };
 
-const turnOriginOf = (kind: SentinelActivation["trigger"]["kind"]): Exclude<AgentTurnOrigin, "legacy" | "promote"> => kind === "webhook" ? "webhook" : kind === "bitbucket-pr" ? "bitbucket" : kind === "github-pr" || kind === "release" || kind === "check-completed" || kind === "deployment-status" ? "github" : kind === "manual" ? "user" : "schedule";
-function turnFromRow(value: unknown): AgentTurn {
+export const turnOriginOf = (kind: SentinelActivation["trigger"]["kind"]): Exclude<AgentTurnOrigin, "legacy" | "promote"> => kind === "webhook" ? "webhook" : kind === "bitbucket-pr" ? "bitbucket" : kind === "github-pr" || kind === "release" || kind === "check-completed" || kind === "deployment-status" ? "github" : kind === "manual" ? "user" : "schedule";
+export function turnFromRow(value: unknown): AgentTurn {
   const r = value as Record<string, unknown>;
   const text = (key: string) => r[key] === null || r[key] === undefined ? undefined : String(r[key]);
   const number = (key: string) => r[key] === null || r[key] === undefined ? undefined : Number(r[key]);
@@ -46,7 +46,7 @@ function turnFromRow(value: unknown): AgentTurn {
   };
 }
 /** An activation from before the ledger (or one the ledger never saw) read as a turn. The row itself is never rewritten. */
-function projectActivation(a: SentinelActivation): AgentTurn {
+export function projectActivation(a: SentinelActivation): AgentTurn {
   const automationId = a.automationId ?? a.trigger.automationId;
   return {
     id: `legacy:${a.id}`, agentId: a.sentinelId, origin: "legacy",
@@ -55,6 +55,115 @@ function projectActivation(a: SentinelActivation): AgentTurn {
     ...(a.missionId ? { sessionId: a.missionId } : {}), ...(a.trigger.triggerId ? { triggerId: a.trigger.triggerId } : {}), ...(a.costUsd !== undefined ? { costUsd: a.costUsd } : {}),
     ...(a.error ? { error: a.error } : {}), ...(a.status === "skipped" && a.error ? { skippedReason: a.error } : {}), ...(a.note ? { note: a.note } : {}), ...(a.ownerPid !== undefined ? { ownerPid: a.ownerPid } : {}), ...(a.finishedAt ? { finishedAt: a.finishedAt } : {}),
   };
+}
+
+/** Validates a new trigger's shape. Throws SentinelStoreError (400) for a bad one. */
+export function parseSentinelTriggerInput(value: unknown) {
+  const parsed = SentinelTriggerCreateSchema.safeParse(value);
+  if (!parsed.success) return invalid(new Error(parsed.error.issues.map(issue => `${issue.path.join(".") || "trigger"}: ${issue.message}`).join("; ")));
+  const input = parsed.data;
+  if (input.kind === "schedule" && !input.schedule) throw new SentinelStoreError("Schedule triggers need a schedule.", 400);
+  if (input.kind === "github-pr" && !input.github) throw new SentinelStoreError("GitHub PR triggers need a repository.", 400);
+  if (input.kind !== "schedule" && input.schedule) throw new SentinelStoreError("Only schedule triggers take a schedule.", 400);
+  if (input.kind !== "github-pr" && input.github) throw new SentinelStoreError("Only GitHub PR triggers take a repository.", 400);
+  if (input.kind === "release" && !input.release) throw new SentinelStoreError("Release triggers need a repository.", 400);
+  if (input.kind === "check-completed" && !input.check) throw new SentinelStoreError("Check triggers need a repository.", 400);
+  if (input.kind !== "release" && input.release) throw new SentinelStoreError("Only release triggers take release settings.", 400);
+  if (input.kind !== "check-completed" && input.check) throw new SentinelStoreError("Only check triggers take check settings.", 400);
+  if (input.kind === "webhook" && !input.webhook) throw new SentinelStoreError("Webhook triggers need settings.", 400);
+  if (input.kind !== "webhook" && input.webhook) throw new SentinelStoreError("Only webhook triggers take webhook settings.", 400);
+  if (input.kind === "bitbucket-pr" && !input.bitbucket) throw new SentinelStoreError("Bitbucket pull request triggers need a repository.", 400);
+  if (input.kind !== "bitbucket-pr" && input.bitbucket) throw new SentinelStoreError("Only Bitbucket pull request triggers take Bitbucket settings.", 400);
+  if (input.kind === "deployment-status" && !input.deploymentStatus) throw new SentinelStoreError("Deployment status triggers need a deployment status config.", 400);
+  if (input.kind !== "deployment-status" && input.deploymentStatus) throw new SentinelStoreError("Only deployment status triggers take deployment status settings.", 400);
+  return input;
+}
+/** The row a new trigger is stored as. */
+export function newSentinelTrigger(sentinelId: string, input: ReturnType<typeof parseSentinelTriggerInput>, nowMs: number): SentinelTrigger {
+  const stamp = new Date(nowMs).toISOString();
+  const trigger: SentinelTrigger = {
+    id: randomUUID(), sentinelId, automationId: input.automationId, kind: input.kind, enabled: input.enabled, version: 1,
+    ...(input.dailyBudgetUsd ? { dailyBudgetUsd: input.dailyBudgetUsd } : {}), ...(input.monthlyBudgetUsd ? { monthlyBudgetUsd: input.monthlyBudgetUsd } : {}),
+    ...(input.runBudgetUsd !== undefined ? { runBudgetUsd: input.runBudgetUsd } : {}), ...(input.runModel ? { runModel: input.runModel } : {}),
+    ...(input.schedule ? { schedule: input.schedule } : {}), ...(input.github ? { github: input.github } : {}),
+    ...(input.release ? { release: input.release } : {}), ...(input.check ? { check: input.check } : {}), ...(input.webhook ? { webhook: input.webhook } : {}), ...(input.bitbucket ? { bitbucket: input.bitbucket } : {}),
+    ...(input.deploymentStatus ? { deploymentStatus: input.deploymentStatus } : {}),
+    nextFireAt: input.schedule ? new Date(nextSentinelFire(input.schedule, nowMs)).toISOString() : input.github || input.release || input.check || input.bitbucket || input.deploymentStatus ? stamp : null,
+    createdAt: stamp, updatedAt: stamp,
+  };
+  return trigger;
+}
+export type SentinelTriggerPatch = { dailyBudgetUsd?: number | null; monthlyBudgetUsd?: number | null; runBudgetUsd?: number; runModel?: unknown; enabled?: boolean; schedule?: unknown; github?: unknown; release?: unknown; check?: unknown; webhook?: unknown; bitbucket?: unknown; deploymentStatus?: unknown };
+/** An edited trigger. Editing timing or source never silently keeps a trigger enabled; the caller re-enables explicitly. */
+export function updatedSentinelTrigger(current: SentinelTrigger | null, patch: SentinelTriggerPatch, expectedVersion: number | undefined, nowMs: number): SentinelTrigger {
+  if (!current) throw new SentinelStoreError("Trigger not found.", 404);
+  if (expectedVersion !== undefined && current.version !== expectedVersion) throw new SentinelStoreError("Trigger changed. Reload before saving.", 409);
+  if (current.activeClaim) throw new SentinelStoreError("Trigger is launching a run; try again in a moment.", 409);
+  const merged = SentinelTriggerCreateSchema.safeParse({ automationId: current.automationId, kind: current.kind, schedule: patch.schedule ?? current.schedule, github: patch.github ?? current.github, release: patch.release ?? current.release, check: patch.check ?? current.check, webhook: patch.webhook ?? current.webhook, bitbucket: patch.bitbucket ?? current.bitbucket, deploymentStatus: patch.deploymentStatus ?? current.deploymentStatus, dailyBudgetUsd: patch.dailyBudgetUsd === undefined ? current.dailyBudgetUsd : patch.dailyBudgetUsd, monthlyBudgetUsd: patch.monthlyBudgetUsd === undefined ? current.monthlyBudgetUsd : patch.monthlyBudgetUsd, runBudgetUsd: patch.runBudgetUsd ?? current.runBudgetUsd, runModel: patch.runModel ?? current.runModel, enabled: patch.enabled ?? current.enabled });
+  if (!merged.success) return invalid(new Error(merged.error.issues.map(issue => issue.message).join("; ")));
+  const changedSource = patch.runBudgetUsd !== undefined || patch.runModel !== undefined || patch.schedule !== undefined || patch.github !== undefined || patch.release !== undefined || patch.check !== undefined || patch.webhook !== undefined || patch.bitbucket !== undefined || patch.deploymentStatus !== undefined;
+  const enabled = changedSource && patch.enabled === undefined ? false : merged.data.enabled;
+  const { dailyBudgetUsd: _oldDaily, monthlyBudgetUsd: _oldMonthly, ...kept } = current;
+  return {
+    ...kept, ...(merged.data.dailyBudgetUsd ? { dailyBudgetUsd: merged.data.dailyBudgetUsd } : {}), ...(merged.data.monthlyBudgetUsd ? { monthlyBudgetUsd: merged.data.monthlyBudgetUsd } : {}), ...(merged.data.runBudgetUsd !== undefined ? { runBudgetUsd: merged.data.runBudgetUsd } : {}), ...(merged.data.runModel ? { runModel: merged.data.runModel } : {}), enabled, version: current.version + 1, updatedAt: new Date(nowMs).toISOString(),
+    ...(merged.data.schedule ? { schedule: merged.data.schedule } : {}), ...(merged.data.github ? { github: merged.data.github } : {}),
+    ...(merged.data.release ? { release: merged.data.release } : {}), ...(merged.data.check ? { check: merged.data.check } : {}), ...(merged.data.webhook ? { webhook: merged.data.webhook } : {}), ...(merged.data.bitbucket ? { bitbucket: merged.data.bitbucket } : {}), ...(merged.data.deploymentStatus ? { deploymentStatus: merged.data.deploymentStatus } : {}),
+    nextFireAt: merged.data.schedule ? new Date(nextSentinelFire(merged.data.schedule, nowMs)).toISOString() : merged.data.github || merged.data.release || merged.data.check || merged.data.bitbucket || merged.data.deploymentStatus ? new Date(nowMs).toISOString() : null,
+    lastStatus: enabled ? "scheduled" : "paused", lastError: undefined, ...(enabled && !current.enabled ? { consecutiveFailures: 0 } : {}),
+    ...(changedSource ? { cursor: undefined } : {}),
+  };
+}
+/** The trigger made due now, or null when it is off or busy. */
+export function checkRequestedSentinelTrigger(current: SentinelTrigger | null, nowMs: number): SentinelTrigger | null {
+  if (!current?.enabled || current.activeClaim) return null;
+  return { ...current, nextFireAt: new Date(nowMs).toISOString(), version: current.version + 1, updatedAt: new Date(nowMs).toISOString() };
+}
+/** The claimed trigger, or null when it is not due or someone else holds a fresh claim. */
+export function claimedSentinelTrigger(current: SentinelTrigger | null, nextFireAt: string | null, nowMs: number): SentinelTrigger | null {
+  if (!current?.enabled || !current.nextFireAt || Date.parse(current.nextFireAt) > nowMs) return null;
+  if (current.activeClaim) {
+    const claimedAt = Date.parse(current.updatedAt);
+    if (nowMs - claimedAt < SENTINEL_CLAIM_STALE_MS) return null;
+  }
+  return { ...current, activeClaim: randomUUID(), nextFireAt, version: current.version + 1, lastStatus: "starting", lastError: undefined, updatedAt: new Date(nowMs).toISOString() };
+}
+export type SentinelTriggerRelease = { enabled?: boolean; lastStatus?: string; lastError?: string; lastActivationId?: string; cursor?: Record<string, string>; nextFireAt?: string | null };
+/** The released trigger, or null when the claim is not the one held. */
+export function releasedSentinelTrigger(current: SentinelTrigger | null, claim: string, update: SentinelTriggerRelease, nowMs: number): SentinelTrigger | null {
+  if (!current || current.activeClaim !== claim) return null;
+  const { activeClaim: _claim, ...rest } = current;
+  const cursor = update.cursor ? Object.fromEntries(Object.entries(update.cursor).slice(-MAX_CURSOR_ENTRIES)) : current.cursor;
+  const failing = !current.enabled && current.lastStatus === "failing";
+  return {
+    ...rest, ...update, ...(cursor ? { cursor } : {}),
+    ...(failing ? { lastStatus: current.lastStatus, ...(current.lastError !== undefined ? { lastError: current.lastError } : { lastError: undefined }) } : {}),
+    enabled: current.enabled && update.enabled !== false, version: current.version + 1, updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+export type SentinelTurnResult = { status: "completed" | "failed" | "cancelled"; error?: string; countsAsFailure?: boolean };
+/** A finished turn's outcome written onto its trigger, with the circuit breaker applied. */
+export function notedSentinelTrigger(current: SentinelTrigger, result: SentinelTurnResult, nowMs: number, failureLimit: number): { trigger: SentinelTrigger; disabled: boolean } {
+  const failed = result.status === "failed" && result.countsAsFailure !== false;
+  if (!current.enabled && current.lastStatus === "failing") {
+    const streak = failed ? (current.consecutiveFailures ?? 0) + 1 : current.consecutiveFailures ?? 0;
+    return { trigger: { ...current, consecutiveFailures: streak, updatedAt: new Date(nowMs).toISOString() }, disabled: false };
+  }
+  const streak = result.status === "completed" ? 0 : failed ? (current.consecutiveFailures ?? 0) + 1 : current.consecutiveFailures ?? 0;
+  const disabled = failed && streak >= failureLimit && current.enabled;
+  return {
+    trigger: {
+      ...current, consecutiveFailures: streak, enabled: disabled ? false : current.enabled, updatedAt: new Date(nowMs).toISOString(),
+      lastStatus: disabled ? "failing" : result.status,
+      ...(disabled ? { lastError: `Turned off after ${failureLimit} failed turns in a row.${result.error ? ` Last error: ${result.error}` : ""}`.slice(0, 1000) } : result.error ? { lastError: result.error.slice(0, 1000) } : { lastError: undefined }),
+    },
+    disabled,
+  };
+}
+/** Checks a file write before it is stored. */
+export function checkSentinelFile(path: string, content: string): void {
+  const parsedPath = SentinelFilePathSchema.safeParse(path);
+  if (!parsedPath.success) throw new SentinelStoreError(parsedPath.error.issues[0]?.message ?? "Invalid file path.", 400);
+  if (typeof content !== "string" || new TextEncoder().encode(content).byteLength > SENTINEL_MAX_FILE_BYTES) throw new SentinelStoreError("Files must be at most 64 KiB of text.", 400);
 }
 
 /** Seed files for a new Sentinel. AGENTS.md is the charter (role, hard limits); NOTES.md is memory. */
@@ -305,26 +414,13 @@ export class SentinelStore {
    * Writes a finished turn's outcome onto its trigger (replacing the "running" status the launch left behind) and applies
    * the circuit breaker: after TRIGGER_FAILURE_LIMIT failures in a row the trigger turns itself off with `failing`.
    */
-  noteTurnResult(triggerId: string, result: { status: "completed" | "failed" | "cancelled"; error?: string; countsAsFailure?: boolean }, nowMs = Date.now()): { trigger: SentinelTrigger; disabled: boolean } | null {
+  noteTurnResult(triggerId: string, result: SentinelTurnResult, nowMs = Date.now()): { trigger: SentinelTrigger; disabled: boolean } | null {
     return this.#db.transaction(() => {
       const current = this.getTrigger(triggerId);
       if (!current) return null;
-      const failed = result.status === "failed" && result.countsAsFailure !== false;
-      if (!current.enabled && current.lastStatus === "failing") {
-        const streak = failed ? (current.consecutiveFailures ?? 0) + 1 : current.consecutiveFailures ?? 0;
-        const next: SentinelTrigger = { ...current, consecutiveFailures: streak, updatedAt: new Date(nowMs).toISOString() };
-        this.#writeTrigger(next);
-        return { trigger: next, disabled: false };
-      }
-      const streak = result.status === "completed" ? 0 : failed ? (current.consecutiveFailures ?? 0) + 1 : current.consecutiveFailures ?? 0;
-      const disabled = failed && streak >= SentinelStore.TRIGGER_FAILURE_LIMIT && current.enabled;
-      const next: SentinelTrigger = {
-        ...current, consecutiveFailures: streak, enabled: disabled ? false : current.enabled, updatedAt: new Date(nowMs).toISOString(),
-        lastStatus: disabled ? "failing" : result.status,
-        ...(disabled ? { lastError: `Turned off after ${SentinelStore.TRIGGER_FAILURE_LIMIT} failed turns in a row.${result.error ? ` Last error: ${result.error}` : ""}`.slice(0, 1000) } : result.error ? { lastError: result.error.slice(0, 1000) } : { lastError: undefined }),
-      };
-      this.#writeTrigger(next);
-      return { trigger: next, disabled };
+      const noted = notedSentinelTrigger(current, result, nowMs, SentinelStore.TRIGGER_FAILURE_LIMIT);
+      this.#writeTrigger(noted.trigger);
+      return noted;
     }).immediate();
   }
   getTurnByKey(agentId: string, idempotencyKey: string): AgentTurn | null {
@@ -431,9 +527,7 @@ export class SentinelStore {
     return this.#db.transaction(() => { this.#require(sentinelId); return this.#putFile(sentinelId, path, content, expectedRevision, authorKind, author); })();
   }
   #putFile(sentinelId: string, path: string, content: string, expectedRevision: number | null, authorKind: SentinelFileAuthorKind, author: string): SentinelFile {
-    const parsedPath = SentinelFilePathSchema.safeParse(path);
-    if (!parsedPath.success) throw new SentinelStoreError(parsedPath.error.issues[0]?.message ?? "Invalid file path.", 400);
-    if (typeof content !== "string" || new TextEncoder().encode(content).byteLength > SENTINEL_MAX_FILE_BYTES) throw new SentinelStoreError("Files must be at most 64 KiB of text.", 400);
+    checkSentinelFile(path, content);
     const current = this.getFile(sentinelId, path);
     if (current && expectedRevision !== current.revision) throw new SentinelStoreError("File changed. Reload before saving.", 409);
     if (!current && expectedRevision !== null) throw new SentinelStoreError("File not found.", 404);
@@ -477,61 +571,19 @@ export class SentinelStore {
   }
   /** `automationOwner` is checked by the caller (the workflow store lives elsewhere); this validates shape and availability. */
   createTrigger(sentinelId: string, value: unknown, nowMs = Date.now()): SentinelTrigger {
-    const parsed = SentinelTriggerCreateSchema.safeParse(value);
-    if (!parsed.success) return invalid(new Error(parsed.error.issues.map(issue => `${issue.path.join(".") || "trigger"}: ${issue.message}`).join("; ")));
-    const input = parsed.data;
-    if (input.kind === "schedule" && !input.schedule) throw new SentinelStoreError("Schedule triggers need a schedule.", 400);
-    if (input.kind === "github-pr" && !input.github) throw new SentinelStoreError("GitHub PR triggers need a repository.", 400);
-    if (input.kind !== "schedule" && input.schedule) throw new SentinelStoreError("Only schedule triggers take a schedule.", 400);
-    if (input.kind !== "github-pr" && input.github) throw new SentinelStoreError("Only GitHub PR triggers take a repository.", 400);
-    if (input.kind === "release" && !input.release) throw new SentinelStoreError("Release triggers need a repository.", 400);
-    if (input.kind === "check-completed" && !input.check) throw new SentinelStoreError("Check triggers need a repository.", 400);
-    if (input.kind !== "release" && input.release) throw new SentinelStoreError("Only release triggers take release settings.", 400);
-    if (input.kind !== "check-completed" && input.check) throw new SentinelStoreError("Only check triggers take check settings.", 400);
-    if (input.kind === "webhook" && !input.webhook) throw new SentinelStoreError("Webhook triggers need settings.", 400);
-    if (input.kind !== "webhook" && input.webhook) throw new SentinelStoreError("Only webhook triggers take webhook settings.", 400);
-    if (input.kind === "bitbucket-pr" && !input.bitbucket) throw new SentinelStoreError("Bitbucket pull request triggers need a repository.", 400);
-    if (input.kind !== "bitbucket-pr" && input.bitbucket) throw new SentinelStoreError("Only Bitbucket pull request triggers take Bitbucket settings.", 400);
-    if (input.kind === "deployment-status" && !input.deploymentStatus) throw new SentinelStoreError("Deployment status triggers need a deployment status config.", 400);
-    if (input.kind !== "deployment-status" && input.deploymentStatus) throw new SentinelStoreError("Only deployment status triggers take deployment status settings.", 400);
+    const input = parseSentinelTriggerInput(value);
     return this.#db.transaction(() => {
       this.#require(sentinelId);
       if (this.listTriggers(sentinelId).length >= MAX_TRIGGERS_PER_SENTINEL) throw new SentinelStoreError("Trigger limit reached.", 409);
-      const stamp = new Date(nowMs).toISOString();
-      const trigger: SentinelTrigger = {
-        id: randomUUID(), sentinelId, automationId: input.automationId, kind: input.kind, enabled: input.enabled, version: 1,
-        ...(input.dailyBudgetUsd ? { dailyBudgetUsd: input.dailyBudgetUsd } : {}), ...(input.monthlyBudgetUsd ? { monthlyBudgetUsd: input.monthlyBudgetUsd } : {}),
-        ...(input.runBudgetUsd !== undefined ? { runBudgetUsd: input.runBudgetUsd } : {}), ...(input.runModel ? { runModel: input.runModel } : {}),
-        ...(input.schedule ? { schedule: input.schedule } : {}), ...(input.github ? { github: input.github } : {}),
-        ...(input.release ? { release: input.release } : {}), ...(input.check ? { check: input.check } : {}), ...(input.webhook ? { webhook: input.webhook } : {}), ...(input.bitbucket ? { bitbucket: input.bitbucket } : {}),
-        ...(input.deploymentStatus ? { deploymentStatus: input.deploymentStatus } : {}),
-        nextFireAt: input.schedule ? new Date(nextSentinelFire(input.schedule, nowMs)).toISOString() : input.github || input.release || input.check || input.bitbucket || input.deploymentStatus ? stamp : null,
-        createdAt: stamp, updatedAt: stamp,
-      };
+      const trigger = newSentinelTrigger(sentinelId, input, nowMs);
       this.#writeTrigger(trigger, true);
       return trigger;
     })();
   }
   /** Editing timing or source never silently keeps a trigger enabled; the caller re-enables explicitly. */
-  updateTrigger(id: string, patch: { dailyBudgetUsd?: number | null; monthlyBudgetUsd?: number | null; runBudgetUsd?: number; runModel?: unknown; enabled?: boolean; schedule?: unknown; github?: unknown; release?: unknown; check?: unknown; webhook?: unknown; bitbucket?: unknown; deploymentStatus?: unknown }, expectedVersion?: number, nowMs = Date.now()): SentinelTrigger {
+  updateTrigger(id: string, patch: SentinelTriggerPatch, expectedVersion?: number, nowMs = Date.now()): SentinelTrigger {
     return this.#db.transaction(() => {
-      const current = this.getTrigger(id);
-      if (!current) throw new SentinelStoreError("Trigger not found.", 404);
-      if (expectedVersion !== undefined && current.version !== expectedVersion) throw new SentinelStoreError("Trigger changed. Reload before saving.", 409);
-      if (current.activeClaim) throw new SentinelStoreError("Trigger is launching a run; try again in a moment.", 409);
-      const merged = SentinelTriggerCreateSchema.safeParse({ automationId: current.automationId, kind: current.kind, schedule: patch.schedule ?? current.schedule, github: patch.github ?? current.github, release: patch.release ?? current.release, check: patch.check ?? current.check, webhook: patch.webhook ?? current.webhook, bitbucket: patch.bitbucket ?? current.bitbucket, deploymentStatus: patch.deploymentStatus ?? current.deploymentStatus, dailyBudgetUsd: patch.dailyBudgetUsd === undefined ? current.dailyBudgetUsd : patch.dailyBudgetUsd, monthlyBudgetUsd: patch.monthlyBudgetUsd === undefined ? current.monthlyBudgetUsd : patch.monthlyBudgetUsd, runBudgetUsd: patch.runBudgetUsd ?? current.runBudgetUsd, runModel: patch.runModel ?? current.runModel, enabled: patch.enabled ?? current.enabled });
-      if (!merged.success) return invalid(new Error(merged.error.issues.map(issue => issue.message).join("; ")));
-      const changedSource = patch.runBudgetUsd !== undefined || patch.runModel !== undefined || patch.schedule !== undefined || patch.github !== undefined || patch.release !== undefined || patch.check !== undefined || patch.webhook !== undefined || patch.bitbucket !== undefined || patch.deploymentStatus !== undefined;
-      const enabled = changedSource && patch.enabled === undefined ? false : merged.data.enabled;
-      const { dailyBudgetUsd: _oldDaily, monthlyBudgetUsd: _oldMonthly, ...kept } = current;
-      const next: SentinelTrigger = {
-        ...kept, ...(merged.data.dailyBudgetUsd ? { dailyBudgetUsd: merged.data.dailyBudgetUsd } : {}), ...(merged.data.monthlyBudgetUsd ? { monthlyBudgetUsd: merged.data.monthlyBudgetUsd } : {}), ...(merged.data.runBudgetUsd !== undefined ? { runBudgetUsd: merged.data.runBudgetUsd } : {}), ...(merged.data.runModel ? { runModel: merged.data.runModel } : {}), enabled, version: current.version + 1, updatedAt: new Date(nowMs).toISOString(),
-        ...(merged.data.schedule ? { schedule: merged.data.schedule } : {}), ...(merged.data.github ? { github: merged.data.github } : {}),
-        ...(merged.data.release ? { release: merged.data.release } : {}), ...(merged.data.check ? { check: merged.data.check } : {}), ...(merged.data.webhook ? { webhook: merged.data.webhook } : {}), ...(merged.data.bitbucket ? { bitbucket: merged.data.bitbucket } : {}), ...(merged.data.deploymentStatus ? { deploymentStatus: merged.data.deploymentStatus } : {}),
-        nextFireAt: merged.data.schedule ? new Date(nextSentinelFire(merged.data.schedule, nowMs)).toISOString() : merged.data.github || merged.data.release || merged.data.check || merged.data.bitbucket || merged.data.deploymentStatus ? new Date(nowMs).toISOString() : null,
-        lastStatus: enabled ? "scheduled" : "paused", lastError: undefined, ...(enabled && !current.enabled ? { consecutiveFailures: 0 } : {}),
-        ...(changedSource ? { cursor: undefined } : {}),
-      };
+      const next = updatedSentinelTrigger(this.getTrigger(id), patch, expectedVersion, nowMs);
       this.#writeTrigger(next);
       return next;
     }).immediate();
@@ -539,10 +591,8 @@ export class SentinelStore {
   /** Makes an enabled, idle trigger due now ("Check now"). Returns the trigger, or null when it is off or busy. */
   requestCheck(id: string, nowMs = Date.now()): SentinelTrigger | null {
     return this.#db.transaction(() => {
-      const current = this.getTrigger(id);
-      if (!current?.enabled || current.activeClaim) return null;
-      const next: SentinelTrigger = { ...current, nextFireAt: new Date(nowMs).toISOString(), version: current.version + 1, updatedAt: new Date(nowMs).toISOString() };
-      this.#writeTrigger(next);
+      const next = checkRequestedSentinelTrigger(this.getTrigger(id), nowMs);
+      if (next) this.#writeTrigger(next);
       return next;
     }).immediate();
   }
@@ -561,30 +611,15 @@ export class SentinelStore {
    */
   claimTrigger(id: string, nextFireAt: string | null, nowMs = Date.now()): SentinelTrigger | null {
     return this.#db.transaction(() => {
-      const current = this.getTrigger(id);
-      if (!current?.enabled || !current.nextFireAt || Date.parse(current.nextFireAt) > nowMs) return null;
-      if (current.activeClaim) {
-        const claimedAt = Date.parse(current.updatedAt);
-        if (nowMs - claimedAt < SENTINEL_CLAIM_STALE_MS) return null;
-      }
-      const next: SentinelTrigger = { ...current, activeClaim: randomUUID(), nextFireAt, version: current.version + 1, lastStatus: "starting", lastError: undefined, updatedAt: new Date(nowMs).toISOString() };
-      this.#writeTrigger(next);
+      const next = claimedSentinelTrigger(this.getTrigger(id), nextFireAt, nowMs);
+      if (next) this.#writeTrigger(next);
       return next;
     }).immediate();
   }
-  releaseTrigger(id: string, claim: string, update: { enabled?: boolean; lastStatus?: string; lastError?: string; lastActivationId?: string; cursor?: Record<string, string>; nextFireAt?: string | null }, nowMs = Date.now()): SentinelTrigger | null {
+  releaseTrigger(id: string, claim: string, update: SentinelTriggerRelease, nowMs = Date.now()): SentinelTrigger | null {
     return this.#db.transaction(() => {
-      const current = this.getTrigger(id);
-      if (!current || current.activeClaim !== claim) return null;
-      const { activeClaim: _claim, ...rest } = current;
-      const cursor = update.cursor ? Object.fromEntries(Object.entries(update.cursor).slice(-MAX_CURSOR_ENTRIES)) : current.cursor;
-      const failing = !current.enabled && current.lastStatus === "failing";
-      const next: SentinelTrigger = {
-        ...rest, ...update, ...(cursor ? { cursor } : {}),
-        ...(failing ? { lastStatus: current.lastStatus, ...(current.lastError !== undefined ? { lastError: current.lastError } : { lastError: undefined }) } : {}),
-        enabled: current.enabled && update.enabled !== false, version: current.version + 1, updatedAt: new Date(nowMs).toISOString(),
-      };
-      this.#writeTrigger(next);
+      const next = releasedSentinelTrigger(this.getTrigger(id), claim, update, nowMs);
+      if (next) this.#writeTrigger(next);
       return next;
     }).immediate();
   }

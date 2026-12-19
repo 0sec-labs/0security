@@ -147,7 +147,7 @@ export interface SentinelRedteamOptions {
   /** The console's project folder: configs resolve inside it and only its watches fire. */
   root: string;
   jobs: RedteamJobs;
-  sentinel: (id: string) => Sentinel | undefined;
+  sentinel: (id: string) => Sentinel | undefined | Promise<Sentinel | undefined>;
   /** The state file; default sentinel-redteam.json in the 0 state folder. */
   file?: string;
   stateDir?: string;
@@ -275,7 +275,7 @@ export class SentinelRedteam {
       for (const watch of [...this.#watches]) {
         if (!watch.enabled || !watch.nextFireAt || watch.root !== this.#root || Date.parse(watch.nextFireAt) > nowMs) continue;
         watch.nextFireAt = this.#iso(nextSentinelFire(watch.schedule, nowMs));
-        if (this.options.sentinel(watch.sentinelId)?.status !== "active") { this.#save(); continue; }
+        if ((await this.options.sentinel(watch.sentinelId))?.status !== "active") { this.#save(); continue; }
         this.fire(watch, "schedule");
       }
     } finally { this.#ticking = false; }
@@ -346,7 +346,7 @@ export class SentinelRedteam {
   }
 
   async #alert(watch: Watch, outcome: Outcome): Promise<Outcome["alert"]> {
-    const sentinel = this.options.sentinel(watch.sentinelId);
+    const sentinel = await this.options.sentinel(watch.sentinelId);
     if (!watch.alertUrl || !sentinel) return undefined;
     if (sentinel.notifications.quiet) return "quiet";
     const controller = new AbortController();

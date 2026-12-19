@@ -161,7 +161,7 @@ export async function handleWebConsoleApiRequest(
     const repositories = await handleRepositoriesRequest(repositoryCatalogFor(github), path, method, requestUrl.searchParams);
     if (repositories) { json(res, repositories.status, repositories.data); return true; }
     if (path === "github" && method === "GET") { json(res, 200, { github: await github.status() }); return true; }
-    const webhookReply = handleWebhookConsoleRequest(path, method, webhook ?? {});
+    const webhookReply = await handleWebhookConsoleRequest(path, method, webhook ?? {});
     if (webhookReply) { json(res, webhookReply.status, webhookReply.data); return true; }
     if (path === "github/connect" && method === "POST") { json(res, 200, { github: await github.connect(input) }); return true; }
     if (path === "github/device-auth" && method === "POST") {

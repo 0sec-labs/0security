@@ -2,7 +2,8 @@ import { cancellationRetry } from "./cancellation-retry.js";
 import { usageTokens, type MetricSink } from "../run-metrics.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { SentinelStore, type SecurityWorkflowStore } from "@0/engine/storage";
+import type { SentinelDataStore, SentinelStore, WorkflowDefinitionStore } from "@0/engine/storage";
+import { SerialWork } from "./serial-work.js";
 import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { audit } from "./audit.js";
 import {
@@ -130,8 +131,8 @@ export interface LaunchOptions {
 interface Watch { activationId: string; stop(reason: string): Promise<void>; dispose(): void }
 
 export class SentinelRunner {
-  readonly #store: SentinelStore;
-  readonly #workflows: SecurityWorkflowStore;
+  readonly #store: SentinelDataStore;
+  readonly #workflows: WorkflowDefinitionStore;
   readonly #missions: SentinelMissionRuntime;
   readonly #gh: SentinelGhClient;
   readonly #now: () => number;
@@ -153,10 +154,14 @@ export class SentinelRunner {
   readonly #metrics: MetricSink | undefined;
   readonly #turns: AgentTurnDelivery;
   readonly #mayPoll: () => boolean;
+  readonly #sharedStore: boolean;
+  /** Activation writes from mission events, in event order. */
+  readonly #writes = new SerialWork();
 
-  constructor(options: { /** False on a replica that is not the leader: it skips due triggers so each runs once across replicas. */ mayPoll?: () => boolean; metrics?: MetricSink; store: SentinelStore; workflows: SecurityWorkflowStore; missions: SentinelMissionRuntime; gh?: SentinelGhClient; now?: () => number; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: { env?: NodeJS.ProcessEnv; reviewer?: BitbucketRunDeps["reviewer"] } }) {
+  constructor(options: { /** False on a replica that is not the leader: it skips due triggers so each runs once across replicas. */ mayPoll?: () => boolean; /** The store is shared by several replicas: another replica's pid says nothing here, so runs are not reconciled by pid (a database lease replaces this in phase 5). */ sharedStore?: boolean; metrics?: MetricSink; store: SentinelDataStore; workflows: WorkflowDefinitionStore; missions: SentinelMissionRuntime; gh?: SentinelGhClient; now?: () => number; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: { env?: NodeJS.ProcessEnv; reviewer?: BitbucketRunDeps["reviewer"] } }) {
     this.#metrics = options.metrics;
     this.#mayPoll = options.mayPoll ?? (() => true);
+    this.#sharedStore = options.sharedStore === true;
     this.#bitbucketEnv = options.bitbucket?.env; this.#bitbucketReviewer = options.bitbucket?.reviewer;
     this.#store = options.store; this.#workflows = options.workflows; this.#missions = options.missions;
     this.#executionProfile = options.executionProfile ?? (() => { try { return consoleExecutionProfile(); } catch { return "local"; } });
@@ -169,7 +174,7 @@ export class SentinelRunner {
   /** Starts the unref'd poll loop (default 15 s). Without it the runner only reacts to manual launches and explicit tick() calls. */
   start(pollIntervalMs = 15_000): void {
     if (this.#timer || this.#closed) return;
-    this.#observeHomes();
+    void this.#observeHomes();
     this.#timer = setInterval(() => { if (!this.#ticking) this.#pending = this.tick().catch(() => { /* A transient database error is retried on the next tick. */ }); }, pollIntervalMs);
     this.#timer.unref?.();
   }
@@ -178,6 +183,8 @@ export class SentinelRunner {
     if (this.#timer) clearInterval(this.#timer);
     await this.#pending;
     await this.settled();
+    await this.#writes.settled();
+    await this.#turns.settled();
     for (const watch of this.#watches.values()) watch.dispose();
     this.#watches.clear();
     this.#turns.dispose();
@@ -192,10 +199,10 @@ export class SentinelRunner {
     if (this.#closed || this.#ticking) return;
     this.#ticking = true;
     try {
-      this.#reconcile(nowMs);
-      this.#observeHomes();
+      if (!this.#sharedStore) await this.#reconcile(nowMs);
+      await this.#observeHomes();
       if (!this.#mayPoll()) return;
-      for (const trigger of this.#store.listDueTriggers(nowMs)) {
+      for (const trigger of await this.#store.listDueTriggers(nowMs)) {
         if (this.#closed) break;
         try { await this.#fire(trigger, nowMs); } catch { /* One broken trigger must not stall the others. */ }
       }
@@ -206,21 +213,21 @@ export class SentinelRunner {
   async checkNow(triggerId: string, via: "check" | "webhook" = "check"): Promise<boolean> {
     if (this.#closed) return false;
     const nowMs = this.#now();
-    const due = this.#store.requestCheck(triggerId, nowMs);
+    const due = await this.#store.requestCheck(triggerId, nowMs);
     if (!due) return false;
     await this.#fire(due, nowMs, via);
     return true;
   }
 
   /** Enabled pull request triggers that watch this repository (case-insensitive) and base branch. Used only to locate triggers for a webhook delivery. */
-  pullRequestTriggers(repo: string, baseBranch: string): SentinelTrigger[] {
-    return this.#store.listTriggers().filter(trigger => trigger.kind === "github-pr" && trigger.enabled && trigger.github
+  async pullRequestTriggers(repo: string, baseBranch: string): Promise<SentinelTrigger[]> {
+    return (await this.#store.listTriggers()).filter(trigger => trigger.kind === "github-pr" && trigger.enabled && trigger.github
       && trigger.github.repo.toLowerCase() === repo.toLowerCase() && (!trigger.github.baseBranch || trigger.github.baseBranch === baseBranch));
   }
 
   /** Enabled release and check triggers this event belongs to. Used only to locate triggers for a webhook delivery. */
-  eventTriggers(event: GithubEvent): SentinelTrigger[] {
-    return this.#store.listTriggers().filter(trigger => trigger.enabled && (
+  async eventTriggers(event: GithubEvent): Promise<SentinelTrigger[]> {
+    return (await this.#store.listTriggers()).filter(trigger => trigger.enabled && (
       trigger.kind === "release" ? trigger.release !== undefined && matchesRelease(trigger.release, event)
         : trigger.kind === "check-completed" ? trigger.check !== undefined && matchesCheck(trigger.check, event)
         : trigger.kind === "deployment-status" && trigger.deploymentStatus !== undefined && matchesDeploymentStatus(trigger.deploymentStatus, event)
@@ -231,7 +238,7 @@ export class SentinelRunner {
   async deliverEvent(triggerId: string, event: GithubEvent): Promise<boolean> {
     if (this.#closed) return false;
     const nowMs = this.#now();
-    const due = this.#store.requestCheck(triggerId, nowMs);
+    const due = await this.#store.requestCheck(triggerId, nowMs);
     if (!due) return false;
     await this.#fire(due, nowMs, "webhook", event);
     return true;
@@ -240,10 +247,10 @@ export class SentinelRunner {
   /** Starts one webhook trigger for a signed delivery. `key` is the delivery id; the same key never starts two runs. Resolves false when the trigger is off, not a webhook or busy. */
   async deliverSigned(triggerId: string, input: { key: string; fields: Record<string, string | number> }): Promise<boolean> {
     if (this.#closed) return false;
-    const current = this.#store.getTrigger(triggerId);
+    const current = await this.#store.getTrigger(triggerId);
     if (!current || current.kind !== "webhook" || !current.webhook) return false;
     const nowMs = this.#now();
-    const due = this.#store.requestCheck(triggerId, nowMs);
+    const due = await this.#store.requestCheck(triggerId, nowMs);
     if (!due) return false;
     await this.#fire(due, nowMs, "webhook", undefined, input);
     return true;
@@ -255,7 +262,7 @@ export class SentinelRunner {
    */
   async deliverBitbucket(triggerId: string, input: { eventKey: string; payload: unknown }): Promise<boolean> {
     if (this.#closed) return false;
-    const current = this.#store.getTrigger(triggerId);
+    const current = await this.#store.getTrigger(triggerId);
     const config = current?.bitbucket;
     if (!current || current.kind !== "bitbucket-pr" || !config) return false;
     const platform = PLATFORMS[config.platform];
@@ -266,7 +273,7 @@ export class SentinelRunner {
     const [owner, repo] = config.repo.split("/");
     if (parsed.pr.owner.toLowerCase() !== owner?.toLowerCase() || parsed.pr.repo.toLowerCase() !== repo?.toLowerCase()) return true;
     const nowMs = this.#now();
-    const due = this.#store.requestCheck(triggerId, nowMs);
+    const due = await this.#store.requestCheck(triggerId, nowMs);
     if (!due) return false;
     await this.#fire(due, nowMs, "webhook", undefined, undefined, { pr: parsed.pr, event });
     return true;
@@ -276,10 +283,10 @@ export class SentinelRunner {
   get persistentThread(): boolean { return this.#persistent(); }
 
   /** Records a person's messages in each live Sentinel thread as turns. A thread that is not live (or not restored yet) is picked up on a later pass. */
-  #observeHomes(): void {
+  async #observeHomes(): Promise<void> {
     if (!this.#persistent()) return;
     try {
-      for (const sentinel of this.#store.list()) {
+      for (const sentinel of await this.#store.list()) {
         const home = sentinel.homeMissionId;
         if (!home) continue;
         if (sentinel.status === "archived") { this.#turns.forget(sentinel.id); continue; }
@@ -291,12 +298,12 @@ export class SentinelRunner {
 
   /** The Sentinel's standing thread for the web page: restored after a restart or created if it does not exist yet. Never replaces a live thread. */
   async ensureThread(sentinelId: string, actor?: SentinelActor): Promise<{ missionId: string; created: boolean }> {
-    const sentinel = this.#store.get(sentinelId);
+    const sentinel = await this.#store.get(sentinelId);
     if (!sentinel) throw new SentinelRunError("Sentinel not found.", 404);
     const had = sentinel.homeMissionId;
     if (sentinel.status === "archived" && !had) throw new SentinelRunError("Archived Sentinels have no thread.", 409, "inactive");
     const info = await this.#homeMissionInfo(sentinel, actor, sentinelReviewFingerprint(sentinel), false);
-    const current = this.#store.get(sentinelId) ?? sentinel;
+    const current = (await this.#store.get(sentinelId)) ?? sentinel;
     if (this.#persistent()) this.#turns.observe(current, info.id);
     return { missionId: info.id, created: !had || info.id !== had };
   }
@@ -306,12 +313,12 @@ export class SentinelRunner {
    * never refused by a pause or a cap; the message is recorded as a turn when it starts.
    */
   async sendToThread(sentinelId: string, input: { text?: string; actor?: SentinelActor }): Promise<{ missionId: string; queued: boolean }> {
-    const sentinel = this.#store.get(sentinelId);
+    const sentinel = await this.#store.get(sentinelId);
     if (!sentinel) throw new SentinelRunError("Sentinel not found.", 404);
     if (sentinel.status === "archived") throw new SentinelRunError("Archived Sentinels cannot take messages.", 409, "inactive");
     const { missionId } = await this.ensureThread(sentinelId, input.actor);
     // "Your standing job" means nothing to a thread that never had a trigger turn, so the default message carries the charter.
-    const charter = this.#store.getFile(sentinel.id, "AGENTS.md")?.content ?? "";
+    const charter = (await this.#store.getFile(sentinel.id, "AGENTS.md"))?.content ?? "";
     const text = input.text?.trim() || [
       `You are the Sentinel "${sentinel.name}". Follow your charter below; it overrides nothing in your hard limits.`,
       fence("charter", charter),
@@ -334,71 +341,71 @@ export class SentinelRunner {
   }
 
   /** Runs left "running" by a stopped engine can never finish; close them out so budgets and attention stay truthful. */
-  #reconcile(nowMs: number): void {
-    this.#turns.reconcile(isProcessAlive);
-    for (const activation of this.#store.listRunningActivations()) {
+  async #reconcile(nowMs: number): Promise<void> {
+    await this.#turns.reconcile(isProcessAlive);
+    for (const activation of await this.#store.listRunningActivations()) {
       if (this.#watches.has(activation.id)) continue;
       const pid = activation.ownerPid;
       if (pid !== undefined && pid !== process.pid && isProcessAlive(pid)) continue;
-      this.#store.updateActivation(activation.id, { status: "failed", error: "The engine stopped before this run finished.", finishedAt: isoAt(nowMs) });
+      await this.#store.updateActivation(activation.id, { status: "failed", error: "The engine stopped before this run finished.", finishedAt: isoAt(nowMs) });
     }
   }
 
   async #fire(due: SentinelTrigger, nowMs: number, via: "poll" | "check" | "webhook" = "poll", pushed?: GithubEvent, signed?: { key: string; fields: Record<string, string | number> }, bitbucket?: DeliveredPullRequest): Promise<void> {
-    const sentinel = this.#store.get(due.sentinelId);
-    if (!sentinel) { this.#store.deleteTrigger(due.id); return; }
+    const sentinel = await this.#store.get(due.sentinelId);
+    if (!sentinel) { await this.#store.deleteTrigger(due.id); return; }
     const nextFireAt = due.kind === "schedule" && due.schedule ? isoAt(nextSentinelFire(due.schedule, nowMs))
       : (due.kind === "github-pr" || due.kind === "release" || due.kind === "check-completed" || due.kind === "bitbucket-pr" || due.kind === "deployment-status") && sentinelPollMs(due) !== undefined ? isoAt(nowMs + sentinelPollMs(due)!) : null;
-    const claimed = this.#store.claimTrigger(due.id, nextFireAt, nowMs);
+    const claimed = await this.#store.claimTrigger(due.id, nextFireAt, nowMs);
     if (!claimed?.activeClaim) return;
-    const release = (update: Parameters<SentinelStore["releaseTrigger"]>[2]) => this.#store.releaseTrigger(claimed.id, claimed.activeClaim!, update, this.#now());
+    const release = async (update: Parameters<SentinelStore["releaseTrigger"]>[2]) => this.#store.releaseTrigger(claimed.id, claimed.activeClaim!, update, this.#now());
     try {
-      if (due.kind === "schedule" && due.nextFireAt && nowMs - Date.parse(due.nextFireAt) > MISSED_GRACE_MS) { release({ lastStatus: "skipped_missed" }); return; }
-      const automation = this.#workflows.get(due.automationId);
-      if (!automation || automation.ownerSentinelId !== due.sentinelId) { release({ enabled: false, lastStatus: "blocked", lastError: "The automation no longer exists or is not owned by this Sentinel." }); return; }
-      if (sentinel.status !== "active") { release({ lastStatus: "paused" }); return; }
-      if (sentinelNeedsReview(sentinel)) { release({ lastStatus: "needs_review", lastError: "Model, tools or skills changed. Review and acknowledge the Sentinel before it runs on its own." }); return; }
+      if (due.kind === "schedule" && due.nextFireAt && nowMs - Date.parse(due.nextFireAt) > MISSED_GRACE_MS) { await release({ lastStatus: "skipped_missed" }); return; }
+      const automation = await this.#workflows.get(due.automationId);
+      if (!automation || automation.ownerSentinelId !== due.sentinelId) { await release({ enabled: false, lastStatus: "blocked", lastError: "The automation no longer exists or is not owned by this Sentinel." }); return; }
+      if (sentinel.status !== "active") { await release({ lastStatus: "paused" }); return; }
+      if (sentinelNeedsReview(sentinel)) { await release({ lastStatus: "needs_review", lastError: "Model, tools or skills changed. Review and acknowledge the Sentinel before it runs on its own." }); return; }
       if (due.kind === "github-pr") { await this.#pollPullRequests(claimed, sentinel, automation, release, via); return; }
-      if (due.kind === "bitbucket-pr") { this.#startBitbucket(claimed, sentinel, automation, release, via, bitbucket); return; }
+      if (due.kind === "bitbucket-pr") { await this.#startBitbucket(claimed, sentinel, automation, release, via, bitbucket); return; }
       if (due.kind === "webhook") { await this.#runSignedWebhook(claimed, sentinel, automation, release, signed); return; }
       if (due.kind === "release" || due.kind === "check-completed" || due.kind === "deployment-status") { await this.#runGithubEvents(claimed, sentinel, automation, release, via, pushed); return; }
       if (this.#persistent()) {
         const outcome = await this.#deliverSafely({ sentinel, origin: "schedule", via: "schedule", trigger: { id: due.id, kind: "schedule" }, automation, idempotencyKey: `schedule:${due.id}:${due.nextFireAt ?? nowMs}`, ...(due.nextFireAt ? { scheduledFor: due.nextFireAt } : {}) });
-        release(this.#turnRelease(outcome, due.id));
+        await release(await this.#turnRelease(outcome, due.id));
         return;
       }
       const result = await this.#launchSafely(sentinel.id, { trigger: { kind: "schedule", automationId: automation.id, triggerId: due.id }, automation, autonomous: true, via: "schedule", idempotencyKey: `schedule:${due.id}:${due.nextFireAt ?? nowMs}` });
-      release(result.ok ? { lastStatus: "running", lastActivationId: result.activation.id, lastError: undefined } : { lastStatus: result.kind, lastError: result.reason });
+      await release(result.ok ? { lastStatus: "running", lastActivationId: result.activation.id, lastError: undefined } : { lastStatus: result.kind, lastError: result.reason });
     } catch (error) {
-      release({ lastStatus: "error", lastError: message(error) });
+      await release({ lastStatus: "error", lastError: message(error) });
     }
   }
 
   /** Runs a Bitbucket review beside the scheduler. A trigger whose review is still running is left alone. */
-  #startBitbucket(trigger: SentinelTrigger, sentinel: Sentinel, automation: SecurityWorkflow, release: (update: { lastStatus?: string; lastError?: string; cursor?: Record<string, string> }) => unknown, via: "poll" | "check" | "webhook", delivered?: DeliveredPullRequest): void {
-    if (this.#bitbucketRuns.has(trigger.id)) { release({}); return; }
+  async #startBitbucket(trigger: SentinelTrigger, sentinel: Sentinel, automation: SecurityWorkflow, release: (update: { lastStatus?: string; lastError?: string; cursor?: Record<string, string> }) => unknown, via: "poll" | "check" | "webhook", delivered?: DeliveredPullRequest): Promise<void> {
+    if (this.#bitbucketRuns.has(trigger.id)) { await release({}); return; }
     const deps: BitbucketRunDeps = {
-      store: this.#store, sentinel, trigger, automationId: automation.id, via, now: this.#now, isEnabled: () => this.#store.getTrigger(trigger.id)?.enabled === true,
+      store: this.#store, sentinel, trigger, automationId: automation.id, via, now: this.#now, isEnabled: async () => (await this.#store.getTrigger(trigger.id))?.enabled === true,
       ...(this.#bitbucketEnv ? { env: this.#bitbucketEnv } : {}), ...(this.#bitbucketReviewer ? { reviewer: this.#bitbucketReviewer } : {}),
     };
     const work: Promise<void> = (async () => {
       try {
         const result = await runBitbucketTrigger(deps, delivered);
-        const current = this.#store.getTrigger(trigger.id);
-        if (current && !current.enabled && current.lastStatus === "failing") release({ ...(result.cursor ? { cursor: result.cursor } : {}) });
-        else release({ lastStatus: result.lastStatus, lastError: result.lastError, ...(result.cursor ? { cursor: result.cursor } : {}) });
-      } catch (error) { release({ lastStatus: "error", lastError: message(error) }); }
+        const current = await this.#store.getTrigger(trigger.id);
+        if (current && !current.enabled && current.lastStatus === "failing") await release({ ...(result.cursor ? { cursor: result.cursor } : {}) });
+        else await release({ lastStatus: result.lastStatus, lastError: result.lastError, ...(result.cursor ? { cursor: result.cursor } : {}) });
+      } catch (error) { try { await release({ lastStatus: "error", lastError: message(error) }); } catch { /* Retried at the next poll. */ } }
     })().finally(() => { this.#bitbucketRuns.delete(trigger.id); });
     this.#bitbucketRuns.set(trigger.id, work);
   }
 
   async #deliverSafely(request: Parameters<AgentTurnDelivery["deliver"]>[0]): Promise<TurnResult> {
     try {
-      const trigger = this.#store.getTrigger(request.trigger.id);
+      const trigger = await this.#store.getTrigger(request.trigger.id);
       if (trigger?.runModel) {
         if (!trigger.enabled) return { status: "refused", kind: "inactive", reason: "Trigger is off." };
         await this.launch(request.sentinel.id, { autonomous: true, automation: request.automation, trigger: { kind: request.trigger.kind, triggerId: request.trigger.id, event: request.event }, via: request.via, idempotencyKey: request.idempotencyKey, untrusted: request.untrusted, context: request.context, comment: request.comment });
-        const turn = this.#store.getTurnByKey(request.sentinel.id, request.idempotencyKey);
+        const turn = await this.#store.getTurnByKey(request.sentinel.id, request.idempotencyKey);
         if (!turn) throw new Error("Activation has no turn receipt.");
         return { status: "queued", turn };
       }
@@ -406,8 +413,8 @@ export class SentinelRunner {
     } catch (error) { return { status: "refused", kind: "failed", reason: message(error) }; }
   }
   /** What the trigger shows once its turn is queued or refused. The turn's own outcome is written at completion (never overwritten here once it has finished). */
-  #turnRelease(outcome: TurnResult, triggerId: string): { lastStatus?: string; lastError?: string } {
-    const current = this.#store.getTrigger(triggerId);
+  async #turnRelease(outcome: TurnResult, triggerId: string): Promise<{ lastStatus?: string; lastError?: string }> {
+    const current = await this.#store.getTrigger(triggerId);
     if (current && !current.enabled && current.lastStatus === "failing") return {};
     if (outcome.status === "refused") return { lastStatus: outcome.kind === "inactive" ? "paused" : outcome.kind === "review" ? "needs_review" : "error", lastError: outcome.reason };
     if (outcome.status === "skipped") return { lastStatus: outcome.reason === "Waiting on you" ? "waiting" : "skipped", lastError: outcome.reason };
@@ -421,7 +428,7 @@ export class SentinelRunner {
 
   async #pollPullRequests(trigger: SentinelTrigger, sentinel: Sentinel, automation: SecurityWorkflow, release: (update: { lastStatus?: string; lastError?: string; lastActivationId?: string; cursor?: Record<string, string> }) => unknown, via: string): Promise<void> {
     const github = trigger.github!;
-    const isEnabled = () => this.#store.getTrigger(trigger.id)?.enabled === true;
+    const isEnabled = async () => (await this.#store.getTrigger(trigger.id))?.enabled === true;
     let truncated = false;
     let prs: Array<{ number: number; headRefOid: string; title: string; url: string; baseRefName: string; headRefName: string; isCrossRepository: boolean; isDraft?: boolean; state?: string }>;
     try {
@@ -434,10 +441,10 @@ export class SentinelRunner {
         .filter(pr => pr.state === undefined || String(pr.state).toUpperCase() === "OPEN");
     } catch (error) {
       // Typically gh missing or unauthenticated: surfaced on the trigger, retried at the next poll.
-      release({ lastStatus: "blocked", lastError: `GitHub could not be read with the connected gh account: ${message(error)}`.slice(0, 1000) });
+      await release({ lastStatus: "blocked", lastError: `GitHub could not be read with the connected gh account: ${message(error)}`.slice(0, 1000) });
       return;
     }
-    if (!isEnabled()) { release({}); return; }
+    if (!(await isEnabled())) { await release({}); return; }
     // `gh` stops at the newest 1,000 open pull requests and does not say so. The ones past that are not reviewed; the trigger says so.
     const truncation = truncated ? `Read only the newest ${MAX_POLLED_PULL_REQUESTS.toLocaleString("en-US")} open pull requests; older ones are not reviewed. Set a base branch to narrow the list.` : undefined;
     // Prune closed pull requests so historical PR numbers do not fill the cursor. When the list was cut, keep every entry: an older
@@ -451,12 +458,12 @@ export class SentinelRunner {
       // First poll only records what is already open; it never launches a review for old PRs. A draft is recorded as a
       // draft so that marking it ready for review later still starts one review.
       for (const pr of prs) seen[String(pr.number)] = pr.isDraft === true ? `${pr.headRefOid}:draft` : pr.headRefOid;
-      release({ lastStatus: "baseline", ...(truncation ? { lastError: truncation } : {}), cursor: seen });
+      await release({ lastStatus: "baseline", ...(truncation ? { lastError: truncation } : {}), cursor: seen });
       return;
     }
     let launched = 0; let lastActivationId: string | undefined; let lastError: string | undefined; let lastStatus = "idle";
     for (const pr of prs) {
-      if (!isEnabled()) break;
+      if (!(await isEnabled())) break;
       const key = String(pr.number);
       const draft = pr.isDraft === true;
       const fork = pr.isCrossRepository === true;
@@ -466,13 +473,13 @@ export class SentinelRunner {
       if (seen[key] === marker || seen[key] === pr.headRefOid) continue;
       const prIdempotencyKey = `github:${trigger.id}:${pr.number}:${pr.headRefOid}`;
       const skipKey = skip ? `${prIdempotencyKey}:${skip.tag}` : undefined;
-      if (this.#store.getTurnByKey(sentinel.id, skipKey ?? prIdempotencyKey)) {
+      if (await this.#store.getTurnByKey(sentinel.id, skipKey ?? prIdempotencyKey)) {
         seen[key] = marker;
         continue;
       }
       const event = { repo: github.repo, pr: pr.number, headSha: pr.headRefOid, base: pr.baseRefName, head: pr.headRefName, fork: fork ? "yes" : "no", title: pr.title.slice(0, 300), url: pr.url };
       if (skip) {
-        this.#store.createActivation({
+        await this.#store.createActivation({
           sentinelId: sentinel.id, sentinelVersion: sentinel.version, status: "skipped", skills: [...sentinel.skills], automationId: automation.id,
           trigger: { kind: "github-pr", automationId: automation.id, triggerId: trigger.id, event: { ...event, skipped: skip.reason } },
           error: `Skipped: ${skip.reason}.`, finishedAt: isoAt(this.#now()),
@@ -482,15 +489,15 @@ export class SentinelRunner {
       }
       if (launched >= MAX_PR_LAUNCHES_PER_POLL) break;
       const diff = await this.#diff(github.repo, pr.number);
-      if (!isEnabled()) break;
+      if (!(await isEnabled())) break;
       if (this.#persistent()) {
         const outcome = await this.#deliverSafely({
           sentinel, origin: "github", via, trigger: { id: trigger.id, kind: "github-pr" }, automation, event, idempotencyKey: prIdempotencyKey,
           ...(fork ? { untrusted: true } : {}), ...(diff ? { context: { label: "pull-request-diff", text: diff } } : {}),
           ...prTarget(github, pr, fork),
         });
-        const update = this.#turnRelease(outcome, trigger.id);
-        if (!isEnabled()) {
+        const update = await this.#turnRelease(outcome, trigger.id);
+        if (!(await isEnabled())) {
           if (outcome.status === "queued" || outcome.status === "duplicate" || (outcome.status === "skipped" && outcome.consumed)) seen[key] = pr.headRefOid;
           break;
         }
@@ -509,12 +516,12 @@ export class SentinelRunner {
       if (!result.ok) { lastStatus = result.kind; lastError = result.reason; break; }
       seen[key] = pr.headRefOid; launched += 1; lastActivationId = result.activation.id; lastStatus = "running";
     }
-    const current = this.#store.getTrigger(trigger.id);
+    const current = await this.#store.getTrigger(trigger.id);
     const preserveTurnOutcome = Boolean(current && (
       (!current.enabled && current.lastStatus === "failing")
       || (this.#persistent() && current.lastStatus !== "starting" && !lastError)
     ));
-    release(
+    await release(
       preserveTurnOutcome
         ? { cursor: seen, ...(truncation ? { lastError: truncation } : {}) }
         : { lastStatus, ...(lastError ?? truncation ? { lastError: lastError ?? truncation } : { lastError: undefined }), ...(lastActivationId ? { lastActivationId } : {}), cursor: seen },
@@ -599,32 +606,32 @@ export class SentinelRunner {
 
   /** One signed delivery. Nothing is polled; a webhook trigger never runs without a delivery. */
   async #runSignedWebhook(trigger: SentinelTrigger, sentinel: Sentinel, automation: SecurityWorkflow, release: (update: { lastStatus?: string; lastError?: string; lastActivationId?: string }) => unknown, signed?: { key: string; fields: Record<string, string | number> }): Promise<void> {
-    if (!signed || !trigger.webhook) { release({}); return; }
-    const isEnabled = () => this.#store.getTrigger(trigger.id)?.enabled === true;
-    if (!isEnabled()) { release({}); return; }
+    if (!signed || !trigger.webhook) { await release({}); return; }
+    const isEnabled = async () => (await this.#store.getTrigger(trigger.id))?.enabled === true;
+    if (!(await isEnabled())) { await release({}); return; }
     const event = { ...signed.fields, label: trigger.webhook.label };
     const idempotencyKey = `webhook:${trigger.id}:${signed.key}`;
     if (this.#persistent()) {
       const outcome = await this.#deliverSafely({ sentinel, origin: "webhook", via: "webhook", trigger: { id: trigger.id, kind: "webhook" }, automation, event, idempotencyKey });
-      release(this.#turnRelease(outcome, trigger.id));
+      await release(await this.#turnRelease(outcome, trigger.id));
       return;
     }
     const result = await this.#launchSafely(sentinel.id, { trigger: { kind: "webhook", automationId: automation.id, triggerId: trigger.id, event }, automation, autonomous: true, via: "webhook", idempotencyKey });
-    release(result.ok ? { lastStatus: "running", lastActivationId: result.activation.id, lastError: undefined } : { lastStatus: result.kind, lastError: result.reason });
+    await release(result.ok ? { lastStatus: "running", lastActivationId: result.activation.id, lastError: undefined } : { lastStatus: result.kind, lastError: result.reason });
   }
 
   async #runGithubEvents(trigger: SentinelTrigger, sentinel: Sentinel, automation: SecurityWorkflow, release: (update: { lastStatus?: string; lastError?: string; lastActivationId?: string; cursor?: Record<string, string> }) => unknown, via: string, pushed?: GithubEvent): Promise<void> {
-    const isEnabled = () => this.#store.getTrigger(trigger.id)?.enabled === true;
+    const isEnabled = async () => (await this.#store.getTrigger(trigger.id))?.enabled === true;
     let events: GithubEvent[];
     if (pushed) {
       // Only what this trigger's own settings accept: a delivery is never trusted to say which trigger it is for.
       const fits = trigger.release ? matchesRelease(trigger.release, pushed) : trigger.check ? matchesCheck(trigger.check, pushed) : trigger.deploymentStatus ? matchesDeploymentStatus(trigger.deploymentStatus, pushed) : false;
-      if (!fits) { release({}); return; }
+      if (!fits) { await release({}); return; }
       // A check_run delivery also comes for a fork pull request's CI: its head_branch is whatever the fork named its branch
       // and its pull_requests list is empty. Only a commit GitHub confirms is on the trigger's branch may start a run.
       if (trigger.check && !(await this.#commitOnBranch(trigger.check, pushed))) {
         audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.github.event", subject: `${pushed.repo}@${(pushed.sha ?? "").slice(0, 40)}`, outcome: "denied", detail: { sentinelId: sentinel.id, reason: "commit_not_on_branch" } });
-        release({});
+        await release({});
         return;
       }
       events = [pushed];
@@ -633,21 +640,21 @@ export class SentinelRunner {
         events = await this.#pollEvents(trigger);
         if (events.length > MAX_POLLED_EVENTS) throw new Error(`More than ${MAX_POLLED_EVENTS} matching items. Use the webhook or a narrower filter.`);
       } catch (error) {
-        release({ lastStatus: "blocked", lastError: `GitHub could not be read with the connected gh account: ${message(error)}`.slice(0, 1000) });
+        await release({ lastStatus: "blocked", lastError: `GitHub could not be read with the connected gh account: ${message(error)}`.slice(0, 1000) });
         return;
       }
     }
-    if (!isEnabled()) { release({}); return; }
+    if (!(await isEnabled())) { await release({}); return; }
     const seen = { ...(trigger.cursor ?? {}) };
     if (!pushed && !trigger.cursor) {
       // First poll only records what exists; it never launches a run for old releases or checks.
       for (const event of events) seen[event.key] = event.sha ?? "seen";
-      release({ lastStatus: "baseline", cursor: seen });
+      await release({ lastStatus: "baseline", cursor: seen });
       return;
     }
     let launched = 0; let lastActivationId: string | undefined; let lastError: string | undefined; let lastStatus = "idle";
     for (const event of events) {
-      if (!isEnabled()) break;
+      if (!(await isEnabled())) break;
       if (seen[event.key] !== undefined) continue;
       if (launched >= MAX_EVENT_LAUNCHES_PER_POLL) break;
       const idempotencyKey = `github:${trigger.id}:${event.kind}:${event.key}`;
@@ -658,8 +665,8 @@ export class SentinelRunner {
           sentinel, origin: "github", via, trigger: { id: trigger.id, kind: trigger.kind as "release" | "check-completed" | "deployment-status" }, automation, event: event.fields, idempotencyKey,
           ...(target ? { comment: target } : {}),
         });
-        const update = this.#turnRelease(outcome, trigger.id);
-        if (!isEnabled()) { if (outcome.status === "queued" || outcome.status === "duplicate" || (outcome.status === "skipped" && outcome.consumed)) remember(); break; }
+        const update = await this.#turnRelease(outcome, trigger.id);
+        if (!(await isEnabled())) { if (outcome.status === "queued" || outcome.status === "duplicate" || (outcome.status === "skipped" && outcome.consumed)) remember(); break; }
         if (outcome.status === "refused") { lastStatus = update.lastStatus ?? "error"; lastError = update.lastError; break; }
         if (outcome.status === "skipped" && !outcome.consumed) { lastStatus = update.lastStatus ?? "waiting"; lastError = update.lastError; break; }
         remember();
@@ -673,9 +680,9 @@ export class SentinelRunner {
       if (!result.ok) { lastStatus = result.kind; lastError = result.reason; break; }
       remember(); launched += 1; lastActivationId = result.activation.id; lastStatus = "running";
     }
-    const current = this.#store.getTrigger(trigger.id);
+    const current = await this.#store.getTrigger(trigger.id);
     const preserveTurnOutcome = Boolean(current && ((!current.enabled && current.lastStatus === "failing") || (this.#persistent() && current.lastStatus !== "starting" && !lastError)));
-    release(preserveTurnOutcome
+    await release(preserveTurnOutcome
       ? (trigger.cursor ? { cursor: seen } : {})
       : { lastStatus, ...(lastError ? { lastError } : { lastError: undefined }), ...(lastActivationId ? { lastActivationId } : {}), ...(trigger.cursor ? { cursor: seen } : {}) });
   }
@@ -713,7 +720,7 @@ export class SentinelRunner {
     } catch (error) {
       audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.pr.comment", subject, outcome: "denied", detail: { sentinelId: sentinel.id, reason: message(error).slice(0, 200) } });
       const failure = `The pull request comment could not be posted: ${message(error)}`.slice(0, 500);
-      try { if (isTurn) this.#store.updateTurn(recordId, { note: failure }); else this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
+      try { if (isTurn) await this.#store.updateTurn(recordId, { note: failure }); else await this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
     }
   }
 
@@ -736,7 +743,7 @@ export class SentinelRunner {
     } catch (error) {
       audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.github.status", subject, outcome: "denied", detail: { sentinelId: sentinel.id, reason: message(error).slice(0, 200) } });
       const failure = `The commit status could not be posted: ${message(error)}`.slice(0, 500);
-      try { if (isTurn) this.#store.updateTurn(recordId, { note: failure }); else this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
+      try { if (isTurn) await this.#store.updateTurn(recordId, { note: failure }); else await this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
     }
   }
 
@@ -760,11 +767,11 @@ export class SentinelRunner {
       const body = JSON.stringify({ commit_sha: sha, ref, sarif: packSarif(built.text), tool_name: "0security Sentinel" });
       const response = JSON.parse((await this.#gh.run(["api", "--method", "POST", `repos/${target.repo}/code-scanning/sarifs`, "--input", "-"], body)).stdout || "{}") as { id?: unknown };
       audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.github.sarif", subject, detail: { sentinelId: sentinel.id, results: built.included, skipped: built.skipped, id: typeof response.id === "string" || typeof response.id === "number" ? String(response.id).slice(0, 40) : undefined } });
-      if (built.skipped) { try { const note = `Code scanning upload left out ${built.skipped} finding${built.skipped === 1 ? "" : "s"} without a repository file location or over the ${built.included} result cap.`; if (isTurn) this.#store.updateTurn(recordId, { note }); else this.#store.updateActivation(recordId, { note }); } catch { /* deleted */ } }
+      if (built.skipped) { try { const note = `Code scanning upload left out ${built.skipped} finding${built.skipped === 1 ? "" : "s"} without a repository file location or over the ${built.included} result cap.`; if (isTurn) await this.#store.updateTurn(recordId, { note }); else await this.#store.updateActivation(recordId, { note }); } catch { /* deleted */ } }
     } catch (error) {
       audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.github.sarif", subject, outcome: "denied", detail: { sentinelId: sentinel.id, reason: message(error).slice(0, 200) } });
       const failure = `The code scanning upload failed: ${message(error)}`.slice(0, 500);
-      try { if (isTurn) this.#store.updateTurn(recordId, { note: failure }); else this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
+      try { if (isTurn) await this.#store.updateTurn(recordId, { note: failure }); else await this.#store.updateActivation(recordId, { error: failure }); } catch { /* deleted */ }
     }
   }
 
@@ -809,24 +816,24 @@ export class SentinelRunner {
    * tracks status and cost. Throws SentinelRunError when the run is refused.
    */
   async launch(sentinelId: string, options: LaunchOptions): Promise<SentinelActivation> {
-    const sentinel = this.#store.get(sentinelId);
+    const sentinel = await this.#store.get(sentinelId);
     if (!sentinel) throw new SentinelRunError("Sentinel not found.", 404);
     if (sentinel.status === "archived") throw new SentinelRunError("Archived Sentinels cannot run.", 409, "inactive");
     if (options.autonomous) {
       if (sentinel.status !== "active") throw new SentinelRunError("Sentinel is paused.", 409, "inactive");
       if (sentinelNeedsReview(sentinel)) throw new SentinelRunError("Sentinel needs review before it can run on its own.", 409, "review");
     }
-    const triggerConfig = options.trigger.triggerId ? this.#store.getTrigger(options.trigger.triggerId) : undefined;
+    const triggerConfig = options.trigger.triggerId ? await this.#store.getTrigger(options.trigger.triggerId) : undefined;
     if (options.autonomous) {
       // With a limit set, runs of one Sentinel do not overlap: the spend of a run in flight is not final, so a second one could not be checked against it.
       const limited = [sentinel.dailyBudgetUsd, sentinel.monthlyBudgetUsd, triggerConfig?.dailyBudgetUsd, triggerConfig?.monthlyBudgetUsd].some(value => typeof value === "number");
-      if (limited && this.#store.listRunningActivations().some(running => running.sentinelId === sentinelId)) throw new SentinelRunError("A run of this Sentinel is still in progress. Its spend limits are checked when it ends.", 409, "busy");
+      if (limited && (await this.#store.listRunningActivations()).some(running => running.sentinelId === sentinelId)) throw new SentinelRunError("A run of this Sentinel is still in progress. Its spend limits are checked when it ends.", 409, "busy");
       // A spend limit that is reached refuses the run. The refusal is one activation, recorded once per cause; a person's own runs are never refused.
-      const refusal = this.#store.budgetRefusal(sentinelId, options.trigger.triggerId, this.#now());
+      const refusal = await this.#store.budgetRefusal(sentinelId, options.trigger.triggerId, this.#now());
       if (refusal) {
         const key = options.idempotencyKey ? `${options.idempotencyKey}:budget` : undefined;
-        if (!key || !this.#store.getTurnByKey(sentinelId, key)) {
-          this.#store.createActivation({
+        if (!key || !(await this.#store.getTurnByKey(sentinelId, key))) {
+          await this.#store.createActivation({
             sentinelId, sentinelVersion: sentinel.version, trigger: options.trigger, status: "skipped", skills: [...sentinel.skills], error: refusal, finishedAt: isoAt(this.#now()),
             ...(options.automation ? { automationId: options.automation.id } : {}),
           }, { ...(options.via ? { via: options.via } : {}), ...(key ? { idempotencyKey: key } : {}) });
@@ -837,7 +844,7 @@ export class SentinelRunner {
     const effective = triggerConfig?.runModel ? { ...sentinel, model: triggerConfig.runModel } : sentinel;
     const cap = Math.min(sentinel.runBudgetUsd ?? Infinity, triggerConfig?.runBudgetUsd ?? Infinity);
     if (Number.isFinite(cap) && (!this.#missions.cancel || !this.#missions.subscribe || !this.#missions.usage)) throw new SentinelRunError("This runtime cannot enforce a run budget.", 409);
-    const reservation = this.#store.createActivation({
+    const reservation = await this.#store.createActivation({
       sentinelId, sentinelVersion: sentinel.version, trigger: options.trigger, status: "running",
       ...(options.automation ? { automationId: options.automation.id } : {}), skills: [...sentinel.skills], ownerPid: process.pid,
     }, { ...(options.via ? { via: options.via } : {}), ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}) });
@@ -854,27 +861,27 @@ export class SentinelRunner {
         await options.actor?.onMissionCreated?.(missionId);
       }
     } catch (error) {
-      this.#store.updateActivation(reservation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) });
+      await this.#store.updateActivation(reservation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) });
       throw error;
     }
     const baseline = this.#missions.usage?.(missionId)?.costUsd ?? 0;
-    const activation = this.#store.updateActivation(reservation.id, {
+    const activation = await this.#store.updateActivation(reservation.id, {
       missionId, parentMissionId: home, ...(isGithubKind(options.trigger.kind) ? { note: this.#executionNote(checkout, options.trigger.kind) } : {}),
     });
     if (options.autonomous) audit({ actor: `sentinel:${sentinelId}`, action: "sentinel.run", subject: sentinel.name, detail: { sentinelId, trigger: typeof options.trigger === "string" ? options.trigger : undefined } });
-    const seed = this.#seed(sentinel, options);
+    const seed = await this.#seed(sentinel, options);
     const comment = options.comment;
     let watch: Watch;
     try { watch = this.#watch(activation, effective, missionId, seed, baseline, cap, comment ? () => this.#postSummary(sentinel, comment, missionId, activation.id) : undefined); }
-    catch (error) { this.#store.updateActivation(activation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) }); throw error; }
+    catch (error) { await this.#store.updateActivation(activation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) }); throw error; }
     try {
       await this.#missions.send(missionId, seed, options.actor ? { userId: options.actor.userId, displayName: options.actor.displayName } : undefined, sharedHome ? "queue" : undefined, options.autonomous);
     } catch (error) {
       watch.dispose(); this.#watches.delete(activation.id);
-      this.#store.updateActivation(activation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) });
+      await this.#store.updateActivation(activation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) });
       throw error;
     }
-    return this.#store.getActivation(activation.id) ?? activation;
+    return (await this.#store.getActivation(activation.id)) ?? activation;
   }
 
   /**
@@ -916,16 +923,16 @@ export class SentinelRunner {
     const stale = enforce && fingerprint !== undefined && Boolean(existing) && sentinel.homeFingerprint !== fingerprint;
     if (existing && !stale && (this.#missions.exists?.(existing) ?? true)) return { id: existing, replaced: false };
     if (existing && !stale && this.#missions.reopen) {
-      try { const reopened = await this.#missions.reopen(existing); this.#store.setHomeMission(sentinel.id, reopened.id, true, enforce ? fingerprint : sentinel.homeFingerprint); return { id: reopened.id, replaced: false }; } catch { /* Fall through to a fresh standing mission. */ }
+      try { const reopened = await this.#missions.reopen(existing); await this.#store.setHomeMission(sentinel.id, reopened.id, true, enforce ? fingerprint : sentinel.homeFingerprint); return { id: reopened.id, replaced: false }; } catch { /* Fall through to a fresh standing mission. */ }
     }
     const home = this.#missions.create(this.#missionConfig(sentinel, `Sentinel: ${sentinel.name}`));
     await actor?.onMissionCreated?.(home.id);
-    return { id: this.#store.setHomeMission(sentinel.id, home.id, Boolean(existing), fingerprint).homeMissionId ?? home.id, replaced: existing ? (stale ? "changed" : "lost") : false };
+    return { id: (await this.#store.setHomeMission(sentinel.id, home.id, Boolean(existing), fingerprint)).homeMissionId ?? home.id, replaced: existing ? (stale ? "changed" : "lost") : false };
   }
 
-  #seed(sentinel: Sentinel, options: LaunchOptions): string {
-    const charter = this.#store.getFile(sentinel.id, "AGENTS.md")?.content ?? "";
-    const notes = this.#store.getFile(sentinel.id, "NOTES.md")?.content;
+  async #seed(sentinel: Sentinel, options: LaunchOptions): Promise<string> {
+    const charter = (await this.#store.getFile(sentinel.id, "AGENTS.md"))?.content ?? "";
+    const notes = (await this.#store.getFile(sentinel.id, "NOTES.md"))?.content;
     const automation = options.automation;
     const steps = automation?.nodes.filter(node => node.enabled && node.type !== "trigger").map(node => `- ${node.label} (${node.type})${node.execution?.instructions ? `: ${node.execution.instructions.slice(0, 600)}` : ""}`).join("\n");
     const event = options.trigger.event ? JSON.stringify(options.trigger.event) : undefined;
@@ -956,13 +963,15 @@ export class SentinelRunner {
     const cancellation = cancellationRetry({
       cancel: async () => { if (!this.#missions.cancel) throw new Error("Cancellation unavailable"); return this.#missions.cancel(missionId); },
       active: () => !ended,
-      pending: note => { try { this.#store.updateActivation(activation.id, { note }); } catch { /* deleted */ } },
+      pending: note => this.#writes.run(() => this.#store.updateActivation(activation.id, { note })),
     });
     const dispose = () => { cancellation.dispose(); unsubscribe?.(); unsubscribe = undefined; };
     const finish = (status: SentinelActivation["status"], error?: string) => {
       if (ended) return;
       ended = true; dispose(); this.#watches.delete(activation.id);
-      try { this.#store.updateActivation(activation.id, { status, costUsd: costKnown() ? costOf() : undefined, finishedAt: isoAt(this.#now()), ...(error ? { error } : {}) }); } catch { /* The Sentinel may have been deleted mid-run. */ }
+      // The Sentinel may have been deleted mid-run: a failed write is dropped.
+      const costUsd = costKnown() ? costOf() : undefined; const finishedAt = isoAt(this.#now());
+      this.#writes.run(() => this.#store.updateActivation(activation.id, { status, costUsd, finishedAt, ...(error ? { error } : {}) }));
       const tokens = usageTokens(this.#missions.usage?.(missionId));
       const produced = (this.#missions.findings?.(missionId) ?? []).filter(finding => !findingBase.has(finding.id));
       this.#metrics?.({ sentinelId: sentinel.id, triggerId: activation.trigger.triggerId, activationId: activation.id, at: activation.startedAt, command: "sentinel", model: sentinel.model?.model ?? "unknown", budgetUsd: Number.isFinite(cap) ? cap : null, costUsd: (this.#missions.usage?.(missionId)?.costUsd === undefined || this.#missions.usage?.(missionId)?.costUnavailable) ? null : costOf(), tokens: tokens === null || tokenBase === null ? null : Math.max(0, tokens - tokenBase), durationSeconds: Math.max(0, (this.#now() - Date.parse(activation.startedAt)) / 1000), findingsAttempted: null, findingsProposed: produced.length, checksPassed: null, findingIds: produced.flatMap(finding => finding.id ? [finding.id] : []), status: stopping === "Run budget reached." ? "budget" : status === "completed" ? "ok" : "failed" });
@@ -976,7 +985,8 @@ export class SentinelRunner {
     const enforce = () => {
       const cost = costOf();
       if (Number.isFinite(cap) && (this.#missions.usage?.(missionId)?.costUsd === undefined || this.#missions.usage?.(missionId)?.costUnavailable || cost >= cap)) void stop((this.#missions.usage?.(missionId)?.costUsd === undefined || this.#missions.usage?.(missionId)?.costUnavailable) ? "Cannot price usage under a run budget." : "Run budget reached.");
-      try { this.#store.updateActivation(activation.id, { costUsd: costKnown() ? cost : undefined }); } catch { /* deleted */ }
+      const costUsd = costKnown() ? cost : undefined;
+      this.#writes.run(() => this.#store.updateActivation(activation.id, { costUsd }));
     };
     const listener = (event: SentinelSessionEvent) => {
       if (ended) return;
