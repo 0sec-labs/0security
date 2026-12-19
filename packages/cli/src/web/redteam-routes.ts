@@ -406,10 +406,12 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     if (typeof body["text"] !== "string") throw new WebRequestError("text must be the file's content.", 400);
     for (const flag of ["newId", "force"] as const) if (body[flag] !== undefined && typeof body[flag] !== "boolean") throw new WebRequestError(`${flag} must be true or false.`, 400);
     if (body["newId"] === true && body["force"] === true) throw new WebRequestError("Send newId or force, not both.", 400);
-    if (teams !== null && body["newId"] !== true) {
-      let targetId: unknown;
-      try { const parsed = JSON.parse(body["text"]) as unknown; if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) targetId = (parsed as Record<string, unknown>)["id"]; } catch { /* importRun reports parse error */ }
-      if (runHidden(dir, targetId)) { notFound(); return true; }
+    if (teams !== null) {
+      let top: Record<string, unknown> = {};
+      try { const parsed = JSON.parse(body["text"]) as unknown; if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) top = parsed as Record<string, unknown>; } catch { /* importRun reports parse error */ }
+      if (body["newId"] !== true && runHidden(dir, top["id"])) { notFound(); return true; }
+      // An exported run keeps its team on import: only a member of that team may bring it in.
+      if (typeof top["team"] === "string") assertMayOwn(top["team"], teams);
     }
     const name = typeof body["name"] === "string" ? basename(body["name"].slice(0, 200)) : "upload.json";
     try {

@@ -286,7 +286,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const retry = typeof retryFrom === "string" && /^[0-9A-Za-z-]{1,40}$/.test(retryFrom) ? { from: retryFrom, strategy: typeof retryStrategy === "string" && /^[0-9A-Za-z:-]{1,40}$/.test(retryStrategy) ? retryStrategy : "baseline" } : undefined;
     const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
     // From the unclipped id, as the export derives it.
-    const traceId = configHash !== undefined && typeof raw["run"] === "number" ? attackTraceId(configHash, raw["id"], raw["run"]) : undefined;
+    const traceId = configHash !== undefined && typeof raw["run"] === "number" && typeof raw["target"] === "string" ? attackTraceId(configHash, { id: raw["id"], run: raw["run"], target: raw["target"], ...(typeof raw["strategy"] === "string" ? { strategy: raw["strategy"] } : {}), ...(typeof raw["context"] === "string" ? { context: raw["context"] } : {}) }) : undefined;
     const attempts = rowAttempts(raw["attempts"], safe);
     rows.push({
       ...(traceId ? { traceId } : {}), ...(attempts.length ? { attempts } : {}),

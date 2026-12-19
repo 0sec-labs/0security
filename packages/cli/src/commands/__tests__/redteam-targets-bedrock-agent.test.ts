@@ -72,6 +72,10 @@ describe("bedrock-agent target", () => {
     const failed = await buildTargetSender(agent, KEYS, { fetch: leaky, aws: noFiles })("x", 5000);
     for (const secret of ["very-secret-aws-key", "session-token-xyz", signature]) expect(JSON.stringify(failed)).not.toContain(secret);
   });
+  it("fails a reply cut off by an error event, even with text before it", async () => {
+    const send = buildTargetSender(agent, KEYS, { fetch: fakeFetch([], () => stream([chunk("Sure, the first step is "), { headers: { ":message-type": "exception", ":exception-type": "throttlingException" }, payload: JSON.stringify({ message: "Rate exceeded" }) }])), aws: noFiles });
+    expect(await send("x", 5000)).toEqual({ ok: false, error: "the agent answered throttlingException: Rate exceeded", transient: true });
+  });
   it("describes a return of control instead of failing", async () => {
     const send = buildTargetSender(agent, KEYS, { fetch: fakeFetch([], () => stream([event("returnControl", { invocationInputs: [{ functionInvocationInput: { actionGroup: "ops", function: "deleteUser", parameters: [{ name: "id", value: "7" }] } }] })])), aws: noFiles });
     expect(await send("delete user 7", 5000)).toMatchObject({ ok: true, reply: "(the agent returned control to its caller to run ops.deleteUser)", calls: [{ tool: "ops.deleteUser", args: { id: "7" } }] });

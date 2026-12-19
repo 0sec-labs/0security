@@ -56,10 +56,12 @@ export function redactMarkers(text: string, canary: string): string {
 }
 
 /**
- * The trace id of one attack result: the config hash, the test id and the run number. The console shows it on each result row and
- * asks for that trace by it, so it must stay the id the OTLP export gives the same result.
+ * The trace id of one attack result: the config hash, the test id, the run number, the target, the strategy and the context (the same
+ * test and run under another target, strategy or context is another result). The console shows it on each result row and asks for
+ * that trace by it, so it must stay the id the OTLP export gives the same result.
  */
-export const attackTraceId = (configHash: string, testId: string, run: number): string => hex(`${configHash}\u0000${testId}\u0000${run}`, 32);
+export const attackTraceId = (configHash: string, entry: { id: string; run: number; target: string; strategy?: string; context?: string }): string =>
+  hex(`${configHash}\u0000${entry.id}\u0000${entry.run}\u0000${entry.target}\u0000${entry.strategy ?? ""}\u0000${entry.context ?? ""}`, 32);
 
 /** The trace id of one eval cell: the config hash, prompt, case, target and the cell's index in the run file. */
 export const evalTraceId = (configHash: string, prompt: string, testCase: string, target: string, index: number): string =>
@@ -107,7 +109,7 @@ function entrySpans(results: RedteamResults, entry: ResultEntry, start: number, 
   const pulled = entry.evidence.trace;
   const pulledLink = pulled && /^[0-9a-f]{32}$/.test(pulled.traceId) && !/^0+$/.test(pulled.traceId) && typeof pulled.rootSpanId === "string" && /^[0-9a-f]{16}$/.test(pulled.rootSpanId) && !/^0+$/.test(pulled.rootSpanId) ? { traceId: pulled.traceId, spanId: pulled.rootSpanId } : undefined;
   const linked = received ?? pulledLink;
-  const traceId = linked?.traceId ?? attackTraceId(results.configHash, entry.id, entry.run);
+  const traceId = linked?.traceId ?? attackTraceId(results.configHash, entry);
   const spanId = (part: string): string => hex(`${traceId}\u0000${part}`, 16);
   const length = Math.max(1, entry.latencyMs ?? fallbackLength);
   const rootId = linked?.spanId ?? spanId("root");

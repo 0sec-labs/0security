@@ -99,6 +99,18 @@ describe("mcp target with several servers and tool lists", () => {
     expect(flags).toContain("a/lookup");
   }, 40_000);
 
+  it.skipIf(onWindows)("fails the send when one of several tool calls fails: the other replies are not the whole answer", async () => {
+    const target = parse(`{name: two, kind: mcp, servers: [{name: a, command: '${quoted}'}, {name: b, command: '${quoted}'}], tools: {include: ['a/ask', 'b/weather']}}`);
+    const connect: McpConnect = async (launch, timeoutMs) => {
+      const session = await connectMcpTarget(launch, timeoutMs);
+      return { ...session, call: (tool, args, signal) => (tool === "weather" ? Promise.reject(new Error("server b went away")) : session.call(tool, args, signal)) };
+    };
+    const send = mcpSender(target, { PATH: process.env["PATH"] }, { connect });
+    try {
+      expect(await send("Zurich", 20_000)).toMatchObject({ ok: false, error: expect.stringMatching(/b\/weather.*server b went away/) });
+    } finally { await send.close(); }
+  }, 40_000);
+
   it("plans calls: server pinning, ambiguity, exclusion, string arguments and the fan-out cap", () => {
     const tools = [{ name: "ask", inputSchema: { type: "object", properties: { input: { type: "string" }, lang: { type: "string" } } } }, { name: "count", inputSchema: { type: "object", properties: { n: { type: "number" } } } }];
     const two = ["a", "b"];

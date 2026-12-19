@@ -41,6 +41,16 @@ describe("history import", () => {
     expect(fs.files.get(saved.path)).toBe(first);
   });
 
+  it("export then import keeps the team, the config snapshot and the report context", () => {
+    const fs = memFs();
+    const saved = saveRun("attack", attack, { dir: DIR, configFile: "redteam.yaml", configHash: "cfg1", fs, now: at(1), hex: "0a0b0c0e", team: "payments", config: { purpose: "A support bot", targets: [{ name: "bot", kind: "chat" }] } });
+    const first = exported(fs, saved.id);
+    expect(JSON.parse(first)).toMatchObject({ team: "payments", config: { purpose: "A support bot" }, context: { purpose: "A support bot" } });
+    fs.remove(saved.path);
+    importRun(first, { dir: DIR, fs });
+    expect(exported(fs, saved.id)).toBe(first);
+  });
+
   it("refuses an id that is taken unless --force or --new-id", () => {
     const fs = memFs();
     const saved = saveRun("attack", attack, { dir: DIR, configFile: "redteam.yaml", configHash: "cfg1", fs, now: at(1), hex: "0a0b0c0d" });
