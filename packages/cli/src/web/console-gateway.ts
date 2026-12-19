@@ -1,4 +1,4 @@
-import { ConsoleGatewayError, type ConsoleGatewayOptions, type ConsoleGatewaySessionFactoryInput, type ConsoleScheduleLifecycleAdapter, type ConsoleWorkflowLifecycleAdapter, type GatewayHost, type ManagedSession, type PendingDecision, type QueuedWorkflowRequest } from "./console-gateway-types.js";
+import { ConsoleGatewayError, type ConsoleGatewayOptions, type ConsoleGatewaySessionFactoryInput, type ConsoleThreadReplication, type ConsoleScheduleLifecycleAdapter, type ConsoleWorkflowLifecycleAdapter, type GatewayHost, type ManagedSession, type PendingDecision, type QueuedWorkflowRequest } from "./console-gateway-types.js";
 import { ACTIVE_WORKERS, ACTIVITY_EVENTS, CONSOLE_CANCELLATION_TIMEOUT_MS, MAX_EVENTS, MAX_MESSAGE_LENGTH, MAX_OPERATOR_TEXT_LENGTH, MAX_QUEUED_MESSAGES, MAX_TARGET_LENGTH, allowedKeys, attributedMessages, errorMessage, json, messageInput, mode, object, publicExport, role, runtimeSelection, serverAuthorSchema, text, workerPolicy } from "./console-gateway-input.js";
 import { resolveThreadVerifier, type ThreadVerifier } from "./thread-verifier.js";
 import type { ChatSearchResult } from "./chat-search.js";
@@ -16,7 +16,7 @@ import { consoleExecutionProfile } from "../console-execution.js";
 import { buildFindingChatPrompt, loadFindingFocus, resolveFindingChatIntent } from "../finding-focus.js";
 import { getSettings } from "../state/settings-store.js";
 import { pageMessages, summarizeConsoleWorker, type MessagesPage, type SnapshotWindowOptions, type WindowedConsoleSnapshot } from "./console-snapshot-window.js";
-import { createSessionSnapshot, deleteSession, isValidSessionId, listSessions, listSessionsAsync, loadSession, setSessionArchived, type StoredSession } from "../state/session-store.js";
+import { createSessionSnapshot, deleteSession, isValidSessionId, listSessions, listSessionsAsync, loadSession, saveSession, setSessionArchived, type StoredSession } from "../state/session-store.js";
 import { describeWebConsoleRuntime } from "./operator-services.js";
 import { applyPendingConfiguration, configure, reloadConnection } from "./console-gateway-configuration.js";
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
@@ -31,7 +31,7 @@ import { autoTitle, cancelTurn, chargeAuxiliary, clearCancellation, consoleTurnO
 import { drainWorkflowRequest, processIdleWork, workflowCallbacks, workflowRequestView } from "./console-gateway-workflows.js";
 
 export { ConsoleGatewayError, CONSOLE_CANCELLATION_TIMEOUT_MS };
-export type { ConsoleGatewayOptions, ConsoleGatewaySessionFactoryInput };
+export type { ConsoleGatewayOptions, ConsoleGatewaySessionFactoryInput, ConsoleThreadReplication };
 
 export class ConsoleGateway {
   readonly #sessions = new Map<string, ManagedSession>();
@@ -69,12 +69,17 @@ export class ConsoleGateway {
   hasActiveTurns(): boolean { return this.activeThreadCount() > 0; }
   create(value: unknown = {}): DesktopConsoleSession {
     const created = this.#createRecord(value);
+    this.#options.threadReplication?.opened(created.id, created.id);
     this.#save(this.#require(created.id));
     return created;
   }
-  #createRecord(value: unknown): DesktopConsoleSession {
+  /** Resolves when the shared storage holds this Thread's lease and latest transcript. At once on one server. */
+  async replicated(id?: string): Promise<void> { await this.#options.threadReplication?.flush(id); }
+  #createRecord(value: unknown, liveId?: string): DesktopConsoleSession {
     const raw = object(value, "Session"); allowedKeys(raw, ["role", "autonomyMode", "title", "runtime", "findingId", "findingIntent", "modelSource", "workflowId", "skillId", "webSearchEnabled", "workerPolicy", "skillAllowList", "parentSessionId", "costCeilingUsd", "verifySkill"]);
-    const id = this.#createId();
+    // A Thread taken over from another replica keeps its id. A closed copy left here from an earlier lease gives way to it.
+    if (liveId !== undefined && this.#sessions.get(liveId)?.status === "closed") this.#sessions.delete(liveId);
+    const id = liveId ?? this.#createId();
     if (!isValidSessionId(id) || this.#sessions.has(id)) throw new ConsoleGatewayError("Generated thread ID is invalid or already in use.", 500);
     const now = this.#now().toISOString();
     let focusedFinding: Finding | undefined;
@@ -438,6 +443,7 @@ export class ConsoleGateway {
     const snapshotId = randomUUID();
     const snapshot = this.#privateTranscript(managed, snapshotId);
     if (!createSessionSnapshot(snapshot, this.#options.homeDir)) throw new ConsoleGatewayError("The private snapshot could not be created; existing transcripts were not replaced.", 500);
+    this.#options.threadReplication?.saved(undefined, snapshot, false);
     return this.loadSaved(snapshotId).meta;
   }
   async archive(id: string): Promise<ConsoleSavedSession> {
@@ -451,6 +457,7 @@ export class ConsoleGateway {
     for (const managed of this.#sessions.values()) if (managed.status !== "closed" && (managed.id === id || managed.savedId === id)) throw new ConsoleGatewayError("Close the active thread before changing its saved archive state.", 409);
     this.#stored(id);
     if (!setSessionArchived(id, raw.archived, this.#options.homeDir)) throw new ConsoleGatewayError("The archive state could not be saved.", 500);
+    if (this.#options.threadReplication) { const archived = loadSession(id, this.#options.homeDir); if (archived) this.#options.threadReplication.saved(undefined, archived, false); }
     return this.loadSaved(id).meta;
   }
   #savedQuery(value: unknown): { cwd?: string; limit?: number } {
@@ -481,6 +488,7 @@ export class ConsoleGateway {
     const protectedIds = new Set([...this.#sessions.values()].filter((managed) => managed.status !== "closed").flatMap((managed) => [managed.id, ...(managed.savedId ? [managed.savedId] : [])]));
     if (protectedIds.has(id)) throw new ConsoleGatewayError("Close the live conversation before deleting its saved transcript.", 409);
     if (!deleteSession(id, this.#options.homeDir, { protectedIds })) throw new ConsoleGatewayError("Saved transcript could not be deleted.", 500);
+    this.#options.threadReplication?.deleted(id);
   }
   export(id: string): ConsolePublicExport { const managed = this.#require(id); return { ...publicExport(managed.session?.messages ?? managed.initialMessages), source: "canonical-root-history" }; }
   exportSaved(id: string): ConsolePublicExport { return publicExport(this.#stored(id).messages); }
@@ -535,8 +543,53 @@ export class ConsoleGateway {
     }
     await managed.initialization?.catch(() => undefined); await managed.configuration?.catch(() => undefined); await managed.turn;
     if (!managed.skipSaveOnClose) this.#save(managed);
+    this.#options.threadReplication?.closed(managed.id);
     managed.busUnsubscribe?.(); managed.busUnsubscribe = null;
     try { await managed.session?.cleanup(); } finally { if (managed.messagingHome) rmSync(managed.messagingHome, { recursive: true, force: true }); }
+  }
+  /** True while this replica holds the Thread open. */
+  isLive(id: string): boolean { const managed = this.#sessions.get(id); return managed !== undefined && managed.status !== "closed"; }
+  /** The live Thread bound to a saved transcript on this replica, if any. */
+  liveForSaved(savedId: string): string | undefined {
+    return [...this.#sessions.values()].find(managed => managed.status !== "closed" && (managed.id === savedId || managed.savedId === savedId))?.id;
+  }
+  /**
+   * Open a Thread another replica owned, under its own id, from the transcript on this replica's disk
+   * (docs/design/ha-server.md, Phase 6). The caller holds the lease and wrote the transcript here first.
+   * `interruptedOn` names the replica whose turn was cut off when it stopped.
+   */
+  async adopt(id: string, savedId: string, options: { interruptedOn?: string | null } = {}): Promise<DesktopConsoleSession> {
+    const summary = await resume(this.#host, savedId, {}, { liveId: id });
+    if (options.interruptedOn !== undefined) {
+      const managed = this.#require(id);
+      const where = options.interruptedOn ? `replica ${options.interruptedOn}` : "another replica";
+      this.#emit(managed, { type: "notice", text: `This Thread moved here after ${where} stopped during a turn. That turn was interrupted; send the message again to continue.` });
+    }
+    return summary;
+  }
+  /**
+   * Drop a Thread this replica no longer owns: another replica took it over. Its running turn is stopped and nothing is
+   * saved, so the new owner's history stays as it is.
+   */
+  async evict(id: string): Promise<void> {
+    const managed = this.#sessions.get(id);
+    if (!managed) return;
+    if (managed.status !== "closed") {
+      managed.skipSaveOnClose = true;
+      this.#emit(managed, { type: "notice", text: "This Thread is now open on another replica. Reload to continue there." });
+      await this.close(id).catch(() => undefined);
+    }
+    if (this.#sessions.get(id) === managed) this.#sessions.delete(id);
+  }
+  /** Write a transcript from the shared storage to this replica's disk, unless a Thread open here writes it. */
+  mirrorSaved(stored: StoredSession): boolean {
+    if (this.liveForSaved(stored.id)) return false;
+    return saveSession(stored, this.#options.homeDir);
+  }
+  /** Remove this replica's copy of a transcript deleted on another replica, unless a Thread open here writes it. */
+  forgetSaved(id: string): boolean {
+    if (!isValidSessionId(id) || this.liveForSaved(id) || !loadSession(id, this.#options.homeDir)) return false;
+    return deleteSession(id, this.#options.homeDir);
   }
   /** Close and forget every live conversation that owns a saved transcript, so it can be deleted. */
   async #closeOwners(savedId: string, ...extra: string[]): Promise<void> {

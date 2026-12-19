@@ -201,6 +201,8 @@ export async function handleWebConsoleApiRequest(
       if (method === "GET") json(res, 200, { sessions: gateway.list() }, { conditional: true });
       else if (method === "POST") {
         const session = gateway.create(input);
+        // With shared Threads, the lease is in the database before the reply, so any replica can find the owner.
+        await gateway.replicated(session.id);
         if (team?.auth.enabled && team.collaboration) await team.collaboration.register(session.id, getSessionId(req)!);
         json(res, 201, { session });
       }
@@ -240,7 +242,7 @@ export async function handleWebConsoleApiRequest(
       }
       else if (id && parts.length === 2 && method === "DELETE") { await gateway.removeSaved(id); json(res, 200, { ok: true }); }
       else if (id && parts[2] === "archive" && method === "POST") json(res, 200, { session: gateway.archiveSaved(id, input) });
-      else if (id && parts[2] === "resume" && method === "POST") json(res, 201, { session: await gateway.resume(id, input) });
+      else if (id && parts[2] === "resume" && method === "POST") { const session = await gateway.resume(id, input); await gateway.replicated(session.id); json(res, 201, { session }); }
       else if (id && parts[2] === "export" && method === "GET") json(res, 200, gateway.exportSaved(id));
       else json(res, 405, { error: "Method not allowed." });
       return true;

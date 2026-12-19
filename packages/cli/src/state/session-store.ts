@@ -451,6 +451,11 @@ function parseSession(id: string, text: string): StoredSession | null {
   return { ...storedSessionMetadata(id, raw, messages.length), messages, ...(consoleState ? { consoleState } : {}) };
 }
 
+/** Reads a transcript from its JSON text with the same checks as a file on disk. Used for copies from another replica. */
+export function parseStoredSession(id: string, text: string): StoredSession | null {
+  return isValidSessionId(id) ? parseSession(id, text) : null;
+}
+
 /**
  * Persists one transcript with owner-only permissions, reporting success as a
  * return value rather than an exception — a read-only or full home directory is

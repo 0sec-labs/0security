@@ -33,7 +33,7 @@ export { PostgresWebhookSecretBackend } from "./postgres-webhook-secrets.js";
 export type { HaWebhookSecretFile } from "./postgres-webhook-secrets.js";
 export { FINDINGS_RECORD_LOCK_KEY, PostgresFindingsRecordStore } from "./postgres-findings-record.js";
 export type { HaFamilyChange, HaFindingsRecordKit, HaPulledEntry, HaRecordEdit, HaRecordEntry, HaRecordKey, HaRecordKind, HaRecordTransaction } from "./postgres-findings-record.js";
-export { PostgresSharedSql, SHARED_STORE_LOCK_KEYS, numberPlaceholders } from "./postgres-shared-sql.js";
+export { POSTGRES_NOW_MS_SQL, PostgresSharedSql, SHARED_STORE_LOCK_KEYS, numberPlaceholders } from "./postgres-shared-sql.js";
 export type { HaSql, HaSqlRow } from "./postgres-shared-sql.js";
 export { PostgresReplicaLeaseStore } from "./replica-lease.js";
 export { PostgresCursorStore } from "./postgres-cursors.js";
