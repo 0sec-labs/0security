@@ -51,10 +51,10 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-function useReviewKey(runId: string) {
+function useReviewKey(runId: string, ...scope: string[]) {
   const { client } = useBackendApi();
   const config = useRedteamConfig();
-  return { client, config, key: queryKeys.redteamReviews(client.backendId, config ?? "", runId) };
+  return { client, config, key: queryKeys.redteamReviews(client.backendId, config ?? "", runId, ...scope) };
 }
 
 /** Every review of a run, with a lookup by row key. */
@@ -130,4 +130,29 @@ export function askPrompt(row: Row, max = 2000): string {
 export function askAgentAboutResult(row: Row, navigate: (to: string) => void): void {
   queueComposerPrefill(askPrompt(row));
   navigate("/chats?new=1");
+}
+
+type AssignmentChange = { action: "claim" | "release" | "complete" | "reopen" } | { action: "assign"; assignee: string };
+interface Assignment {
+  history: { actor: string; at: string; action: AssignmentChange["action"]; assignee: string | null; runId: string }[];
+  options: { value: string; label: string }[];
+  writable: boolean; me: string; team: boolean;
+}
+
+/** Read only while the assignment controls are open. A conflicting writer gets a fresh history. */
+export function useAssignment(runId: string, rowKey: string, source: string, policy: string) {
+  const { client, config, key: queryKey } = useReviewKey(runId, "assignment", rowKey, source, policy);
+  const url = withConfig(`/api/redteam/reviews/${encodeURIComponent(runId)}/${encodeURIComponent(rowKey)}/assignment`, config, { source, policy });
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey,
+    queryFn: async () => readJson<Assignment>(await client.request(url)),
+    staleTime: 0, retry: false,
+  });
+  const change = useMutation({
+    mutationFn: async (action: AssignmentChange) => readJson<Assignment>(await client.request(url, jsonBody("PUT", { ...action, revision: query.data?.history.length }))),
+    onSuccess: data => queryClient.setQueryData(queryKey, data),
+    onError: () => queryClient.invalidateQueries({ queryKey }),
+  });
+  return { query, change };
 }

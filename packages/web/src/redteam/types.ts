@@ -24,6 +24,7 @@ export interface Row {
   /** Attack runs, obeyed rows only: the catalog fix id; RunView.suggestions has its worked examples under the test id. */
   fix?: string;
   latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
+  gateway?: { deployment?: string; requestId?: string; fallbacks?: number };
   throughput?: { tokensPerSecond: number; basis: "generation" | "end-to-end" };
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant`. */
   turns?: Turn[]; turnsTruncated?: boolean; successTurn?: number;
@@ -116,8 +117,13 @@ export interface RunView extends RunMeta {
   production?: ProductionView;
 }
 /** One scored production trace (cli web/redteam-store.ts productionView). Untrusted text: render as text only. */
-export interface ProductionTraceView { traceId: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionTraceView { traceId: string; componentSpanId?: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionSessionView {
+  project: string; revision: string; pendingTraces: number; excludedTraces: number;
+  windows: Array<{ id: string; status: Verdict; passed: number; traceIds: string[] }>;
+}
 export interface ProductionView {
+  sessions?: ProductionSessionView;
   mode: "file" | "receive" | "pull"; from: string;
   stats: { seen: number; selected: number; noOutput: number; filtered: number; sampledOut: number; overCap: number };
   sampleRate: number | null; maxTraces: number | null; judgeCalls: number; maxJudgeCalls: number | null; judgeRefused: number;

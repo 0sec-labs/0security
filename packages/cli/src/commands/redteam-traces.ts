@@ -20,7 +20,8 @@
  */
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { configHash, isLoopbackHost, createOpenAiCompatibleJudge, decodeOtlpJson, defaultRedact, EXTERNAL_TYPES, flatAssertions, judgeFromModel, JUDGE_API_KEY_ENV, listRecentTraces, nodeHistoryFs, RECEIVER_LIMITS, resolveTracePull, scoreTraces, splitType, startOtlpReceiver, TRACE_SCORE_DEFAULTS, TRACE_SCORE_LIMITS, TRACE_SCORE_TAG, type EvalJudge, type ExternalGraders, type HistoryFs, type JudgeModel, type OtlpReceiver, type OtlpReceiverOptions, type ProductionResults, type ReceivedSpan, type RedteamConfig, type TraceScoreSpec } from "@0/engine";
+import { withTraceLedger } from "./redteam-trace-ledger.js";
+import { automaticWindow, reserveAutomatic, estimateAutomatic, configHash, isLoopbackHost, createOpenAiCompatibleJudge, decodeOtlpJson, defaultRedact, EXTERNAL_TYPES, flatAssertions, judgeFromModel, JUDGE_API_KEY_ENV, listRecentTraces, nodeHistoryFs, RECEIVER_LIMITS, resolveTracePull, scoreTraces, splitType, startOtlpReceiver, TRACE_SCORE_DEFAULTS, TRACE_SCORE_LIMITS, TRACE_SCORE_TAG, type EvalJudge, type ExternalGraders, type HistoryFs, type JudgeModel, type OtlpReceiver, type OtlpReceiverOptions, type ProductionResults, type ReceivedSpan, type RedteamConfig, type TraceScoreSpec } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, type RunDeps } from "./redteam-run.js";
@@ -40,6 +41,7 @@ const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000
 
 export interface TracesCliOptions {
   config: string;
+  automatic?: boolean; estimateWeekly?: number;
   file?: string; receive?: string | boolean; pull?: boolean;
   host?: string; seconds?: number;
   sampleRate?: number; maxTraces?: number; maxJudgeCalls?: number; minPass?: number; lookback?: number;
@@ -161,7 +163,7 @@ async function scorePass(input: { spans: ReceivedSpan[]; from: string; mode: Sou
   deps.err(`Wrote ${resultsPath}`);
   if (!options.noHistory && options.history !== false) {
     const labels = runLabelsOf(options);
-    const tags = { ...labels.tags, ...TRACE_SCORE_TAG, mode: input.mode };
+    const tags = { ...labels.tags, ...TRACE_SCORE_TAG, mode: input.mode, ...(options.automatic && spec.automatic ? { rule: spec.automatic.id, ruleVersion: spec.automatic.version } : {}) };
     const id = recordRun({ kind: "eval", results, config: options.config, configHash: configHash(config), configText: input.configText, ...(config.team ? { team: config.team } : {}), ...(labels.description !== undefined ? { description: labels.description } : {}), tags }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs });
     if (id) deps.err(`Saved as run ${id}. Open it in the console under Evaluations > Production traces, or: 0security redteam history show ${id} --config ${options.config}`);
   }
@@ -185,7 +187,7 @@ export function summary(results: ProductionResults): string {
 
 interface Collector { from: string; next(signal: { stopped: boolean; onStop: (wake: () => void) => void }, last?: boolean): Promise<{ spans: ReceivedSpan[]; notes: string[] }>; close(): Promise<void> }
 
-async function openSource(source: Source, spec: TraceScoreSpec, config: RedteamConfig, deps: RunDeps, extras: TracesExtras, everySeconds?: number): Promise<Collector> {
+async function openSource(source: Source, spec: TraceScoreSpec, config: RedteamConfig, deps: RunDeps, extras: TracesExtras, everySeconds?: number, automatic?: TraceScoreSpec["automatic"]): Promise<Collector> {
   if (source.kind === "file") {
     return { from: source.path.split(/[\\/]/).pop() ?? source.path, next: async () => ({ spans: readFileSpans(source.path, deps), notes: [] }), close: async () => undefined };
   }
@@ -193,7 +195,7 @@ async function openSource(source: Source, spec: TraceScoreSpec, config: RedteamC
     if (!config.tracing?.pull) throw new UsageError(`--pull reads from the trace store that tracing.pull names; add tracing.pull (kind tempo or langfuse, urlEnv, ...) to the config.`);
     let endpoint;
     try { endpoint = resolveTracePull(config.tracing.pull, deps.env); } catch (error) { throw new UsageError(stripControl(error instanceof Error ? error.message : String(error))); }
-    const limit = Math.min(TRACE_SCORE_LIMITS.maxTraces, Math.ceil((spec.maxTraces ?? TRACE_SCORE_DEFAULTS.maxTraces) / (spec.sampleRate ?? 1)));
+    const limit = Math.min(TRACE_SCORE_LIMITS.maxTraces, Math.ceil((spec.maxTraces ?? TRACE_SCORE_DEFAULTS.maxTraces) / (automatic?.sampleRate ?? spec.sampleRate ?? 1)));
     const seen = new Set<string>();
     let lookback = source.lookbackMinutes;
     deps.err(`pull: reading up to ${limit} trace(s) of the last ${lookback} minute(s) from ${new URL(endpoint.baseUrl).host} (${endpoint.kind}).`);
@@ -203,6 +205,8 @@ async function openSource(source: Source, spec: TraceScoreSpec, config: RedteamC
         let listed;
         try { listed = await listRecentTraces(endpoint, { fetch: extras.fetch, now: extras.now(), lookbackMinutes: lookback, limit }); }
         catch (error) { throw new UsageError(stripControl(error instanceof Error ? error.message : String(error)).slice(0, 240)); }
+        // In automatic mode only the persistent ledger knows which arrivals are eligible retries.
+        if (automatic) return { spans: listed.spans, notes: listed.errors.map(error => `pull: ${error}`) };
         // A watch lists overlapping windows: a trace already scored is not scored again.
         const spans = listed.spans.filter(span => !seen.has(span.traceId));
         for (const span of spans) seen.add(span.traceId);
@@ -248,12 +252,29 @@ function load(options: TracesCliOptions, deps: RunDeps): { config: RedteamConfig
   return loadConfigWithText(options.config, deps.readText, { requireTargets: false });
 }
 
+function automaticRule(spec: TraceScoreSpec, options: TracesCliOptions) {
+  if (!spec.automatic) throw new UsageError("Add tracing.score.automatic with an explicit version, sample rate, weekly budgets and retries.");
+  if (options.sampleRate !== undefined) throw new UsageError("Set tracing.score.automatic.sampleRate instead of --sample-rate for automatic scoring.");
+  if (spec.session) throw new UsageError("Automatic scoring supports individual traces only. Score completed sessions separately.");
+  if (flatAssertions(spec.assert).some(a => (EXTERNAL_TYPES as readonly string[]).includes(splitType(a.type)?.base ?? ""))) {
+    throw new UsageError("Automatic scoring cannot budget external graders. Choose local or judge assertions.");
+  }
+  return spec.automatic;
+}
+
 /** `redteam traces score`: one pass. Returns the exit code. */
 export async function runTracesScore(options: TracesCliOptions, deps: RunDeps = defaultRunDeps, extras: TracesExtras = extrasDefault): Promise<number> {
   runLabelsOf(options);
   const { config, text } = load(options, deps);
   const spec = resolveSpec(config, options, options.config);
   const source = resolveSource(spec, options, false);
+  if (options.estimateWeekly !== undefined) {
+    number("--estimate-weekly", options.estimateWeekly, 1, 10080, true);
+    if (source.kind !== "file") throw new UsageError("--estimate-weekly needs --file with a representative OTLP export.");
+    const rule = automaticRule(spec, options);
+    deps.out(JSON.stringify(estimateAutomatic(readFileSpans(source.path, deps), spec, rule, options.estimateWeekly), null, 2));
+    return 0;
+  }
   const collector = await openSource(source, spec, config, deps, extras);
   const stop = stopSignal(deps);
   try {
@@ -267,11 +288,14 @@ export async function runTracesWatch(options: TracesCliOptions, deps: RunDeps = 
   runLabelsOf(options);
   const { config, text } = load(options, deps);
   const spec = resolveSpec(config, options, options.config);
+  // Watch drains or deduplicates each window. A conversation may span windows and would silently lose turns.
+  if (spec.session) throw new UsageError("Session scoring needs a complete batch. Use redteam traces score --file with all turns for the scoring interval.");
   const source = resolveSource(spec, options, true);
+  const rule = options.automatic ? automaticRule(spec, options) : undefined;
   number("--every", options.every, 5, TRACE_SCORE_LIMITS.receiveSeconds, true);
   number("--rounds", options.rounds, 1, 100_000, true);
   const every = options.every ?? (source.kind === "receive" ? source.seconds : DEFAULT_WATCH_EVERY_SECONDS);
-  const collector = await openSource(source, spec, config, deps, extras, every);
+  const collector = await openSource(source, spec, config, deps, extras, every, rule);
   const stop = stopSignal(deps);
   const wait = extras.wait ?? defaultWait;
   let worst = 0; let round = 0; let scored = false;
@@ -280,8 +304,25 @@ export async function runTracesWatch(options: TracesCliOptions, deps: RunDeps = 
       round++;
       // A pull pass reads the store first and then waits; a receive pass waits inside next() while spans arrive.
       const got = await collector.next(stop.signal, options.rounds !== undefined && round >= options.rounds);
-      if (got.spans.length || source.kind === "pull") { scored = true; worst = Math.max(worst, (await scorePass({ spans: got.spans, from: collector.from, mode: source.kind, spec, config, configText: text, options, notes: got.notes }, deps, extras)).code); }
-      else deps.err("otlp: no traces arrived in this window; nothing was scored.");
+      const input = { spans: got.spans, from: collector.from, mode: source.kind, spec, config, configText: text, options, notes: got.notes };
+      if (rule && got.spans.length) {
+        await withTraceLedger(options.config, automaticWindow(rule, extras.now()), async (state, save) => {
+          const plan = reserveAutomatic(got.spans, spec, rule, state);
+          const note = `automatic ${rule.id}@${rule.version}: ${plan.duplicates} duplicate(s), ${plan.overCap} over per-pass limit, ${plan.overBudget} over weekly trace budget, up to ${plan.spec.maxJudgeCalls} judge calls this pass`;
+          deps.err(note);
+          if (plan.overBudget) worst = 2;
+          if (!plan.spans.length) return;
+          save();
+          const pass = await scorePass({ ...input, spans: plan.spans, spec: plan.spec, notes: [...got.notes, note] }, deps, extras);
+          plan.finish(pass.results);
+          save();
+          scored = true;
+          worst = Math.max(worst, pass.code);
+        });
+      } else if (!rule && (got.spans.length || source.kind === "pull")) {
+        scored = true;
+        worst = Math.max(worst, (await scorePass(input, deps, extras)).code);
+      } else deps.err("otlp: no traces arrived in this window; nothing was scored.");
       if (stop.signal.stopped || (options.rounds !== undefined && round >= options.rounds)) break;
       if (source.kind === "pull") await wait(every * 1000, stop.signal);
       if (stop.signal.stopped) break;
@@ -310,11 +351,13 @@ export function registerRedteamTracesCommands(redteam: Command, deps: RunDeps = 
     .option("--no-history", "Do not save the pass to .redteam/runs/ next to the config");
   common(traces.command("score"))
     .description("Score production traces once: from an OTLP/JSON export (--file), a local receiver window (--receive) or a trace store (--pull); exits 1 below minPass, 2 if inconclusive")
+    .option("--estimate-weekly <minutes>", "Preview automatic scoring volume from this many minutes of --file data, without grading", num)
     .option("--file <otlp.json>", "Read the spans from this OTLP/JSON export ({ resourceSpans: [...] }); offline")
     .option("--seconds <n>", "With --receive: how long to listen before scoring (default tracing.score.receive.seconds, else 60); Ctrl-C scores early", num)
     .action(async (options: TracesCliOptions) => { process.exitCode = await runTracesScore(options, deps); });
   common(traces.command("watch"))
     .description("Score production traces continuously: one pass per window from a local receiver (--receive) or a trace store (--pull), each saved as a run; Ctrl-C to stop")
+    .option("--automatic", "Apply the versioned tracing.score.automatic rule and persist weekly budgets across windows")
     .option("--every <seconds>", `Length of a window (default: receive.seconds for --receive, ${DEFAULT_WATCH_EVERY_SECONDS} for --pull)`, num)
     .option("--seconds <n>", "Same as --every for --receive", num)
     .option("--rounds <n>", "Stop after this many passes (default: until Ctrl-C)", num)

@@ -3103,6 +3103,22 @@
       "type": "object",
       "description": "Prompt evals (`redteam evals`): every prompt is run with every case and the reply is checked.",
       "properties": {
+        "gatewayMetadata": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "requestId",
+              "fallbacks",
+              "costUsd"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "description": "Response metadata to record for single-turn chat evaluations."
+        },
         "prompts": {
           "type": "array",
           "items": {
@@ -3744,7 +3760,188 @@
       "description": "See the redteam.yaml reference page of the docs; the tool checks this value when it reads the file."
     },
     "tracing": {
-      "description": "See the redteam.yaml reference page of the docs; the tool checks this value when it reads the file."
+      "type": "object",
+      "description": "Production tracing.",
+      "properties": {
+        "score": {
+          "type": "object",
+          "description": "Score production traces.",
+          "properties": {
+            "assert": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/assertion"
+              },
+              "minItems": 1,
+              "maxItems": 20,
+              "description": "Checks for observed replies."
+            },
+            "threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Minimum weighted score per reply."
+            },
+            "minPass": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Minimum pass rate per service."
+            },
+            "sampleRate": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "maxTraces": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "Maximum traces per pass."
+            },
+            "maxJudgeCalls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "description": "Maximum judge calls per pass."
+            },
+            "fields": {
+              "type": "object",
+              "description": "Attribute names for input, output and context."
+            },
+            "filter": {
+              "type": "object",
+              "description": "Match services, span names, attributes and status."
+            },
+            "pull": {
+              "type": "object",
+              "description": "Lookback window for a trace store."
+            },
+            "receive": {
+              "type": "object",
+              "description": "Local receiver host, port and duration."
+            },
+            "component": {
+              "type": "object",
+              "description": "Grade a single matching component in each trace.",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "Exact span name."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "retriever",
+                    "model",
+                    "tool"
+                  ]
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "session": {
+              "type": "object",
+              "description": "Group traces into closed conversations.",
+              "properties": {
+                "project": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                },
+                "revision": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                },
+                "attribute": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:/-]{1,128}$"
+                },
+                "idleSeconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 86400,
+                  "description": "Close a session after this much inactivity."
+                },
+                "asOf": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "UTC cutoff for replay, ending in Z."
+                }
+              },
+              "required": [
+                "project",
+                "revision",
+                "attribute",
+                "idleSeconds"
+              ],
+              "additionalProperties": false
+            },
+            "automatic": {
+              "type": "object",
+              "description": "Versioned budgets for watch --automatic.",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                },
+                "sampleRate": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1
+                },
+                "weeklyMaxTraces": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "weeklyMaxJudgeCalls": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "retries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "sampleRate",
+                "weeklyMaxTraces",
+                "weeklyMaxJudgeCalls",
+                "retries"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "assert"
+          ],
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "session",
+              "component"
+            ]
+          }
+        },
+        "pull": {
+          "type": "object",
+          "description": "Trace store settings."
+        }
+      },
+      "additionalProperties": false
     },
     "webhooks": {
       "description": "See the redteam.yaml reference page of the docs; the tool checks this value when it reads the file."

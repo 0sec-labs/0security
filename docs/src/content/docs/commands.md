@@ -2426,6 +2426,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--retry-errors [run]` | — | With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again |
 | `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
 | `--hub-url <url>` | — | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL) |
+| `--hub-workspace <id>` | — | With --upload: require the hub to verify write access to this exact workspace ID before each batch. Requires a hub with workspace verification support |
 | `--allow-insecure-http` | — | With --upload: allow a plain http:// hub URL that is not on this machine |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0security redteam history`) |
 | `--cache` | — | With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true` |
@@ -2668,6 +2669,7 @@ Grades the live traffic of your application from its own OpenTelemetry traces wi
 | `--min-pass <rate>` | — | Pass rate (0 to 1) each service needs for exit 0 (default tracing.score.minPass, else 1) |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-traces-results.json) |
 | `--no-history` | — | Do not save the pass to .redteam/runs/ next to the config |
+| `--estimate-weekly <minutes>` | — | Preview automatic scoring volume from this many minutes of --file data, without grading |
 | `--file <otlp.json>` | — | Read the spans from this OTLP/JSON export ({ resourceSpans: [...] }); offline |
 | `--seconds <n>` | — | With --receive: how long to listen before scoring (default tracing.score.receive.seconds, else 60); Ctrl-C scores early |
 
@@ -2699,6 +2701,7 @@ Repeats a `--receive` or `--pull` pass every window (`--every`) and saves one ru
 | `--min-pass <rate>` | — | Pass rate (0 to 1) each service needs for exit 0 (default tracing.score.minPass, else 1) |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-traces-results.json) |
 | `--no-history` | — | Do not save the pass to .redteam/runs/ next to the config |
+| `--automatic` | — | Apply the versioned tracing.score.automatic rule and persist weekly budgets across windows |
 | `--every <seconds>` | — | Length of a window (default: receive.seconds for --receive, 300 for --pull) |
 | `--seconds <n>` | — | Same as --every for --receive |
 | `--rounds <n>` | — | Stop after this many passes (default: until Ctrl-C) |

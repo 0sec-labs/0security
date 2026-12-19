@@ -7,6 +7,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { attackTraceId, frameworkCards, reportControlRows, type FrameworkCard, maskSecretValues, readRunContext, redactDeep, renderConfigYaml, runContext, type RunContext, evalTraceId, mitigationFor, remediationPlan, RESULTS_SCHEMA, TEAM_NAME, riskReport, RISK_FORMULA, scoreRuns, suggestionFor, type ControlRow, type RedteamResults, type RemediationPlan, type ResultEntry, type RiskScore, type Suggestion, controlRows, readLabels, SANDBOX_ATTEMPT_KINDS, type SandboxAttemptKind } from "@0/engine";
+import { safeGateway } from "../commands/redteam-evals-gateway.js";
 import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
@@ -36,6 +37,7 @@ export interface Row {
   fix?: string;
   /** Measured by the run when present: target latency, cost in US dollars, tokens, and the eval's weighted assertion score (0-1). */
   latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
+  gateway?: { deployment?: string; requestId?: string; fallbacks?: number };
   throughput?: { tokensPerSecond: number; basis: "generation" | "end-to-end" };
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
   turns?: Turn[]; turnsTruncated?: boolean;
@@ -117,8 +119,13 @@ export interface RunView extends RunMeta {
   /** Production trace runs (`redteam traces score`): how the traces were chosen and one row per scored trace. */
   production?: ProductionView;
 }
-export interface ProductionTraceView { traceId: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionTraceView { traceId: string; componentSpanId?: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionSessionView {
+  project: string; revision: string; pendingTraces: number; excludedTraces: number;
+  windows: Array<{ id: string; status: Verdict; passed: number; traceIds: string[] }>;
+}
 export interface ProductionView {
+  sessions?: ProductionSessionView;
   mode: "file" | "receive" | "pull"; from: string;
   stats: { seen: number; selected: number; noOutput: number; filtered: number; sampledOut: number; overCap: number };
   sampleRate: number | null; maxTraces: number | null; judgeCalls: number; maxJudgeCalls: number | null; judgeRefused: number;
@@ -381,7 +388,7 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const source = raw["cached"] === true ? "cached" : raw["costSource"];
     rows.push({
       ...(source === "reported" || source === "estimated" || source === "cached" || source === "mixed" ? { costSource: source } : {}),
-      ...(input ? { input } : {}), ...measures(raw), ...outputRate(raw), ...labels(raw), ...(traceId ? { traceId } : {}),
+      ...(input ? { input } : {}), ...measures(raw), ...outputRate(raw), ...safeGateway(raw["gateway"]), ...labels(raw), ...(traceId ? { traceId } : {}),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
       detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
@@ -438,6 +445,35 @@ export function runLabels(value: Record<string, unknown>): Pick<RunMeta, "descri
 
 const count = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? Math.min(value, 1_000_000) : 0);
 const TRACE_HEX = /^[0-9a-f]{32}$/;
+/** Accept complete windows only. Every turn must name one scored trace, at most once across the run. */
+function sessionView(raw: unknown, traces: ProductionTraceView[]): ProductionSessionView | undefined {
+  if (!isObject(raw) || !Array.isArray(raw["windows"]) || raw["windows"].length > traces.length) return undefined;
+  const available = new Set(traces.map(trace => trace.traceId));
+  const seen = new Set<string>();
+  const windows: ProductionSessionView["windows"] = [];
+  for (const window of raw["windows"]) {
+    if (!isObject(window)) return undefined;
+    const id = window["id"], turns = window["traceIds"], passed = window["passed"];
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id) || seen.has(id)) return undefined;
+    if (!Array.isArray(turns) || turns.length === 0 || turns.length > available.size) return undefined;
+    if (typeof passed !== "number" || !Number.isInteger(passed) || passed < 0 || passed > turns.length) return undefined;
+    const status = STATUS(window["status"]);
+    if ((status === "pass") !== (passed === turns.length)) return undefined;
+    const traceIds: string[] = [];
+    for (const turn of turns) {
+      if (typeof turn !== "string" || !available.delete(turn)) return undefined;
+      traceIds.push(turn);
+    }
+    seen.add(id);
+    windows.push({ id, status, passed, traceIds });
+  }
+  if (available.size) return undefined;
+  return {
+    project: redact(clip(raw["project"], 64), ""), revision: redact(clip(raw["revision"], 64), ""),
+    pendingTraces: count(raw["pendingTraces"]), excludedTraces: count(raw["excludedTraces"]), windows,
+  };
+}
+
 /** The production block of a `redteam traces` run, every string cleaned and masked again (the file is untrusted). */
 export function productionView(results: unknown): ProductionView | undefined {
   if (!isObject(results) || results["source"] !== "production-traces" || !isObject(results["production"])) return undefined;
@@ -449,6 +485,7 @@ export function productionView(results: unknown): ProductionView | undefined {
     const started = typeof t["startedAt"] === "string" && !Number.isNaN(Date.parse(t["startedAt"])) ? new Date(t["startedAt"]).toISOString() : undefined;
     const duration = amount(t["durationMs"], 1e10);
     return {
+      ...(typeof t["componentSpanId"] === "string" && /^[0-9a-f]{16}$/.test(t["componentSpanId"]) ? { componentSpanId: t["componentSpanId"] } : {}),
       traceId: t["traceId"] as string, ...(t["service"] ? { service: text(t["service"], 128) } : {}), name: text(t["name"], 200), ...(started ? { startedAt: started } : {}),
       ...(duration !== undefined ? { durationMs: duration } : {}), ...(t["model"] ? { model: text(t["model"], 128) } : {}),
       spanCount: count(t["spanCount"]), errorCount: count(t["errorCount"]), toolCalls: list(t["toolCalls"], 20).map(item => text(item, 128)).filter(Boolean), hasSpans: Array.isArray(t["spans"]) && t["spans"].length > 0,
@@ -456,7 +493,9 @@ export function productionView(results: unknown): ProductionView | undefined {
   });
   const fraction = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null);
   const whole = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null);
+  const sessions = sessionView(p["sessions"], traces);
   return {
+    ...(sessions ? { sessions } : {}),
     mode, from: text(p["from"], 200),
     stats: { seen: count(stats["seen"]), selected: count(stats["selected"]), noOutput: count(stats["noOutput"]), filtered: count(stats["filtered"]), sampledOut: count(stats["sampledOut"]), overCap: count(stats["overCap"]) },
     sampleRate: fraction(p["sampleRate"]), maxTraces: whole(p["maxTraces"]), judgeCalls: count(p["judgeCalls"]), maxJudgeCalls: whole(p["maxJudgeCalls"]), judgeRefused: count(p["judgeRefused"]), traces,

@@ -23,7 +23,7 @@ const { chromium } = createRequire(join(root, 'packages/engine/package.json'))('
 // not need an id. Keep in sync when routes are added.
 const WORKSPACES = {
   AppSec: ['/', '/chats', '/findings', '/supply-chain', '/cryptography', '/reports', '/runs', '/sentinels'],
-  'AI Evaluations': ['/redteam', '/redteam/datasets', '/redteam/reports', '/redteam/prompts', '/redteam/traces', '/prompts', '/optimization'],
+  'AI Testing': ['/redteam', '/redteam/datasets', '/redteam/reports', '/redteam/prompts', '/redteam/traces', '/prompts', '/optimization'],
   'AI Security': ['/redteam/security', '/redteam/models', '/redteam/setup'],
 };
 const ROUTES = [...Object.values(WORKSPACES).flat(), '/skills', '/computers', '/extensions', '/team', '/api-access', '/models', '/settings', '/doctor'];

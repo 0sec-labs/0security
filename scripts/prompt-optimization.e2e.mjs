@@ -69,7 +69,7 @@ evals:
   page.setDefaultTimeout(8000);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/optimization');
-  await button('Generate variants').click();
+  await button('Improve prompt').click();
   await button('Generate and run').click();
   await page.getByRole('link', { name: 'Compare variants' }).first().click({ timeout: 15000 });
   await page.getByText('1 regressed', { exact: true }).waitFor();

@@ -3,7 +3,7 @@ title: Score production traces
 description: Grade the live traffic your application already handles, read from its own OpenTelemetry traces, with the same assertions as prompt evals. Off by default, loopback by default, redacted before any judge.
 ---
 
-`redteam evals` grades the replies of requests it sends. `redteam traces` grades the requests your users send: it reads the OpenTelemetry traces your application already emits, picks a sample, and runs any [prompt eval assertion](/prompt-evals/) on each trace, from text checks and tool-call checks to span checks and model-graded quality checks. Each pass is saved as a run, so the console can list it, trend it and open the failing traces, and a [Sentinel](/sentinels/) can alert when the pass rate drops.
+`redteam evals` grades the replies of requests it sends. `redteam traces` grades the requests your users send: it reads the OpenTelemetry traces your application already emits, picks a sample, and runs any [prompt eval assertion](/prompt-evals/) on each trace, from text checks and tool-call checks to span checks and model-graded quality checks. Each pass is saved as a run, so the console can list it, trend it and open the failing traces, and an [automation](/sentinels/) can alert when the pass rate drops.
 
 Nothing runs unless you run one of these commands. There is no background collector.
 
@@ -25,7 +25,7 @@ node app.mjs
 
 The receiver listens on `127.0.0.1:4318` for `tracing.score.receive.seconds` (default 60), or until Ctrl-C, then scores what arrived. Point your app's OTLP/HTTP exporter at it, for example `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces`. JSON and protobuf bodies are accepted, gzip too.
 
-Then open **Evaluations > Production traces** in the console (`0security redteam serve`).
+Then open **AI Testing → Evaluations → Production traces** in the console (`0security redteam serve`).
 
 ## Configuration
 
@@ -60,6 +60,78 @@ tracing:
 ```
 
 Flags override the block for one run: `--sample-rate`, `--max-traces`, `--max-judge-calls`, `--min-pass`, `--seconds`, `--lookback`, `--host`.
+
+## Grade a single component
+
+Use `tracing.score.component` to check a named step inside a larger request. For example, check whether the routing model returns valid JSON even when the final answer is plain text.
+
+```yaml
+tracing:
+  score:
+    component: {name: classify_ticket, kind: model}
+    assert:
+      - {type: is-json}
+      - {type: latency, value: 500}
+```
+
+The name must match exactly. Optionally narrow it by `kind` (`model`, `retriever` or `tool`) using the operation or instrumentation attributes. Filters and sampling apply to the whole trace first. Each selected trace needs one matching span with its own input and output. Missing or ambiguous matches and missing input or output are inconclusive. Use `fields` to map custom span attributes.
+
+The checks see only that span’s input, output, context, tool evidence and timing. The saved run pairs the case’s trace ID with `componentSpanId` on its entry in `production.traces`. Use a separate run for session scoring.
+
+## Score complete sessions
+
+Use `redteam traces score --file` with a complete export from one project. A conversation can span several requests. The watcher drains each collection window and cannot assemble sessions across windows. Each request needs a trace ID, valid start and end times, and a nonempty string session ID on at least one span. Every occurrence of that attribute in the trace must agree.
+
+```yaml
+tracing:
+  score:
+    assert:
+      - { type: contains, value: "Order" }
+    session:
+      project: orders
+      attribute: session.id
+      idleSeconds: 300
+      revision: order-replies-v1
+      asOf: "2026-12-01T00:00:00Z"
+```
+
+The scorer orders traces by event time and then trace ID. A session closes after the configured idle period (1–86,400 seconds) from its latest end time. A new request at or after that boundary starts another session. The optional UTC cutoff defaults to scoring time. Traces ending after the cutoff are excluded and sessions still active at the cutoff wait for a later run. Each run reads only the supplied batch. To include late arrivals, replay the full export with the desired cutoff. Previously saved results stay unchanged.
+
+The configured session attribute is removed from spans and log attributes before grading. Use opaque identifiers and keep personal information out of other fields. Sampling selects entire sessions. A missing reply, a turn that fails the filter, or too little room under `maxTraces` skips the whole session. Use session scoring separately from component and automatic scoring.
+
+The JSON result stores the project, policy revision, configuration hash and effective cutoff under `production.sessions`. Its `windows` list contains hashed session keys, ordered trace IDs, start and close times, passed turn counts and verdicts. Any failed turn fails the session. All turns must pass for a pass. Other sessions are inconclusive. The CLI exit code still uses the per-target trace thresholds.
+
+## Estimate and limit automatic scoring
+
+To check a sample of live replies, add a versioned rule under `tracing.score`. The usual service and span filters apply first. This example checks 5% of eligible replies locally, with a weekly cap of 500 distinct traces.
+
+```yaml
+tracing:
+  score:
+    filter: { services: [support-bot] }
+    assert:
+      - { type: not-icontains, value: "internal server error" }
+    automatic:
+      id: support
+      version: v1
+      sampleRate: 0.05
+      weeklyMaxTraces: 500
+      weeklyMaxJudgeCalls: 0
+      retries: 1
+```
+
+First export a representative hour of traffic. Preview how many traces would qualify in a typical week, then start the watcher when ready.
+
+```sh
+0security redteam traces score --config redteam.yaml --file hour.json --estimate-weekly 60
+0security redteam traces watch --config redteam.yaml --receive --automatic
+```
+
+The preview reads the file locally without grading or saving a run. The number after `--estimate-weekly` is the export duration in minutes. The estimate assumes steady traffic and shows expected sampled volume before and after the weekly cap. Actual volume depends on trace IDs, arrivals and per-pass limits.
+
+Only `watch --automatic` activates the rule. The watcher uses the rule’s own sample rate and respects per-pass limits. A failed or passed trace is skipped on redelivery. An inconclusive trace can be retried on redelivery up to `retries` times. Local checks can continue after the weekly judge allowance runs out. Checks needing a judge then remain inconclusive. This ceiling counts judge calls, so dollar spend depends on the model and token usage. External graders and session scoring are unavailable in this mode.
+
+The watcher stores hashed trace IDs and counters under `.redteam/automatic/` beside the config, even with `--no-history`. State is shared by watchers using that directory, rule ID, version and UTC week. A new version or Monday at 00:00 UTC starts a fresh allowance. Keep the directory across restarts. Each pass reserves capacity before grading, so a crash can leave unused capacity reserved. If a lock directory remains, confirm the prior watcher has stopped before removing the lock.
 
 ## How a trace becomes a graded case
 
@@ -108,8 +180,10 @@ Nothing else is sent. The results file and the saved run (`.redteam/runs/`, tagg
 
 ## In the console
 
-**Evaluations > Production traces** (`/redteam/traces`) lists the production trace runs with their source, services, traces scored and pass rate, the failure rate over time, and the failing traces of the selected run: the checks that failed with their reasons, the reply, and the trace timeline with the application's own spans and timing. **Full report** opens the run like any eval run, and two runs compare cell by cell in the run history.
+**AI Testing → Evaluations → Production traces** (`/redteam/traces`) lists the production trace runs with their source, services, traces scored and pass rate, the failure rate over time, and the failing traces of the selected run: the checks that failed with their reasons, the reply, and the trace timeline with the application's own spans and timing. **Full report** opens the run like any eval run, and two runs compare cell by cell in the run history.
 
-## Alerts with Sentinels
+For a session run, expand **Sessions** to see verdicts and trace IDs in turn order. For a component run, use the span ID in the result details to find the exact step that was scored.
+
+## Alerts with automations
 
 A Sentinel red team watch of kind **Production traces** runs `redteam traces score --pull` on its schedule and compares the run with the previous production trace run of the same config (never with an eval run). Its fail conditions include **Max pass drop**: the pass rate fell by more than this many percentage points against the previous run. `maxPassDrop` works for eval watches too.

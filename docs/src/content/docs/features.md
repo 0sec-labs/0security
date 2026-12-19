@@ -7,7 +7,7 @@ Start with what changed. A team choosing an LLM can test the model directly. A t
 
 Use the switcher in the upper left of the console to return to your last view in each workspace.
 
-## AI Evaluations
+## AI Testing
 
 | What are you deciding? | Where to start |
 | --- | --- |

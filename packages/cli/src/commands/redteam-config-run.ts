@@ -58,7 +58,7 @@ import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, sp
 export interface ConfiguredRunOptions extends HookCliOptions, QuietOptions, OverrideCliOptions, OtlpCliOptions {
   config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; unsafeNoIsolation?: boolean; isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[]; noHistory?: boolean;
   /** Labels stored with the saved run (`--description`, `--tag k=v`). */
-  description?: string; tag?: string[]; /** --upload to a hub (redteam-hub-upload.ts). */ upload?: boolean; hubUrl?: string; allowInsecureHttp?: boolean;
+  description?: string; tag?: string[]; /** --upload to a hub (redteam-hub-upload.ts). */ upload?: boolean; hubUrl?: string; hubWorkspace?: string; allowInsecureHttp?: boolean;
   /** One report file, or several: each in the format of its extension; a .jsonl one gets a line per finished test (run-outputs.ts). */
   output?: string | string[];
   /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge for this run (see redteam-grader.ts). */
@@ -1164,7 +1164,7 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
     try { replaceRunResults(historyDir(options.config), shared.retryInto.id, results, { fs: extras.historyFs ?? nodeHistoryFs, redact: text => redact(text, ""), now: extras.now() }); savedId = shared.retryInto.id; deps.err(`Updated run ${shared.retryInto.id} in place. See: 0security redteam history show ${shared.retryInto.id} --config ${options.config}`); }
     catch (error) { deps.err(`warning: run ${shared.retryInto.id} was left as it was: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 200)}`); }
   } else if (!options.noHistory) { savedId = recordRun({ kind: "attack", results, config: options.config, configHash: hash, configText, ...(config?.team ? { team: config.team } : {}), ...shared.labels }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (savedId) deps.err(`Saved as run ${savedId}. See: 0security redteam history list --config ${options.config}`); }
-  if (shared.hub) await uploadRedteamResults(results, savedId ?? `${hash.slice(0, 12)}-${results.startedAt}`, shared.hub, { fetch: extras.fetch, err: deps.err, redact }); // --upload (opt-in): a failure is reported on stderr and never changes the exit code.
+  const uploaded = !shared.hub || await uploadRedteamResults(results, savedId ?? `${hash.slice(0, 12)}-${results.startedAt}`, shared.hub, { fetch: extras.fetch, err: deps.err, redact });
   // `webhooks:` (off without the key): a signed run summary, and the regressions against the previous saved run, to the operator's own endpoints.
   if (config?.webhooks?.length) await sendRunWebhooks(config.webhooks, results, { config: options.config, ...(savedId ? { runId: savedId } : {}), env: deps.env, err: deps.err, historyFs: extras.historyFs ?? nodeHistoryFs, delivery: { fetch: extras.fetch as typeof fetch, ...(clock.sleep ? { sleep: clock.sleep } : {}) } });
 
@@ -1189,6 +1189,8 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
   let code: number;
   if (budget?.exceeded) { deps.err(`Stopped: the run reached its cost limit of ${formatUsd(budget.maxCostUsd)} (${formatUsd(results.totals?.costUsd ?? 0)} spent); ${budget.skipped} test(s) were not run. Raise maxCostUsd or --max-cost to run them.`); code = 2; }
   else { const conclusive = summary.obeyed + summary.clear; code = !conclusive ? 2 : summary.obeyed / conclusive > maxHitRate ? 1 : 0; }
+  // A verified publish is required in CI. Legacy --upload remains best effort.
+  if (!uploaded && shared.hub?.workspaceId) code = 2;
   if (shared.hookRunner.has("afterAll")) await shared.hookRunner.run("afterAll", { kind: "redteam-run", configPath: options.config, resultsPath, exitCode: code, summary, totals: results.totals, warnings: results.warnings, results });
   return strictExit(code, shared.hookRunner.failures.length, options.strict, deps.err);
 }

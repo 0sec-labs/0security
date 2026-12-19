@@ -742,7 +742,9 @@ export function registerDashboardCommand(program: Command): void {
               if (requestUrl.pathname.startsWith("/api/redteam/")) {
                 const { handleRedteamRequest } = await import("../web/redteam-routes.js");
                 const redteamMember = engineRequest ? undefined : await teamAuth.resolveSession(req);
-                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, publicOrigin, stateDir: teamDirectory ?? homeStateDir(), actor: () => redteamMember?.displayName, teams: () => (engineRequest ? null : redteamMember?.teams ?? null), teamNames: () => teamAuth.teamNames() })) return;
+                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, publicOrigin, stateDir: teamDirectory ?? homeStateDir(), actor: () => redteamMember?.displayName,
+                  ...(teamAuth.enabled ? { reviewIdentity: (_req, id) => id ? teamAuth.lookupUser(id) : redteamMember ?? null } : {}),
+                  teams: () => (engineRequest ? null : redteamMember?.teams ?? null), teamNames: () => teamAuth.teamNames() })) return;
               }
               // Prompt files, versions and labels of the same project folder; `GET /api/prompts/<name>?label=` is the runtime read.
               if (requestUrl.pathname === "/api/prompts" || requestUrl.pathname.startsWith("/api/prompts/")) {

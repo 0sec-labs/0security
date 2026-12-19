@@ -227,3 +227,68 @@ describe("review routes", () => {
     expect((await send(`/api/redteam/reviews/${A}/findings`, "POST", { keys: "all" })).status).toBe(400);
   });
 });
+
+describe("review assignment", () => {
+  it("keeps a local trace and its spans independently assignable", async () => {
+    const { runEvals, buildResults, saveRun } = await import("@0/engine");
+    const { root, runs } = project();
+    const { cells } = await runEvals({
+      evals: { prompts: [{ id: "p", template: "question" }], cases: [{ id: "c", vars: {}, assert: [{ type: "equals", value: "answer" }] }], thresholds: { minPass: 1 } },
+      targets: [{ name: "bot", kind: "chat", send: async () => ({ ok: true, reply: "answer" }) }],
+    });
+    const results = buildResults({ toolVersion: "t", configHash: "h", configPath: "redteam.yaml", startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:01Z", minPass: 1, stopped: false, cells, targets: [{ name: "bot", kind: "chat" }], warnings: [] });
+    const { id } = saveRun("eval", results, { dir: runs, configFile: "redteam.yaml", configHash: "h".repeat(64) });
+    const server = await serve({ root });
+    try {
+      const url = server.base + "/api/redteam/reviews/" + id + "/" + encodeURIComponent(mustLoad(runs, id).rows[0]!.key) + "/assignment";
+      const data = await (await fetch(url)).json() as { options: { value: string }[] };
+      const span = data.options.find(item => item.value.startsWith("span-"))!;
+      expect(span).toBeDefined();
+      for (const source of ["trace", span.value]) {
+        const answer = await fetch(url + "?source=" + source, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", revision: 0 }) });
+        expect(await answer.json()).toMatchObject({ me: "local", history: [{ assignee: "local" }] });
+      }
+    } finally { await server.close(); }
+  });
+
+  it("serializes concurrent claims, scopes access and follows identical results across runs", async () => {
+    const paths = project();
+    const other = "20261104T100000Z-eeeeeeee";
+    const original = JSON.parse(readFileSync(join(paths.runs, E1 + ".json"), "utf8"));
+    original.team = "search";
+    original.results.matrix[0].turns = [{ role: "user", content: "hello" }];
+    for (const id of [E1, other]) writeFileSync(join(paths.runs, id + ".json"), JSON.stringify({ ...original, id }));
+    const row = mustLoad(paths.runs, E1).rows[0]!;
+    const teams = (id: string) => [id === "outsider" ? "payments" : "search"];
+    const server = await serve({ root: paths.root, teams: req => teams(String(req.headers["user"])),
+      reviewIdentity: (req, id = String(req.headers["user"])) => ["ana", "bob", "viewer", "outsider"].includes(id)
+        ? { workspaceId: String(req.headers["workspace"]), userId: id, teams: teams(id), permissions: id === "viewer" ? ["workspace.read"] : ["workspace.read", "findings.triage"] } : null });
+    const request = (user: string, body?: unknown, run = E1, query = "", workspace = "first") => fetch(server.base + "/api/redteam/reviews/" + run + "/" + encodeURIComponent(row.key) + "/assignment" + query, {
+      method: body ? "PUT" : "GET", headers: { "content-type": "application/json", user, workspace }, ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    try {
+      const claim = { action: "claim", revision: 0 };
+      expect((await request("outsider", claim)).status).toBe(404);
+      expect((await request("viewer", claim)).status).toBe(403);
+      expect((await request("ana", claim, E1, "?source=span-0000000000000000")).status).toBe(400);
+      const claims = await Promise.all([request("ana", claim), request("bob", claim, other)]);
+      expect(claims.map(r => r.status).sort()).toEqual([200, 409]);
+      const [winner, next] = claims[0]!.ok ? ["ana", "bob"] as const : ["bob", "ana"] as const;
+      expect(await (await request("viewer")).json()).toMatchObject({ writable: false, history: [{ action: "claim", actor: winner }] });
+      for (const assignee of ["outsider", "viewer", "nobody"]) expect((await request(winner, { action: "assign", assignee, revision: 1 })).status).toBe(400);
+      expect((await request(winner, { action: "assign", assignee: next, revision: 1 })).status).toBe(200);
+      expect((await request(winner, { action: "complete", revision: 2 })).status).toBe(403);
+      expect((await request(next, { action: "complete", revision: 2 }, other)).status).toBe(200);
+      expect(await (await request("ana")).json()).toMatchObject({ history: [{ actor: winner }, { action: "assign", assignee: next }, { action: "complete", actor: next, runId: other }] });
+      expect((await request(winner, { action: "release", revision: 3 })).status).toBe(409);
+      expect((await request(next, { action: "reopen", revision: 3 })).status).toBe(200);
+      expect((await request(next, { action: "release", revision: 4 })).status).toBe(200);
+      expect((await request(next, claim, E1, "?policy=safety")).status).toBe(200);
+      expect((await request(next, claim, E1, "?source=conversation")).status).toBe(200);
+      expect((await request(next, claim, E1, "", "second")).status).toBe(200);
+      original.results.matrix[0].reply = "changed answer";
+      writeFileSync(join(paths.runs, other + ".json"), JSON.stringify({ ...original, id: other }));
+      expect(await (await request(next, undefined, other)).json()).toMatchObject({ history: [] });
+    } finally { await server.close(); }
+  });
+});

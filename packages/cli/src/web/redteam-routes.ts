@@ -50,6 +50,8 @@ export interface RedteamRouteContext {
   dbPath?: string;
   /** The signed-in team member's display name, for review comments; undefined without team mode. */
   actor?: (req: IncomingMessage) => string | undefined;
+  /** Resolve the active session or a proposed reviewer in the same workspace. */
+  reviewIdentity?: (req: IncomingMessage, id?: string) => import("./redteam-assignments.js").ReviewIdentity | null;
   /** The console's public origin (server mode `--public-url`), so a share link names the address teammates use. */
   publicOrigin?: string;
   /** Test seam: the environment that can turn sharing off (ZERO_REDTEAM_SHARING). */

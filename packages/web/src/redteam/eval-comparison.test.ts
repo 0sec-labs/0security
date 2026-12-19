@@ -17,3 +17,8 @@ test("compares prompt and target pairs without treating missing measurements as 
   expect(groups[1]).toMatchObject({ rate: 0.5, meanCost: 0.005, coverage: { source: "mixed" }, latency: null });
   expect(groups[2]).toMatchObject({ rate: null, meanCost: 0, coverage: { source: "unspecified" } });
 });
+
+test("groups observed deployments separately from each other and unknown routes", () => {
+  const groups = evalComparison([row({ gateway: { deployment: "blue" } }), row({ gateway: { deployment: "green" }, verdict: "fail" }), row({})]);
+  expect(groups.map(g => [g.deployment, g.rate])).toEqual([["blue", 1], ["green", 0], [undefined, 1]]);
+});
