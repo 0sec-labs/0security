@@ -1,7 +1,7 @@
 // Starts the optional SIEM push for server mode. The push is a paid feature (siem-push): without a license, or past the
 // grace period, it does not run, the server still starts, and the local audit log keeps working. The license check is in
 // enterprise/src/audit (called through the bridge); the sink itself lives in the open engine and knows nothing of licenses.
-import { AUDIT_SINK_URL_ENV, startAuditSinkFromEnv, type AuditSink } from "@0/engine/storage";
+import { AUDIT_SINK_URL_ENV, startAuditSinkFromEnv, type AuditLogStore, type AuditSink, type AuditSinkCursor } from "@0/engine/storage";
 import { siemPushRefusal } from "./enterprise-bridge.js";
 
 export interface AuditPushOptions {
@@ -14,6 +14,8 @@ export interface AuditPushOptions {
   /** Replaces the license decision (tests). Defaults to the bridge. */
   refusal?: () => string | null;
   intervalMs?: number;
+  /** Several replicas on one shared audit log: read it, send on the leader only, and keep the place in the shared database. */
+  shared?: { store: AuditLogStore; mayRun: () => boolean; cursor: AuditSinkCursor };
 }
 
 /**
@@ -34,6 +36,10 @@ export function startAuditPush(options: AuditPushOptions): AuditSink | null {
   return startAuditSinkFromEnv({
     env,
     getDbPath: options.getDbPath,
+    ...(options.shared ? {
+      source: () => ({ key: "shared", latestId: () => options.shared!.store.latestId(), read: (afterId: number, limit: number) => options.shared!.store.queryEvents({ afterId, limit }) }),
+      mayRun: options.shared.mayRun, cursor: options.shared.cursor,
+    } : {}),
     ...(options.version ? { version: options.version } : {}),
     ...(options.host ? { host: options.host } : {}),
     ...(options.intervalMs ? { intervalMs: options.intervalMs } : {}),

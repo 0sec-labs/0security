@@ -2,7 +2,7 @@ import { cancellationRetry } from "./cancellation-retry.js";
 import { usageTokens, type MetricSink } from "../run-metrics.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { SentinelDataStore, SentinelStore, WorkflowDefinitionStore } from "@0/engine/storage";
+import { lapsedReplicaReason, type ReplicaLiveness, type SentinelDataStore, type SentinelStore, type WorkflowDefinitionStore } from "@0/engine/storage";
 import { SerialWork } from "./serial-work.js";
 import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { audit } from "./audit.js";
@@ -155,13 +155,15 @@ export class SentinelRunner {
   readonly #turns: AgentTurnDelivery;
   readonly #mayPoll: () => boolean;
   readonly #sharedStore: boolean;
+  readonly #lease: ReplicaLiveness | undefined;
   /** Activation writes from mission events, in event order. */
   readonly #writes = new SerialWork();
 
-  constructor(options: { /** False on a replica that is not the leader: it skips due triggers so each runs once across replicas. */ mayPoll?: () => boolean; /** The store is shared by several replicas: another replica's pid says nothing here, so runs are not reconciled by pid (a database lease replaces this in phase 5). */ sharedStore?: boolean; metrics?: MetricSink; store: SentinelDataStore; workflows: WorkflowDefinitionStore; missions: SentinelMissionRuntime; gh?: SentinelGhClient; now?: () => number; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: { env?: NodeJS.ProcessEnv; reviewer?: BitbucketRunDeps["reviewer"] } }) {
+  constructor(options: { /** False on a replica that is not the leader: it skips due triggers so each runs once across replicas. */ mayPoll?: () => boolean; /** The store is shared by several replicas: another replica's pid says nothing here, so runs are not reconciled by pid. */ sharedStore?: boolean; /** With a shared store: replica leases. The leader closes out the runs and turns of replicas whose lease lapsed. */ lease?: ReplicaLiveness; metrics?: MetricSink; store: SentinelDataStore; workflows: WorkflowDefinitionStore; missions: SentinelMissionRuntime; gh?: SentinelGhClient; now?: () => number; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: { env?: NodeJS.ProcessEnv; reviewer?: BitbucketRunDeps["reviewer"] } }) {
     this.#metrics = options.metrics;
     this.#mayPoll = options.mayPoll ?? (() => true);
     this.#sharedStore = options.sharedStore === true;
+    this.#lease = options.lease;
     this.#bitbucketEnv = options.bitbucket?.env; this.#bitbucketReviewer = options.bitbucket?.reviewer;
     this.#store = options.store; this.#workflows = options.workflows; this.#missions = options.missions;
     this.#executionProfile = options.executionProfile ?? (() => { try { return consoleExecutionProfile(); } catch { return "local"; } });
@@ -202,6 +204,7 @@ export class SentinelRunner {
       if (!this.#sharedStore) await this.#reconcile(nowMs);
       await this.#observeHomes();
       if (!this.#mayPoll()) return;
+      if (this.#sharedStore && this.#lease) await this.#closeOutLapsed(this.#lease, nowMs);
       for (const trigger of await this.#store.listDueTriggers(nowMs)) {
         if (this.#closed) break;
         try { await this.#fire(trigger, nowMs); } catch { /* One broken trigger must not stall the others. */ }
@@ -349,6 +352,35 @@ export class SentinelRunner {
       if (pid !== undefined && pid !== process.pid && isProcessAlive(pid)) continue;
       await this.#store.updateActivation(activation.id, { status: "failed", error: "The engine stopped before this run finished.", finishedAt: isoAt(nowMs) });
     }
+  }
+
+  /**
+   * With a shared store the pid check above means nothing, so the leader closes out the work of replicas whose lease
+   * lapsed instead: their running activations and open turns fail, their workflow executions are interrupted, each
+   * with the reason. Work this replica owns is left alone; it is alive.
+   */
+  async #closeOutLapsed(lease: ReplicaLiveness, nowMs: number): Promise<void> {
+    try {
+      const owners = new Set([...(await this.#store.openWorkOwners?.() ?? []), ...(await this.#workflows.openWorkOwners?.() ?? [])]);
+      owners.delete(lease.replicaId);
+      if (!owners.size) return;
+      const lapsed = await lease.lapsedReplicas([...owners]);
+      if (!lapsed.size) return;
+      const reasons = new Map([...lapsed].map(([id, at]) => [id, lapsedReplicaReason(id, at)] as const));
+      const nowIso = isoAt(nowMs);
+      const closed = await this.#store.interruptOwnedBy?.(reasons, nowIso) ?? { activations: [], turns: [] };
+      for (const turn of closed.turns) {
+        // An interruption is not the trigger's failure: the circuit breaker does not count it, as on one server.
+        if (turn.triggerId) { try { await this.#store.noteTurnResult(turn.triggerId, { status: "failed", ...(turn.error ? { error: turn.error } : {}), countsAsFailure: false }, nowMs); } catch { /* The trigger was deleted. */ } }
+      }
+      const executions = await this.#workflows.interruptOwnedBy?.(reasons, nowIso) ?? 0;
+      for (const replicaId of lapsed.keys()) {
+        const activations = closed.activations.filter(activation => activation.ownerReplica === replicaId).length;
+        const turns = closed.turns.filter(turn => turn.ownerReplica === replicaId).length;
+        if (activations || turns) audit({ actor: "system", action: "sentinel.replica_lapsed", subject: replicaId, outcome: "error", detail: { replicaId, activations, turns } });
+      }
+      if (executions) audit({ actor: "system", action: "workflow.replica_lapsed", subject: [...lapsed.keys()].join(",").slice(0, 200), outcome: "error", detail: { executions } });
+    } catch { /* A transient database error is retried on the next tick. */ }
   }
 
   async #fire(due: SentinelTrigger, nowMs: number, via: "poll" | "check" | "webhook" = "poll", pushed?: GithubEvent, signed?: { key: string; fields: Record<string, string | number> }, bitbucket?: DeliveredPullRequest): Promise<void> {

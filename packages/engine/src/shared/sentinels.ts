@@ -192,6 +192,8 @@ export interface SentinelActivation {
   skills: string[];
   /** Engine process that owns the live run; used to close out runs a stopped engine left behind. */
   ownerPid?: number;
+  /** Server replica that owns the live run when several share one database; its lapsed lease closes the run out. */
+  ownerReplica?: string;
   costUsd?: number;
   /** Why a run was skipped, failed or stopped (review gate, ...). */
   error?: string;
@@ -225,6 +227,8 @@ export interface AgentTurn {
   /** Why a turn was skipped (for example "Waiting on you"); shown instead of an error. */
   skippedReason?: string;
   ownerPid?: number;
+  /** Server replica that owns the turn when several share one database. */
+  ownerReplica?: string;
   queuedAt?: string;
   startedAt?: string;
   finishedAt?: string;

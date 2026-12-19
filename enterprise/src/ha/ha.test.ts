@@ -79,7 +79,7 @@ describe.skipIf(!URL_UNDER_TEST)("shared database (needs ZERO_TEST_POSTGRES_URL)
     const { pool } = await fresh();
     try {
       const runs = await Promise.all(Array.from({ length: 6 }, () => runMigrations(pool)));
-      expect(runs.flat().sort()).toEqual(MIGRATIONS.map(migration => migration.version));
+      expect(runs.flat().sort((x, y) => x - y)).toEqual(MIGRATIONS.map(migration => migration.version));
       expect(await runMigrations(pool)).toEqual([]);
       const rows = await pool.query("SELECT version FROM zero_schema_migrations ORDER BY version");
       expect(rows.rows.map(row => row.version)).toEqual(MIGRATIONS.map(migration => migration.version));

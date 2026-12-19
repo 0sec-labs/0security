@@ -16,7 +16,9 @@ export class SharedSecurityWorkflowStore {
   readonly #db: SharedSqlDatabase;
   readonly #ownsDb: boolean;
   readonly #runnerInstanceId = randomUUID();
-  constructor(db: SharedSqlDatabase, options: { ownsDb?: boolean } = {}) { this.#db = db; this.#ownsDb = options.ownsDb ?? false; }
+  /** This replica's lease id, stamped on the runs it starts so another replica can close them out if it stops. */
+  readonly #ownerReplica: string | undefined;
+  constructor(db: SharedSqlDatabase, options: { ownsDb?: boolean; ownerReplica?: string } = {}) { this.#db = db; this.#ownsDb = options.ownsDb ?? false; this.#ownerReplica = options.ownerReplica; }
 
   async list(): Promise<SecurityWorkflow[]> {
     return (await this.#db.all("SELECT definition_json FROM zero_ha_workflow_definitions ORDER BY updated_at DESC, id")).map(row => json<SecurityWorkflow>(row, "definition_json"));
@@ -97,7 +99,7 @@ export class SharedSecurityWorkflowStore {
       if (!workflow) throw new SecurityWorkflowStoreError("Workflow not found.", 404);
       if (revision !== undefined && revision !== workflow.revision) throw new SecurityWorkflowStoreError("Workflow changed. Review it before running.", 409);
       const now = new Date().toISOString();
-      const execution: SecurityWorkflowExecution = { id: randomUUID(), workflowId, workflowRevision: workflow.revision, workflow, sessionId, conversationSessionId: sessionId, ownerPid: process.pid, runnerInstanceId: this.#runnerInstanceId, status: "queued", nodeResults: {}, createdAt: now, updatedAt: now };
+      const execution: SecurityWorkflowExecution = { id: randomUUID(), workflowId, workflowRevision: workflow.revision, workflow, sessionId, conversationSessionId: sessionId, ownerPid: process.pid, runnerInstanceId: this.#runnerInstanceId, ...(this.#ownerReplica ? { ownerReplica: this.#ownerReplica } : {}), status: "queued", nodeResults: {}, createdAt: now, updatedAt: now };
       await this.#insertExecution(tx, execution);
       return execution;
     });
@@ -108,7 +110,7 @@ export class SharedSecurityWorkflowStore {
     const input = parseSecurityWorkflowInput(value);
     const now = new Date().toISOString();
     const workflow: SecurityWorkflow = { ...input, id: input.id ?? randomUUID(), revision: input.revision ?? 1, createdAt: now, updatedAt: now };
-    const execution: SecurityWorkflowExecution = { id: randomUUID(), workflowId: workflow.id, workflowRevision: workflow.revision, workflow, sessionId, conversationSessionId: context.conversationSessionId === undefined ? sessionId : context.conversationSessionId, ownerPid: process.pid, runnerInstanceId: this.#runnerInstanceId, status: "queued", nodeResults: {}, createdAt: now, updatedAt: now };
+    const execution: SecurityWorkflowExecution = { id: randomUUID(), workflowId: workflow.id, workflowRevision: workflow.revision, workflow, sessionId, conversationSessionId: context.conversationSessionId === undefined ? sessionId : context.conversationSessionId, ownerPid: process.pid, runnerInstanceId: this.#runnerInstanceId, ...(this.#ownerReplica ? { ownerReplica: this.#ownerReplica } : {}), status: "queued", nodeResults: {}, createdAt: now, updatedAt: now };
     await this.#insertExecution(this.#db, execution);
     return execution;
   }
@@ -164,10 +166,31 @@ export class SharedSecurityWorkflowStore {
     });
   }
   /**
-   * Interrupts nothing. A replica cannot tell whether another replica's process is alive from a process id, so runs
-   * that look active are left as they are until a database lease records which replica owns them.
+   * Interrupts nothing by process id: another replica's pid says nothing here. Runs are closed out by replica lease
+   * instead (`openWorkOwners` and `interruptOwnedBy`).
    */
   async interruptActiveExecutions(_isOwnerAlive?: (pid: number) => boolean): Promise<number> { return 0; }
+  /** Replicas that own a queued or running execution. Runs from before leases (no replica recorded) are not listed. */
+  async openWorkOwners(): Promise<string[]> {
+    const owners = new Set<string>();
+    for (const row of await this.#db.all("SELECT execution_json FROM zero_ha_workflow_executions WHERE status IN ('queued', 'running')")) {
+      const owner = json<SecurityWorkflowExecution>(row, "execution_json").ownerReplica;
+      if (owner) owners.add(owner);
+    }
+    return [...owners];
+  }
+  /** Mark the active executions of replicas that stopped as interrupted, each with its replica's reason. Returns how many changed. */
+  async interruptOwnedBy(reasons: ReadonlyMap<string, string>): Promise<number> {
+    let interrupted = 0;
+    for (const row of await this.#db.all("SELECT execution_json FROM zero_ha_workflow_executions WHERE status IN ('queued', 'running')")) {
+      const execution = json<SecurityWorkflowExecution>(row, "execution_json");
+      const reason = execution.ownerReplica ? reasons.get(execution.ownerReplica) : undefined;
+      if (!reason) continue;
+      try { await this.updateExecution(execution.id, { status: "interrupted", error: reason }); interrupted++; }
+      catch (error) { if (!(error instanceof SecurityWorkflowStoreError && error.statusCode === 409)) throw error; }
+    }
+    return interrupted;
+  }
   async close(): Promise<void> { if (this.#ownsDb) await this.#db.close(); }
 }
 

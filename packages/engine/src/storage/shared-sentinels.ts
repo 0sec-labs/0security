@@ -17,13 +17,16 @@ import {
 } from "./sentinels.js";
 import type { SharedSql, SharedSqlDatabase } from "./shared-sql.js";
 
-const TURN_COLUMNS = "id, agent_id, session_id, seq, origin, origin_json, trigger_id, status, idempotency_key, cost_usd, error, note, skipped_reason, owner_pid, queued_at, started_at, finished_at, legacy_activation_id";
+const TURN_COLUMNS = "id, agent_id, session_id, seq, origin, origin_json, trigger_id, status, idempotency_key, cost_usd, error, note, skipped_reason, owner_pid, queued_at, started_at, finished_at, legacy_activation_id, owner_replica";
 const first = <T>(rows: T[]): T | undefined => rows[0];
 
 export class SharedSentinelStore {
   readonly #db: SharedSqlDatabase;
   readonly #ownsDb: boolean;
-  constructor(db: SharedSqlDatabase, options: { ownsDb?: boolean } = {}) { this.#db = db; this.#ownsDb = options.ownsDb ?? false; }
+  /** This replica's lease id, stamped on the runs and turns it starts so another replica can close them out if it stops. */
+  readonly #ownerReplica: string | undefined;
+  constructor(db: SharedSqlDatabase, options: { ownsDb?: boolean; ownerReplica?: string } = {}) { this.#db = db; this.#ownsDb = options.ownsDb ?? false; this.#ownerReplica = options.ownerReplica; }
+  #owned<T extends { ownerReplica?: string }>(value: T): T { return this.#ownerReplica && !value.ownerReplica ? { ...value, ownerReplica: this.#ownerReplica } : value; }
 
   async list(status?: SentinelStatus): Promise<Sentinel[]> {
     const rows = status ? await this.#db.all("SELECT sentinel_json FROM zero_ha_sentinels WHERE status = ? ORDER BY updated_at DESC, id", [status]) : await this.#db.all("SELECT sentinel_json FROM zero_ha_sentinels ORDER BY updated_at DESC, id");
@@ -121,7 +124,7 @@ export class SharedSentinelStore {
   createActivation(input: Omit<SentinelActivation, "id" | "startedAt"> & { startedAt?: string }, meta: { idempotencyKey?: string; via?: string } = {}): Promise<SentinelActivation> {
     return this.#db.transaction(async tx => {
       await this.#require(tx, input.sentinelId);
-      const activation: SentinelActivation = { ...input, id: randomUUID(), startedAt: input.startedAt ?? new Date().toISOString() };
+      const activation: SentinelActivation = this.#owned({ ...input, id: randomUUID(), startedAt: input.startedAt ?? new Date().toISOString() });
       await tx.run("INSERT INTO zero_ha_sentinel_activations (id, sentinel_id, status, mission_id, automation_id, activation_json, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [activation.id, activation.sentinelId, activation.status, activation.missionId ?? null, activation.automationId ?? null, JSON.stringify(activation), activation.startedAt, activation.finishedAt ?? null]);
       const projected = projectActivation(activation);
@@ -133,8 +136,8 @@ export class SharedSentinelStore {
   async #insertTurn(q: SharedSql, turn: AgentTurn, degrade = false): Promise<AgentTurn | null> {
     const seq = Number(first(await q.all("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM zero_ha_agent_turns WHERE agent_id = ?", [turn.agentId]))?.n ?? 1);
     const row = { ...turn, seq };
-    const insert = (value: AgentTurn) => q.run(`INSERT INTO zero_ha_agent_turns (${TURN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [value.id, value.agentId, value.sessionId ?? null, value.seq ?? null, value.origin, JSON.stringify(value.detail), value.triggerId ?? null, value.status, value.idempotencyKey ?? null, value.costUsd ?? null, value.error ?? null, value.note ?? null, value.skippedReason ?? null, value.ownerPid ?? null, value.queuedAt ?? null, value.startedAt ?? null, value.finishedAt ?? null, value.legacyActivationId ?? null]);
+    const insert = (value: AgentTurn) => q.run(`INSERT INTO zero_ha_agent_turns (${TURN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [value.id, value.agentId, value.sessionId ?? null, value.seq ?? null, value.origin, JSON.stringify(value.detail), value.triggerId ?? null, value.status, value.idempotencyKey ?? null, value.costUsd ?? null, value.error ?? null, value.note ?? null, value.skippedReason ?? null, value.ownerPid ?? null, value.queuedAt ?? null, value.startedAt ?? null, value.finishedAt ?? null, value.legacyActivationId ?? null, value.ownerReplica ?? null]);
     if (row.idempotencyKey && await this.#getTurnByKey(q, row.agentId, row.idempotencyKey)) {
       if (!degrade) return null;
       const { idempotencyKey: _taken, ...keyless } = row;
@@ -177,20 +180,20 @@ export class SharedSentinelStore {
         return { skipped: await this.#recordSkipped(tx, { agentId: input.agentId, origin: input.origin, detail: input.detail, ...(input.triggerId ? { triggerId: input.triggerId } : {}), sessionId: input.sessionId, reason: "Still working on the previous one", nowIso: input.nowIso }) };
       }
       for (const turn of superseded) await tx.run("UPDATE zero_ha_agent_turns SET status = 'skipped', skipped_reason = ?, error = ?, finished_at = ? WHERE id = ?", ["Superseded by a newer commit", "Superseded by a newer commit", input.nowIso, turn.id]);
-      const turn = (await this.#insertTurn(tx, {
+      const turn = (await this.#insertTurn(tx, this.#owned<AgentTurn>({
         id: randomUUID(), agentId: input.agentId, sessionId: input.sessionId, origin: input.origin, detail: input.detail, status: "queued", ownerPid: input.ownerPid, queuedAt: input.nowIso,
         ...(input.triggerId ? { triggerId: input.triggerId } : {}), ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
-      }))!;
+      })))!;
       return { turn, superseded: superseded.map(old => ({ ...old, status: "skipped" as const })) };
     });
   }
   recordUserTurn(input: { agentId: string; sessionId: string; userId?: string; nowIso: string; ownerPid: number; note?: string }): Promise<AgentTurn> {
     return this.#db.transaction(async tx => {
       await this.#require(tx, input.agentId);
-      return (await this.#insertTurn(tx, {
+      return (await this.#insertTurn(tx, this.#owned<AgentTurn>({
         id: randomUUID(), agentId: input.agentId, sessionId: input.sessionId, origin: "user", detail: input.userId ? { userId: input.userId } : {}, status: "running",
         ownerPid: input.ownerPid, queuedAt: input.nowIso, startedAt: input.nowIso, ...(input.note ? { note: input.note } : {}),
-      }))!;
+      })))!;
     });
   }
   updateTurn(id: string, update: Partial<Pick<AgentTurn, "status" | "sessionId" | "costUsd" | "error" | "note" | "startedAt" | "finishedAt" | "skippedReason">> & { releaseIdempotencyKey?: boolean }): Promise<AgentTurn> {
@@ -290,6 +293,43 @@ export class SharedSentinelStore {
   }
   async listRunningActivations(): Promise<SentinelActivation[]> {
     return (await this.#db.all("SELECT activation_json FROM zero_ha_sentinel_activations WHERE status = 'running' ORDER BY started_at LIMIT 500")).map(value => parseRow<SentinelActivation>(value, "activation_json"));
+  }
+  /** Replicas that own a running activation or an open turn. Work from before leases (no replica recorded) is not listed. */
+  async openWorkOwners(): Promise<string[]> {
+    const turns = await this.#db.all("SELECT DISTINCT owner_replica FROM zero_ha_agent_turns WHERE status IN ('queued', 'running') AND owner_replica IS NOT NULL");
+    const owners = new Set(turns.map(row => String(row.owner_replica)));
+    for (const activation of await this.listRunningActivations()) if (activation.ownerReplica) owners.add(activation.ownerReplica);
+    return [...owners];
+  }
+  /**
+   * Close out the running activations and open turns of replicas that stopped, each with its replica's reason. Only
+   * work still open when the write lock is held changes, so two replicas closing out the same work change it once.
+   * Activations become failed; turns become failed and are noted as interrupted, so the next turn is told.
+   */
+  interruptOwnedBy(reasons: ReadonlyMap<string, string>, nowIso: string): Promise<{ activations: SentinelActivation[]; turns: AgentTurn[] }> {
+    const owners = [...reasons.keys()];
+    if (!owners.length) return Promise.resolve({ activations: [], turns: [] });
+    return this.#db.transaction(async tx => {
+      const activations: SentinelActivation[] = [];
+      for (const row of await tx.all("SELECT activation_json FROM zero_ha_sentinel_activations WHERE status = 'running'")) {
+        const current = parseRow<SentinelActivation>(row, "activation_json");
+        const reason = current.ownerReplica ? reasons.get(current.ownerReplica) : undefined;
+        if (!reason) continue;
+        const next: SentinelActivation = { ...current, status: "failed", error: reason, finishedAt: nowIso };
+        await tx.run("UPDATE zero_ha_sentinel_activations SET status = ?, activation_json = ?, finished_at = ? WHERE id = ? AND status = 'running'", [next.status, JSON.stringify(next), nowIso, next.id]);
+        await tx.run("UPDATE zero_ha_agent_turns SET status = ?, error = ?, note = ?, finished_at = ? WHERE legacy_activation_id = ? AND status IN ('queued', 'running')", ["failed", reason, "interrupted", nowIso, next.id]);
+        activations.push(next);
+      }
+      const turns: AgentTurn[] = [];
+      const open = await tx.all(`SELECT * FROM zero_ha_agent_turns WHERE status IN ('queued', 'running') AND legacy_activation_id IS NULL AND owner_replica IN (${owners.map(() => "?").join(", ")})`, owners);
+      for (const row of open) {
+        const current = turnFromRow(row);
+        const reason = reasons.get(current.ownerReplica!)!;
+        await tx.run("UPDATE zero_ha_agent_turns SET status = 'failed', error = ?, note = 'interrupted', finished_at = ? WHERE id = ?", [reason, nowIso, current.id]);
+        turns.push({ ...current, status: "failed", error: reason, note: "interrupted", finishedAt: nowIso });
+      }
+      return { activations, turns };
+    });
   }
   async countActivationsSince(sentinelId: string, sinceIso: string): Promise<number> {
     return Number(first(await this.#db.all("SELECT COUNT(*) AS n FROM zero_ha_sentinel_activations WHERE sentinel_id = ? AND started_at >= ? AND status != 'skipped'", [sentinelId, sinceIso]))?.n ?? 0);

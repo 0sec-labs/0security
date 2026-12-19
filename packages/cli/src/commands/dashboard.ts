@@ -62,7 +62,8 @@ import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-a
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
-import { openHaFindingsRecord, openHaRuntime, openHaSessionStore, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
+import { changeFeed, newReplicaId, openHaFindingsRecord, openHaRuntime, openHaSessionStore, replicaLiveness, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
+import { ChangeNotifier, notifyingFindingsRecord, notifyingSentinelStore, receiveChanges } from "../web/change-fanout.js";
 import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
@@ -202,7 +203,9 @@ export function registerDashboardCommand(program: Command): void {
       const controlToken = randomUUID();
       const publicOrigin = serverMode && publicUrl ? new URL(publicUrl).origin : origin;
       // Sessions live in memory on one server. With a shared database they live there, so any replica can read them.
-      const haSessions = serverMode ? await openHaSessionStore(process.env) : null;
+      // One id per process: the runtime renews a lease under it and the shared stores stamp it on the work this replica starts.
+      const replicaId = newReplicaId();
+      const haSessions = serverMode ? await openHaSessionStore(process.env, { replicaId }) : null;
       let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters } : {}) });
       if (haSessions) teamAuth.sessionStoreFactory = () => ({ sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters });
       if (haSessions) useSharedScimCounters(teamAuth, haSessions.counters);
@@ -223,11 +226,11 @@ export function registerDashboardCommand(program: Command): void {
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
       const webhook = serverMode ? new GitHubWebhookReceiver({
-        secrets: new WebhookSecretStore(homeStateDir()), ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}),
+        secrets: new WebhookSecretStore(homeStateDir()), ...(haSessions ? { deliveries: haSessions.webhookDeliveries, rates: haSessions.counters } : {}),
         dispatcher: () => { const service = webhookSentinels(); return service ? { targets: (repo, base) => service.webhookTargets(repo, base), check: id => service.checkTrigger(id), eventTargets: event => service.webhookEventTargets(event), deliver: (id, event) => service.deliverWebhookEvent(id, event) } : undefined; },
       }) : undefined;
       const signedWebhookSecrets = serverMode ? new SignedWebhookSecrets(homeStateDir()) : undefined;
-      const signedWebhook = signedWebhookSecrets ? new SignedWebhookReceiver({ secrets: signedWebhookSecrets, ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}), dispatcher: () => { const service = webhookSentinels(); return service ? { deliver: (id, input) => service.deliverSignedWebhook(id, input) } : undefined; } }) : undefined;
+      const signedWebhook = signedWebhookSecrets ? new SignedWebhookReceiver({ secrets: signedWebhookSecrets, ...(haSessions ? { deliveries: haSessions.webhookDeliveries, rates: haSessions.counters } : {}), dispatcher: () => { const service = webhookSentinels(); return service ? { deliver: (id, input) => service.deliverSignedWebhook(id, input) } : undefined; } }) : undefined;
       const webhookConsole = webhook ? { receiver: webhook, ...(signedWebhookSecrets ? { signed: { secrets: signedWebhookSecrets, isWebhookTrigger: async (id: string) => await webhookSentinels()?.isWebhookTrigger(id) ?? false, ...(publicUrl ? { baseUrl: publicUrl.toString() } : {}) } } : {}), ...(publicUrl ? { payloadUrl: new URL(GITHUB_WEBHOOK_PATH, publicUrl).toString() } : {}) } : undefined;
       let phase: ServerPhase = "starting";
       let dbProbe = { at: 0, ok: false };
@@ -256,10 +259,15 @@ export function registerDashboardCommand(program: Command): void {
       }
       // Optional SIEM push (ZERO_AUDIT_SINK_URL, environment only). A refused setting stops the start: a feed the operator thinks is on must not be silently off.
       // The push is paid (siem-push). Without a license the server still starts, the local audit log keeps working and the operator is told once why nothing is sent.
+      // With a shared database the audit log is shared too: only the leader sends it, and the place it reached is kept
+      // in the database, so a new leader continues there instead of sending everything again or skipping events.
+      let ha: HaRuntimeHandle | null = null;
+      const leads = () => ha !== null && ha.isLeader();
+      const sharedCursor = (name: string) => ({ load: () => haSessions!.cursors.load(name), save: (id: number) => haSessions!.cursors.save(name, id) });
       let auditSink: AuditSink | null = null;
       if (serverMode) {
         try {
-          auditSink = startAuditPush({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)) });
+          auditSink = startAuditPush({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)), ...(haSessions ? { shared: { store: haSessions.audit, mayRun: leads, cursor: sharedCursor("audit-sink") } } : {}) });
         } catch (error) {
           console.error(`0: ${error instanceof Error ? error.message : "invalid audit sink setting"}`);
           process.exit(1);
@@ -271,7 +279,8 @@ export function registerDashboardCommand(program: Command): void {
       let siemPush: ReturnType<typeof startSiemPushFromEnv> = null;
       if (serverMode) {
         try {
-          siemPush = startSiemPushFromEnv({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)) });
+          // The queue stays in this replica's own database; with a shared audit log the events are read from there.
+          siemPush = startSiemPushFromEnv({ getDbPath: haSessions ? () => opts.dbPath : currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)), ...(haSessions ? { shared: { store: haSessions.audit, handover: { mayRun: leads, ...sharedCursor("siem-push") } } } : {}) });
         } catch (error) {
           console.error(`0: ${error instanceof Error ? error.message : "invalid SIEM config"}`);
           process.exit(1);
@@ -280,11 +289,12 @@ export function registerDashboardCommand(program: Command): void {
       }
       // Shared database (ZERO_HA_DATABASE_URL, environment only). A named database that cannot be used stops the start:
       // falling back to a different database would hide data from the other replicas.
-      let ha: HaRuntimeHandle | null = null;
       let haFindings: HaFindingsRecordHandle | null = null;
+      let changes: ChangeNotifier | undefined;
       if (serverMode) {
         try {
           ha = await openHaRuntime(process.env, {
+            instanceId: replicaId,
             onLeaderChange: leader => console.log(chalk.gray(`  Scheduler role: ${leader ? "this replica leads" : "another replica leads"}`)),
             onError: error => console.error(chalk.dim(`  Shared database: ${error instanceof Error ? error.message : "error"}`)),
           });
@@ -293,11 +303,17 @@ export function registerDashboardCommand(program: Command): void {
             haHealthy = () => runtime.healthy();
             await ha.start();
             console.log(chalk.gray(`  Shared database: ${ha.label}, ${ha.isLeader() ? "this replica leads" : "another replica leads"}`));
+            // Live updates across replicas: changes made here are announced on the shared database, and changes announced
+            // by the others reach the browsers this replica serves. Polling stays the fallback.
+            const feed = changeFeed(ha);
+            changes = new ChangeNotifier(feed, () => collaboration);
+            collaboration?.relayChanges((kind, id) => feed.publish({ kind, id }));
+            receiveChanges(feed, { collaboration: () => collaboration, findings: () => sharedFindings() });
             // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
             haFindings = await openHaFindingsRecord(process.env);
             if (haFindings) {
               const sync = new FindingsRecordSync({
-                store: haFindings.store,
+                store: changes ? notifyingFindingsRecord(haFindings.store, changes) : haFindings.store,
                 copyPath: haRecordCopyPath(opts.dbPath),
                 localPaths: () => localFindingsServiceFor(opts.dbPath).sources().sources.map(source => source.id),
                 mainPath: localFindingsServiceFor(opts.dbPath).sharedPath,
@@ -372,7 +388,9 @@ export function registerDashboardCommand(program: Command): void {
           console.log(chalk.gray("  Dashboard assets not found: serving the API only."));
         }
         startupAssetCleanup = cleanupAssetDir;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: haSessions.sentinels, workflows: haSessions.workflows } } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
+        // Sentinel writes on this replica are announced to the others, so their Sentinel pages refresh.
+        const sharedSentinels = haSessions && changes ? notifyingSentinelStore(haSessions.sentinels, changes) : undefined;
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;
@@ -426,7 +444,7 @@ export function registerDashboardCommand(program: Command): void {
               stopHostReconnect?.();
               await localProviderSessions.dispose();
               modelBackends.dispose(); backends.dispose(); unregisterLocalEngine?.();
-              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
+              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; if (ha) { const feed = changeFeed(ha); collaboration.relayChanges((kind, id) => feed.publish({ kind, id })); } localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
               ({ skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = next); engine = next.engine; findingsAccess = nextAccess; findingsRead = nextRead; serviceAccounts = nextServiceAccounts;
               startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
               stopHostReconnect = watchManagedHosts();

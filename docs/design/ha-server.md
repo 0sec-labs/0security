@@ -176,7 +176,7 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
 | 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM, audit, Sentinel and workflow stores wired; findings keys, collaboration and webhook secret stores shipped on the bridge) |
 | 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history, scan events, cases, work items and artifacts; uploads, deletes, retention and finding edits through the record; local deletes as tombstones. Learning reads and curation, and CLI triage and variant commands on a replica host, still open) |
-| 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue and webhook delivery dedupe built; runs on the queue, fan-out, rate tables and the engine lease open) |
+| 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue, webhook delivery dedupe, replica leases, leader-only audit push, shared webhook rate windows and fan-out built; Sentinel runs and turns on the queue wait for phase 6) |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks |
 | 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks |
 
@@ -303,4 +303,37 @@ Left in phase 4:
 - `WebhookDeliveryStore` (`packages/engine/src/storage/webhook-delivery-store.ts`) claims a key once for a window: one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expires_at <= now` that changes a row only for a new or expired key. Keys are stored as SHA-256 hashes; expired rows are pruned every 200 claims.
 - The GitHub and signed webhook receivers keep their in-memory dedupe and, in server mode with a shared database, also claim the key in `zero_ha_webhook_deliveries`. GitHub keys stay on the signed bytes; signed triggers key on trigger and delivery. A delivery that reaches two replicas, or reaches one again, starts work once. When the shared table cannot be reached the receiver answers 503 so the sender retries, rather than risk a second run.
 - Tests: `ha-webhook-deliveries.test.ts` sends one GitHub and one signed delivery to two replicas at once: without shared claims both start it, with them one does (shared stores over SQLite, and PostgreSQL with each replica on its own handle). An unreachable store answers 503.
-- Still open in phase 5: Sentinel runs, workflow executions and queued turns on the job queue, LISTEN and NOTIFY fan-out, shared rate windows for the webhook routes, the database lease that replaces the local engine record, and gating the audit sink and retention on the leader.
+
+## Phase 5: replica leases as built
+
+- Migration 11 creates `zero_ha_replica_leases` (replica id, start, renewal, expiry), adds `owner_replica` to `zero_ha_agent_turns` and creates `zero_ha_cursors`.
+- Each server process gets a replica id at start. `HaRuntime` takes a lease under it before anything else and renews it every 10 seconds for 30 seconds, in database time. A renewal that finds its own lease already lapsed is reported: another replica may have closed out its work. A clean stop ends the lease at once, so the work is closed out without waiting. A database that does not answer cannot hold up the shutdown.
+- The shared Sentinel and workflow stores stamp the replica id on the runs, turns and workflow executions they create (`ownerReplica`). Work from before leases has no owner and is left alone.
+- On every scheduler tick the leader lists the replicas that own open work, asks which leases lapsed (a replica with no lease row counts as lapsed), and closes their work out in one transaction under the store lock: runs and turns become `failed` with a reason that names the replica and the time it stopped, turns are noted as interrupted (the next turn is told, and the trigger's failure count does not grow), workflow executions become `interrupted`. Only rows still open change, so two leaders in a row change them once. Nothing unfinished is ever reported as completed. A standby replica closes out nothing, and a replica never closes out its own work: it is alive.
+- One server keeps the pid check. `engines/<sha256>.json` stays as the local engine record for the control token.
+- Tests: `ha-replica-lease.test.ts` runs two Sentinel services on shared stores over SQLite and on PostgreSQL. Replica A starts a scheduled run, a user turn and a workflow execution, then stops renewing. After the lease lapses, the leader B closes all three out with the reason; a live A's work is left alone; a standby closes out nothing; the same run with B given no lease stays `running`, and removing the close-out from the runner fails the main case on both databases. PostgreSQL also covers a clean stop ending both leases at once.
+
+## Phase 5: leader-only audit push as built
+
+- With a shared database the audit log is shared, so the audit sink (`ZERO_AUDIT_SINK_URL`) and the SIEM push (`ZERO_SIEM_CONFIG`) read it from `zero_ha_audit_events` and send on the leader only. A standby reads and sends nothing.
+- The sink keeps its place in `zero_ha_cursors` after every batch, so a new leader continues where the last one stopped. The SIEM push keeps its queue in each replica's own database; the place every sink delivered through goes to `zero_ha_cursors`, and a replica that takes over starts there. A batch sent but not yet recorded when the leader stops is sent again: delivery stays at least once.
+- Retention: audit rotation runs inside each append under the audit lock, so any replica may do it. Findings retention already ran on the leader only and stays off with a shared findings record.
+- Tests: `ha-audit-sink.test.ts` (shared SQLite audit log and PostgreSQL) hands leadership back and forth and gets every event once; without the gate both replicas send every event. `siem.test.ts` does the same for the SIEM push with two queues.
+
+## Phase 5: shared webhook rate windows as built
+
+- The GitHub and signed webhook receivers keep their sliding window per replica. With a shared database a request must also fit a one-minute window in `zero_ha_counters` (kinds `webhook-source`, per client address, stored hashed, and `webhook-global`, per route), so the limits hold for all replicas together. When the counters cannot be reached the replica's own window still applies.
+- Tests: `ha-webhook-rates.test.ts` sends from one client to two replicas: without shared windows each gives a fresh budget, with them the fourth request gets 429 on either replica (in-memory counters and PostgreSQL).
+
+## Phase 5: event fan-out as built
+
+- `HaRuntime` listens on the channel `zero_ha_changes` on one dedicated connection. A notice carries the replica id, a kind (`sentinel`, `findings`, `workflow`, `report`, `conversation`) and an id, never data. A replica drops its own notices and anything that does not parse.
+- Sentinel store writes, findings record writes (publish, triage, workflow) and automation or report changes are announced, at most once per item every 200 ms. A receiving replica pulls the findings record at once instead of on its next 2 second sync, then tells its browsers through the team event stream (`/api/team/events`), which now carries `sentinel` and `findings` changes as well; the console refetches those views. A listener that reconnects tells its browsers to read everything again, because notices sent meanwhile are lost.
+- Polling stays the fallback: a lost notice costs only latency. Access-token sign-in has no team event stream and keeps polling. One server does none of this.
+- Tests: `change-feed.test.ts` (PostgreSQL: delivery to other replicas only, bad payloads dropped, a killed listener reconnects and asks for a full read). `ha-change-fanout.test.ts` runs two replicas on an in-memory hub and on PostgreSQL: a Sentinel write, a findings write and an automation change on A reach B's event stream, and B pulls findings at once; without the feed B hears nothing.
+
+## Phase 5: what is left
+
+- Sentinel runs and queued turns on the job queue. A turn is delivered into the Sentinel's standing Thread, which lives in the process of one replica (phase 6). A replica that took the job from the queue would not have that Thread and would start a fresh one. These move onto the queue with Thread leases and routing in phase 6. Workflow executions have nothing to move: the server no longer executes workflow graphs.
+- Scan run status: scan event timelines stay on each replica's volume (phase 4 and 6), so there is nothing shared to announce yet.
+- Presence: collaboration state is still per replica, so presence is not announced.

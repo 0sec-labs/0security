@@ -16,7 +16,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
-import type { WebhookDeliveryStore } from "@0/engine/storage";
+import { authStateKey, type CounterStore, type WebhookDeliveryStore } from "@0/engine/storage";
 import { audit } from "./audit.js";
 import { json } from "./dashboard-http.js";
 import { GITHUB_EVENT_ALLOWLIST, parseGithubWebhook, type GithubEvent } from "./sentinel-github-events.js";
@@ -154,6 +154,37 @@ export class WindowCounter {
   idle(t: number): boolean { return this.hits.length === 0 || t - this.hits[this.hits.length - 1]! >= this.windowMs; }
 }
 
+/** Expired shared windows are removed on every this-many takes. */
+const SHARED_WINDOW_PRUNE_EVERY = 200;
+
+/**
+ * The webhook rate limits across replicas (docs/design/ha-server.md, Phase 5). Each replica keeps its own sliding
+ * window as before; with a shared database a request must also fit a one-minute window counted in the database, so
+ * the limits hold for all replicas together, not once per replica. Client addresses are stored hashed. When the
+ * database cannot be reached the replica's own window still applies.
+ */
+export class SharedRateWindows {
+  #takes = 0;
+  constructor(private readonly store: CounterStore, private readonly route: "github" | "signed", private readonly windowMs = 60_000) {}
+  /** True when the request fits. `scope` picks the per-client or the route-wide window; `client` is ignored for the latter. */
+  async take(scope: "source" | "global", client: string, limit: number, t: number): Promise<boolean> {
+    const kind = scope === "source" ? "webhook-source" : "webhook-global";
+    const key = scope === "source" ? `${this.route}:${authStateKey(client)}` : this.route;
+    if (++this.#takes % SHARED_WINDOW_PRUNE_EVERY === 0) {
+      try { await this.store.deleteEnded("webhook-source", t); await this.store.deleteEnded("webhook-global", t); } catch { /* pruned on a later take */ }
+    }
+    let allowed = true;
+    try {
+      await this.store.update(kind, key, row => {
+        if (!row || row.windowEnd <= t) { allowed = true; return { count: 1, windowEnd: t + this.windowMs, lockedUntil: 0 }; }
+        allowed = row.count < limit;
+        return allowed ? { ...row, count: row.count + 1 } : row;
+      });
+    } catch { return true; /* the replica's own window already applied */ }
+    return allowed;
+  }
+}
+
 export interface WebhookTarget { id: string }
 export interface WebhookDispatcher {
   /** Enabled `github-pr` triggers for this repository and base branch (matching is case-insensitive on the repository). */
@@ -175,6 +206,8 @@ export interface WebhookOptions {
   maxBodyBytes?: number;
   /** Shared delivery claims when several replicas serve this route. */
   deliveries?: WebhookDeliveryStore;
+  /** Shared rate windows when several replicas serve this route. */
+  rates?: CounterStore;
 }
 
 const reply = (res: ServerResponse, status: number, body: Record<string, unknown> = {}): void => { json(res, status, body); };
@@ -187,6 +220,8 @@ export class GitHubWebhookReceiver {
   private readonly sources = new Map<string, WindowCounter>();
   private readonly global: WindowCounter;
   private readonly sourceLimit: number;
+  private readonly globalLimit: number;
+  private readonly shared: SharedRateWindows | undefined;
   private readonly maxBody: number;
   private readonly history: DeliveryRecord[] = [];
   private readonly pending = new Set<Promise<void>>();
@@ -196,7 +231,9 @@ export class GitHubWebhookReceiver {
     this.secrets = options.secrets; this.dispatcher = options.dispatcher; this.now = options.now ?? Date.now;
     this.dedupe = new DeliveryClaims(new DeliveryDedupe(this.now), options.deliveries);
     this.sourceLimit = options.sourceLimitPerMinute ?? SOURCE_LIMIT_PER_MINUTE;
-    this.global = new WindowCounter(options.globalLimitPerMinute ?? GLOBAL_LIMIT_PER_MINUTE, 60_000);
+    this.globalLimit = options.globalLimitPerMinute ?? GLOBAL_LIMIT_PER_MINUTE;
+    this.global = new WindowCounter(this.globalLimit, 60_000);
+    this.shared = options.rates ? new SharedRateWindows(options.rates, "github") : undefined;
     this.maxBody = options.maxBodyBytes ?? WEBHOOK_MAX_BODY_BYTES;
   }
 
@@ -236,7 +273,7 @@ export class GitHubWebhookReceiver {
     if (!this.secrets.configured) { reply(res, 404, { error: "Not found." }); return; }
     if (req.method !== "POST") { res.setHeader("Allow", "POST"); reply(res, 405, { error: "Use POST." }); return; }
     const t = this.now();
-    if (!this.sourceAllowed(client, t)) {
+    if (!this.sourceAllowed(client, t) || (this.shared && !await this.shared.take("source", client, this.sourceLimit, t))) {
       if (t - this.lastRateAudit > 10_000) { this.lastRateAudit = t; this.record("rejected", client, undefined, "rate_limited_source"); }
       res.setHeader("Retry-After", "60"); reply(res, 429, {}); return;
     }
@@ -260,7 +297,7 @@ export class GitHubWebhookReceiver {
     const eventHeader = typeof req.headers["x-github-event"] === "string" ? req.headers["x-github-event"].slice(0, 40) : undefined;
     // Verification happens on the raw bytes, before the body is parsed or any header is believed.
     if (!verifySignature(raw, signature, this.secrets.active())) { this.reject(res, 401, client, undefined, "invalid_signature"); return; }
-    if (!this.global.take(this.now())) { res.setHeader("Retry-After", "60"); this.record("rejected", client, undefined, "rate_limited_global"); reply(res, 429, {}); return; }
+    if (!this.global.take(this.now()) || (this.shared && !await this.shared.take("global", client, this.globalLimit, this.now()))) { res.setHeader("Retry-After", "60"); this.record("rejected", client, undefined, "rate_limited_global"); reply(res, 429, {}); return; }
 
     const event = eventHeader && /^[a-z_]{1,40}$/.test(eventHeader) ? eventHeader : undefined;
     const delivery = req.headers["x-github-delivery"];
