@@ -119,6 +119,35 @@ module "zero_irsa" {
   }
 }
 
+locals {
+  # Prefer a created Secret, then an operator-supplied name, else let the console mint a token.
+  secret_name = (
+    var.access_token != ""
+    ? (var.access_token_secret_name != "" ? var.access_token_secret_name : "zero-secrets")
+    : var.access_token_secret_name
+  )
+}
+
+resource "kubernetes_namespace_v1" "zero" {
+  metadata {
+    name = var.namespace
+  }
+  depends_on = [module.eks]
+}
+
+resource "kubernetes_secret_v1" "zero" {
+  count = var.access_token != "" ? 1 : 0
+
+  metadata {
+    name      = local.secret_name
+    namespace = kubernetes_namespace_v1.zero.metadata[0].name
+  }
+  type = "Opaque"
+  data = {
+    ZERO_ACCESS_TOKEN = var.access_token
+  }
+}
+
 # EBS gp3 storage class for the console's volume. WaitForFirstConsumer places the
 # volume in the zone of the node that runs the pod.
 resource "kubernetes_storage_class_v1" "gp3" {
@@ -139,13 +168,13 @@ resource "kubernetes_storage_class_v1" "gp3" {
 resource "helm_release" "zero" {
   name             = "zero"
   chart            = "${path.module}/../../helm/zero"
-  namespace        = var.namespace
-  create_namespace = true
+  namespace        = kubernetes_namespace_v1.zero.metadata[0].name
+  create_namespace = false
 
   values = compact([
     yamlencode({
       persistence    = { storageClassName = kubernetes_storage_class_v1.gp3.metadata[0].name }
-      secrets        = { existingSecret = var.access_token_secret_name }
+      secrets        = { existingSecret = local.secret_name }
       serviceAccount = { annotations = { "eks.amazonaws.com/role-arn" = module.zero_irsa.iam_role_arn } }
       model          = { awsRegion = var.region }
       ingress        = { enabled = var.hostname != "", host = var.hostname }
@@ -153,5 +182,11 @@ resource "helm_release" "zero" {
     var.chart_values,
   ])
 
-  depends_on = [module.eks]
+  depends_on = [
+    module.eks,
+    kubernetes_namespace_v1.zero,
+    kubernetes_secret_v1.zero,
+    kubernetes_storage_class_v1.gp3,
+    module.zero_irsa,
+  ]
 }

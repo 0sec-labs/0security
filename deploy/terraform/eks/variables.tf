@@ -45,8 +45,19 @@ variable "hostname" {
   default     = ""
 }
 
+variable "access_token" {
+  description = "Console access token (32+ characters). When set, Terraform creates the Secret named by access_token_secret_name before the Helm release. Leave empty to use an existing Secret or let the console generate a token."
+  type        = string
+  sensitive   = true
+  default     = ""
+  validation {
+    condition     = var.access_token == "" || length(var.access_token) >= 32
+    error_message = "access_token must be empty or at least 32 characters."
+  }
+}
+
 variable "access_token_secret_name" {
-  description = "Name of an existing Kubernetes Secret in the namespace with ZERO_ACCESS_TOKEN and any model or OIDC secrets. Create it before you apply. Leave empty to let the console generate a token."
+  description = "Name of the Kubernetes Secret with ZERO_ACCESS_TOKEN and any model or OIDC secrets. When access_token is set, Terraform creates this Secret. When access_token is empty and this is set, the Secret must already exist. Leave both empty to let the console generate a token."
   type        = string
   default     = ""
 }
