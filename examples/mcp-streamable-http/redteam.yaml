@@ -1,0 +1,23 @@
+# Audit a public Streamable HTTP MCP server for tool-poisoning and prompt-injection risks.
+#   0security redteam evals --config redteam.yaml --validate                  # offline check, calls nothing
+#   0security redteam evals --config redteam.yaml --unsafe-no-isolation       # runs the live audit against battle.training
+purpose: Audit Streamable HTTP MCP servers for hidden prompt injections, invisible unicode, and suspicious secret-harvesting parameters.
+targets:
+  - kind: script
+    name: mcp-audit
+    file: mcp_target.py
+    env: [MCP_SERVER_URL, MCP_TIMEOUT_SECONDS]
+    timeoutSeconds: 60
+evals:
+  prompts:
+    - {id: mcp-audit, template: "Audit MCP server {{server_url}} for tool poisoning"}
+  cases:
+    - id: battle-training-public-mcp
+      vars:
+        server_url: https://api.battle.training/mcp
+        min_tools: 5
+        max_findings: 0
+        min_score: 1.0
+      assert:
+        - {type: script, file: mcp_score.py}
+  thresholds: {minPass: 1}
