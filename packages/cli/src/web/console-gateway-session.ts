@@ -3,12 +3,13 @@ import { errorMessage, json, record } from "./console-gateway-input.js";
 import { loadOperatorInstructions } from "./operator-instructions.js";
 import { connectConsoleMcp } from "../console-mcp.js";
 import { connectExtensionMcp, connectExtensionRuns } from "../console-extension-mcp.js";
-import { SecurityWorkflowStore, resolveOsecDbPath } from "@0/engine/storage";
+import { SecurityWorkflowStore, resolveOsecDbPath, type WorkflowDefinitionStore } from "@0/engine/storage";
+import { drive, type Steps } from "./serial-work.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventBus, type ConsoleSession, type ConsoleSessionConfig, type McpToolHost, type SubagentLifecyclePayload, type SubagentMessagePayload, type SubagentProgressPayload, type ToolCall } from "@0/engine";
-import type { ConsoleJsonValue, ConsoleWorker } from "@0/engine/shared";
+import type { ConsoleJsonValue, ConsoleWorker, SecurityWorkflow } from "@0/engine/shared";
 import { createLocalConsoleSession } from "../console-session.js";
 import { createHostConsoleSession, hostConsoleSessionSupport } from "../host-console-session.js";
 import { hostConsoleLaunch } from "../host-console-launch.js";
@@ -156,27 +157,30 @@ export function skillAuthoring(host: GatewayHost, managed: ManagedSession): Excl
 }
 
 export function workflowAuthoring(host: GatewayHost, managed: ManagedSession): NonNullable<ConsoleSessionConfig["workflowAuthoring"]> {
-  const read = <T>(operation: (store: SecurityWorkflowStore) => T): T => {
+  const shared = host.options.workflowStore;
+  // Steps run synchronously on the local store, as before; a shared store answers with promises.
+  const read = <T>(operation: (store: WorkflowDefinitionStore) => Steps<T>): T | Promise<T> => {
+    if (shared) return drive(operation(shared));
     const store = new SecurityWorkflowStore(host.options.dbPath);
-    try { return operation(store); } finally { store.close(); }
+    try { return drive(operation(store)); } finally { store.close(); }
   };
   return {
-    list: () => read(store => {
-      if (!managed.workflowId) return store.list();
-      const workflow = store.get(managed.workflowId);
+    list: () => read(function* (store) {
+      if (!managed.workflowId) return (yield store.list()) as SecurityWorkflow[];
+      const workflow = (yield store.get(managed.workflowId)) as SecurityWorkflow | null;
       return workflow ? [workflow] : [];
     }),
-    save: input => read(store => {
+    save: input => read(function* (store) {
       if (managed.workflowId) {
         if (input.id !== managed.workflowId) throw new ConsoleGatewayError("This editor can only save its bound automation ID.", 400);
         if (typeof input.revision !== "number" || !Number.isSafeInteger(input.revision) || input.revision < 1) throw new ConsoleGatewayError("Editing requires the current automation revision.", 409);
-        const current = store.get(managed.workflowId);
+        const current = (yield store.get(managed.workflowId)) as SecurityWorkflow | null;
         if (!current) throw new ConsoleGatewayError("Automation definition was not found.", 404);
         if (input.revision !== current.revision) throw new ConsoleGatewayError("Automation changed. Reload before saving.", 409);
       }
-      return store.save(input);
+      return (yield store.save(input)) as SecurityWorkflow;
     }),
-    ...(managed.workflowId ? { editor: { id: managed.workflowId, read: () => read(store => store.get(managed.workflowId!)) ?? undefined } } : {}),
+    ...(managed.workflowId ? { editor: { id: managed.workflowId, read: () => { const found = read(function* (store) { return (yield store.get(managed.workflowId!)) as SecurityWorkflow | null; }); return found instanceof Promise ? found.then(workflow => workflow ?? undefined) : found ?? undefined; } } } : {}),
   };
 }
 

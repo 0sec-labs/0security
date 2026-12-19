@@ -1,3 +1,4 @@
+import type { WorkflowDefinitionStore } from "@0/engine/storage";
 import type { workflowLaunchSchema } from "./console-gateway-input.js";
 import type { ThreadVerifier } from "./thread-verifier.js";
 import type { RemoteProviderRelayBroker } from "./remote-provider-relay.js";
@@ -33,6 +34,8 @@ export interface ConsoleGatewayOptions {
   now?: () => Date;
   createId?: () => string;
   dbPath?: string;
+  /** Workflow definitions shared by several replicas (ZERO_HA_DATABASE_URL). Without it, the local database at dbPath. Owned by its opener. */
+  workflowStore?: WorkflowDefinitionStore;
   homeDir?: string;
   projectPath?: string;
   sourceReviewTimeoutMs?: number;

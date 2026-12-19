@@ -17,9 +17,10 @@
 // short neutralised strings that the run sees as untrusted data.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { WebhookDeliveryStore } from "@0/engine/storage";
 import { audit } from "./audit.js";
 import { json } from "./dashboard-http.js";
-import { BodyError, DeliveryDedupe, WebhookSecretStore, WindowCounter, readBodyCapped, verifySignature } from "./github-webhook.js";
+import { BodyError, DeliveryClaims, DeliveryDedupe, WebhookSecretStore, WindowCounter, readBodyCapped, verifySignature } from "./github-webhook.js";
 import { cleanField } from "./sentinel-github-events.js";
 
 export const SIGNED_WEBHOOK_PREFIX = "/api/webhooks/trigger/";
@@ -134,13 +135,15 @@ export interface SignedWebhookOptions {
   sourceLimitPerMinute?: number;
   globalLimitPerMinute?: number;
   maxBodyBytes?: number;
+  /** Shared delivery claims when several replicas serve this route. */
+  deliveries?: WebhookDeliveryStore;
 }
 
 const reply = (res: ServerResponse, status: number, body: Record<string, unknown> = {}): void => { json(res, status, body); };
 
 export class SignedWebhookReceiver {
   private readonly now: () => number;
-  private readonly dedupe: DeliveryDedupe;
+  private readonly dedupe: DeliveryClaims;
   private readonly sources = new Map<string, WindowCounter>();
   private readonly global: WindowCounter;
   private readonly sourceLimit: number;
@@ -148,7 +151,7 @@ export class SignedWebhookReceiver {
   private readonly pending = new Set<Promise<void>>();
   constructor(private readonly options: SignedWebhookOptions) {
     this.now = options.now ?? Date.now;
-    this.dedupe = new DeliveryDedupe(this.now);
+    this.dedupe = new DeliveryClaims(new DeliveryDedupe(this.now), options.deliveries);
     this.sourceLimit = options.sourceLimitPerMinute ?? SOURCE_LIMIT_PER_MINUTE;
     this.global = new WindowCounter(options.globalLimitPerMinute ?? GLOBAL_LIMIT_PER_MINUTE, 60_000);
     this.maxBody = options.maxBodyBytes ?? SIGNED_WEBHOOK_MAX_BODY_BYTES;
@@ -197,18 +200,21 @@ export class SignedWebhookReceiver {
     if (!this.global.take(this.now())) { this.record("rejected", client, triggerId, "rate_limited_global"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
     const key = deliveryKey(req.headers, raw, checked.scheme);
     const claim = `${triggerId}:${key}`;
-    if (!this.dedupe.claim(claim)) { this.record("ignored", client, triggerId, "duplicate_delivery"); reply(res, 202, { ok: true }); return; }
+    let fresh: boolean;
+    try { fresh = await this.dedupe.claim(claim); }
+    catch { this.record("rejected", client, triggerId, "dedupe_unavailable"); reply(res, 503, { error: "Not available." }); return; }
+    if (!fresh) { this.record("ignored", client, triggerId, "duplicate_delivery"); reply(res, 202, { ok: true }); return; }
     let payload: unknown = {};
-    if (raw.length) { try { payload = JSON.parse(raw.toString("utf8")); } catch { this.dedupe.release(claim); this.reject(res, 400, client, triggerId, "malformed_json"); return; } }
+    if (raw.length) { try { payload = JSON.parse(raw.toString("utf8")); } catch { await this.dedupe.release(claim); this.reject(res, 400, client, triggerId, "malformed_json"); return; } }
     const dispatcher = this.options.dispatcher();
-    if (!dispatcher) { this.dedupe.release(claim); this.record("ignored", client, triggerId, "not_available"); reply(res, 503, { error: "Not available." }); return; }
+    if (!dispatcher) { await this.dedupe.release(claim); this.record("ignored", client, triggerId, "not_available"); reply(res, 503, { error: "Not available." }); return; }
     this.record("received", client, triggerId, checked.scheme);
     reply(res, 202, { ok: true });
     const fields = webhookFields(req.headers, payload, checked.scheme);
     const work = (async () => {
       const eventKey = cleanField(header(req.headers, "x-event-key"), 60);
-      try { if (!await dispatcher.deliver(triggerId, { key, fields, ...(eventKey ? { eventKey } : {}), payload })) this.dedupe.release(claim); }
-      catch { this.dedupe.release(claim); }
+      try { if (!await dispatcher.deliver(triggerId, { key, fields, ...(eventKey ? { eventKey } : {}), payload })) await this.dedupe.release(claim); }
+      catch { await this.dedupe.release(claim); }
     })().finally(() => { this.pending.delete(work); });
     this.pending.add(work);
   }

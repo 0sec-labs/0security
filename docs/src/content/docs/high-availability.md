@@ -5,11 +5,11 @@ description: Run several server replicas that share one PostgreSQL database for 
 
 Preview. Replicas share coordination, not data: do not use them for production availability yet. Use one replica ([Server mode](/server-mode/)).
 
-Shared in the database: the scheduler role (one replica starts Sentinel triggers), the job queue (nothing enqueues work yet) and readiness (`/readyz` is 503 without the database).
+Shared in the database: the scheduler role (one replica starts Sentinel triggers), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, and webhook delivery ids (a delivery starts work once).
 
 Shared findings: each replica publishes the scans, findings, verdicts and triage history it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. With a shared database, findings-server uploads, finding deletes, retention and edits to a finding's details (such as its impact assessment) answer 409 until they are shared too.
 
-Not shared (each replica's volume): scan event timelines, reports, Threads, accounts, SCIM tokens, API keys, the audit log, Sentinels and sign-in sessions.
+Not shared (each replica's volume): scan event timelines, reports, Threads (a Sentinel's Thread included), API keys and collaboration state.
 
 ## Requirements
 

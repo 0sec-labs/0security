@@ -96,9 +96,12 @@ export class ConsoleGateway {
     if (raw.workflowId !== undefined) {
       workflowId = text(raw.workflowId, "Workflow ID", 128);
       if (!/^[A-Za-z0-9_-]+$/.test(workflowId)) throw new ConsoleGatewayError("Invalid automation ID.", 400);
-      const store = new SecurityWorkflowStore(this.#options.dbPath);
-      try { if (!store.get(workflowId)) throw new ConsoleGatewayError("Automation definition was not found.", 404); }
-      finally { store.close(); }
+      // A shared store answers later: the editor then finds a missing automation when it first reads it.
+      if (!this.#options.workflowStore) {
+        const store = new SecurityWorkflowStore(this.#options.dbPath);
+        try { if (!store.get(workflowId)) throw new ConsoleGatewayError("Automation definition was not found.", 404); }
+        finally { store.close(); }
+      }
     }
     let skillId: string | undefined;
     if (raw.skillId !== undefined) {

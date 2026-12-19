@@ -12,8 +12,10 @@ import {
   PostgresJobQueue,
   PostgresScimStore,
   PostgresSessionStore,
+  PostgresSharedSql,
   PostgresTeamUserStore,
   PostgresWebhookSecretBackend,
+  SHARED_STORE_LOCK_KEYS,
   createHaPool,
   featureMode,
   parseHaDatabaseConfig,
@@ -24,6 +26,10 @@ import {
 import {
   AUDIT_CHAIN_KIT,
   FINDINGS_RECORD_KIT,
+  SharedSecurityWorkflowStore,
+  SharedSentinelStore,
+  SharedWebhookDeliveryStore,
+  SharedWorkflowTriggerStore,
   type AuditLogStore,
   type AuthStateStore,
   type CollaborationRoomStore,
@@ -31,8 +37,13 @@ import {
   type FindingsAccessKeyStore,
   type FindingsRecordStore,
   type ScimStore,
+  type SentinelDataStore,
   type SessionStore,
+  type SharedSqlDatabase,
   type TeamUserStore,
+  type WebhookDeliveryStore,
+  type WorkflowDefinitionStore,
+  type WorkflowTriggerDataStore,
   type WebhookSecretBackend,
 } from "@0/engine/storage";
 import type { HaRuntimeOptions, Job, JobHandler, JobQueue, JobWorkerOptions, StopResult } from "@0/enterprise";
@@ -83,6 +94,14 @@ export interface HaSessionStoreHandle {
   collaboration(workspaceId: string): CollaborationRoomStore;
   /** Webhook secrets (GitHub and signed triggers). */
   webhookSecrets: WebhookSecretBackend;
+  /** Sentinels, their files, triggers, activations and turns. */
+  sentinels: SentinelDataStore;
+  /** Workflow definitions, versions and run history. */
+  workflows: WorkflowDefinitionStore;
+  /** Workflow schedules. */
+  workflowTriggers: WorkflowTriggerDataStore;
+  /** Webhook delivery ids each replica claims once, so a delivery starts work on one replica only. */
+  webhookDeliveries: WebhookDeliveryStore;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -108,8 +127,15 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   const findingsAccess = (workspaceId: string): FindingsAccessKeyStore => new PostgresFindingsAccessKeyStore(opened.pool, workspaceId);
   const collaboration = (workspaceId: string): CollaborationRoomStore => new PostgresCollaborationRoomStore(opened.pool, workspaceId);
   const webhookSecrets: WebhookSecretBackend = new PostgresWebhookSecretBackend(opened.pool);
+  // The engine's shared stores hold the logic; the enterprise side runs their SQL on the pool, one write lock per store.
+  const sql = (lockKey: number): SharedSqlDatabase => new PostgresSharedSql(opened.pool, { lockKey });
+  const sentinels: SentinelDataStore = new SharedSentinelStore(sql(SHARED_STORE_LOCK_KEYS.sentinels));
+  const workflows: WorkflowDefinitionStore = new SharedSecurityWorkflowStore(sql(SHARED_STORE_LOCK_KEYS.workflows));
+  const workflowTriggers: WorkflowTriggerDataStore = new SharedWorkflowTriggerStore(sql(SHARED_STORE_LOCK_KEYS.workflowTriggers));
+  const webhookDeliveries: WebhookDeliveryStore = new SharedWebhookDeliveryStore(sql(SHARED_STORE_LOCK_KEYS.sentinels));
   return {
     store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, webhookSecrets,
+    sentinels, workflows, workflowTriggers, webhookDeliveries,
     label: opened.label, migrated: opened.migrated,
   };
 }

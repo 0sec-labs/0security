@@ -7,7 +7,7 @@
  * Both go through `runBitbucketTrigger`, so draft, fork, size and replay rules are the same.
  * The token is read from the environment variable the trigger names. It is never stored and never logged.
  */
-import type { SentinelStore } from "@0/engine/storage";
+import type { SentinelDataStore } from "@0/engine/storage";
 import type { Sentinel, SentinelActivation, SentinelBitbucketPrConfig, SentinelTrigger } from "@0/engine/shared";
 import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import type { PullRequest } from "../bitbucket/client.js";
@@ -27,13 +27,13 @@ const PAUSED_PREFIX = "Paused: ";
 export interface DeliveredPullRequest { pr: PullRequest; event: "opened" | "updated" }
 
 export interface BitbucketRunDeps {
-  store: SentinelStore;
+  store: SentinelDataStore;
   sentinel: Sentinel;
   trigger: SentinelTrigger;
   automationId: string;
   via: "poll" | "check" | "webhook";
   now: () => number;
-  isEnabled: () => boolean;
+  isEnabled: () => boolean | Promise<boolean>;
   env?: NodeJS.ProcessEnv;
   /**
    * Evaluated at the start of every poll or delivery, before every review, and after a scan before anything is published.
@@ -105,7 +105,7 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
   };
   let lastStatus = "idle"; let lastError: string | undefined; let reviews = 0;
   for (const { pr, event } of candidates) {
-    if (!deps.isEnabled()) break;
+    if (!(await deps.isEnabled())) break;
     // The license can lapse between two reviews of one poll; nothing after the lapse is reviewed or posted, and it is not remembered, so it resumes with a key.
     const lapsed = pausedReason();
     if (lapsed) { lastStatus = "blocked"; lastError = lapsed; break; }
@@ -114,9 +114,9 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
     if (!config.events.includes(event)) { handled(); continue; }
     const key = `bitbucket:${trigger.id}:${pr.id}:${pr.headSha}`;
     const skip = !pr.open ? "closed" : pr.draft ? "draft" : pr.fork ? "fork" : undefined;
-    const record = (status: SentinelActivation["status"], extra: { error?: string; note?: string }, idempotencyKey: string) => {
+    const record = async (status: SentinelActivation["status"], extra: { error?: string; note?: string }, idempotencyKey: string) => {
       const info: Record<string, string | number> = { repo: config.repo, pr: pr.id, headSha: pr.headSha, base: pr.baseBranch.slice(0, 200), head: pr.headBranch.slice(0, 200), title: oneLine(pr.title, 300), event };
-      return store.createActivation({
+      return await store.createActivation({
         sentinelId: sentinel.id, sentinelVersion: sentinel.version, status, skills: [...sentinel.skills], automationId: deps.automationId,
         trigger: { kind: "bitbucket-pr", automationId: deps.automationId, triggerId: trigger.id, event: info },
         ...(extra.error ? { error: extra.error } : {}), ...(extra.note ? { note: extra.note } : {}), startedAt: isoAt(deps.now()), ...(status !== "running" ? { finishedAt: isoAt(deps.now()) } : {}),
@@ -124,21 +124,21 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
     };
     if (skip) {
       // Recorded once per head commit. A draft or fork is not remembered in the cursor, so it is reviewed when it becomes ready.
-      if (skip !== "closed" && !store.getTurnByKey(sentinel.id, `${key}:${skip}`)) record("skipped", { error: `Skipped: ${skip} pull request.` }, `${key}:${skip}`);
+      if (skip !== "closed" && !(await store.getTurnByKey(sentinel.id, `${key}:${skip}`))) await record("skipped", { error: `Skipped: ${skip} pull request.` }, `${key}:${skip}`);
       continue;
     }
-    const prior = store.getTurnByKey(sentinel.id, key);
+    const prior = await store.getTurnByKey(sentinel.id, key);
     if (prior && !(prior.status === "skipped" && prior.error?.startsWith(PAUSED_PREFIX))) { handled(); continue; }
     // A spend limit that is reached refuses the review. It is recorded once per pull request commit and tried again after the limit resets.
-    const refusal = store.budgetRefusal(sentinel.id, trigger.id, deps.now());
+    const refusal = await store.budgetRefusal(sentinel.id, trigger.id, deps.now());
     if (refusal) {
-      if (!store.getTurnByKey(sentinel.id, `${key}:budget`)) record("skipped", { error: refusal }, `${key}:budget`);
+      if (!(await store.getTurnByKey(sentinel.id, `${key}:budget`))) await record("skipped", { error: refusal }, `${key}:budget`);
       lastStatus = "budget"; lastError = refusal;
       break;
     }
     if (reviews >= MAX_BITBUCKET_REVIEWS_PER_POLL) break;
     reviews += 1;
-    const started = record("running", {}, key);
+    const started = await record("running", {}, key);
     const runSettings = reviewerSettings(config, token);
     runSettings.metricIdentity = { sentinelId: sentinel.id, triggerId: trigger.id, activationId: started.id };
     runSettings.budget = String(Math.min(config.budgetUsd, sentinel.runBudgetUsd ?? Infinity, trigger.runBudgetUsd ?? Infinity));
@@ -156,18 +156,18 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
       if (error instanceof ReviewPausedError) {
         // The license lapsed during the scan. Nothing was posted. The pull request is not remembered, so it is reviewed once a key is installed.
         lastStatus = "blocked"; lastError = error.reason;
-        store.updateActivation(started.id, { status: "skipped", error: `${PAUSED_PREFIX}${error.reason}`, finishedAt: isoAt(deps.now()) });
+        await store.updateActivation(started.id, { status: "skipped", error: `${PAUSED_PREFIX}${error.reason}`, finishedAt: isoAt(deps.now()) });
         break;
       }
       // A failed review is not retried until the pull request changes: a retry on every poll would spend the budget again each time.
       lastStatus = "error"; lastError = `Pull request ${pr.id}: ${message(error)}`;
-      store.updateActivation(started.id, { status: "failed", error: lastError, finishedAt: isoAt(deps.now()) });
+      await store.updateActivation(started.id, { status: "failed", error: lastError, finishedAt: isoAt(deps.now()) });
       handled();
       continue;
     }
     handled();
-    if (outcome.status === "skipped") { store.updateActivation(started.id, { status: "skipped", finishedAt: isoAt(deps.now()) }); continue; }
-    store.updateActivation(started.id, { status: "completed", note: oneLine(describeOutcome(outcome), 400), ...(outcome.status === "reviewed" && outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}), finishedAt: isoAt(deps.now()) });
+    if (outcome.status === "skipped") { await store.updateActivation(started.id, { status: "skipped", finishedAt: isoAt(deps.now()) }); continue; }
+    await store.updateActivation(started.id, { status: "completed", note: oneLine(describeOutcome(outcome), 400), ...(outcome.status === "reviewed" && outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}), finishedAt: isoAt(deps.now()) });
     if (lastStatus !== "error") lastStatus = "reviewed";
   }
   return { ...(remember ? { cursor: seen } : {}), lastStatus, ...(lastError ? { lastError } : {}) };

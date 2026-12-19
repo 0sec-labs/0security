@@ -42,7 +42,7 @@ describe("Sentinel thread creation", () => {
 });
 
 describe("idle archive at boot", () => {
-  it("archives idle threads but not the standing thread of a Sentinel", () => {
+  it("archives idle threads but not the standing thread of a Sentinel", async () => {
     const home = temp();
     const dbPath = join(home, "control.db");
     const store = new SentinelStore(dbPath);
@@ -51,7 +51,7 @@ describe("idle archive at boot", () => {
     store.close();
     saveSession(session("console-home"), home);
     saveSession(session("console-plain"), home);
-    expect(archiveIdleExceptAgentThreads(1, dbPath, home)).toBe(1);
+    expect(await archiveIdleExceptAgentThreads(1, dbPath, home)).toBe(1);
     expect(loadSession("console-plain", home)?.archived).toBe(true);
     expect(loadSession("console-home", home)?.archived).toBeUndefined();
   });

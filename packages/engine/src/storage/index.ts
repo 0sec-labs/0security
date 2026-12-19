@@ -159,3 +159,8 @@ export {
   type PulledEntry, type PulledRecord, type RecordEntry, type RecordKind, type RecordRow,
 } from "./findings-record.js";
 export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
+export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
+export type { EitherSyncOrAsync, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
+export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook-delivery-store.js";
+export { SharedSentinelStore } from "./shared-sentinels.js";
+export { SharedSecurityWorkflowStore, SharedWorkflowTriggerStore } from "./shared-workflows.js";
