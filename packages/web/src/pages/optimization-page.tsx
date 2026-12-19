@@ -44,7 +44,7 @@ export function OptimizationPage() {
         <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config)} />}>Show recent runs</Button>
       </div> : <Card className="items-center gap-3 px-5 py-12 text-center">
         <h2 className="text-base font-medium">Start with a baseline</h2>
-        <p className="max-w-lg text-sm text-muted-foreground-1">Test your current prompt first. If you already have a test suite and a generation model, choose Auto-improve to try alternatives.</p>
+        <p className="text-sm text-muted-foreground-1">Test your current prompt first. If you already have a test suite and a generation model, choose Auto-improve to try alternatives.</p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="accent" render={<Link to={withConfig("/redteam", config)} />}>Go to evaluations</Button>
           <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh runs</Button>
@@ -63,7 +63,7 @@ function Run({ id }: { id: string }) {
   if (prompts.length === 0) return <p className="text-sm text-muted-foreground">Choose an evaluation with a prompt to compare.</p>;
   if (prompts.length === 1) return <Card className="items-center gap-3 px-5 py-10 text-center">
     <h2 className="text-base font-medium">One prompt tested</h2>
-    <p className="max-w-lg text-sm text-muted-foreground-1">Choose Auto-improve to test alternatives against this baseline. Review changes on held-out cases before promoting a version.</p>
+    <p className="text-sm text-muted-foreground-1">Choose Auto-improve to test alternatives against this baseline. Review changes on held-out cases before promoting a version.</p>
     <TestingCommand improve />
   </Card>;
   return <Variants run={query.data} prompts={prompts} id={id} />;
