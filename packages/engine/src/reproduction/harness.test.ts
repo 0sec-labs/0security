@@ -267,10 +267,15 @@ describe("the intentionally vulnerable fixture", () => {
     writeFileSync(join(parent, "inside.txt"), "inside-the-limit");
     const port = nextPort++;
     const child = spawn("node", ["server.js"], { cwd: work, env: { ...process.env, PORT: String(port), REPRO_FIXTURE_ACK: "intentionally-vulnerable" }, stdio: "ignore" });
+    let exited: string | undefined;
+    child.on("exit", (code, signal) => { exited = signal ?? `code ${code}`; });
     try {
+      // Wait for the server itself, not a fixed number of tries: starting node can take several seconds on a loaded
+      // runner. Stop early if it exits (for example a port clash), and stay well inside the test's own timeout.
       let reached = false;
-      for (let i = 0; i < 40 && !reached; i++) { try { await fetch(`http://127.0.0.1:${port}/`); reached = true; } catch { await new Promise((r) => setTimeout(r, 100)); } }
-      expect(reached).toBe(true);
+      const deadline = Date.now() + 20_000;
+      while (!reached && exited === undefined && Date.now() < deadline) { try { await fetch(`http://127.0.0.1:${port}/`); reached = true; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+      expect({ reached, exited }).toEqual({ reached: true, exited: undefined });
       const get = async (name: string) => { const r = await fetch(`http://127.0.0.1:${port}/download?name=${name}`); return { status: r.status, text: await r.text() }; };
       expect(await get("hello.txt")).toMatchObject({ status: 200 });
       expect(await get("../../inside.txt")).toEqual({ status: 200, text: "inside-the-limit" }); // the planted flaw: leaves public/
