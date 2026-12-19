@@ -243,6 +243,14 @@ export class TeamAuth {
   private async refreshScimGroups(): Promise<void> {
     this.scimGroupsCache = this.scimTable ? await this.scimTable.listGroups() : [];
   }
+  /** Reload every account and SCIM group from the store, so a change another replica made is seen before this one reads or writes accounts. */
+  async refreshAccounts(): Promise<void> {
+    if (!this.table) return;
+    const rows = await this.table.list();
+    this.users.clear();
+    for (const row of rows) this.users.set(row.id, row);
+    await this.refreshScimGroups();
+  }
   /** Trusted server configuration only; never serialize this through a browser API. */
   snapshotConfig(): TeamConfig {
     if (!this.config) throw new TeamAuthError("Team sign-in is not configured", 404);
@@ -410,13 +418,8 @@ export class TeamAuth {
     if (!id) return null;
     const session = await this.sessions.get(id, this.now());
     if (!session) return null;
-    // Re-read the account from the store so a role or deprovisioning change on another replica is seen.
-    if (this.table) {
-      const row = await this.table.get(session.userId);
-      if (!row) { await this.sessions.delete(id); return null; }
-      this.users.set(row.id, row);
-      await this.refreshScimGroups();
-    }
+    // Re-read the accounts from the store so a role or deprovisioning change on another replica is seen.
+    await this.refreshAccounts();
     const identity = this.lookupUser(session.userId, session.role, session.groups);
     if (!identity) { await this.sessions.delete(id); return null; }
     return identity;
@@ -453,6 +456,7 @@ export class TeamAuth {
       });
     }
     if (refused) throw new TeamAuthError("Too many sign-in attempts; try again shortly", 429);
+    await this.refreshAccounts();
     const user = this.users.get(parsed.data.userId);
     const matches = await passwordMatches(parsed.data.password, user?.passwordHash ?? await this.dummyHash);
     if (!user?.passwordHash || !user.active || user.deleted || !matches) throw new TeamAuthError("Invalid user ID or password");
@@ -520,6 +524,7 @@ export class TeamAuth {
     const pending = found?.value as { nonce: string; verifier: string; browser: string } | undefined;
     const browser = parseCookies(req.headers.cookie)[SSO_COOKIE];
     if (!found || !pending || browser !== pending.browser) throw new TeamAuthError("Invalid or expired SSO sign-in");
+    await this.refreshAccounts();
     // Consume even if exchange or verification fails; never permit replay. Only one caller gets the entry.
     if (!await this.pending.take("oidc-pending", state, this.now())) throw new TeamAuthError("Invalid or expired SSO sign-in");
     const code = params.get("code"); if (!code || params.has("error")) throw new TeamAuthError("SSO sign-in was not completed");
@@ -565,10 +570,12 @@ export class TeamAuth {
   // SAML sign-in (enterprise license). The checks live in team-saml.ts and the enterprise package.
   private requireSaml(): TeamSaml { if (!this.saml) throw new TeamAuthError("SAML sign-in is not configured", 404); return this.saml; }
   beginSAML(client = "") { return this.requireSaml().begin(client); }
-  samlAcs(form: { SAMLResponse?: unknown; RelayState?: unknown }) { return this.requireSaml().acs(form); }
+  async samlAcs(form: { SAMLResponse?: unknown; RelayState?: unknown }) { const saml = this.requireSaml(); await this.refreshAccounts(); return saml.acs(form); }
   samlMetadata() { return this.requireSaml().metadata(); }
   async samlComplete(ticket: string | null, req: Pick<IncomingMessage, "headers">) {
-    const done = await this.requireSaml().complete(ticket, req);
+    const saml = this.requireSaml();
+    await this.refreshAccounts();
+    const done = await saml.complete(ticket, req);
     const session = await this.issueSession(done.userId, done.role, done.groups);
     return { ...session, setCookies: [session.setCookie, done.clearCookie], redirect: "/" };
   }
