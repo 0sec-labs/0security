@@ -3,6 +3,7 @@
  * case is edited in, and checks the browser can make before the server does. Pure, so it is tested without a browser.
  * Case content is user text and may come from a run: render it as text only.
  */
+import { displayTime } from "@/lib/display-time";
 import type { Assertion } from "./setup/types";
 
 export interface DatasetCase {
@@ -139,4 +140,14 @@ export function withCase(cases: readonly DatasetCase[], index: number, next: Dat
 }
 
 /** "2 added, 1 removed" for a diff; a changed case shows as one of each. */
+/**
+ * The version picker of a dataset diff: the current file, then each saved version once, newest first. `previous` is the newest saved
+ * version whose content differs from the current file (the default "before"); undefined when there is nothing else to compare with.
+ */
+export function compareOptions(history: Pick<DatasetHistory, "current" | "versions">): { options: { value: string; label: string }[]; previous: string | undefined } {
+  const seen = new Set<string>([history.current]);
+  const older = history.versions.filter(v => !seen.has(v.hash) && Boolean(seen.add(v.hash)));
+  return { options: [{ value: "current", label: "current file" }, ...older.map(v => ({ value: v.hash, label: `${shortHash(v.hash)} · ${displayTime(v.at)}` }))], previous: older[0]?.hash };
+}
+
 export const diffSummary = (diff: Pick<DatasetDiff, "added" | "removed" | "changed">): string => diff.changed ? `${diff.added} added, ${diff.removed} removed` : "No difference";

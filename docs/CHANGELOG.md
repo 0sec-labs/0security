@@ -170,6 +170,7 @@ on the GitHub Release tag.
 - The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page (#1366).
 
 ### Fixed
+- Web console, evaluations and red teaming:
 - The command reference names `findings export --format …` and `findings import <file>`, not the options `--format` and `--import` that `findings` does not have.
 - `0security probe --fail-on <severity>` exits 2 (inconclusive) when a probe was not judged (every request failed, or `--max-requests` left it unsent), with one warning per such probe in the report and the log, instead of passing.
 - `scan --join` workers send their token as `Authorization: Bearer`, and the ledger's claim, lease and result routes accept the coordinator's engine token, so a worker can join a coordinator in server mode, team mode or with licensed roles (rule `threads.run`). Set `ZERO_LEDGER_TOKEN` to the engine token (the variable named by `--engine-token-env`) there.

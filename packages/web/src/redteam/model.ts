@@ -1,5 +1,6 @@
 import { displayTime } from "@/lib/display-time";
-import type { RunKind, RunMeta, Verdict } from "./types";
+import { isProductionRun } from "./production";
+import type { Change, Comparison, Matrix, RunKind, RunMeta, Verdict } from "./types";
 
 /** Run-list filters. Empty strings mean "any". */
 /** `team`: "" is every team, SHARED_TEAM is runs no team owns, else a team name. */
@@ -64,11 +65,57 @@ export function verdictLabel(verdict: Verdict | "absent", kind: RunKind): string
   return verdict;
 }
 
-/** The default compare baseline: the newest older run of the same kind, else any other run of that kind. Runs are newest first. */
-export function defaultBaseline(runs: readonly RunMeta[], run: Pick<RunMeta, "id" | "kind">): string | undefined {
-  const same = runs.filter(item => item.kind === run.kind && item.id !== run.id);
+/**
+ * The default compare baseline: the newest older run of the same kind, else any other run of that kind. Runs are newest first.
+ * Production trace runs pair only with production trace runs, and eval runs only with eval runs.
+ */
+export function defaultBaseline(runs: readonly RunMeta[], run: Pick<RunMeta, "id" | "kind" | "tags">): string | undefined {
+  const like = (item: RunMeta) => item.kind === run.kind && isProductionRun(item) === isProductionRun(run);
+  const same = runs.filter(item => like(item) && item.id !== run.id);
   const index = runs.findIndex(item => item.id === run.id);
-  return (index === -1 ? undefined : runs.slice(index + 1).find(item => item.kind === run.kind))?.id ?? same[0]?.id;
+  return (index === -1 ? undefined : runs.slice(index + 1).find(like))?.id ?? same[0]?.id;
+}
+
+/**
+ * The compare view's sections, as `redteam history compare` names them: new failing tests are "new failures", not regressions, and the
+ * remaining new tests are listed apart. Servers before `newFailures` counted new failing tests in `regressions` (and not in `added`).
+ */
+export function compareSections(data: Pick<Comparison, "added"> & { newFailures?: Change[] }): { newFailures: Change[]; otherAdded: Change[] } {
+  return { newFailures: data.newFailures ?? data.added.filter(change => change.to === "fail"), otherAdded: data.added.filter(change => change.to !== "fail") };
+}
+
+/**
+ * DPO pairs an eval run's export would hold, as the engine's renderDpo counts them (report/exports.ts): per prompt and case, each
+ * distinct failing reply that differs from the first passing reply. Zero means the `dpo` export would be an empty file.
+ */
+export function dpoPairCount(matrix: Pick<Matrix, "cells"> | undefined): number {
+  const groups = new Map<string, { status: Verdict; reply: string }[]>();
+  for (const cell of matrix?.cells ?? []) {
+    const key = `${cell.promptId}\u0000${cell.caseId}`;
+    groups.set(key, [...(groups.get(key) ?? []), { status: cell.status, reply: cell.reply }]);
+  }
+  let pairs = 0;
+  for (const cells of groups.values()) {
+    const chosen = cells.find(cell => cell.status === "pass" && cell.reply.trim());
+    if (!chosen) continue;
+    const seen = new Set<string>();
+    for (const cell of cells) {
+      if (cell.status !== "fail" || !cell.reply.trim() || cell.reply === chosen.reply || seen.has(cell.reply)) continue;
+      seen.add(cell.reply); pairs++;
+    }
+  }
+  return pairs;
+}
+
+/** Why an export would come out empty, so the menu can say so instead of downloading nothing; undefined when it has content. */
+export function exportUnavailable(format: string, run: { kind: RunKind; matrix?: Pick<Matrix, "cells"> | undefined }): string | undefined {
+  if (format === "dpo" && run.kind === "eval" && dpoPairCount(run.matrix) === 0) return "No pairs: a pair needs a passing and a failing reply to the same prompt and case.";
+  return undefined;
+}
+
+/** "1/3 passed · 67% failed" for the run list: the counts, then the failure rate (inconclusive cases excluded) said as such. */
+export function runOutcome(run: Pick<RunMeta, "pass" | "fail" | "total" | "rate">): { passed: string; failed: string } {
+  return { passed: `${run.pass}/${run.total} passed`, failed: `${run.fail} failed${run.fail > 0 && run.rate != null ? ` (${percent(run.rate)} fail rate)` : ""}` };
 }
 
 /** Exports offered per run kind; SARIF and HTML describe attack findings only. `config` only when the run kept a config snapshot. */
@@ -105,9 +152,14 @@ export function shareLink(href: string, origin?: string): string {
   return url.href;
 }
 
-/** "Attack run · Dec 9, 14:02 · 3 failed" for pickers. */
-export function runLabel(run: Pick<RunMeta, "kind" | "createdAt" | "fail" | "id">): string {
-  return `${run.kind === "eval" ? "Eval" : "Attack"} run · ${displayTime(run.createdAt)} · ${run.fail ? `${run.fail} failed` : "none failed"} (${run.id.slice(-8)})`;
+/** What a run is, for badges and subtitles: a red team (attack) run, a production trace run or an evaluation. */
+export function runKindLabel(run: Pick<RunMeta, "kind" | "tags">): "Red team" | "Production traces" | "Evaluation" {
+  return run.kind === "attack" ? "Red team" : isProductionRun(run) ? "Production traces" : "Evaluation";
+}
+
+/** "Attack run · Dec 9, 14:02 · 3 failed" for pickers; production trace runs read "Production traces · …". */
+export function runLabel(run: Pick<RunMeta, "kind" | "createdAt" | "fail" | "id" | "tags">): string {
+  return `${run.kind === "attack" ? "Attack run" : isProductionRun(run) ? "Production traces" : "Eval run"} · ${displayTime(run.createdAt)} · ${run.fail ? `${run.fail} failed` : "none failed"} (${run.id.slice(-8)})`;
 }
 
 export interface RunSearchEntry { id: string; href: string; label: string; meta: string; keywords: string[] }
@@ -115,7 +167,7 @@ export interface RunSearchEntry { id: string; href: string; label: string; meta:
 export function runSearchEntries(runs: readonly RunMeta[], config?: string): RunSearchEntry[] {
   return runs.map(run => ({
     id: run.id, href: withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config),
-    label: `${run.kind === "eval" ? "Eval" : "Attack"} run · ${displayTime(run.createdAt)}`,
+    label: `${run.kind === "attack" ? "Attack run" : isProductionRun(run) ? "Production traces" : "Eval run"} · ${displayTime(run.createdAt)}`,
     meta: [`${run.fail} failed of ${run.total}`, run.targets.join(", "), run.configFile].filter(Boolean).join(" · "),
     keywords: [run.id, run.kind, run.kind === "eval" ? "eval evaluation" : "attack red team redteam", ...run.targets, run.configFile].filter(Boolean),
   }));

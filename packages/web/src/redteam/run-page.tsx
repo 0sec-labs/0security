@@ -27,7 +27,8 @@ import { RunContextBar } from "./context-header";
 import { RedteamJobsStrip } from "./jobs";
 import { DeleteRunButton, RenameRunButton, RunTags } from "./manage";
 import { CompareMatrix, PRINT_CSS, PrintReport, ReportOverview, ReportSummary, ReportView, type Focus, type RenderCellExtra, type RenderTestBadge } from "./report-view";
-import { defaultBaseline, exportFormats, runLabel, shareLink, withConfig } from "./model";
+import { compareSections, defaultBaseline, exportFormats, exportUnavailable, runKindLabel, runLabel, shareLink, withConfig } from "./model";
+import { isProductionRun } from "./production";
 import { controlKey, runCards, visibleControls, type ControlStatusFilter } from "./frameworks";
 import type { Change, FrameworkCard, RunKind, RunMeta, RunView, Verdict } from "./types";
 
@@ -72,10 +73,13 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
-    return <RedteamFrame><div className="px-6 pt-12">{missing || !query.error ? <NotFound section="redteam" /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />}</div></RedteamFrame>;
+    return <RedteamFrame><div className="px-6 pt-12">{missing || !query.error ? <NotFound section={search.get("workspace") === "security" ? "assessments" : "redteam"} /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />}</div></RedteamFrame>;
   }
   const run = query.data;
   const eval_ = run.kind === "eval";
+  const production = isProductionRun(run);
+  // Compare prompts (prompt optimization) is for evals of two or more prompts; production trace runs have none to compare.
+  const comparePrompts = eval_ && !production && (run.matrix?.prompts.length ?? 0) >= 2;
   const tabs: [Tab, string][] = eval_ ? [["results", "Matrix"], ["overview", "Overview"], ["compare", "Compare"]] : [["overview", "Overview"], ["results", "Matrix"], ["frameworks", "Frameworks"], ["compare", "Compare"]];
   const first = tabs[0]![0];
   const asked = search.get("tab") as Tab | null;
@@ -91,12 +95,12 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
   const title = run.description || displayTime(run.createdAt);
   return <RedteamFrame>
     <PageHeader title={title}
-      summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{run.kind === "eval" ? "Evaluation" : "Red team"}{run.targets.length ? " · " + run.targets.join(", ") : ""}
+      summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{runKindLabel(run)}{run.targets.length ? " · " + run.targets.join(", ") : ""}
         {run.isolation ? <> <IsolationBadge isolation={run.isolation} /></> : null}
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
       actions={<div className="flex flex-wrap items-start gap-2 sm:justify-end">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}
-        {eval_ && <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config, { run: id })} />}>Compare prompts</Button>}
+        {comparePrompts && <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config, { run: id })} />}>Compare prompts</Button>}
         <ExportMenu run={run} config={config} />
         <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setDetailsRun(expanded ? undefined : id)}>
           Run details<ChevronDown aria-hidden="true" className={expanded ? "rotate-180" : ""} />
@@ -113,6 +117,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
           <ConfigButton run={run} />
           <ShareButton />
           <PrintButton run={run} title={title} />
+          {security ? <Button variant="outline" size="sm" render={<Link to={withConfig("/redteam/proofs", config, { run: run.id })} />}>Proofs</Button> : null}
           <RenameRunButton run={run} config={config} />
           <DeleteRunButton run={run} config={config} />
         </div>
@@ -183,7 +188,13 @@ function ExportMenu({ run, config }: { run: RunView; config: string | undefined 
   return <div className="flex flex-col items-end gap-1">
     <DropdownMenu>
       <DropdownMenu.Trigger render={<Button variant="outline" size="sm" disabled={busy} />}><Download className="size-4" />{busy ? "Exporting…" : "Export"}</DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">{exportFormats(run.kind, { hasConfig: Boolean(run.configYaml) }).map(([format, label]) => <DropdownMenu.Item key={format} onClick={() => void download(format)}>{label}</DropdownMenu.Item>)}</DropdownMenu.Content>
+      <DropdownMenu.Content align="end">{exportFormats(run.kind, { hasConfig: Boolean(run.configYaml) }).map(([format, label]) => {
+        // An export that would be an empty file (no DPO pairs) is shown disabled with the reason instead of downloading nothing.
+        const empty = exportUnavailable(format, run);
+        return <DropdownMenu.Item key={format} disabled={Boolean(empty)} onClick={() => void download(format)}>
+          {empty ? <span className="flex flex-col"><span>{label}</span><span className="max-w-64 text-xs text-muted-foreground-2 whitespace-normal">{empty}</span></span> : label}
+        </DropdownMenu.Item>;
+      })}</DropdownMenu.Content>
     </DropdownMenu>
     {error ? <span role="alert" className="max-w-64 text-xs text-destructive">{error}</span> : null}
   </div>;
@@ -269,16 +280,19 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
   const runs = useRedteamRuns(config);
   const [view, setView] = useState<"matrix" | "list">("matrix");
   const [search, setSearch] = useSearchParams();
-  const same = (runs.data?.runs ?? []).filter(item => item.kind === run.kind && item.id !== run.id);
+  // Production trace runs are compared only with each other, never with the config's eval runs (as the Sentinel watch does).
+  const same = (runs.data?.runs ?? []).filter(item => item.kind === run.kind && item.id !== run.id && isProductionRun(item) === isProductionRun(run));
   const asked = search.get("against") ?? undefined;
   const baseline = asked && same.some(item => item.id === asked) ? asked : defaultBaseline(runs.data?.runs ?? [], run);
+  const kindName = run.kind === "attack" ? "attack" : isProductionRun(run) ? "production traces" : "eval";
   const comparison = useRedteamCompare(baseline, run.id, config);
   const before = useRedteamRun(baseline ?? "", config, Boolean(baseline));
   if (runs.isLoading) return <LoadingState label="Loading runs" />;
   if (runs.error) return <ErrorState error={runs.error} onRetry={() => void runs.refetch()} />;
-  if (!same.length) return <EmptyState variant="inline" title={`Compare needs a second ${run.kind} run.`} />;
+  if (!same.length) return <EmptyState variant="inline" title={`Compare needs a second ${kindName} run.`} />;
   const choose = (id: string) => setSearch(previous => { const params = new URLSearchParams(previous); params.set("against", id); return params; }, { replace: true });
   const data = comparison.data;
+  const sections = data ? compareSections(data) : undefined;
   return <div className="flex min-w-0 flex-col gap-4">
     <div className="flex flex-wrap items-center gap-3">
       <span className="text-sm text-muted-foreground-1">Baseline</span>
@@ -292,9 +306,10 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
       : <>
         <StatTiles items={[
           { label: "Regressions", value: data.regressions.length, ...(data.regressions.length ? { tone: "danger" as const } : {}) },
+          { label: "New failures", value: sections!.newFailures.length, ...(sections!.newFailures.length ? { tone: "danger" as const } : {}) },
           { label: "Fixes", value: data.fixes.length, ...(data.fixes.length ? { tone: "success" as const } : {}) },
           { label: "Other changes", value: data.otherChanges.length },
-          { label: "New tests", value: data.added.length },
+          { label: "New tests", value: sections!.otherAdded.length },
           { label: "Removed", value: data.removed.length },
           { label: "Unchanged", value: data.unchanged },
         ]} />
@@ -302,11 +317,12 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
           : !before.data ? <LoadingState label="Loading baseline" />
           : <CompareMatrix key={before.data.id} before={before.data} after={run} />
           : <>
-            {!data.regressions.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No changes.</p> : null}
-            <ChangeTable title="Regressions" changes={data.regressions} kind={run.kind} tone="danger" />
+            {!data.regressions.length && !sections!.newFailures.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No changes.</p> : null}
+            <ChangeTable title="Regressions" hint="Not failing in the baseline, failing now" changes={data.regressions} kind={run.kind} tone="danger" />
+            <ChangeTable title="New failures" hint="Not in the baseline, failing now" changes={sections!.newFailures} kind={run.kind} tone="danger" />
             <ChangeTable title="Fixes" changes={data.fixes} kind={run.kind} tone="success" />
             <ChangeTable title="Other changes" changes={data.otherChanges} kind={run.kind} />
-            <ChangeTable title="New tests" changes={data.added} kind={run.kind} />
+            <ChangeTable title="New tests" changes={sections!.otherAdded} kind={run.kind} />
             <ChangeTable title="Removed tests" changes={data.removed} kind={run.kind} />
           </>}
         <p className="text-xs text-muted-foreground-2"><Link className="underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${data.a.id}`, config)}>Open the baseline run</Link></p>

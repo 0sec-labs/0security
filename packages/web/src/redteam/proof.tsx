@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Disclosure } from "@/ui/components/disclosure";
+import { NotFound } from "@/ui/components/not-found";
 import { FormDialog } from "@/ui/components/confirm-dialog";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
@@ -154,7 +155,7 @@ export function RedteamProofPage() {
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading proof" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
-    return <RedteamFrame><div className="px-6 pt-12">{missing || !query.error ? <EmptyState title="No such proof" /> : <ErrorState error={query.error as Error} onRetry={() => void query.refetch()} />}</div></RedteamFrame>;
+    return <RedteamFrame><div className="px-6 pt-12">{missing || !query.error ? <NotFound section="proofs" /> : <ErrorState error={query.error as Error} onRetry={() => void query.refetch()} />}</div></RedteamFrame>;
   }
   const view = query.data;
   const { record, status } = view;

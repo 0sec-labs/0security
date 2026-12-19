@@ -129,7 +129,8 @@ export interface ContextTool { name: string; kit: string; description: string; p
 export interface RunContext { purpose?: string; policies: ContextRule[]; intents: ContextRule[]; tools: ContextTool[]; /** 0-1, from `report.passThreshold`. */ passThreshold?: number }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 export interface Change { key: string; test: string; target: string; strategy: string; from: Verdict | "absent"; to: Verdict | "absent" }
-export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; unchanged: number }
+/** `regressions`: not failing in a, failing in b. `newFailures`: tests only in b that fail (also listed in `added`), as `history compare` counts them. */
+export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; newFailures?: Change[]; unchanged: number }
 
 /** `GET /api/redteam/runs`. */
 export interface RunsResponse extends RunList { dir: string; configPath: string; configExists: boolean }

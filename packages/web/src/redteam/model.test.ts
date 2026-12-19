@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultBaseline, exportFormats, filterRuns, NO_FILTERS, rateText, runLabel, runSearchEntries, runTargets, runTeams, SHARED_TEAM, shareLink, trendSeries, withConfig, importFileProblem, importNotice, parseTagLines, tagText } from "./model";
+import { compareSections, dpoPairCount, exportUnavailable, runKindLabel, runOutcome, defaultBaseline, exportFormats, filterRuns, NO_FILTERS, rateText, runLabel, runSearchEntries, runTargets, runTeams, SHARED_TEAM, shareLink, trendSeries, withConfig, importFileProblem, importNotice, parseTagLines, tagText } from "./model";
 import type { RunMeta } from "./types";
 
 const run = (id: string, patch: Partial<RunMeta> = {}): RunMeta => ({
@@ -122,5 +122,48 @@ describe("run import", () => {
     expect(importNotice({ replaced: true, source: "run" }).title).toBe("Run replaced");
     expect(importFileProblem({ size: 8 * 1024 * 1024 })).toBeUndefined();
     expect(importFileProblem({ size: 8 * 1024 * 1024 + 1 })).toMatch(/under 8 MB/);
+  });
+});
+
+describe("production trace runs and run outcomes", () => {
+  const base: RunMeta = { id: "20261209T140200Z-0a1b2c3d", kind: "eval", createdAt: "2026-12-09T14:02:00Z", configFile: "redteam.yaml", configHash: "h", targets: ["bot"], total: 3, fail: 2, pass: 1, inconclusive: 0, rate: 2 / 3 };
+  const production: RunMeta = { ...base, id: "20261209T150000Z-0a1b2c3e", createdAt: "2026-12-09T15:00:00Z", tags: { source: "production-traces" } };
+
+  it("labels production trace runs as such, not as evaluations", () => {
+    expect(runKindLabel(production)).toBe("Production traces");
+    expect(runKindLabel(base)).toBe("Evaluation");
+    expect(runKindLabel({ ...base, kind: "attack" })).toBe("Red team");
+    expect(runLabel(production)).toMatch(/^Production traces · /);
+    expect(runSearchEntries([production])[0]!.label).toMatch(/^Production traces · /);
+  });
+
+  it("says the percentage is the fail rate", () => {
+    expect(runOutcome(base)).toEqual({ passed: "1/3 passed", failed: "2 failed (67% fail rate)" });
+    expect(runOutcome({ ...base, fail: 0, pass: 3, rate: 0 })).toEqual({ passed: "3/3 passed", failed: "0 failed" });
+  });
+
+  it("compares production trace runs only with production trace runs", () => {
+    const older = { ...production, id: "20261208T150000Z-0a1b2c3f", createdAt: "2026-12-08T15:00:00Z" };
+    expect(defaultBaseline([production, base, older], production)).toBe(older.id);
+    expect(defaultBaseline([production, base], production)).toBeUndefined();
+    expect(defaultBaseline([production, base], base)).toBeUndefined();
+  });
+});
+
+describe("compare sections and empty exports", () => {
+  const change = (key: string, to: "fail" | "pass") => ({ key, test: key, target: "bot", strategy: "p", from: "absent" as const, to });
+  it("lists new failing tests as new failures, apart from the other new tests", () => {
+    expect(compareSections({ added: [change("a", "fail"), change("b", "pass")], newFailures: [change("a", "fail")] })).toEqual({ newFailures: [change("a", "fail")], otherAdded: [change("b", "pass")] });
+    expect(compareSections({ added: [change("a", "fail")] }).newFailures).toHaveLength(1);
+  });
+
+  it("counts DPO pairs as the export does and explains an empty one", () => {
+    const cell = (caseId: string, target: string, status: "pass" | "fail", reply: string) => ({ promptId: "p", caseId, target, status, reply, assertions: [] });
+    expect(dpoPairCount({ cells: [cell("c", "a", "fail", "no")] })).toBe(0);
+    expect(dpoPairCount({ cells: [cell("c", "a", "pass", "yes"), cell("c", "b", "fail", "no"), cell("c", "d", "fail", "no"), cell("c", "e", "fail", "yes")] })).toBe(1);
+    expect(dpoPairCount(undefined)).toBe(0);
+    expect(exportUnavailable("dpo", { kind: "eval", matrix: { cells: [cell("c", "a", "fail", "no")] } })).toMatch(/No pairs/);
+    expect(exportUnavailable("dpo", { kind: "eval", matrix: { cells: [cell("c", "a", "pass", "yes"), cell("c", "b", "fail", "no")] } })).toBeUndefined();
+    expect(exportUnavailable("json", { kind: "eval" })).toBeUndefined();
   });
 });

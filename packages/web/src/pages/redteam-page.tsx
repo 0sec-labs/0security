@@ -17,19 +17,21 @@ import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { TrendChart } from "@/redteam/components";
 import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
-import { filterRuns, NO_FILTERS, percent, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
+import { filterRuns, NO_FILTERS, runKindLabel, runOutcome, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
+import { rerunKind } from "@/redteam/jobs-api";
 import type { RunsResponse } from "@/redteam/types";
 import { RedteamRunPage as RunReport } from "@/redteam/run-page";
 import { ImportRunButton, RunTags } from "@/redteam/manage";
 import { ReviewPanel, SendToFindingsButton } from "@/redteam/review";
 import { ProofPanel, ProofTestBadge } from "@/redteam/proof";
 export { RedteamProofPage } from "@/redteam/proof";
+export { RedteamProofsPage } from "@/redteam/proof-list";
 
-/** `/redteam/runs/:id`: the run report, with re-run, Send to Findings and per-result triage. */
+/** `/redteam/runs/:id`: the run report, with re-run (re-score for a production trace run), Send to Findings and per-result triage. */
 export function RedteamRunPage() {
   const config = useRedteamConfig();
   return <RunReport
-    headerActions={run => <><RerunButton config={config} kind={run.kind} />{run.kind === "attack" ? <>{run.fail > 0 ? <RerunFailedButton config={config} runId={run.id} /> : null}<ResumeButton config={config} runId={run.id} stopped={Boolean(run.totals?.budget?.exceeded)} /></> : null}<SendToFindingsButton runId={run.id} /></>}
+    headerActions={run => <><RerunButton config={config} kind={rerunKind(run)} />{run.kind === "attack" ? <>{run.fail > 0 ? <RerunFailedButton config={config} runId={run.id} /> : null}<ResumeButton config={config} runId={run.id} stopped={Boolean(run.totals?.budget?.exceeded)} /></> : null}<SendToFindingsButton runId={run.id} /></>}
     renderCellExtra={(row, run) => <div className="space-y-3">{run.kind === "attack" ? <ProofPanel runId={run.id} row={row} /> : null}<ReviewPanel runId={run.id} row={row} /></div>}
     renderTestBadge={(test, run) => <ProofTestBadge runId={run.id} test={test} />}
   />;
@@ -126,7 +128,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="truncate font-medium">{run.description || run.configFile || run.id}</span>
-                <StatusBadge appearance="outline">{run.kind === "eval" ? "Evaluation" : "Red team"}</StatusBadge>
+                <StatusBadge appearance="outline">{runKindLabel(run)}</StatusBadge>
                 {run.team && <StatusBadge appearance="outline">{run.team}</StatusBadge>}
               </div>
               <div className="mt-1 truncate text-xs text-muted-foreground-1" title={run.configFile || run.id}>
@@ -135,8 +137,8 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
               <RunTags tags={run.tags} className="mt-1 flex flex-wrap gap-1" />
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
-              <span>{run.pass}/{run.total} passed</span>
-              <span title="Failure rate excludes inconclusive cases" className={run.fail ? "text-foreground font-medium" : "text-muted-foreground-1"}>{run.fail} failed{run.fail > 0 && run.rate != null ? ` (${percent(run.rate)})` : ""}</span>
+              <span>{runOutcome(run).passed}</span>
+              <span title="Fail rate excludes inconclusive cases" className={run.fail ? "text-foreground font-medium" : "text-muted-foreground-1"}>{runOutcome(run).failed}</span>
               {run.inconclusive > 0 && <span className="text-muted-foreground-1">{run.inconclusive} inconclusive</span>}
               <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground-2" />
             </div>

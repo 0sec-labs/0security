@@ -86,3 +86,15 @@ it("rejects invalid counts and labels and handles corrupt or unavailable storage
   expect(library.save("Full", summary)).toMatch(/storage/);
   expect(library.remove("anything")).toMatch(/storage/);
 });
+
+it("saves and matches the CLI's eval results by config, prompts, cases and targets", async () => {
+  browser();
+  const cells = [{ prompt: "p", case: "private-a", target: "t", status: "pass" }, { prompt: "p", case: "private-b", target: "t", status: "fail" }];
+  const report = { schema: "0.redteam.eval.v1", configHash: "private-config", targets: [{ verdict: "below-threshold" }], cells };
+  const a = await read(report);
+  expect(comparable(a, await read({ ...report, cells: [...cells].reverse() }))).toBe(true);
+  expect(comparable(a, await read({ ...report, cells: [{ ...cells[0], case: "other" }, cells[1]] }))).toBe(false);
+  const library = evaluationLibrary("local");
+  expect(library.save("Evals", a)).toBeUndefined();
+  expect(JSON.parse(library.read()!)[0].summary).toMatchObject({ kind: "Prompt evaluation", verdict: false });
+});

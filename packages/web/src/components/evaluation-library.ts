@@ -24,6 +24,10 @@ const summarySchema = z.discriminatedUnion("kind", [
     rows: z.tuple([z.object({ label: z.literal("Security"), counts }), z.object({ label: z.literal("Utility"), counts })]),
   }),
   z.object({
+    ...totals, kind: z.literal("Prompt evaluation"), verdict: z.boolean().optional(),
+    rows: z.tuple([z.object({ label: z.literal("Cases"), counts })]),
+  }),
+  z.object({
     ...totals, kind: z.literal("LLM red team"),
     rows: z.array(z.object({ label: z.enum(["Critical", "High", "Medium", "Low", "Info", "Unspecified"]), counts })).max(6),
   }),

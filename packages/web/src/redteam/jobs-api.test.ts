@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, parseSse, rerunLabel, type JobStatus } from "./jobs-api";
+import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, parseSse, rerunBlocked, rerunKind, rerunLabel, type JobStatus } from "./jobs-api";
 
 describe("job helpers", () => {
   it("labels every status and links only a finished job with a run", () => {
@@ -30,5 +30,21 @@ describe("job helpers", () => {
     expect(rerunLabel({ onlyFailed: "previous" })).toBe("only failed of previous");
     expect(rerunLabel({ onlyFailed: "20261201T000000Z-aaaaaaaa" })).toBe("only failed of 20261201T000000Z-aaaaaaaa");
     expect(rerunLabel({ resume: "20261201T000000Z-aaaaaaaa" })).toBe("resume 20261201T000000Z-aaaaaaaa");
+  });
+});
+
+describe("re-run of a saved run", () => {
+  it("re-scores production trace runs and re-runs evals and attacks", () => {
+    expect(rerunKind({ kind: "eval", tags: { source: "production-traces" } })).toBe("traces");
+    expect(rerunKind({ kind: "eval" })).toBe("evals");
+    expect(rerunKind({ kind: "attack", tags: { source: "production-traces" } })).toBe("run");
+  });
+
+  it("blocks a re-score without tracing.pull and says why", () => {
+    const config = { path: "/p/redteam.yaml", exists: true, kind: "run" as const };
+    expect(rerunBlocked("traces", config)).toMatch(/tracing\.pull/);
+    expect(rerunBlocked("traces", { ...config, pull: true })).toBeUndefined();
+    expect(rerunBlocked("evals", config)).toBeUndefined();
+    expect(rerunBlocked("evals", { ...config, exists: false })).toMatch(/not in the project/);
   });
 });

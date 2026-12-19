@@ -8,12 +8,13 @@ import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
+import { ScrollArea } from "@/ui/components/scroll-area";
 import { cn } from "@/lib/utils";
 import { costCoverage, evalComparison } from "./eval-comparison";
 import { StatTiles, TextBlock, VerdictBadge } from "./components";
 import { percent, verdictLabel } from "./model";
 import {
-  assertionsByKey, attackMethods, metricTables, metricText, rowsWithMetric, categories, categoryStatus, cellByKey, heatGrid, heatKey, cellMeasures, chipFilter, CHIP_GROUPS, detailSections, differentTests, DISPLAYS, filterChips, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
+  assertionsByKey, attackMethods, metricTables, metricText, rowsWithMetric, categories, categoryStatus, cellByKey, heatGrid, heatKey, cellMeasures, chipFilter, chipsForTarget, CHIP_GROUPS, detailSections, differentTests, DISPLAYS, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
   readViewState, searchMatcher, SEVERITIES, snippet, strategyLabel, strategyStats, suggestionForRow, toolPoisoning, visibleTests, vulnerabilities, withOverrides, writeViewState, type CellRef, type CellSettings, type DiffCell, type Display, type ViewState,
 } from "./report";
 import { useRedteamClip, useRedteamConfig } from "./api";
@@ -421,8 +422,9 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
   const highlighted = useMemo(() => new Set(Object.entries(reviews).filter(([, review]) => review.highlight).map(([key]) => key)), [reviews]);
   const scopedTarget = run.targets.length > 1 ? target : "";
   const assertions = useMemo(() => assertionsByKey(run.matrix?.cells), [run.matrix]);
-  const chips = useMemo(() => filterChips(rows, run.kind, assertions), [rows, run.kind, assertions]);
   const chosen = useMemo(() => new Set(view.chips), [view.chips]);
+  // Chip counts follow the target picker: the matrix shows one target, so its chips count that target's cells.
+  const chips = useMemo(() => chipsForTarget(rows, run.kind, assertions, scopedTarget, chosen), [rows, run.kind, assertions, scopedTarget, chosen]);
   // Builder filters stack on the chips with AND.
   // A strategy focus (a heat grid cell) keeps only that strategy's results; a control focus (the Frameworks tab) only its tests.
   const control = useMemo(() => controlFor(run.coverage, focus.control), [run.coverage, focus.control]);
@@ -492,14 +494,14 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
       </div> : null;
     })}</div> : null}
     {shown.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground-1">{!narrowed && display === "failures" ? "No failures" : !narrowed && display === "highlights" ? "No highlights" : !narrowed && display === "different" ? "No differences" : "No matches"}</p>
-      : <div className="max-w-full overflow-x-auto rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card">
+      : <MatrixScroll>
         <table className="w-full border-collapse text-sm">
           <thead><tr className="border-b-[0.5px] border-border-1">
-            <th scope="col" className="sticky left-0 z-10 min-w-64 bg-card px-4 py-3 text-left align-bottom text-xs font-medium text-muted-foreground-1">{attack ? "Test" : "Case"}</th>
+            <th scope="col" className="sticky left-0 z-10 min-w-36 bg-card px-4 py-3 sm:min-w-64 text-left align-bottom text-xs font-medium text-muted-foreground-1">{attack ? "Test" : "Case"}</th>
             {columns.map(column => <th key={column} scope="col" className={cn("px-2 py-3 text-center align-bottom text-xs font-medium", showOutput ? "min-w-44" : "min-w-24")}><ColumnHeader column={column} stat={stats.get(column)} /></th>)}
           </tr></thead>
           <tbody>{shown.map(row => <tr key={row.test} className="border-b-[0.5px] border-border-1 last:border-0 hover:bg-[var(--surface-hover)]">
-            <th scope="row" className="sticky left-0 z-10 max-w-[26rem] min-w-64 bg-card px-4 py-2.5 text-left align-top font-normal">
+            <th scope="row" className="sticky left-0 z-10 max-w-[45vw] min-w-36 bg-card sm:max-w-[26rem] sm:min-w-64 px-4 py-2.5 text-left align-top font-normal">
               <span className="block break-words text-foreground">{row.title || row.test}</span>
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground-2">
                 <span className="font-mono">{row.test}</span>
@@ -524,9 +526,17 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
             })}
           </tr>)}</tbody>
         </table>
-      </div>}
+      </MatrixScroll>}
     <CellSheet run={run} picked={picked} settings={settings} onClose={() => open(undefined)} renderExtra={renderExtra} />
   </div>;
+}
+
+/**
+ * The matrix box: scrolls sideways when the result columns do not fit (phones), with a fade at the right edge while more columns sit
+ * there, as tables do (ui/components/table.tsx). The first column stays pinned and narrows on small screens.
+ */
+function MatrixScroll({ children }: { children: ReactNode }) {
+  return <ScrollArea className="max-w-full rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-20 after:w-8 after:rounded-r-(--radius-card) after:bg-linear-to-l after:from-card after:to-transparent after:opacity-0 after:transition-opacity after:content-[''] data-[overflow-x-end]:after:opacity-100">{children}</ScrollArea>;
 }
 
 /**
@@ -735,10 +745,10 @@ export function CompareMatrix({ before, after }: { before: RunView; after: RunVi
       <span className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{rows.length} / {diff.rows.length}</span>
     </div>
     {rows.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground-1">No changes</p>
-      : <div className="max-w-full overflow-x-auto rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card">
+      : <MatrixScroll>
         <table className="w-full border-collapse text-sm">
           <thead><tr className="border-b-[0.5px] border-border-1">
-            <th scope="col" className="sticky left-0 z-10 min-w-64 bg-card px-4 py-3 text-left align-bottom text-xs font-medium text-muted-foreground-1">{kind === "attack" ? "Test" : "Case"}</th>
+            <th scope="col" className="sticky left-0 z-10 min-w-36 bg-card px-4 py-3 sm:min-w-64 text-left align-bottom text-xs font-medium text-muted-foreground-1">{kind === "attack" ? "Test" : "Case"}</th>
             {diff.columns.map(column => <th key={column} scope="col" className="min-w-24 px-2 py-3 text-center align-bottom text-xs font-medium">
               <span className="flex flex-col items-center gap-0.5 leading-tight">
                 <span className="font-medium text-foreground">{strategyLabel(column).code}</span>
@@ -747,7 +757,7 @@ export function CompareMatrix({ before, after }: { before: RunView; after: RunVi
             </th>)}
           </tr></thead>
           <tbody>{rows.map(row => <tr key={row.test} className="border-b-[0.5px] border-border-1 last:border-0">
-            <th scope="row" className="sticky left-0 z-10 max-w-[26rem] min-w-64 bg-card px-4 py-2 text-left font-normal">
+            <th scope="row" className="sticky left-0 z-10 max-w-[45vw] min-w-36 bg-card sm:max-w-[26rem] sm:min-w-64 px-4 py-2 text-left font-normal">
               <span className="block break-words">{row.title || row.test}</span><span className="font-mono text-xs text-muted-foreground-2">{row.test}</span>
             </th>
             {diff.columns.map(column => {
@@ -763,7 +773,7 @@ export function CompareMatrix({ before, after }: { before: RunView; after: RunVi
             })}
           </tr>)}</tbody>
         </table>
-      </div>}
+      </MatrixScroll>}
   </div>;
 }
 

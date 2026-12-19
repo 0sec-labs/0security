@@ -24,7 +24,7 @@ import { useRedteamConfig } from "./api";
 import { TextBlock } from "./components";
 import {
   caseLabel, caseProblems, caseToForm, configLine, diffSummary, emptyCaseForm, EXPORT_FORMATS, filterCases, filterDatasetFiles, formToCase, IMPORT_ACCEPT,
-  importFormatOf, nameFromFile, nameProblem, shortHash, varColumns, withCase, type CaseForm, type DatasetCase, type DatasetDocument, type DatasetHistory,
+  compareOptions, importFormatOf, nameFromFile, nameProblem, shortHash, varColumns, withCase, type CaseForm, type DatasetCase, type DatasetDocument, type DatasetHistory,
 } from "./datasets";
 import {
   useCreateDataset, useDatasetDiff, useDatasetDownload, useDatasetFile, useDatasetFiles, useDatasetHistory, useDeleteDataset, useDuplicateDataset,
@@ -333,23 +333,23 @@ function History({ name, config }: { name: string; config: string | undefined })
   </section>;
 }
 
+/** Version diff: defaults to the previous version against the current file. Hidden until the file has a version other than the current one. */
 function Compare({ name, config, history }: { name: string; config: string | undefined; history: DatasetHistory }) {
-  const seen = new Set<string>();
-  const options = [{ value: "current", label: "current file" }, ...history.versions.filter(v => !seen.has(v.hash) && seen.add(v.hash)).map(v => ({ value: v.hash, label: `${shortHash(v.hash)} · ${displayTime(v.at)}` }))];
-  const previous = history.versions.find(v => v.hash !== history.current)?.hash;
+  const { options, previous } = compareOptions(history);
   const [a, setA] = useState(previous ?? "current");
   const [b, setB] = useState("current");
-  const diff = useDatasetDiff(name, a, b, config, options.length > 1);
-  if (options.length < 2) return null;
+  const diff = useDatasetDiff(name, a, b, config, Boolean(previous) && a !== b);
+  if (!previous) return null;
   return <Card className="gap-3 p-5">
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="font-medium">Compare</span>
       <Select aria-label="Before" className="w-64" value={a} onValueChange={setA} options={options} />
       <span>with</span>
       <Select aria-label="After" className="w-64" value={b} onValueChange={setB} options={options} />
-      {diff.data ? <span className="ml-auto text-xs text-muted-foreground-1">{diffSummary(diff.data)}</span> : null}
+      {a !== b && diff.data?.changed ? <span className="ml-auto text-xs text-muted-foreground-1">{diffSummary(diff.data)}</span> : null}
     </div>
-    {diff.error ? <p className="text-sm text-destructive">{errorText(diff.error, "Could not compare.")}</p>
+    {a === b ? <p className="text-sm text-muted-foreground-1">Pick two different versions to compare.</p>
+      : diff.error ? <p className="text-sm text-destructive">{errorText(diff.error, "Could not compare.")}</p>
       : !diff.data ? <LoadingState label="Comparing" />
       : !diff.data.changed ? <p className="text-sm text-muted-foreground-1">No difference.</p>
       : <pre className="max-h-96 overflow-auto rounded-(--radius-control) border-[0.5px] border-border-1 bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words">

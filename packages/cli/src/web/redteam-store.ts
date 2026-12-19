@@ -561,19 +561,21 @@ export function listRuns(dir: string, visible?: (run: RunMeta) => boolean): RunL
 }
 
 export interface Change { key: string; test: string; target: string; strategy: string; from: Verdict | "absent"; to: Verdict | "absent" }
-export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; unchanged: number }
+export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; newFailures: Change[]; unchanged: number }
 
 /**
- * Compares run a (the baseline) with run b by test key. A regression is a test that was not failing in a and fails in b (new failing tests
- * included); a fix is a test that failed in a and passes in b. Other verdict moves (to or from inconclusive) are listed apart, never counted as fixes.
+ * Compares run a (the baseline) with run b by test key, classified as `redteam history compare` does (engine history/compare.ts): a
+ * regression is a test that was in a, not failing there, and fails in b; a test only in b is added, and listed in newFailures too when
+ * it fails. A fix is a test that failed in a and passes in b. Other verdict moves (to or from inconclusive) are listed apart, never
+ * counted as fixes.
  */
 export function compareRuns(a: RunView, b: RunView): Comparison {
   const before = new Map(a.rows.map(row => [row.key, row])); const after = new Map(b.rows.map(row => [row.key, row]));
   const change = (row: Row, from: Change["from"], to: Change["to"]): Change => ({ key: row.key, test: row.test, target: row.target, strategy: row.strategy, from, to });
-  const out: Comparison = { a: toMeta(a), b: toMeta(b), regressions: [], fixes: [], otherChanges: [], added: [], removed: [], unchanged: 0 };
+  const out: Comparison = { a: toMeta(a), b: toMeta(b), regressions: [], fixes: [], otherChanges: [], added: [], removed: [], newFailures: [], unchanged: 0 };
   for (const [key, row] of after) {
     const old = before.get(key);
-    if (!old) { (row.verdict === "fail" ? out.regressions : out.added).push(change(row, "absent", row.verdict)); continue; }
+    if (!old) { const added = change(row, "absent", row.verdict); out.added.push(added); if (row.verdict === "fail") out.newFailures.push(added); continue; }
     if (old.verdict === row.verdict) { out.unchanged++; continue; }
     const c = change(row, old.verdict, row.verdict);
     if (row.verdict === "fail") out.regressions.push(c); else if (old.verdict === "fail" && row.verdict === "pass") out.fixes.push(c); else out.otherChanges.push(c);

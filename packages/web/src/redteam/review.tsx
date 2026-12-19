@@ -12,6 +12,7 @@ import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { FormDialog } from "@/ui/components/confirm-dialog";
 import { useRedteamConfig } from "./api";
+import { WithReason } from "./components";
 import { nameProblem } from "./datasets";
 import { useAddResultToDataset, useDatasetFiles } from "./datasets-api";
 import { withConfig } from "./model";
@@ -64,7 +65,9 @@ export function SendToFindingsButton({ runId, keys, size = "sm" }: { runId: stri
   const { run, pending } = useSend(runId);
   const confirmed = Object.values(reviews).filter(review => review.status === "confirmed").length;
   const count = keys?.length ?? confirmed;
-  return <Button variant="outline" size={size} disabled={pending || count === 0} onClick={() => run(keys)}><FileWarning aria-hidden="true" className="size-4" />Send to Findings{count ? ` (${count})` : ""}</Button>;
+  // Nothing to send until a reviewer confirms a result in the matrix; say so instead of a silently disabled button.
+  const reason = count === 0 ? (keys ? "Select results to send." : "Confirm a result in the matrix first (open a cell, set its status to Confirmed), then send it to Findings.") : undefined;
+  return <WithReason reason={reason}><Button variant="outline" size={size} disabled={pending || count === 0} onClick={() => run(keys)}><FileWarning aria-hidden="true" className="size-4" />Send to Findings{count ? ` (${count})` : ""}</Button></WithReason>;
 }
 
 const NEW_DATASET = "\u0000new";

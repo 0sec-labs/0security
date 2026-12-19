@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  caseLabel, caseProblems, caseToForm, configLine, diffSummary, emptyCaseForm, filterCases, filterDatasetFiles, formToCase, importFormatOf, nameFromFile,
+  caseLabel, caseProblems, compareOptions, caseToForm, configLine, diffSummary, emptyCaseForm, filterCases, filterDatasetFiles, formToCase, importFormatOf, nameFromFile,
   nameProblem, varColumns, withCase, type DatasetCase, type DatasetSummary,
 } from "./datasets";
 import { datasetPath, datasetsPath } from "./datasets-api";
@@ -57,5 +57,16 @@ describe("dataset editor model", () => {
     expect(datasetsPath(undefined)).toBe("/api/redteam/datasets");
     expect(datasetPath("faq", "evals/redteam.yaml", "/diff", { a: "current", b: "abcd" })).toBe("/api/redteam/datasets/faq/diff?a=current&b=abcd&config=evals%2Fredteam.yaml");
     expect(datasetPath("a/b", undefined)).toBe("/api/redteam/datasets/a%2Fb");
+  });
+});
+
+describe("dataset version compare", () => {
+  it("defaults to the newest version that differs from the current file and lists each version once", () => {
+    const at = "2026-12-19T10:00:00Z";
+    const history = { current: "c".repeat(64), versions: [{ hash: "c".repeat(64), at, cases: 1 }, { hash: "b".repeat(64), at, cases: 1 }, { hash: "b".repeat(64), at, cases: 1 }, { hash: "a".repeat(64), at, cases: 1 }] };
+    const { options, previous } = compareOptions(history);
+    expect(previous).toBe("b".repeat(64));
+    expect(options.map(option => option.value)).toEqual(["current", "b".repeat(64), "a".repeat(64)]);
+    expect(compareOptions({ current: "c".repeat(64), versions: [{ hash: "c".repeat(64), at, cases: 1 }] }).previous).toBeUndefined();
   });
 });

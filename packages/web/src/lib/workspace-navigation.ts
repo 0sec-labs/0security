@@ -1,4 +1,4 @@
-import { Sparkles, ScanLine, Boxes, KeyRound, ShieldCheck, FileText, History } from "lucide-react";
+import { Sparkles, ScanLine, Boxes, KeyRound, ShieldCheck, FileText, FlaskConical, History } from "lucide-react";
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
 import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
@@ -13,6 +13,7 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/cryptography", label: "Cryptography", icon: KeyRound },
   { to: "/optimization", label: "Prompt optimization", icon: Sparkles },
   { to: "/redteam/security", label: "Security assessments", icon: ShieldCheck },
+  { to: "/redteam/proofs", label: "Proofs", icon: FlaskConical },
   { to: "/redteam/models", label: "Model scans", icon: ScanLine },
   { to: "/redteam/setup", label: "Red teaming", icon: ShieldCheck },
   { to: "/reports", label: "AppSec reports", icon: FileText },
@@ -96,6 +97,7 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/redteam/security", variant: "list" },
   { path: "/redteam", variant: "list" },
   { path: "/redteam/runs/:id", variant: "full" },
+  { path: "/redteam/proofs", variant: "list" },
   { path: "/redteam/proofs/:id", variant: "full" },
   { path: "/redteam/reports", variant: "list" },
   { path: "/redteam/setup", variant: "form" },

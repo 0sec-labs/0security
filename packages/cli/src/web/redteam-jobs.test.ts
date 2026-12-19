@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorStatusCode, json } from "./dashboard-http.js";
-import { cleanLine, configKind, jobStatus, JOB_LIMITS, RedteamJobs, type JobProcess, type JobSpawner, type JobView } from "./redteam-jobs.js";
+import { cleanLine, configKind, configPulls, jobStatus, JOB_LIMITS, RedteamJobs, type JobProcess, type JobSpawner, type JobView } from "./redteam-jobs.js";
 import { handleRedteamJobsRequest, type RedteamJobsContext } from "./redteam-jobs-routes.js";
 import { handleRedteamRequest } from "./redteam-routes.js";
 
@@ -80,6 +80,10 @@ describe("job status and output", () => {
   it("offers evals only for a config with a top-level evals block", () => {
     expect(configKind("version: 1\nevals:\n  x: 1\n")).toBe("evals");
     expect(configKind("version: 1\ntargets:\n  - evals: no\n")).toBe("run");
+    expect(configPulls("tracing:\n  pull:\n    kind: tempo\n    url: http://127.0.0.1:3200\n")).toBe(true);
+    expect(configPulls("tracing:\n  score:\n    sampleRate: 1\n")).toBe(false);
+    expect(configPulls("targets:\n  - pull: x\n")).toBe(false);
+    expect(configPulls("tracing: [\n")).toBe(false);
   });
 });
 
@@ -337,6 +341,20 @@ describe("jobs routes", () => {
       expect(response.status, JSON.stringify(body)).toBe(400);
     }
     expect(fake.started).toHaveLength(0);
+  });
+
+  it("starts a traces job only for a config that pulls production traces", async () => {
+    writeFileSync(join(root, "traces.yaml"), "judge: deterministic\ntracing:\n  score:\n    sampleRate: 1\n");
+    const refused = await post("/api/redteam/jobs", { kind: "traces", config: "traces.yaml" });
+    expect(refused.status).toBe(400);
+    expect((await refused.json() as { error: string }).error).toContain("tracing.pull");
+    expect((await (await fetch(`${handle.base}/api/redteam/jobs?config=traces.yaml`)).json() as { config: { pull: boolean } }).config.pull).toBe(false);
+    writeFileSync(join(root, "pulls.yaml"), "judge: deterministic\ntracing:\n  pull:\n    kind: tempo\n    url: http://127.0.0.1:3200\n");
+    expect((await (await fetch(`${handle.base}/api/redteam/jobs?config=pulls.yaml`)).json() as { config: { pull: boolean } }).config.pull).toBe(true);
+    const started = await post("/api/redteam/jobs", { kind: "traces", config: "pulls.yaml" });
+    expect(started.status).toBe(202);
+    expect(fake.started[0]!.args.slice(-5)).toEqual(["traces", "score", "--config", "pulls.yaml", "--pull"]);
+    await fake.started[0]!.process.close(0);
   });
 
   it("only passes the unsafe flag when it is exactly true", async () => {

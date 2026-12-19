@@ -172,8 +172,8 @@ export interface PayloadSample {
   variants: { text: string; notes: string; placement?: string }[]; dropped: { notes: string; problems: string[] }[];
 }
 export interface SampleResult { sample: PayloadSample; reply?: TestTargetResult }
-/** `GET /api/redteam/setup/load?config=`. */
-export interface LoadedConfig { path: string; output: string; form: SetupFormState }
+/** `GET /api/redteam/setup/load?config=`. `form` is null for a config with no targets yet (one that only scores production traces); `note` says so. */
+export interface LoadedConfig { path: string; output: string; form: SetupFormState | null; note?: string }
 /** `POST /api/redteam/setup/test-target`. */
 export interface TestTargetResult { ok: boolean; kind: TargetKind; name: string; latencyMs?: number; reply?: string; truncated?: boolean; error?: string; /** With a sample payload: whether the reply carries its canary (a hint, not a verdict). */ marker?: boolean }
 /** `POST /api/redteam/setup/import-entries`: an uploaded policy or intent file, parsed and checked by the server. Nothing is saved. */

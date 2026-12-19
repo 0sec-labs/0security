@@ -10,6 +10,9 @@ export interface PromptSummary { name: string; description?: string; current?: s
 export interface PromptVersionRow { version: string; at: string; by?: string; description?: string; labels: string[] }
 export interface LabelMove { type: "label"; label: string; version: string; previous: string | null; at: string; by?: string; note?: string }
 export interface PromptHistory { name: string; current: string | null; recorded: boolean; problems: string[]; labels: Record<string, string>; skippedLines: number; versions: PromptVersionRow[]; events: LabelMove[] }
+/** A name with no working file, no recorded version and no label history: the prompt does not exist (the page shows not found). */
+export const missingPrompt = (history: Pick<PromptHistory, "current" | "versions" | "events" | "labels" | "problems">): boolean =>
+  history.current === null && !history.versions.length && !history.events.length && !Object.keys(history.labels).length && !history.problems.length;
 export interface PromptView { name: string; version: string; shortVersion: string; source: "file" | "log"; label?: string; template: string; variables: string[]; model?: string; settings?: Record<string, string | number | boolean>; description?: string }
 export interface DiffLine { op: "same" | "add" | "remove"; text: string }
 export interface PromptDiff { before: PromptView; after: PromptView; template: DiffLine[]; fields: { field: string; before: string | null; after: string | null }[]; changed: boolean }
