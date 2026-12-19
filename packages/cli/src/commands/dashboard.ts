@@ -224,11 +224,11 @@ export function registerDashboardCommand(program: Command): void {
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
       const webhook = serverMode ? new GitHubWebhookReceiver({
-        secrets: new WebhookSecretStore(homeStateDir()), ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}),
+        secrets: new WebhookSecretStore(homeStateDir()), ...(haSessions ? { deliveries: haSessions.webhookDeliveries, rates: haSessions.counters } : {}),
         dispatcher: () => { const service = webhookSentinels(); return service ? { targets: (repo, base) => service.webhookTargets(repo, base), check: id => service.checkTrigger(id), eventTargets: event => service.webhookEventTargets(event), deliver: (id, event) => service.deliverWebhookEvent(id, event) } : undefined; },
       }) : undefined;
       const signedWebhookSecrets = serverMode ? new SignedWebhookSecrets(homeStateDir()) : undefined;
-      const signedWebhook = signedWebhookSecrets ? new SignedWebhookReceiver({ secrets: signedWebhookSecrets, ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}), dispatcher: () => { const service = webhookSentinels(); return service ? { deliver: (id, input) => service.deliverSignedWebhook(id, input) } : undefined; } }) : undefined;
+      const signedWebhook = signedWebhookSecrets ? new SignedWebhookReceiver({ secrets: signedWebhookSecrets, ...(haSessions ? { deliveries: haSessions.webhookDeliveries, rates: haSessions.counters } : {}), dispatcher: () => { const service = webhookSentinels(); return service ? { deliver: (id, input) => service.deliverSignedWebhook(id, input) } : undefined; } }) : undefined;
       const webhookConsole = webhook ? { receiver: webhook, ...(signedWebhookSecrets ? { signed: { secrets: signedWebhookSecrets, isWebhookTrigger: async (id: string) => await webhookSentinels()?.isWebhookTrigger(id) ?? false, ...(publicUrl ? { baseUrl: publicUrl.toString() } : {}) } } : {}), ...(publicUrl ? { payloadUrl: new URL(GITHUB_WEBHOOK_PATH, publicUrl).toString() } : {}) } : undefined;
       let phase: ServerPhase = "starting";
       let dbProbe = { at: 0, ok: false };

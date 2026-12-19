@@ -17,10 +17,10 @@
 // short neutralised strings that the run sees as untrusted data.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { WebhookDeliveryStore } from "@0/engine/storage";
+import type { CounterStore, WebhookDeliveryStore } from "@0/engine/storage";
 import { audit } from "./audit.js";
 import { json } from "./dashboard-http.js";
-import { BodyError, DeliveryClaims, DeliveryDedupe, WebhookSecretStore, WindowCounter, readBodyCapped, verifySignature } from "./github-webhook.js";
+import { BodyError, DeliveryClaims, DeliveryDedupe, SharedRateWindows, WebhookSecretStore, WindowCounter, readBodyCapped, verifySignature } from "./github-webhook.js";
 import { cleanField } from "./sentinel-github-events.js";
 
 export const SIGNED_WEBHOOK_PREFIX = "/api/webhooks/trigger/";
@@ -137,6 +137,8 @@ export interface SignedWebhookOptions {
   maxBodyBytes?: number;
   /** Shared delivery claims when several replicas serve this route. */
   deliveries?: WebhookDeliveryStore;
+  /** Shared rate windows when several replicas serve this route. */
+  rates?: CounterStore;
 }
 
 const reply = (res: ServerResponse, status: number, body: Record<string, unknown> = {}): void => { json(res, status, body); };
@@ -147,13 +149,17 @@ export class SignedWebhookReceiver {
   private readonly sources = new Map<string, WindowCounter>();
   private readonly global: WindowCounter;
   private readonly sourceLimit: number;
+  private readonly globalLimit: number;
+  private readonly shared: SharedRateWindows | undefined;
   private readonly maxBody: number;
   private readonly pending = new Set<Promise<void>>();
   constructor(private readonly options: SignedWebhookOptions) {
     this.now = options.now ?? Date.now;
     this.dedupe = new DeliveryClaims(new DeliveryDedupe(this.now), options.deliveries);
     this.sourceLimit = options.sourceLimitPerMinute ?? SOURCE_LIMIT_PER_MINUTE;
-    this.global = new WindowCounter(options.globalLimitPerMinute ?? GLOBAL_LIMIT_PER_MINUTE, 60_000);
+    this.globalLimit = options.globalLimitPerMinute ?? GLOBAL_LIMIT_PER_MINUTE;
+    this.global = new WindowCounter(this.globalLimit, 60_000);
+    this.shared = options.rates ? new SharedRateWindows(options.rates, "signed") : undefined;
     this.maxBody = options.maxBodyBytes ?? SIGNED_WEBHOOK_MAX_BODY_BYTES;
   }
   get secrets(): SignedWebhookSecrets { return this.options.secrets; }
@@ -178,7 +184,7 @@ export class SignedWebhookReceiver {
   async handle(req: IncomingMessage, res: ServerResponse, client: string, triggerId: string): Promise<void> {
     if (req.method !== "POST") { res.setHeader("Allow", "POST"); reply(res, 405, { error: "Use POST." }); return; }
     const t = this.now();
-    if (!this.sourceAllowed(client, t)) { this.record("rejected", client, undefined, "rate_limited_source"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
+    if (!this.sourceAllowed(client, t) || (this.shared && !await this.shared.take("source", client, this.sourceLimit, t))) { this.record("rejected", client, undefined, "rate_limited_source"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
     // An unknown trigger and a trigger without a secret answer the same, so ids cannot be probed.
     if (!this.options.secrets.configured(triggerId)) { reply(res, 404, { error: "Not found." }); return; }
     const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
@@ -197,7 +203,7 @@ export class SignedWebhookReceiver {
     }
     const checked = verifyDelivery(req.headers, raw, this.options.secrets.active(triggerId), this.now());
     if (!checked.ok) { this.reject(res, 401, client, triggerId, checked.reason); return; }
-    if (!this.global.take(this.now())) { this.record("rejected", client, triggerId, "rate_limited_global"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
+    if (!this.global.take(this.now()) || (this.shared && !await this.shared.take("global", client, this.globalLimit, this.now()))) { this.record("rejected", client, triggerId, "rate_limited_global"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
     const key = deliveryKey(req.headers, raw, checked.scheme);
     const claim = `${triggerId}:${key}`;
     let fresh: boolean;

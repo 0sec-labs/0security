@@ -24,8 +24,8 @@ export interface AuthStateStore {
   close(): Promise<void>;
 }
 
-/** Counters that guard sign-in and SCIM: failed attempts per client, with a lock-out time. */
-export type CounterKind = "team-login" | "access-login" | "access-login-global" | "scim-failures";
+/** Counters that guard sign-in, SCIM and the webhook routes: attempts per client or route in a window, with a lock-out time. */
+export type CounterKind = "team-login" | "access-login" | "access-login-global" | "scim-failures" | "webhook-source" | "webhook-global";
 
 export interface CounterRow {
   count: number;
