@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { closeSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { detectAi, type AiComponent, type AiService } from "./ai.js";
+import { openRegular } from "./ai-files.js";
 import { parseGradleBuild, parseVersionCatalog } from "./gradle.js";
 import { analyzeMaven, type Unresolved } from "./maven.js";
 import { LOCKFILES, type Component, type Hash } from "./parsers.js";
@@ -103,6 +104,54 @@ function listFiles(folder: string): Array<{ path: string; size: number }> {
 }
 const GRADLE_SCRIPTS = new Set(["build.gradle", "build.gradle.kts"]);
 
+const MAX_REQUIREMENT_OPENS = 64;
+/** `-r path`, `-rpath`, `--requirement path` or `--requirement=path`; the path may be quoted. A `#` starts a comment only after whitespace, as in pip. */
+const REQUIREMENT_INCLUDE = /^[ \t]*(?:-r[ \t]*|--requirement(?:[ \t]+|[ \t]*=[ \t]*))(?:"([^"]+)"|'([^']+)'|([^\s]+))/;
+
+/** What every requirements include in one scan may still cost, and whether the limit left one out. */
+interface IncludeBudget { opens: number; bytes: number; cut: boolean }
+
+/**
+ * pip reads `-r other.txt` (`--requirement`) as if the other file's lines stood there, relative to the file that names it,
+ * so a requirements.txt that only points at `requirements/production.txt` lists every package of that file. Followed here
+ * the same way, but only for a relative path to a regular file inside the scanned folder (no absolute or network paths,
+ * URLs or `${VARIABLES}`; a symlink as the file itself is refused), each file once per top-level requirements.txt (so
+ * an `--index-url` in a shared file applies to every project that includes it), within one open and byte budget for the
+ * whole scan, so a hostile repository can neither read outside the folder nor loop. `-c` lines are not followed:
+ * a constraint file limits versions but installs nothing.
+ */
+function withRequirementIncludes(source: string, path: string, root: string, budget: IncludeBudget, seen: Set<string>): string {
+  const out: string[] = [];
+  for (const line of source.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    out.push(line);
+    const match = REQUIREMENT_INCLUDE.exec(line);
+    const ref = match?.[1] ?? match?.[2] ?? match?.[3]?.replace(/[ \t]#.*$/, "");
+    // `C:` alone is a drive, not a scheme; any longer `scheme:` (`file:`, `https:`) is a URL to pip.
+    if (!ref || ref.includes("$") || isAbsolute(ref) || /^[\\/]/.test(ref) || /^[A-Za-z][A-Za-z0-9+.-]+:/.test(ref)) continue;
+    const target = resolve(dirname(path), ref);
+    if (seen.has(target)) continue;
+    if (budget.opens <= 0 || budget.bytes <= 0) { budget.cut = true; continue; }
+    budget.opens -= 1;
+    const file = openRegular(target, root);
+    if (!file) continue;
+    let text: string | undefined;
+    try {
+      if (file.size > budget.bytes) budget.cut = true;
+      else {
+        seen.add(target);
+        // Read no more than the size checked, so a file that grows meanwhile cannot exceed the budget.
+        const buffer = Buffer.alloc(file.size);
+        let read = 0;
+        while (read < buffer.length) { const got = readSync(file.fd, buffer, read, buffer.length - read, read); if (!got) break; read += got; }
+        budget.bytes -= read;
+        text = buffer.subarray(0, read).toString("utf8");
+      }
+    } catch { /* unreadable: skip the line, as pip would fail on it */ } finally { try { closeSync(file.fd); } catch { /* ignore */ } }
+    if (text !== undefined) out.push(withRequirementIncludes(text, target, root, budget, seen));
+  }
+  return out.join("\n");
+}
+
 /** Fold what a second lockfile says about the same package into the first: edges are unioned, a hash is kept only where lockfiles agree, licenses come from the first that states them. */
 function mergeFacts(into: Component, from: Component): void {
   if (from.dependsOn) into.dependsOn = [...(into.dependsOn ?? []), ...from.dependsOn];
@@ -140,9 +189,15 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     refs.set(`${component.ecosystem}:${component.name}@${component.version}`, purl);
   };
   const locked = new Set<string>();
+  // One include budget for the whole scan; each requirements.txt reads its own includes.
+  let includeRoot = resolve(folder); try { includeRoot = realpathSync(includeRoot); } catch { /* keep the given path */ }
+  const includes: IncludeBudget = { opens: MAX_REQUIREMENT_OPENS, bytes: MAX_LOCKFILE_BYTES, cut: false };
   for (const lock of locks) {
     let source: string;
     try { source = readFileSync(lock.path, "utf8"); } catch { continue; }
+    if (basename(lock.path) === "requirements.txt") {
+      source = withRequirementIncludes(source, lock.path, includeRoot, includes, new Set([resolve(lock.path)]));
+    }
     const components = lock.parse(source);
     const lockPath = (relative(folder, lock.path) || lock.path).split("\\").join("/");
     summary.push({ path: lockPath, label: lock.label, components: components.length });
@@ -251,5 +306,5 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     dependsOn: [...new Set(component.dependsOn!.flatMap(target => { const ref = refs.get(`${component.ecosystem}:${target.name}@${target.version}`); return ref && ref !== purl ? [ref] : []; }))].sort(),
   }));
   if (dependencies.length) bom.dependencies = dependencies;
-  return { bom, lockfiles: summary.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.label < b.label ? -1 : 1)), truncated: false, unresolved: unresolvedSorted };
+  return { bom, lockfiles: summary.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.label < b.label ? -1 : 1)), truncated: includes.cut, unresolved: unresolvedSorted };
 }
