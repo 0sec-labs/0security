@@ -923,7 +923,11 @@ export class SentinelRunner {
     const stale = enforce && fingerprint !== undefined && Boolean(existing) && sentinel.homeFingerprint !== fingerprint;
     if (existing && !stale && (this.#missions.exists?.(existing) ?? true)) return { id: existing, replaced: false };
     if (existing && !stale && this.#missions.reopen) {
-      try { const reopened = await this.#missions.reopen(existing); await this.#store.setHomeMission(sentinel.id, reopened.id, true, enforce ? fingerprint : sentinel.homeFingerprint); return { id: reopened.id, replaced: false }; } catch { /* Fall through to a fresh standing mission. */ }
+      try { const reopened = await this.#missions.reopen(existing); await this.#store.setHomeMission(sentinel.id, reopened.id, true, enforce ? fingerprint : sentinel.homeFingerprint); return { id: reopened.id, replaced: false }; } catch (error) {
+        // Another replica holds the standing Thread: the run fails with that reason rather than starting a second Thread.
+        if ((error as { code?: unknown } | null)?.code === "thread_owned_elsewhere") throw error;
+        /* Otherwise fall through to a fresh standing mission. */
+      }
     }
     const home = this.#missions.create(this.#missionConfig(sentinel, `Sentinel: ${sentinel.name}`));
     await actor?.onMissionCreated?.(home.id);

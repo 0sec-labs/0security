@@ -238,6 +238,17 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE TABLE zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
+  {
+    version: 10,
+    name: "thread leases and transcripts",
+    // Lease and update times are milliseconds of database time. Transcripts are JSON text, not JSONB, as in the findings record.
+    sql: `CREATE TABLE zero_ha_threads (thread_id TEXT PRIMARY KEY, saved_id TEXT NOT NULL, owner TEXT, owner_url TEXT, epoch INTEGER NOT NULL, lease_expires_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
+    CREATE INDEX zero_ha_threads_owner ON zero_ha_threads(owner);
+    CREATE INDEX zero_ha_threads_saved ON zero_ha_threads(saved_id);
+    CREATE TABLE zero_ha_thread_transcripts (saved_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, seq BIGINT NOT NULL, body TEXT, blob_key TEXT, size BIGINT NOT NULL, digest TEXT NOT NULL, turn_in_flight INTEGER NOT NULL, writer TEXT, deleted INTEGER NOT NULL, updated_at BIGINT NOT NULL);
+    CREATE UNIQUE INDEX zero_ha_thread_transcripts_seq ON zero_ha_thread_transcripts(seq);
+    CREATE TABLE zero_ha_cluster_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at BIGINT NOT NULL);`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

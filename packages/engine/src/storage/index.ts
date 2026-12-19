@@ -162,5 +162,7 @@ export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
 export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
 export type { EitherSyncOrAsync, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
 export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook-delivery-store.js";
+export { SHARED_THREAD_SQLITE_DDL, SQLITE_NOW_MS_SQL, SharedThreadStore, ThreadLeaseLostError, type SharedThreadStoreOptions, type ThreadClaim, type ThreadFence, type ThreadLease, type ThreadTranscriptChange, type ThreadTranscriptRecord } from "./shared-threads.js";
+export { BlobKeyError, FsBlobStore, type BlobStore } from "./blob-store.js";
 export { SharedSentinelStore } from "./shared-sentinels.js";
 export { SharedSecurityWorkflowStore, SharedWorkflowTriggerStore } from "./shared-workflows.js";

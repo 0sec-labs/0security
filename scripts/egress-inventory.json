@@ -764,8 +764,21 @@
         "enterprise/src/ha/postgres.ts"
       ],
       "when": "Server mode with the ha license feature, only when ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE is set in the process environment. Off by default. Never read from a repository, a project file or the database.",
-      "sent": "SQL over a connection to your database: server sign-in sessions as hashed keys, account ids, roles and expiry times; queued jobs (kind, JSON payload, status, lease owner and times, last error text); the scheduler election (one advisory lock on one held connection, retried every few seconds); a readiness check that reads the schema migration table every 2 seconds; and the schema migration table. A server on another machine must use TLS (sslmode require, verify-ca or verify-full). The connection string holds a password and is never logged or sent anywhere else.",
+      "sent": "SQL over a connection to your database: server sign-in sessions as hashed keys, account ids, roles and expiry times; queued jobs (kind, JSON payload, status, lease owner and times, last error text); the scheduler election (one advisory lock on one held connection, retried every few seconds); a readiness check that reads the schema migration table every 2 seconds; Thread leases (Thread id, replica id and address, epoch, lease time) and Thread transcripts (the private conversation with its tool results; with ZERO_HA_BLOB_DIR set, large transcripts go to that shared directory instead and the database keeps their digest); and the schema migration table. A server on another machine must use TLS (sslmode require, verify-ca or verify-full). The connection string holds a password and is never logged or sent anywhere else.",
       "disable": "Leave both variables unset."
+    },
+    {
+      "id": "ha-thread-forward",
+      "class": "operator",
+      "destinations": [
+        "another replica of your own deployment, at the address it sets in ZERO_HA_REPLICA_URL"
+      ],
+      "files": [
+        "packages/cli/src/web/thread-routing.ts"
+      ],
+      "when": "Server mode with a shared database (ZERO_HA_DATABASE_URL), when a console request for a Thread reaches a replica that does not own it, and both replicas set ZERO_HA_REPLICA_URL. The owner's address is read from its lease row and used only when it has the same scheme and port as this replica's own address and is a private IP address or a host under the same parent domain.",
+      "sent": "The console request as the browser sent it (method, path, body, cookies and other headers) plus the cluster's forwarding secret, so the owning replica can answer it. The reply goes back to the browser unchanged.",
+      "disable": "Leave ZERO_HA_REPLICA_URL unset. Requests for another replica's Thread then get a 421 answer naming the owner."
     },
     {
       "id": "findings-server-upload",

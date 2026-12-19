@@ -62,6 +62,8 @@ import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
 import { openHaFindingsRecord, openHaRuntime, openHaSessionStore, type HaFindingsRecordHandle, type HaRuntimeHandle } from "../ha-bridge.js";
+import { ThreadReplicator } from "../web/thread-replication.js";
+import { ThreadRouter, parseReplicaUrl } from "../web/thread-routing.js";
 import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
@@ -281,6 +283,9 @@ export function registerDashboardCommand(program: Command): void {
       // falling back to a different database would hide data from the other replicas.
       let ha: HaRuntimeHandle | null = null;
       let haFindings: HaFindingsRecordHandle | null = null;
+      // Threads: one replica owns each live Thread through a lease; another takes it over when the owner stops.
+      let threadReplicator: ThreadReplicator | undefined;
+      let threadRouter: ThreadRouter | undefined;
       if (serverMode) {
         try {
           ha = await openHaRuntime(process.env, {
@@ -292,6 +297,14 @@ export function registerDashboardCommand(program: Command): void {
             haHealthy = () => runtime.healthy();
             await ha.start();
             console.log(chalk.gray(`  Shared database: ${ha.label}, ${ha.isLeader() ? "this replica leads" : "another replica leads"}`));
+            if (haSessions) {
+              const onThreadError = (error: unknown) => console.error(chalk.dim(`  Shared Threads: ${error instanceof Error ? error.message : "error"}`));
+              const replicaUrl = parseReplicaUrl(process.env.ZERO_HA_REPLICA_URL);
+              threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError });
+              threadRouter = new ThreadRouter({ replicator: threadReplicator, secret: await haSessions.threads.sharedSecret("thread-forward"), ...(replicaUrl ? { self: replicaUrl } : {}), onError: onThreadError });
+              threadReplicator.start();
+              console.log(chalk.gray(`  Shared Threads: replica ${ha.instanceId}, ${replicaUrl ? `forwarded to ${replicaUrl}` : "no ZERO_HA_REPLICA_URL, so requests for another replica's Thread get 421"}`));
+            }
             // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
             haFindings = await openHaFindingsRecord(process.env);
             if (haFindings) {
@@ -370,7 +383,7 @@ export function registerDashboardCommand(program: Command): void {
           console.log(chalk.gray("  Dashboard assets not found: serving the API only."));
         }
         startupAssetCleanup = cleanupAssetDir;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: haSessions.sentinels, workflows: haSessions.workflows } } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(threadReplicator ? { threads: threadReplicator } : {}), ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: haSessions.sentinels, workflows: haSessions.workflows } } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;
@@ -497,7 +510,8 @@ export function registerDashboardCommand(program: Command): void {
                 json(res, reply.status, reply.data); return;
               }
               const ssoNavigation = isTeamSsoRoute(req.method, requestUrl.pathname);
-              if (!ssoNavigation && !requireControlToken(req, res, controlToken, engineBearer)) return;
+              // A request another replica forwarded passed that replica's control-token check; sign-in is checked here again.
+              if (!ssoNavigation && !threadRouter?.isForwarded(req) && !requireControlToken(req, res, controlToken, engineBearer)) return;
               const bearer = req.headers.authorization;
               const engineRequest = Boolean(engineBearer && typeof bearer === "string" && bearer.startsWith("Bearer ") && Buffer.byteLength(bearer.slice(7)) === Buffer.byteLength(engineBearer) && timingSafeEqual(Buffer.from(bearer.slice(7)), Buffer.from(engineBearer)));
               // Default-deny for the engine bearer on every mutating /api route (team setup/auth included) before any handler runs.
@@ -537,6 +551,8 @@ export function registerDashboardCommand(program: Command): void {
               res.setHeader("X-0-Engine-ID", localHandshake.engineId);
               const expectedEngineId = req.headers["x-0-expected-engine-id"];
               if (expectedEngineId !== undefined && expectedEngineId !== localHandshake.engineId) throw new WebRequestError("Request belongs to a different engine identity.", 409);
+              // A Thread another replica owns: forward the request there, or take the Thread over when its owner is gone.
+              if (threadRouter && await threadRouter.route(req, res, requestUrl)) return;
               const findingsAccessReply = await handleFindingsAccessTokenRequest(req, requestUrl, teamAuth, findingsAccess, () => readJson(req));
               if (findingsAccessReply) { json(res, findingsAccessReply.status, findingsAccessReply.data); return; }
               const remoteSessionRoute = /^\/api\/console\/remote-sessions(?:\/([^/]+)\/(configuration|status))?$/.exec(requestUrl.pathname);
@@ -874,7 +890,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => threadReplicator?.shutdown(() => consoleGateway.closeAll())).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();

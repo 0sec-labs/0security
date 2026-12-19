@@ -15,6 +15,7 @@ import {
   PostgresSharedSql,
   PostgresTeamUserStore,
   PostgresWebhookSecretBackend,
+  POSTGRES_NOW_MS_SQL,
   SHARED_STORE_LOCK_KEYS,
   createHaPool,
   featureMode,
@@ -26,12 +27,15 @@ import {
 import {
   AUDIT_CHAIN_KIT,
   FINDINGS_RECORD_KIT,
+  FsBlobStore,
   SharedSecurityWorkflowStore,
+  SharedThreadStore,
   SharedSentinelStore,
   SharedWebhookDeliveryStore,
   SharedWorkflowTriggerStore,
   type AuditLogStore,
   type AuthStateStore,
+  type BlobStore,
   type CollaborationRoomStore,
   type CounterStore,
   type FindingsAccessKeyStore,
@@ -48,7 +52,20 @@ import {
 } from "@0/engine/storage";
 import type { HaRuntimeOptions, Job, JobHandler, JobQueue, JobWorkerOptions, StopResult } from "@0/enterprise";
 
+import { isAbsolute } from "node:path";
+
 export { HaConfigError };
+
+/** Names a directory on a volume every replica mounts, for shared files too large for a database row. Environment only. */
+export const HA_BLOB_DIR_ENV = "ZERO_HA_BLOB_DIR";
+
+/** The shared blob store the environment names, or undefined. A relative path is refused. */
+export function haBlobStore(env: NodeJS.ProcessEnv): BlobStore | undefined {
+  const dir = env[HA_BLOB_DIR_ENV]?.trim();
+  if (!dir) return undefined;
+  if (!isAbsolute(dir)) throw new HaConfigError(`${HA_BLOB_DIR_ENV} must be an absolute path.`);
+  return new FsBlobStore(dir);
+}
 export type { Job, JobHandler, JobQueue, StopResult };
 
 /** Drop the throwaway schema a test made. The product never calls this. */
@@ -102,6 +119,8 @@ export interface HaSessionStoreHandle {
   workflowTriggers: WorkflowTriggerDataStore;
   /** Webhook delivery ids each replica claims once, so a delivery starts work on one replica only. */
   webhookDeliveries: WebhookDeliveryStore;
+  /** Thread leases and transcripts, so a Thread resumes on another replica when its owner stops. */
+  threads: SharedThreadStore;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -133,9 +152,12 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   const workflows: WorkflowDefinitionStore = new SharedSecurityWorkflowStore(sql(SHARED_STORE_LOCK_KEYS.workflows));
   const workflowTriggers: WorkflowTriggerDataStore = new SharedWorkflowTriggerStore(sql(SHARED_STORE_LOCK_KEYS.workflowTriggers));
   const webhookDeliveries: WebhookDeliveryStore = new SharedWebhookDeliveryStore(sql(SHARED_STORE_LOCK_KEYS.sentinels));
+  let blobs: BlobStore | undefined;
+  try { blobs = haBlobStore(env); } catch (error) { await opened.pool.end().catch(() => undefined); throw error; }
+  const threads = new SharedThreadStore(sql(SHARED_STORE_LOCK_KEYS.threads), { nowSql: POSTGRES_NOW_MS_SQL, ...(blobs ? { blobs } : {}) });
   return {
     store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, webhookSecrets,
-    sentinels, workflows, workflowTriggers, webhookDeliveries,
+    sentinels, workflows, workflowTriggers, webhookDeliveries, threads,
     label: opened.label, migrated: opened.migrated,
   };
 }
