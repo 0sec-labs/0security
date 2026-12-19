@@ -1185,6 +1185,8 @@ Both run after the other filters, in that order. A shard or range with no case l
 
 ## Grading recorded replies offline
 
+Try the [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) to compare two prompts with shared cases and checks. For CI, select the candidate prompt and add `--require-complete` to fail if any selected reply is missing. By default, the CLI warns and skips missing replies.
+
 `--model-outputs <file>` grades replies you already have, from a log, another tool or an earlier run, against the cases' assertions. No target is called: the config's targets are not used, and the run makes no request unless a model-graded check needs the judge the config names. The file is JSON, read as data only (at most 50 million characters and 2000 entries), in one of three shapes:
 
 ```json

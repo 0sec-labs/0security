@@ -11,6 +11,7 @@ import { UsageError } from "./output.js";
 export interface EvalsAdHocOptions {
   /** A JSON file of recorded replies to grade instead of calling targets. */
   modelOutputs?: string;
+  requireComplete?: boolean;
   /** `name=value`, repeatable. */
   var?: string[];
   /** Prompt files, repeatable. */

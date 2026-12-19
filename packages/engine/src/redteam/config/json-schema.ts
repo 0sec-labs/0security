@@ -18,7 +18,8 @@ import { WEBSOCKET_TARGET_KEYS } from "../targets/websocket.js";
 import { MCP_TARGET_KEYS } from "../targets/mcp.js";
 import { TRANSFORM_LIMITS } from "../prompt-eval/transform.js";
 import { CASE_KEYS, EVALS_KEYS, EVAL_BASE_TYPES, EVAL_LIMITS, PROMPT_KEYS } from "../prompt-eval/schema.js";
-import { ASSERTION_FIELDS, LIST_MAX, SCORED_ASSERTION_TYPES } from "../prompt-eval/assertions/validate.js";
+import { ASSERTION_REGISTRY } from "../prompt-eval/assertions/catalog.js";
+import { LIST_MAX } from "../prompt-eval/assertions/validate.js";
 import { EXECUTION_KEYS, CONCURRENCY_MAX } from "../runner/options.js";
 import { CACHE_LIMITS } from "../runner/cache.js";
 import { RETRY_LIMITS } from "../runner/retry.js";
@@ -154,8 +155,8 @@ export function assertionSchema(base: (typeof EVAL_BASE_TYPES)[number]): JsonSch
     metric: { type: "string", minLength: 1, description: "A name the report groups this check's results under." },
     transform: { description: "Steps or a script applied to the reply before this check only." },
   };
-  if (SCORED_ASSERTION_TYPES.includes(base)) properties["threshold"] = fraction("Least score that passes.");
-  for (const field of ASSERTION_FIELDS[base]) properties[field] = assertionField(base, field);
+  if (ASSERTION_REGISTRY[base].scored) properties["threshold"] = fraction("Least score that passes.");
+  for (const field of ASSERTION_REGISTRY[base].fields) properties[field] = assertionField(base, field);
   const required = ["type", ...({ contains: ["value"], icontains: ["value"], "starts-with": ["value"], "ends-with": ["value"], equals: ["value"], "contains-any": ["values"], "contains-all": ["values"], regex: ["pattern"], "max-length": ["value"], levenshtein: ["value", "max"], "rouge-n": ["value"], bleu: ["value"], similar: ["value"], latency: ["value"], "max-cost": ["value"], "llm-rubric": ["rubricId"], factuality: ["reference"], "context-faithfulness": ["context"], "context-relevance": ["context"], "g-eval": ["criteria"], script: ["file"] } as Record<string, string[]>)[base] ?? []];
   return mapping(properties, `A ${base} check.`, required);
 }

@@ -162,11 +162,6 @@ export function moderationSpec(a: AssertionFields["moderation"]): GuardrailSpec 
   };
 }
 
-export const EXTERNAL_FIELDS: Record<"webhook" | "moderation" | "classifier", readonly string[]> = {
-  webhook: ["urlEnv", "apiKeyEnv", "timeoutSeconds"],
-  moderation: ["kind", "endpointEnv", "apiKeyEnv", "model", "body", "responsePath", "blockedValues", "categories", "timeoutSeconds"],
-  classifier: ["endpointEnv", "apiKeyEnv", "label", "timeoutSeconds"],
-};
 
 /** Validates the fields of an external assertion into `out`. Pushes problems with the path of the bad value. */
 export function validateExternal(base: "webhook" | "moderation" | "classifier", a: Record<string, unknown>, path: string, problems: string[], out: Record<string, unknown>): void {

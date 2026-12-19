@@ -94,6 +94,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   if (suggest !== undefined && options.modelOutputs !== undefined) throw new UsageError("--suggest-prompts adds new prompts, so it cannot be combined with --model-outputs (which grades replies that were already recorded).");
   if (suggest !== undefined && options.retryErrors !== undefined) throw new UsageError("--suggest-prompts adds new prompts, so it cannot be combined with --retry-errors (which re-runs saved cells only).");
   // --model-outputs grades recorded replies: no target of the config is called, so the flags that pick targets do not apply.
+  if (options.requireComplete && options.modelOutputs === undefined) throw new UsageError("--require-complete requires --model-outputs.");
   const conflicts = options.modelOutputs !== undefined ? recordedConflicts(options) : [];
   if (conflicts.length) throw new UsageError(`--model-outputs grades recorded replies and calls no target, so it cannot be combined with ${conflicts.join(", ")}.`);
   const adHoc = readAdHoc(options, deps.readText);
@@ -117,7 +118,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   expanded.notes.unshift(...(declared.notes ?? []), ...generated.notes);
   // --var wins over a dataset row's own value too, so it is set again after the rows were expanded.
   const withVars = applyVarOverrides(expanded.evals, adHoc.overrides?.vars);
-  const recordedPlan = adHoc.recorded ? planRecorded(withVars, adHoc.recorded) : undefined;
+  const recordedPlan = adHoc.recorded ? planRecorded(withVars, adHoc.recorded, { deferCoverage: true }) : undefined;
   const planned = recordedPlan?.evals ?? withVars;
   if (!planned.cases.length) throw new UsageError(`${options.config} has no eval cases: add evals.cases, or pass --tests <file>.`);
   if (!planned.prompts.length) throw new UsageError(`${options.config} has no eval prompts: add evals.prompts, pass --prompt <file>, or grade recorded replies with --model-outputs.`);
@@ -141,6 +142,11 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const runTargets: { name: string; kind: string }[] = recordedPlan ? recordedPlan.targets.map(target => ({ name: target.name, kind: target.kind })) : [...chosen, ...chosenFunctions].map(target => ({ name: target.name, kind: target.kind }));
   const filters = applyEvalFilters(planned, options, options.config, runTargets.map(target => target.name), extras.historyFs ?? nodeHistoryFs);
   let evals = filters.evals; const datasetNotes = [...expanded.notes, ...filters.notes, ...(recordedPlan?.notes ?? [])];
+  const missing = recordedPlan?.countMissing?.(evals, filters.include) ?? 0;
+  if (missing) {
+    if (options.requireComplete) throw new UsageError(`--require-complete: ${missing} selected cell(s) have no recorded reply. Supply all replies or narrow the selection.`);
+    datasetNotes.push(`${missing} cell(s) have no recorded reply and were skipped`);
+  }
   const include = filters.include && recordedPlan?.include ? (cell: { prompt: string; case: string; target: string }) => filters.include!(cell) && recordedPlan.include!(cell) : filters.include ?? recordedPlan?.include;
   if (validating) {
     const problems = validationProblems(evals).map(p => `problem: ${p}`);
@@ -501,6 +507,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--grader <names>", GRADER_FLAG_HELP)
     .option("--suggest-prompts <n>", "Before the run, have your own generation model (the config's generation: block) write n variants (1 to 10) of each template prompt; they run as extra prompts next to the original and are listed in the report", (value: string) => Number(value))
     .option("-x, --extension <file:function>", "Call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
+    .option("--require-complete", "With --model-outputs, reject missing replies for any selected prompt and case on each recorded target")
     .option("--model-outputs <file>", "Grade recorded replies from this JSON file instead of calling any target: a list of outputs (each graded against every case), a list of { case, prompt?, target?, output } records, or a saved evals results file. Model-graded checks still use the config's judge")
     .option("--var <name=value>", "Set a prompt variable on every case, over the case's and a dataset row's own value (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--prompt <file>", "Use the prompt in this text file instead of evals.prompts; a line of --- splits it into several (repeatable)", (value: string, previous: string[] = []) => [...previous, value])

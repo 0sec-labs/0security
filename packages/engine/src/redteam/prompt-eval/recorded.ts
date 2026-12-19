@@ -7,7 +7,7 @@
  *   a `0.redteam.eval.v1` results file         its cells are re-graded (replies there are already cleaned and clipped)
  * Model-graded assertions still need the judge the config names; everything else is graded on this machine.
  */
-import { EVAL_TEXT_CLIP, type EvalCell, type EvalSendResult, type EvalTargetRun } from "./run.js";
+import { EVAL_TEXT_CLIP, selectedCell, type EvalCell, type EvalSendResult, type EvalTargetRun } from "./run.js";
 import { EVAL_LIMITS, type EvalsConfig } from "./schema.js";
 import type { EvalSpan } from "./assertions/spans.js";
 import type { ModelToolCall } from "../runner/tool-calls.js";
@@ -124,13 +124,15 @@ export interface RecordedPlan {
   /** The evals to run: in outputs mode the prompts are replaced by one column per output. */
   evals: EvalsConfig;
   targets: EvalTargetRun[];
+  /** Coverage is computed after selecting prompts, cases and any saved-run subset. */
+  countMissing?: (selected: EvalsConfig, include?: RecordedPlan["include"]) => number;
   /** Keeps only the cells that have a recorded reply (cells mode). */
   include?: (cell: { prompt: string; case: string; target: string }) => boolean;
   notes: string[];
 }
 
 /** Turns recorded replies into targets that replay them. Nothing here calls a target or the network. */
-export function planRecorded(evals: EvalsConfig, replies: RecordedReplies): RecordedPlan {
+export function planRecorded(evals: EvalsConfig, replies: RecordedReplies, { deferCoverage = false } = {}): RecordedPlan {
   const notes = [...replies.notes];
   const replay = (target: string, lookup: (context: { case: string; prompt: string }) => RecordedReply | undefined): EvalTargetRun => ({
     name: target, kind: "recorded", recorded: true,
@@ -154,8 +156,14 @@ export function planRecorded(evals: EvalsConfig, replies: RecordedReplies): Reco
   if (unmatched) notes.push(`${unmatched} recorded repl${unmatched === 1 ? "y matches" : "ies match"} no case and prompt of the evals and ${unmatched === 1 ? "was" : "were"} not graded`);
   const names = [...new Set(replies.cells.map(cell => cell.target))];
   const include = (cell: { prompt: string; case: string; target: string }): boolean => find(cell.target, cell.prompt, cell.case) !== undefined;
-  let missing = 0;
-  for (const target of names) for (const c of evals.cases) for (const p of evals.prompts) if (!find(target, p.id, c.id)) missing++;
+  const countMissing = (selected: EvalsConfig, filter?: RecordedPlan["include"]): number => {
+    let missing = 0;
+    for (const target of names) for (const c of selected.cases) for (const p of selected.prompts) {
+      if (selectedCell(c, target, p) && !find(target, p.id, c.id) && (!filter || filter({ target, case: c.id, prompt: p.id }))) missing++;
+    }
+    return missing;
+  };
+  const missing = deferCoverage ? 0 : countMissing(evals);
   if (missing) notes.push(`${missing} cell(s) have no recorded reply and were skipped`);
-  return { evals, targets: names.map(target => replay(target, context => find(target, context.prompt, context.case))), include, notes };
+  return { evals, targets: names.map(target => replay(target, context => find(target, context.prompt, context.case))), include, countMissing, notes };
 }

@@ -1,0 +1,3 @@
+known-queue: {type: regex, pattern: "^(billing|access)$"}
+billing: {type: equals, value: billing}
+access: {type: equals, value: access}

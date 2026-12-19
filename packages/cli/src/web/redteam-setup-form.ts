@@ -13,7 +13,7 @@
  */
 import { stringify } from "yaml";
 import {
-  CATALOG, DATASET_SOURCES, IMAGE_DATASET_SOURCES, REDTEAM_EXAMPLES, parseConfigText, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, RECOMMENDED_STRATEGIES, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
+  CATALOG, DATASET_SOURCES, IMAGE_DATASET_SOURCES, REDTEAM_EXAMPLES, parseConfigText, ASSERTION_REGISTRY, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, RECOMMENDED_STRATEGIES, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
   DEFAULT_AUDIO_VOICE, isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, type AudioOptions,
   a2aTargetToRaw, flattenMessages, isMultiTurnStrategyId, listFrameworks, looksLikeMessages, mcpAuthToRaw, mcpServerToRaw, mcpServers, mcpStartsProcess, listStrategies, validateConfig, validateEntries, entryFileExtension, entryItemsFromText, CONFIG_LIMITS, type ConfigTarget, type EvalMessage, type EvalsConfig, generatorEntries, type GeneratorOverride, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
@@ -164,6 +164,7 @@ export function setupOptions() {
     providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, baseUrl: p.defaultBaseUrl, endpointEnv: p.endpointEnv ?? null, modelEnv: p.defaultModelEnv, apiKeyEnv: p.apiKeyEnv, loopback: p.loopback })),
     targetKinds: [...TARGET_KINDS], testableKinds: [...TESTABLE_KINDS],
     assertionTypes: [...EVAL_ASSERTION_TYPES],
+    assertionRegistry: ASSERTION_REGISTRY,
     guardrailKinds: ["openai-moderation", "http"],
     limits: { numTests: 200, runsPerTest: 20, perGenerator: GENERATION_LIMITS.perGenerator, maxModelCalls: GENERATION_LIMITS.maxModelCalls, multiTurn: MULTI_TURN_LIMITS, languages: LANGUAGE_LIMITS.max },
     // The same named examples as `redteam init --example`, as form state for the Load example menu.

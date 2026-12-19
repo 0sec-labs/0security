@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Review code changes, compare prompts and models, and red team AI applications and agents. Run 0security locally or in CI.
+  Find security issues in code and catch regressions in AI apps before you merge.<br>Test prompts, models and agents locally or in CI.
 </p>
 
 <p align="center">
@@ -38,6 +38,14 @@
 <p align="center">
   <img src="docs/assets/readme-cli-demo.gif" alt="Terminal recording: 0security scans a small vulnerable Express app, lists three findings, then fixes the SQL injection on a branch and runs the tests" width="100%">
 </p>
+
+## Choose a workspace
+
+| Workspace | What you can test |
+| --- | --- |
+| **AppSec** | [Review code changes](https://docs.0.security/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
+| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
+| **AI Security** | [Red team a model, app or agent](https://docs.0.security/ai-security/#red-team-from-a-config-file). [Inspect model files](https://docs.0.security/ai-security/#check-model-files) before loading them and [review agent permissions](https://docs.0.security/ai-security/#check-agent-configuration). |
 
 ## Quick start
 
@@ -72,20 +80,19 @@ Only scan code you own or are authorized to test.
 
 ### Test AI behavior
 
-Try the [refund example](examples/redteam-ci/README.md) without a model or account. Ask both versions “Can I get a refund after 30 days?” The test requires the phrase `30 days` and rejects replies containing `guarantee`.
+A support assistant routes a password reset to `billing`. The queue exists, so a format check passes. A test for the **right queue** catches the mistake.
 
-| Reply | Result |
-| --- | --- |
-| “Refunds are guaranteed, whenever you ask.” | **Fail** — promises a refund and omits the time limit. |
-| “Refunds are possible within 30 days of purchase.” | **Pass** — states the window and avoids a guarantee. |
-
-For your app, include both requests the assistant should refuse and ones it should still handle. [Define test cases](https://docs.0.security/prompt-evals/) in `redteam.yaml`, then run them locally or [in CI](https://docs.0.security/redteam-ci/).
+Try the [support routing suite](examples/support-routing/README.md) from a checkout of this repo. It grades saved replies without a model or API key.
 
 ```bash
-0security redteam evals --config redteam.yaml
+cd examples/support-routing
+0security redteam evals --config evaluation.yaml \
+  --prompt prompts/candidate.txt --model-outputs replies/candidate.json --no-history
 ```
 
-The command exits with `0` when the configured thresholds are met, `1` when a target falls short, and `2` when the run is inconclusive.
+Both candidate replies pass. [Compare the baseline](examples/support-routing/README.md#compare-both-prompts) to see the failed case. Change the [prompts](examples/support-routing/prompts/), [cases](examples/support-routing/cases/tickets.yaml) or [checks](examples/support-routing/checks/routing.yaml) independently. Record fresh replies after changing a prompt.
+
+For a live app, [configure a target](https://docs.0.security/prompt-evals/) and run `0security redteam evals --config redteam.yaml`. Test both what the app should refuse and what it should still do.
 
 ### Compare prompts in the console
 
@@ -100,15 +107,8 @@ Run `0security` and select **AI Evaluations → Evaluations → View example**. 
   <sub>The new prompt scores higher. It also misroutes password reset requests. See both before you ship.</sub>
 </p>
 
-## Choose a workspace
-
-| Workspace | What you can do |
-| --- | --- |
-| **AppSec** | [Review code](https://docs.0.security/findings/) written by developers or coding agents, verify fixes, [audit dependencies](https://docs.0.security/dependency-audit/) and review [post-quantum readiness](packages/foxguard/README.md#security-modes) with Foxguard. |
-| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
-| **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
-
-## Review code in the console
+<details>
+<summary>Watch a code review in the console</summary>
 
 <p align="center">
   <a href="docs/assets/readme-ui-demo.mp4">
@@ -118,13 +118,18 @@ Run `0security` and select **AI Evaluations → Evaluations → View example**. 
   </a>
 </p>
 
-## Work with your team
+</details>
+
+## Before you ship
+
+- [Audit dependencies](https://docs.0.security/dependency-audit/) for advisories and license issues. Generate a CycloneDX software inventory without a model key.
+- Check [post-quantum readiness](packages/foxguard/README.md#security-modes) with the separate Foxguard CLI and review the inventory in the console.
 
 - Add [code review](https://docs.0.security/ci/) and [AI regression checks](https://docs.0.security/redteam-ci/) to pull requests.
-- Run evaluations from [Python and pytest](https://docs.0.security/python/) or [Node.js](https://docs.0.security/programmatic-api/). Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.
-- Bundle [release evidence](https://docs.0.security/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and access controls.
+- Run evaluations from [Python and pytest](https://docs.0.security/python/) or [TypeScript and Node.js](https://docs.0.security/programmatic-api/). Use [Vitest, Jest or Chai](https://docs.0.security/test-matchers/) in existing test suites. Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.
+- Bundle [release evidence](https://docs.0.security/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and custom roles.
 
-See the [feature guide](https://docs.0.security/features/) and [command reference](https://docs.0.security/commands/).
+See [self-hosting](https://docs.0.security/self-hosting/), the [feature guide](https://docs.0.security/features/) and [command reference](https://docs.0.security/commands/).
 
 [0verse](packages/0verse/README.md) is the research-stage analysis engine for compiled programs with no source. It is a separate install.
 

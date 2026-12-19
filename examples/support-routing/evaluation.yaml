@@ -1,0 +1,13 @@
+purpose: Route support tickets to the right queue
+targets:
+  - {kind: echo, name: example}
+evals:
+  prompts:
+    - file://prompts/*.txt
+  assertionTemplates: file://checks/routing.yaml
+  defaultTest:
+    assert:
+      - $template: known-queue
+  cases:
+    - file://cases/*.yaml
+  thresholds: {minPass: 1}
