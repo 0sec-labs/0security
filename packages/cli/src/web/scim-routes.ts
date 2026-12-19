@@ -275,6 +275,7 @@ export async function handleScimRequest(req: IncomingMessage, res: ServerRespons
       return;
     }
     await failures.clear(ctx.clientIp);
+    await ctx.auth.refreshAccounts();
     const mode = featureMode("scim");
     const actor = `scim:${token.name}`;
     const path = url.pathname.slice(SCIM_BASE.length).replace(/\/+$/, "");
