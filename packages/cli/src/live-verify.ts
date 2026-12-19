@@ -192,7 +192,7 @@ export interface LiveRunOptions {
   sleep(ms: number): Promise<void>;
   now(): Date;
   /** Called once per finding with the verdict to store. */
-  save(candidate: LiveCandidate, record: LiveVerification): void;
+  save(candidate: LiveCandidate, record: LiveVerification): void | Promise<void>;
 }
 
 interface Seen { status: number; headers: Headers; body: string }
@@ -248,9 +248,9 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
   const counts: Record<LiveVerdict, number> = { confirmed: 0, "not-reproduced": 0, blocked: 0 };
   const items: LiveItem[] = [];
   let sent = 0;
-  const finish = (candidate: LiveCandidate, verdict: LiveVerdict, reason: string, requests: number, evidence?: LiveVerification["evidence"], mutations: readonly MutationAudit[] = []): void => {
+  const finish = async (candidate: LiveCandidate, verdict: LiveVerdict, reason: string, requests: number, evidence?: LiveVerification["evidence"], mutations: readonly MutationAudit[] = []): Promise<void> => {
     const record: LiveVerification = { verdict, reason, target: target.origin, checkedAt: options.now().toISOString(), requests, ...(mutations.length ? { mutations: [...mutations] } : {}), ...(evidence && Object.keys(evidence).length ? { evidence } : {}) };
-    options.save(candidate, record);
+    await options.save(candidate, record);
     counts[verdict]++;
     items.push({ finding: candidate.id, title: candidate.title, severity: candidate.severity, verdict, reason, requests, ...(record.evidence ? { evidence: record.evidence } : {}) });
   };
@@ -299,13 +299,13 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     }
   }
   for (const candidate of candidates) {
-    if (aborted) { finish(candidate, "blocked", aborted, 0); continue; }
+    if (aborted) { await finish(candidate, "blocked", aborted, 0); continue; }
     const steps: Array<{ name: "baseline" | "attack" | "control"; request: ReplayRequest }> = [
       ...(candidate.recipe.baseline ? [{ name: "baseline" as const, request: candidate.recipe.baseline }] : []),
       { name: "attack", request: { method: candidate.recipe.method, path: candidate.recipe.path, ...(candidate.recipe.headers ? { headers: candidate.recipe.headers } : {}) } },
       ...(candidate.recipe.control ? [{ name: "control" as const, request: candidate.recipe.control }] : []),
     ];
-    if (sent + steps.length > target.requestBudget) { finish(candidate, "blocked", `request budget exhausted (${sent} of ${target.requestBudget} used, this recipe needs ${steps.length})`, 0); continue; }
+    if (sent + steps.length > target.requestBudget) { await finish(candidate, "blocked", `request budget exhausted (${sent} of ${target.requestBudget} used, this recipe needs ${steps.length})`, 0); continue; }
     const evidence: NonNullable<LiveVerification["evidence"]> = {};
     const secrets = new Set<string>(proofSecrets);
     const held: Partial<Record<"baseline" | "attack" | "control", boolean>> = {};
@@ -356,13 +356,13 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     } catch (error) {
       if (!(error instanceof Blocked)) throw error;
       if (error.fatal) aborted = error.message;
-      finish(candidate, "blocked", error.message, requests, evidence, audit);
+      await finish(candidate, "blocked", error.message, requests, evidence, audit);
       continue;
     }
-    if (!held.attack) finish(candidate, "not-reproduced", `the attack request returned ${evidence.attackStatus} and the expected match did not hold; the preview may lack the data, auth or config`, requests, evidence, audit);
-    else if (held.baseline) finish(candidate, "not-reproduced", "the expected match also holds on the baseline request, so it does not show the finding", requests, evidence, audit);
-    else if (held.control) finish(candidate, "not-reproduced", "the expected match also holds on the control request, so it does not show the finding", requests, evidence, audit);
-    else finish(candidate, "confirmed", `the expected match held on the attack request${candidate.recipe.control ? " and not on the control" : ""}${candidate.recipe.baseline ? " or the baseline" : ""}`, requests, evidence, audit);
+    if (!held.attack) await finish(candidate, "not-reproduced", `the attack request returned ${evidence.attackStatus} and the expected match did not hold; the preview may lack the data, auth or config`, requests, evidence, audit);
+    else if (held.baseline) await finish(candidate, "not-reproduced", "the expected match also holds on the baseline request, so it does not show the finding", requests, evidence, audit);
+    else if (held.control) await finish(candidate, "not-reproduced", "the expected match also holds on the control request, so it does not show the finding", requests, evidence, audit);
+    else await finish(candidate, "confirmed", `the expected match held on the attack request${candidate.recipe.control ? " and not on the control" : ""}${candidate.recipe.baseline ? " or the baseline" : ""}`, requests, evidence, audit);
   }
   return { mode: "live", target: target.origin, kind: target.kind, selected: candidates.length, requestsSent: sent, requestBudget: target.requestBudget, counts, items };
 }

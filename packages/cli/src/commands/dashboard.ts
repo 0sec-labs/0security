@@ -24,11 +24,12 @@ import { handleRemoteProviderRelayRequest } from "../web/remote-provider-relay.j
 import { BackendConnectionRegistry, backendBearerFromEnv, createBackendHandshake, handleBackendConnectionRequest } from "../web/backend-connections.js";
 import { WorkflowEngineService } from "../workflow-engine-service.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
-import { NOT_SHARED_YET, configureSharedFindings, findingsServiceFor, localFindingsServiceFor, refreshSharedFindings, sharedFindings } from "../web/findings-service.js";
+import { configureSharedFindings, findingsServiceFor, localFindingsServiceFor, refreshSharedFindings, sharedFindings } from "../web/findings-service.js";
 import { FindingsRecordSync } from "../web/findings-record-sync.js";
+import { haRecordCopyPath } from "../ha-finding-edits.js";
 import { openSharedDb } from "../web/shared-db.js";
 import { retainedFindingsAcrossDatabases } from "../web/findings-export.js";
-import { handleFindingImpactRequest } from "../web/finding-impact.js";
+import { handleFindingImpactOnRecord, handleFindingImpactRequest } from "../web/finding-impact.js";
 import { FindingsAccessError, FindingsAccessTokenStore, handleFindingsAccessTokenRequest } from "../web/findings-access-tokens.js";
 import { ServiceAccountStore, type ServiceAccountPolicy } from "../web/service-accounts.js";
 import { handleServiceAccountAdminRequest, handleServiceAccountApiRequest } from "../web/service-account-routes.js";
@@ -297,8 +298,9 @@ export function registerDashboardCommand(program: Command): void {
             if (haFindings) {
               const sync = new FindingsRecordSync({
                 store: haFindings.store,
-                copyPath: join(dirname(resolveOsecDbPath(opts.dbPath)), "ha-findings-record.db"),
+                copyPath: haRecordCopyPath(opts.dbPath),
                 localPaths: () => localFindingsServiceFor(opts.dbPath).sources().sources.map(source => source.id),
+                mainPath: localFindingsServiceFor(opts.dbPath).sharedPath,
                 openLocal: async path => {
                   if (path === resolveOsecDbPath(opts.dbPath)) return { db: await openSharedDb(opts.dbPath), release: () => undefined };
                   const { osecDB } = await import("@0/engine/storage");
@@ -383,11 +385,10 @@ export function registerDashboardCommand(program: Command): void {
         }
         // Findings server retention (ZERO_FINDINGS_RETENTION_DAYS, env only): hourly, removes ingested findings not seen for that many days.
         const findingsRetention = findingsRetentionDays();
-        if (findingsRetention !== undefined && sharedFindings()) console.error(chalk.yellow(`  Findings retention is off. ${NOT_SHARED_YET}`));
         if (findingsRetention !== undefined) {
           const pruneFindings = () => {
+            // With replicas only the leader prunes, on the shared record.
             if (ha && !ha.isLeader()) return;
-            if (sharedFindings()) return;
             void pruneFindingsServer(opts.dbPath, findingsRetention, retentionCutoff(findingsRetention))
               .catch(error => console.error(chalk.yellow(`  Findings retention job failed: ${error instanceof Error ? error.message : String(error)}`)));
           };
@@ -397,7 +398,8 @@ export function registerDashboardCommand(program: Command): void {
         runningThreads = () => consoleGateway.activeThreadCount() + (workflows.hasActiveWork() ? 1 : 0);
         startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
         let findingsAccess = new FindingsAccessTokenStore({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, stateDir: join(teamDirectory ?? homeStateDir(), "findings-api-access") });
-        let findingsRead = new FindingsReadApi({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, dbPath: sharedFindings()?.copyPath ?? opts.dbPath });
+        // One server answers the findings API from its main database; with replicas, from the copy of every main database.
+        let findingsRead = new FindingsReadApi({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, dbPath: sharedFindings()?.mainCopyPath ?? opts.dbPath });
         // Service accounts belong to a team workspace; without team sign-in there are none.
         let serviceAccounts = teamAuth.enabled && teamDirectory ? new ServiceAccountStore({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory, "service-accounts") }) : undefined;
         const serviceAccountPolicy: ServiceAccountPolicy = { role: name => teamAuth.roleDefinition(name), teamNames: () => teamAuth.teamNames() };
@@ -414,7 +416,7 @@ export function registerDashboardCommand(program: Command): void {
             try {
               nextBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake });
               const nextAccess = new FindingsAccessTokenStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "findings-api-access") });
-              const nextRead = new FindingsReadApi({ workspaceId: prepared.workspaceId, dbPath: sharedFindings()?.copyPath ?? prepared.dbPath });
+              const nextRead = new FindingsReadApi({ workspaceId: prepared.workspaceId, dbPath: sharedFindings()?.mainCopyPath ?? prepared.dbPath });
               const nextServiceAccounts = new ServiceAccountStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "service-accounts") });
               const nextCollaboration = new CollaborationService({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "collaboration"), resolveSession: sessionId => prepared.auth.resolveSessionId(sessionId) });
               nextUnregister = registerLocalEngine({ url: origin, token: controlToken, engineId: nextHandshake.engineId, serverInstanceId: nextHandshake.serverInstanceId!, pid: process.pid, workspace: opts.engineWorkspace ?? process.cwd() }, prepared.dbPath);
@@ -716,8 +718,12 @@ export function registerDashboardCommand(program: Command): void {
                 json(res, reply.status, reply.data); return;
               }
               if (/^\/api\/findings\/[^/]+\/impact-assessment$/.test(requestUrl.pathname)) {
-                if (sharedFindings() && req.method !== "GET" && req.method !== "HEAD") throw new WebRequestError(NOT_SHARED_YET, 409);
                 const input = req.method === "POST" || req.method === "DELETE" ? await readJson(req) : undefined;
+                const record = sharedFindings();
+                if (record) {
+                  const result = await handleFindingImpactOnRecord(requestUrl.pathname, req.method ?? "GET", input, record.store);
+                  if (result) { json(res, result.status, result.data); return; }
+                }
                 const impactId = decodeURIComponent(requestUrl.pathname.split("/")[3] ?? "");
                 const owner = await findingsServiceFor(opts.dbPath).sourceOfFinding(impactId);
                 const result = handleFindingImpactRequest(requestUrl.pathname, req.method ?? "GET", input, { dbPath: owner?.id ?? opts.dbPath });

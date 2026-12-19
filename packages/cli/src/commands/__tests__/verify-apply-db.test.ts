@@ -11,7 +11,7 @@ const record: FindingModelVerification = { verdict: "false-positive", reasoning:
   sourceHead: "a".repeat(40), sourceScope: "repository-source" };
 
 it.each(["applied", "stale source", "stale before commit", "concurrent verdict", "high severity family"] as const)(
-  "persists bounded verification and suppression atomically (%s)", mode => {
+  "persists bounded verification and suppression atomically (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-apply-db-"));
     const path = join(root, "findings.db");
     try {
@@ -27,7 +27,7 @@ it.each(["applied", "stale source", "stale before commit", "concurrent verdict",
         if (mode === "concurrent verdict") db.setFindingModelVerification(candidate.id, { ...record, verdict: "uncertain" });
       } finally { db.close(); }
       let sourceReads = 0;
-      const reason = defaultVerifyDeps.saveAndSuppress!(candidate, record, "Pinned control", () => {
+      const reason = await defaultVerifyDeps.saveAndSuppress!(candidate, record, "Pinned control", () => {
         sourceReads++;
         return mode !== "stale source" && (mode !== "stale before commit" || sourceReads === 1);
       });
