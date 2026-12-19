@@ -114,7 +114,9 @@ const targets = [
 // Pass targets to runEvals alongside your config.
 ```
 
-Both callbacks receive `model` plus the rendered prompt as `input` or a single user entry in `contents`. They can return a promise. Responses uses message text or refusal parts. generateContent uses the first candidate and skips thought parts. Both preserve reported token usage and function calls for grading. The adapters never execute a returned tool call. A callback error, malformed function call or missing answer makes the cell inconclusive.
+For text-only prompts, both callbacks receive `model` plus the rendered prompt as `input` or a single user entry in `contents`. They can return a promise. Responses uses message text or refusal parts. generateContent uses the first candidate and skips thought parts. Both preserve reported token usage and function calls for grading. The adapters never execute a returned tool call. A callback error, malformed function call or missing answer makes the cell inconclusive.
+
+Set `images: true` on either adapter to send image variables attached to user turns. Responses receives an `input` message array with `input_text` and `input_image` parts, including a data URI. generateContent receives `contents` with text and `inlineData` parts (MIME type and base64 data). A leading system message becomes `config.systemInstruction`. Image bytes reach your callback, so use only trusted clients. Audio, images on non-user turns and image prompts without opt-in are inconclusive and never reach the callback.
 
 ### Grade tool calls and spans
 

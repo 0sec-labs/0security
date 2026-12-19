@@ -132,6 +132,8 @@ export interface EvalCell {
 
 type CallbackContext = { prompt: string; case: string; target: string; vars: Record<string, string> };
 
+export type CheckpointCell = EvalCell & { attemptFloor?: AssertionStatus };
+
 export interface RunEvalOptions {
   /** Only supplied from a trusted host. Never read from the eval configuration. */
   callbacks?: {
@@ -170,8 +172,8 @@ export interface RunEvalOptions {
   onCell?: (cell: EvalCell) => void;
   /** Local progress for independent cells. Save before cross-cell grading, as soon as a full cell finishes. */
   checkpoint?: {
-    restore(plan: readonly Pick<EvalCell, "case" | "prompt" | "target">[]): ReadonlyMap<number, EvalCell>;
-    save(index: number, cell: EvalCell): void;
+    restore(plan: readonly Pick<EvalCell, "case" | "prompt" | "target">[]): ReadonlyMap<number, CheckpointCell>;
+    save(index: number, cell: CheckpointCell): void;
   };
   /** Cells in flight at once. Default 1: strictly one after the other. Results come out in matrix order either way. */
   concurrency?: number;
@@ -491,7 +493,10 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   if (options.checkpoint) {
     if (usesOutputChaining(options.evals)) throw new Error("Cannot checkpoint chained cases.");
     const saved = options.checkpoint.restore(tasks.map(({ target, evalCase, prompt }) => ({ target: target.name, case: evalCase.id, prompt: prompt.id })));
-    for (const [index, cell] of saved) results[index] = cell;
+    for (const [index, { attemptFloor, ...cell }] of saved) {
+      if (attemptFloor) floors.set(cell, attemptFloor);
+      results[index] = cell;
+    }
   }
   let nextTask = 0; let emitted = 0; let halted = false;
   const flush = (): void => { while (emitted < tasks.length && results[emitted]) { const cell = results[emitted++]!; options.onCell?.(cell); } };
@@ -504,7 +509,10 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       if (results[index]) { flush(); continue; }
       const cell = await runTask(tasks[index]!);
       if (!cell) { halted = true; return; }
-      try { options.checkpoint?.save(index, cell); }
+      try {
+        const attemptFloor = floors.get(cell);
+        options.checkpoint?.save(index, attemptFloor ? { ...cell, attemptFloor } : cell);
+      }
       catch (error) { halted = true; throw error; }
       results[index] = cell;
       flush();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { foldAttempts, summarizeAttempts } from "./repeat.js";
-import { runEvals, type EvalTargetRun } from "./run.js";
+import { runEvals, type CheckpointCell, type EvalTargetRun } from "./run.js";
 import { buildResults, renderEvalReport } from "./report.js";
 import { renderEvalHtml } from "./report-html.js";
 import { validateEvals, type EvalsConfig } from "./schema.js";
@@ -125,7 +125,11 @@ describe("repeat with cross-cell checks", () => {
     it(`a ${type} cell is never a pass when a later attempt did not finish`, async () => {
       const config: EvalsConfig = { prompts: [{ id: "p", template: "Q" }], cases: [{ id: "c", vars: {}, assert: [{ type: "contains", value: "ok" }, { type } as EvalsConfig["cases"][number]["assert"][number]] }], thresholds: { minPass: 1 } };
       const select = async ({ candidates }: { candidates: { label: string; text: string }[] }) => ({ best: candidates.find(c => c.text === "ok a")!.label, reason: "fine" });
-      const { cells } = await runEvals({ evals: config, targets: [flaky("a", 2), flaky("b", 0)], repeat: 2, select });
+      const saved = new Map<number, CheckpointCell>();
+      const options = { evals: config, targets: [flaky("a", 2), flaky("b", 0)], repeat: 2, select };
+      const { cells } = await runEvals({ ...options, checkpoint: { restore: () => new Map(), save: (i, cell) => saved.set(i, structuredClone(cell)) } });
+      const resumed = await runEvals({ ...options, checkpoint: { restore: () => saved, save: () => { throw new Error("already completed"); } } });
+      expect(resumed.cells).toEqual(cells);
       const a = cells.find(cell => cell.target === "a")!;
       expect(a.repeat).toMatchObject({ pass: 0, inconclusive: 2 });
       expect(a.status).toBe("inconclusive");

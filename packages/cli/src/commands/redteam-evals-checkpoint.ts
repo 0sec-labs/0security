@@ -13,13 +13,9 @@ const MAX_BYTES = 64 * 1024 * 1024;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const invalid = () => new UsageError("Invalid or damaged evaluation checkpoint. Use a new --checkpoint directory.");
 
-/** Include routing choices omitted from the response cache key. Header values may be credentials. */
+/** Include routing choices omitted from the response cache key. */
 export function checkpointIdentity(target: ConfigTarget, env: NodeJS.ProcessEnv) {
   const id = cacheIdentity(target, env);
-  if (target.kind === "http" && Object.keys(target.headers).length) {
-    const headers = Object.entries(target.headers).map(([key, name]) => [key, env[name]?.trim()]);
-    return [id, hash(JSON.stringify(headers))];
-  }
   if (target.kind === "bedrock" || target.kind === "bedrock-kb") {
     return [id, awsRegionFor(target, env), awsProfileName(target.profile, env)];
   }
@@ -96,9 +92,9 @@ export function evalCheckpoint(path: string, resume: boolean, identity: unknown,
           const raw = read(file);
           const payload = raw.slice(65);
           if (raw[64] !== "\n" || raw.slice(0, 64) !== hash(fingerprint + ":" + index + ":" + payload)) throw invalid();
-          let cell: EvalCell;
+          let cell: EvalCell & { attemptFloor?: EvalCell["status"] };
           try { cell = JSON.parse(payload) as EvalCell; } catch { throw invalid(); }
-          if (!cell || cell.target !== key.target || cell.case !== key.case || cell.prompt !== key.prompt ||
+          if (!cell || (cell.attemptFloor !== undefined && !["pass", "fail", "inconclusive"].includes(cell.attemptFloor)) || cell.target !== key.target || cell.case !== key.case || cell.prompt !== key.prompt ||
             !["pass", "fail", "inconclusive"].includes(cell.status) || typeof cell.input !== "string" || !Array.isArray(cell.assertions)) throw invalid();
           saved.set(index, cell);
         });
