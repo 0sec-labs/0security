@@ -17,11 +17,17 @@ The package needs Python 3.10 or newer and uses only the standard library. It se
 
 ## Install
 
-The package is not on PyPI yet. Install it from the repository:
+```sh
+pip install 0security
+npm install -g 0security       # the CLI it drives, if you do not have it yet
+```
+
+Each 0security release publishes the package to PyPI with the same version as the CLI. To use an unreleased change, install it from the repository, or build it from a checkout with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
-npm install -g 0security       # the CLI it drives, if you do not have it yet
+# or, from a checkout:
+uv build --directory packages/python && pip install packages/python/dist/*.whl
 ```
 
 The distribution is named `0security`; a Python module name cannot start with a digit, so the import name is `zerosecurity`.

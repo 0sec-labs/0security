@@ -155,7 +155,8 @@ const handPins = {
   "docs/src/content/docs/self-hosted-trial.md": "git clone --depth 1 --branch v0.36.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose\n- `ZERO_IMAGE_TAG=v0.36.0`, to match the checkout.\nsome batches failed on v0.35.0.\n",
   "docs/src/content/docs/server-mode.md": "Tags: `latest`, `edge` (nightly, newest green main), `v0.36.0`, `0.36` (latest 0.36.x), `<sha>`.\n",
   "deploy/helm/zero/Chart.yaml": "version: 0.1.0\nappVersion: \"0.36.0\"\n",
-  "package.json": "{\n  \"name\": \"x\",\n  \"version\": \"0.36.0\",\n  \"engines\": { \"node\": \"1.2.3\" }\n}\n",
+  "package.json": "{\n  \"name\": \"x\",\n  \"version\": \"0.36.0\",\n  \"engines\": { \"node\": \"1.2.3\" }\n}\n",  "packages/python/pyproject.toml": "[project]\nname = \"0security\"\nversion = \"0.36.0\"\nrequires-python = \">=3.10\"\n",
+  "packages/python/uv.lock": "version = 1\n\n[[package]]\nname = \"0security\"\nversion = \"0.36.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"pytest\"\nversion = \"0.36.0\"\n",
 };
 
 test("pins that were fixed by hand are rewritten by the bump, and --check fails on each while they lag", () => {
@@ -176,6 +177,8 @@ test("pins that were fixed by hand are rewritten by the bump, and --check fails 
   assert.equal(read("docs/src/content/docs/server-mode.md"), "Tags: `latest`, `edge` (nightly, newest green main), `v0.37.0`, `0.37` (latest 0.37.x), `<sha>`.\n");
   assert.equal(read("deploy/helm/zero/Chart.yaml"), "version: 0.1.0\nappVersion: \"0.37.0\"\n", "the chart version is not the app version");
   assert.equal(read("package.json"), handPins["package.json"].replace("\"0.36.0\"", "\"0.37.0\""), "only the top-level version changes");
+  assert.equal(read("packages/python/pyproject.toml"), handPins["packages/python/pyproject.toml"].replace("0.36.0", "0.37.0"), "the Python package follows the npm version");
+  assert.equal(read("packages/python/uv.lock"), handPins["packages/python/uv.lock"].replace("0.36.0", "0.37.0"), "only the 0security entry of uv.lock changes");
 });
 
 test("the ci init snapshot must match the Action pin, and pinAction rewrites it", () => {
