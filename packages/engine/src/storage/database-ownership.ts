@@ -71,6 +71,11 @@ function pidExists(pid: number, probe: (pid: number) => void): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
 }
 
+/** Whether `pid` exists (signal-0 probe; unsure answers count as live). */
+export function pidIsLive(pid: number, deps: DatabaseOwnershipDeps = {}): boolean {
+  return pidExists(pid, deps.probe ?? defaultProbe);
+}
+
 /** True when the record names a live process. Unsure answers count as live. */
 function recordIsLive(record: OwnerRecord, deps: DatabaseOwnershipDeps): boolean {
   if (!pidExists(record.pid, deps.probe ?? defaultProbe)) return false;
