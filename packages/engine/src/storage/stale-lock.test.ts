@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -154,23 +154,6 @@ describe("stale database lock recovery", () => {
     await killAndWait(reader);
     expect(recoverStaleDatabaseLock(db)).toBe(true);
   }, 30_000);
-
-  it("a connection does not remove a lock directory it did not create when it unlocks", () => {
-    const handle = createShimmedDatabase(db);
-    try {
-      handle.exec("CREATE TABLE t (id INTEGER)");
-      handle.exec("BEGIN IMMEDIATE");
-      handle.exec("INSERT INTO t VALUES (1)");
-      // Another process removed this lock as stale and took a new one of its own.
-      rmdirSync(`${db}.lock`);
-      mkdirSync(`${db}.lock`);
-      handle.exec("COMMIT");
-      expect(existsSync(`${db}.lock`)).toBe(true);
-      rmdirSync(`${db}.lock`);
-      handle.exec("INSERT INTO t VALUES (2)"); // its own lock is still released normally
-      expect(existsSync(`${db}.lock`)).toBe(false);
-    } finally { handle.close(); }
-  });
 
   describe("liveness decisions", () => {
     const makeLock = (ageMs = 60_000) => { mkdirSync(`${db}.lock`); backdate(`${db}.lock`, ageMs); };

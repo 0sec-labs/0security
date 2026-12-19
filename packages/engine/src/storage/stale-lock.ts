@@ -13,10 +13,8 @@
 //       answers count as live;
 //   (b) the directory's mtime is older than the threshold (ZERO_DB_STALE_LOCK_MS, default 30 s, minimum 5 s).
 // Removal is rename-aside then rmdir (never recursive), and the renamed directory must be the one that was judged.
-// A connection's own unlock removes the lock directory only when it is the one that connection created (see
-// guardLockDirectory), so a holder whose lock was wrongly judged stale cannot remove the next holder's lock.
 import { currentProcessRecord, listLiveDatabaseOwners, pidIsLive, recordTextIsLive, type DatabaseOwnershipDeps } from "./database-ownership.js";
-import fs, { closeSync, fstatSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { diag } from "../diagnostics/channel.js";
@@ -96,51 +94,6 @@ function liveReaderElsewhere(dbPath: string, deps: DatabaseOwnershipDeps): boole
     else try { rmSync(file, { force: true }); } catch { /* best effort */ }
   }
   return live;
-}
-
-// The VFS takes the lock with fs.mkdirSync and releases it with fs.rmdirSync on the shared node:fs module. For the
-// lock directories of open connections, remember which directory this process created and remove only that one.
-const guarded = new Map<string, number>();
-const created = new Map<string, { dev: number; ino: number }>();
-let patched = false;
-/** Guard `<dbPath>.lock` while a connection is open; returns the unregister function. */
-export function guardLockDirectory(dbPath: string): () => void {
-  const lock = `${dbPath}.lock`;
-  installLockGuard();
-  guarded.set(lock, (guarded.get(lock) ?? 0) + 1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const count = (guarded.get(lock) ?? 1) - 1;
-    if (count > 0) guarded.set(lock, count);
-    else { guarded.delete(lock); created.delete(lock); }
-  };
-}
-function installLockGuard(): void {
-  if (patched) return;
-  patched = true;
-  const mkdir = fs.mkdirSync;
-  const rmdir = fs.rmdirSync;
-  fs.mkdirSync = function (this: unknown, ...args: Parameters<typeof fs.mkdirSync>) {
-    const result = mkdir.apply(this, args);
-    const path = args[0];
-    if (typeof path === "string" && guarded.has(path)) {
-      try { const info = statSync(path); created.set(path, { dev: info.dev, ino: info.ino }); } catch { created.delete(path); }
-    }
-    return result;
-  } as typeof fs.mkdirSync;
-  fs.rmdirSync = function (this: unknown, ...args: Parameters<typeof fs.rmdirSync>) {
-    const path = args[0];
-    if (typeof path === "string" && guarded.has(path)) {
-      const mine = created.get(path);
-      created.delete(path);
-      let info;
-      try { info = statSync(path); } catch { return rmdir.apply(this, args); } // gone: let rmdir report ENOENT
-      if (!mine || info.dev !== mine.dev || info.ino !== mine.ino) return; // another holder's lock: leave it
-    }
-    return rmdir.apply(this, args);
-  } as typeof fs.rmdirSync;
 }
 
 /** Remove the holder file when it still names this process (called when a connection closes). */

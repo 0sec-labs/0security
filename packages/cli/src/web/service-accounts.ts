@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 import { TEAM_NAME } from "@0/engine";
+import { takePidLockFile } from "@0/engine/storage";
 import type { Permission, RoleDefinition } from "../enterprise-bridge.js";
 
 export class ServiceAccountError extends Error {
@@ -106,15 +107,13 @@ export class ServiceAccountStore {
   }
   /** Runs a change under the lock file. `busy` answers when another writer holds it; by default that is an error. */
   #mutate<T>(action: (accounts: StoredAccount[]) => T, busy?: () => T): T {
-    const lock = this.#path + ".lock";
-    let fd: number;
-    try { fd = openSync(lock, "wx", 0o600); }
-    catch {
+    const release = takePidLockFile(this.#path + ".lock");
+    if (!release) {
       if (busy) return busy();
       throw new ServiceAccountError("Service account storage is busy or requires lock recovery; retry after the writer finishes.", 409);
     }
-    try { writeFileSync(fd, String(process.pid)); return action(this.#read()); }
-    finally { closeSync(fd); unlinkSync(lock); }
+    try { return action(this.#read()); }
+    finally { release(); }
   }
   #find(accounts: StoredAccount[], id: string): StoredAccount {
     const account = accounts.find(entry => entry.id === id);
