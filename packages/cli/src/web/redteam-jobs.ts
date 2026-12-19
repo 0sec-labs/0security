@@ -415,8 +415,8 @@ export function configPulls(text: string): boolean {
   if (!/^tracing\s*:/m.test(text)) return false;
   try {
     const raw = parseYaml(text, { maxAliasCount: 20 }) as unknown;
-    const tracing = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>)["tracing"] : undefined;
-    const pull = typeof tracing === "object" && tracing !== null ? (tracing as Record<string, unknown>)["pull"] : undefined;
+    const tracing = typeof raw === "object" && raw !== null ? (raw as { tracing?: unknown }).tracing : undefined;
+    const pull = typeof tracing === "object" && tracing !== null ? (tracing as { pull?: unknown }).pull : undefined;
     return typeof pull === "object" && pull !== null && !Array.isArray(pull);
   } catch { return false; }
 }
