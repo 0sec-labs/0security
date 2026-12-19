@@ -1,9 +1,9 @@
 ---
-title: Threads
+title: Chats
 description: Run a job in the browser app, from the terminal or headless.
 ---
 
-A thread is a saved conversation with the agent. Describe a job; it plans, runs tools and records findings.
+Start a chat to ask the agent to review a change or investigate a finding. The CLI calls a saved conversation a thread.
 
 ## Start the app
 
@@ -15,7 +15,7 @@ Starts the app locally and opens it. No account needed. Flags: `--port` (default
 
 ## Run a thread
 
-1. Press **New thread**. Pick a folder if the job involves local files.
+1. In **AppSec**, select **New chat**. Pick a folder if the job involves local files.
 2. Choose a model under the composer. If the list is empty, see [Models](/models/).
 3. Describe the job, for example "Review this repo for auth bypasses and verify anything you find".
 
@@ -35,7 +35,9 @@ A thread runs shell commands as your user in the chosen folder; an optional sand
 
 ### Saved threads
 
-Saved threads open read-only at `/chats/saved/<id>` and resume when you send a message. ⌘K searches message text and titles. **Settings → Threads** sets idle archiving (off, 7, 14, 30 or 90 days) and helper limits, which a project may only lower:
+Use **Search anything** (⌘K or Ctrl+K) to find a conversation. A saved link at `/chats/saved/<id>` opens the live session if available. Otherwise, send a message to resume the saved conversation.
+
+Set idle archiving under **Settings → Conversations**. Choose off, 7, 14, 30 or 90 days. Projects can lower the following helper limits.
 
 | Limit | Default | Environment override |
 | --- | --- | --- |
@@ -78,5 +80,5 @@ Call it with `0security api`. Pass the token through an environment variable (`-
 ## Related
 
 - [Skills](/skills/): a skill can declare a check that a thread cannot claim Verified without. See [Findings](/findings/#verified-and-not-verified).
-- [Sentinels](/sentinels/): standing threads on a schedule or pull request.
+- [Automations](/sentinels/) run reviews on a schedule or when a pull request changes.
 - [Computers](/computers/): tools run on the host of the computer you use; your model endpoint can still be remote.

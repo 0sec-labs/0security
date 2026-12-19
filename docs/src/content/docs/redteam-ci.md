@@ -1,13 +1,13 @@
 ---
-title: Red-team CI gate
-description: Gate a pipeline on prompt evals and an agent red-team run in five minutes, with a threshold, a regression check against the last run and JUnit output. Templates for GitHub Actions, GitLab CI, Bitbucket Pipelines, Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild. Offline, with ZERO_OFFLINE set.
+title: CI gates for evaluations and security assessments
+description: Compare test results with a baseline, fail builds on regressions and publish JUnit reports.
 ---
 
-This page gets a pipeline from nothing to a gate that fails on a bad prompt change or an agent that obeys an injected instruction. It uses [`redteam evals`](/prompt-evals/) for chat, http and command targets and [`redteam run --config`](/ai-security/#red-team-from-a-config-file) for agents. Both are free and need no account.
+Use [evaluations](/prompt-evals/) to catch changes in answer quality. Add [security assessments](/ai-security/) when you also need to check agent behavior. The templates below run both checks and publish their results separately.
 
-**Offline.** The templates set `ZERO_OFFLINE=1`, so nothing contacts a 0security service. The commands talk only to the endpoints your `redteam.yaml` names through your own environment variables (one request per eval cell, and one judge request per `llm-rubric` assertion if you opt into a model judge). Without `ZERO_OFFLINE`, `redteam run --config` asks 0security Cloud for extra scenarios for agent targets with kits, unless the config sets `remote: false` or a generation model of your own (see [Data flow](/data-flow/#hosted-generation-on-by-default)).
+**Network access.** Live tests contact the targets and judges you configure. Set `ZERO_OFFLINE=1` to disable [hosted scenario generation](/data-flow/#hosted-generation-on-by-default). Check the environment settings in your chosen template before running it.
 
-Agent and command targets run in the OS sandbox where the runner has one (bubblewrap on Linux); otherwise pass `--unsafe-no-isolation` on a disposable runner, or run the job in a container. See [Agent isolation and what a pass means](/redteam-isolation/) for what the sandbox blocks and what a clear result does not prove.
+**Runner isolation.** Agent and command targets can execute code. Check [what the sandbox blocks](/redteam-isolation/) before enabling them. Use a disposable, isolated runner for templates that disable the sandbox.
 
 ## What the exit code means
 

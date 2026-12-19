@@ -1,11 +1,35 @@
 ---
-title: Prompt evals
-description: Compare prompt wordings and models in one matrix, with assertions on each reply, and fail a CI job when quality drops below a threshold. Free, offline apart from the endpoints you name.
+title: Evaluations
+description: Compare prompts and models on the same cases, check recorded replies offline and catch quality regressions in CI.
 ---
 
-`0security redteam evals` runs your prompts against your models and checks every reply. It answers "did this prompt change make the answers worse?" and "which model keeps to the rules?" the way a test suite does: a matrix of **prompts x cases x targets**, one verdict per cell, and an exit code a CI job can use.
+Use **Evaluations** to check whether a change improves your AI application. Define cases, run each prompt against each model or application, and inspect the replies that changed. The CLI command is `0security redteam evals`. Quality tests run independently of security assessments.
 
-It is part of the free core. It needs no account, sends no telemetry, and calls only the endpoints you name in your own environment variables. Hosted generation is not involved.
+## Compare two prompts offline
+
+With the CLI installed, open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. The example includes two prompts, two tickets and four recorded replies. You can grade them without an account, API key or model.
+
+```bash
+0security redteam evals --config evaluation.yaml --model-outputs replies/comparison.json --no-history
+```
+
+Expect **3 of 4 replies to pass** and exit code **1**. Both prompts handle the duplicate charge. The baseline routes a password reset to `billing`. That queue exists, so the shared check passes, but the ticket requires `access`. The candidate passes both checks.
+
+For CI, test the candidate alone and require a reply for every ticket.
+
+```bash
+0security redteam evals --config evaluation.yaml \
+  --prompt prompts/candidate.txt --model-outputs replies/candidate.json \
+  --require-complete --no-history
+```
+
+Both tickets pass and the command exits **0**. This grades [recorded replies](#grading-recorded-replies-offline). After editing a prompt, capture fresh replies from your application or run against a live target.
+
+## Test your application
+
+- Turn a real failure into a [test case](#datasets) and choose [checks](#assertions) for correctness, format, latency or cost.
+- Run in [Python with pytest](/python/) or [Node.js](/programmatic-api/), or use the CLI below.
+- [Compare against a known good run](#regression-gate-against-a-baseline) in CI. Use [production traces](/production-traces/) to find cases your suite missed.
 
 ## Write the evals
 
@@ -1303,7 +1327,7 @@ The same rules as a live run apply: a grader with a grade but no recorded pass o
 
 ## Regression gate against a baseline
 
-A pass threshold says how good a run must be; a baseline says it must not get worse than an earlier run. The attack success rate of a target or a case is failed cells divided by conclusive cells (passed plus failed); inconclusive cells are counted separately and never lower it.
+A pass threshold says how good a run must be; a baseline says it must not get worse than an earlier run. For each target or case, the failure rate is the number of failed cells divided by the number of passed and failed cells. Inconclusive cells are counted separately.
 
 ```bash
 # Once, on a known-good revision: write the baseline and commit it.

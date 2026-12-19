@@ -1,18 +1,26 @@
 ---
 title: Quickstart
-description: "0security is open-source software to deploy persistent AI security agents that find and fix security risks across any tech stack, work with any model, and run anywhere."
+description: "Review code for security risks, compare AI outputs and test agent behavior before you merge. Run 0security locally or in CI."
 template: doc
 prev: false
 head:
   - tag: title
-    content: "0security Docs: Build and Run Security Agents"
+    content: "0security Docs: Code Security and AI Testing"
   - tag: meta
     attrs:
       name: description
-      content: "0security is open-source software to deploy persistent AI security agents that find and fix security risks across any tech stack, work with any model, and run anywhere."
+      content: "Review code for security risks, compare AI outputs and test agent behavior before you merge. Run 0security locally or in CI."
 ---
 
-import { Tabs, TabItem, Steps } from "@astrojs/starlight/components";
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+
+0security is an open-source toolkit for code security and AI testing. Pick a workspace from the top left of the console.
+
+| Workspace | First task |
+| --- | --- |
+| **AppSec** | [Review a change](/threads/) and check the evidence behind each [finding](/findings/). |
+| **AI Evaluations** | [Compare two prompts](/prompt-evals/) on the same inputs. Check which answers got worse, even when the overall score improved. |
+| **AI Security** | [Inspect model files](/ai-security/#check-model-files) or review what an agent can access. |
 
 ## Install
 
@@ -45,6 +53,35 @@ import { Tabs, TabItem, Steps } from "@astrojs/starlight/components";
   </TabItem>
 </Tabs>
 
+## Try the console
+
+Run `0security` to open the local console. You can explore the evaluation example without connecting a model.
+
+- **Compare answers.** Select **AI Evaluations → Evaluations → View example**. Turn on **Changed verdicts only**. Check where the candidate sends a password reset request. [Run a comparison from the CLI](/prompt-evals/).
+- **Review code.** Connect a [model](/models/) in Settings. In **AppSec**, choose **New chat**, pick your folder and ask for a review of your changes. Open **Findings** to inspect the evidence.
+- **Check model files.** Choose **AI Security → Model scans** and enter a file or folder inside the project. [Learn what the scanner checks](/ai-security/#check-model-files).
+
+Only test systems you own or have permission to assess. Live tests can send data to configured services. [Review data flows](/data-flow/) before using sensitive examples.
+
+## Scan from the terminal
+
+```bash
+export OPENAI_API_KEY=...
+0security scan ./your-repo
+0security findings list
+```
+
+Export with `--format sarif` or `--format json`. See [Pull request checks](/ci/) and the [CLI reference](/commands/).
+
+To [check dependencies](/dependency-audit/), generate a software bill of materials and scan it.
+
+```bash
+0security sbom generate . -o sbom.cdx.json
+0security sbom check sbom.cdx.json
+```
+
+## Manage your installation
+
 ### Install a specific version
 
 ```bash
@@ -68,66 +105,13 @@ Foxguard needs glibc 2.34 or newer. On Alpine or older Linux use the container i
 
 Delete `~/.0/bin` (or `INSTALL_DIR`) and the `# 0.security CLI` block in your shell startup files.
 
-## Update
+### Update
 
 ```bash
 0security config doctor upgrade
 ```
 
 Verifies the checksum, then replaces the binary. Update checks: [configuration](/configuration/#update-checks).
-
-## Start your first thread
-
-<Steps>
-
-1. Run `0security`. The app opens at `http://127.0.0.1:48123`; no account needed.
-
-2. Open **Settings → Models** and add a provider key or sign in.
-
-3. Press **New thread**, pick a folder and describe the job, for example "Review this folder for injection bugs". See [Threads](/threads/).
-
-4. Open **Findings**. See [Findings](/findings/).
-
-</Steps>
-
-:::caution
-Only point 0 at systems you own or are authorized to test.
-:::
-
-## Scan from the terminal
-
-```bash
-export OPENAI_API_KEY=...
-0security scan ./your-repo
-0security findings list
-```
-
-Export with `--format sarif` or `--format json`. See [Pull request checks](/ci/) and the [CLI reference](/commands/).
-
-Dependencies ([Dependency audit](/dependency-audit/)):
-
-```bash
-0security sbom generate . -o sbom.cdx.json
-0security sbom check sbom.cdx.json
-```
-
-## What 0 does and does not do
-
-0 covers code, dependencies and SBOM, AI apps and agents (LLM apps, MCP servers, agent configuration), infrastructure and CI configuration, and built artifacts. It triages findings, opens fix pull requests and produces evidence.
-
-It does not attack running applications on its own. Only `0security probe` (model and agent endpoints) and `0security scan --scanner nuclei --target-url` (Nuclei, which you install) send traffic to a live target, and both refuse unconfirmed hosts. See [probe](/commands/#probe) and [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
-
-## The words 0 uses
-
-| Term | Meaning |
-| --- | --- |
-| Thread | A conversation with the agent. You describe a job, and it plans, runs tools and records findings. See [Threads](/threads/). |
-| Sentinel | A named, standing job. It runs on a schedule, on a pull request or by hand. See [Sentinels](/sentinels/). |
-| Computer | The machine where threads run: this one, a VM or a remote server. See [Computers](/computers/). |
-| Folder | The directory a thread works in. |
-| Skill | A folder of instructions the agent loads when a task needs it. It is not code. See [Skills](/skills/). |
-| Extension | An installable git folder, pinned to a commit. It can bundle skills, scripts, MCP servers and a connection. See [Extensions](/extensions/). |
-| Finding | A security issue with evidence. A finding without reproduced evidence is a lead. See [Findings](/findings/). |
 
 ## Troubleshooting
 
