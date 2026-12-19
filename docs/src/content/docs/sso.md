@@ -14,6 +14,8 @@ A shared console ([server mode](/server-mode/#teams)) can let members sign in wi
 
 Both need the console's public address: the callback or ACS URL must use the console's own origin (`--public-url` in server mode).
 
+To create, update and disable accounts from Okta or Entra instead of (or before) first sign-in, use [SCIM provisioning](/server-mode/#provision-accounts-with-scim) with the `scim` license feature. SCIM accounts have no password; the first OIDC sign-in links one by verified email.
+
 ## What 0 checks
 
 **OIDC.** Authorization code flow with PKCE (S256), a one-use `state` bound to the browser that started the sign-in, and a `nonce`. The ID token must be signed by a key from the provider's published JWKS with RS256 or ES256 (never `none`, never an HMAC), name this issuer and this client ID as audience (with several audiences, `azp` must be this client), and be at most ten minutes old. Scopes requested: `openid profile email`, plus any you list in `scopes`.

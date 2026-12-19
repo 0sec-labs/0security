@@ -429,7 +429,30 @@ SCIM sees only accounts it created. They have no password and sign in through OI
 
 When the provider deactivates or deletes an account, 0 disables it, ends its sessions and revokes the findings API keys it created. It refuses to disable the last account that can manage users. Disabling always works; creating, editing and re-enabling stop after license grace.
 
-Supported: `Users`, `Groups`, `filter`, paging (max 200). Not supported: bulk, sort, ETags, password changes. Okta and Entra ID request shapes are handled but untested against a live tenant.
+Supported: `Users`, `Groups`, `filter`, paging (max 200). Not supported: bulk, sort, ETags, password changes.
+
+Request shapes from Okta and Microsoft Entra ID documentation are exercised in automated tests (discovery, filter-before-create, create, PATCH profile and membership, soft-delete and restore, hard delete). They have not been run against a live Okta or Entra tenant.
+
+#### Okta
+
+Documented from Okta's SCIM 2.0 documentation, not tested against a real Okta tenant.
+
+1. In **Members**, create a SCIM token named for this Okta app; copy the base URL (`https://your-host/scim/v2`) and the bearer token.
+2. In Okta, create a SCIM 2.0 app (or enable provisioning on an existing one). Set the SCIM connector base URL to that path, authentication to HTTP Header, and paste the bearer token.
+3. Turn on Create Users, Update User Attributes and Deactivate Users. Enable Push Groups if you map groups to roles.
+4. Unique identifier / matching attribute: `userName`. Map Okta email to `userName` and to the primary work email.
+5. Assign people or groups to the app. Okta looks up `userName` before create, PATCHes profile changes (including replace without a path), sets `active` false on deprovision, and pushes group membership with remove-then-add member operations.
+
+#### Microsoft Entra ID
+
+Documented from Microsoft's SCIM tutorial, not tested against a real Entra tenant.
+
+1. Create a SCIM token as above; the Tenant URL is `https://your-host/scim/v2` and the Secret Token is the bearer token.
+2. In Entra, **Enterprise applications → New application → Create your own application** (integrate any other app), then **Provisioning → Automatic**. Set the Admin Credentials to that Tenant URL and Secret Token, and test the connection.
+3. Map the matching attribute (often `externalId` ← `mailNickname`, or `userName` ← UPN). Enable Create, Update and Delete for users; enable groups if you use `scim.groupRoles`.
+4. Start provisioning. Entra filters on the joining attribute before create, PATCHes with capitalised `op` values (`Add`, `Replace`, `Remove`), may send `active` as the strings `"True"` / `"False"`, and lists groups with `excludedAttributes=members`. Soft-delete sets `active` false (the account stays listed); a hard delete removes it from SCIM listings.
+
+Pair SCIM with [OIDC sign-in](/sso/) so provisioned accounts can sign in: the first OIDC sign-in links by verified email.
 
 ## Teams and enterprise
 

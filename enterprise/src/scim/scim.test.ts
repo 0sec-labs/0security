@@ -12,6 +12,8 @@ describe("filter", () => {
     expect(match(FILTERS.caseInsensitiveAttribute, { userName: "john" })).toBe(true);
     expect(match('userName eq "other"', RFC7643_8_2_FULL_USER)).toBe(false);
     expect(match(FILTERS.entraExternalId, { externalId: "jyoung" })).toBe(true);
+    expect(match(FILTERS.entraExternalIdUnquoted, { externalId: "jyoung" })).toBe(true);
+    expect(match('userName eq test.user@okta.local', { userName: "test.user@okta.local" })).toBe(true);
     expect(match(FILTERS.entraGroupName, { displayName: "Test SCIMv2" })).toBe(true);
   });
 
@@ -107,17 +109,30 @@ describe("patch: identity provider shapes", () => {
   it("Entra: capitalised op names, active as a boolean or as a string", () => {
     expect(applyPatch(user, ENTRA.disableUser, { booleanAttributes: ["active"] }).active).toBe(false);
     expect(applyPatch(user, ENTRA.disableUserWithStringBoolean, { booleanAttributes: ["active"] }).active).toBe(false);
+    expect(applyPatch(user, ENTRA.reactivateUser, { booleanAttributes: ["active"] }).active).toBe(true);
     expect(() => applyPatch(user, { Operations: [{ op: "Replace", path: "active", value: "maybe" }] }, { booleanAttributes: ["active"] })).toThrow("true or false");
+  });
+
+  it("Entra: multi-valued email and displayName updates in one PATCH", () => {
+    const patched = applyPatch(user, ENTRA.updateUserAttributes);
+    expect(patched).toMatchObject({
+      displayName: "givenName updatedFamilyName",
+      name: { familyName: "updatedFamilyName", givenName: "Barbara" },
+      emails: [{ value: "updatedEmail@microsoft.com", type: "work", primary: true }, { value: "babs@jensen.org", type: "home" }],
+    });
   });
 
   it("Entra: add and remove members with the members as the value", () => {
     const added = applyPatch({ ...RFC7643_8_4_GROUP, members: [] }, ENTRA.addMember);
     expect(added.members).toEqual([{ $ref: null, value: "f648f8d5ea4e4cd38e9c" }]);
     expect(applyPatch(added, ENTRA.removeMember).members).toEqual([]);
+    expect(applyPatch(RFC7643_8_4_GROUP, ENTRA.renameGroup).displayName).toBe("updatedDisplayName");
   });
 
   it("Okta: replace without a path and an object value, remove then add a member, rename a group", () => {
     expect(applyPatch(user, OKTA.deactivateUser, { booleanAttributes: ["active"] }).active).toBe(false);
+    expect(applyPatch(user, OKTA.reactivateUser, { booleanAttributes: ["active"] }).active).toBe(true);
+    expect(applyPatch(user, OKTA.updateProfile).displayName).toBe("Test User Updated");
     const group = applyPatch({ ...RFC7643_8_4_GROUP, members: [{ value: "89bb1940-b905-4575-9e7f-6f887cfb368e" }] }, OKTA.removeThenAddMember) as { members: Array<{ value: string }> };
     expect(group.members.map((m) => m.value)).toEqual(["23a35c27-23d3-4c03-b4c5-6443c09e7173"]);
     expect(applyPatch(RFC7643_8_4_GROUP, OKTA.renameGroup).displayName).toBe("Test SCIMv2");

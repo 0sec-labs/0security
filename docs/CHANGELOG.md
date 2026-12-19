@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+- SCIM filters accept unquoted comparison values (the form Entra's Learn samples use, for example `externalId eq jyoung`). Automated tests walk the full Okta and Entra provisioning sequences from those vendors' documentation (discovery, filter-before-create, create, PATCH profile and groups, soft-delete and restore, hard delete). Server-mode docs cover Okta and Entra SCIM setup; live tenants are still not verified.
+
 ### Added
 - Proof loop for red-team findings (#1437): `0security redteam proof reproduce|fix|verify|show|list|export|link` and a console proof page (`/redteam/proofs/:id`, opened from a failing result). Reproduce re-sends the exact attack N times (default 5) and records the rate, transcripts and canary hits; a fix (hardened prompt from `redteam harden`, guardrail config or a diff) is recorded with what changed; the re-attack sends the attack plus deterministic variants and the benign control set. The status (`reported`, `reproduced`, `not-reproduced`, `fix-applied`, `verified-fixed`, `regressed`) is worked out from the recorded grades only, never from reply text; verified fixed needs zero successes and no over-refusal rise. `export --sign` reuses the evidence signing of `redteam compliance`. Run reports show a proof badge per test, and code findings show linked proofs. See the Proof loop docs page.
 - Python package and pytest plugin (#1433): `packages/python`, distributed as `0security` and imported as `zerosecurity`, standard library only. `check`, `judge`, `run_evals` and `run_redteam` drive the installed `0security` CLI with `--format json`; a Python function can be a target, served to the CLI on 127.0.0.1 with a random bearer token for the length of one call; `assert_eval` fails a pytest test on any failed or inconclusive check. Not on PyPI yet: install it from the repository. See the Python docs page.
