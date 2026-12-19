@@ -716,8 +716,12 @@ describe("folders and SARIF", () => {
     // A space, "#" and "%" in a name would otherwise be read as a broken path, a fragment and an escape.
     expect(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3" }))).toBe("my%20models/review%20%231%25.pkl");
     expect(new URL(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3" })), "file:///repo/").pathname).toBe("/repo/my%20models/review%20%231%25.pkl");
-    // Windows separators and a drive letter keep their form; a remote source label is left as it is.
+    // Windows separators and a drive letter keep their form.
     expect(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3", uri: () => "C:\\scan\\my models\\a.pkl" }))).toBe("C:/scan/my%20models/a.pkl");
+    // A remote label keeps its scheme, "@revision" and ":tag"; the file name appended to it is encoded like a local one.
     expect(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3", uri: () => "hf://owner/name/model.pkl" }))).toBe("hf://owner/name/model.pkl");
+    expect(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3", uri: () => "hf://owner/name@main/review #1%.pkl" }))).toBe("hf://owner/name@main/review%20%231%25.pkl");
+    expect(new URL(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3", uri: () => "hf://owner/name@main/review #1%.pkl" }))).hash).toBe("");
+    expect(uriOf(modelScanToSarif(files, { toolVersion: "1.2.3", uri: () => "oci://registry.example:5000/repo:v1/model.pkl" }))).toBe("oci://registry.example:5000/repo:v1/model.pkl");
   });
 });
