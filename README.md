@@ -7,10 +7,10 @@
   </a>
 </p>
 
-<h1 align="center">Code security and AI testing</h1>
+<h1 align="center">Open-source code security and AI testing</h1>
 
 <p align="center">
-  0security is an open-source toolkit for reviewing code changes, comparing prompts and models, and red teaming AI applications and agents. Run it locally or in CI.
+  Review code changes, compare prompts and models, and red team AI applications and agents. Run 0security locally or in CI.
 </p>
 
 <p align="center">
@@ -26,15 +26,16 @@
   <a href="https://0.security/enterprise/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/enterprise-button-dark.svg"><img src="docs/assets/readme/enterprise-button-light.svg" alt="Enterprise" height="48"></picture></a>
 </p>
 
-## Choose a workspace
-
-| Workspace | What you can do |
-| --- | --- |
-| **AppSec** | [Review code](https://docs.0.security/findings/) written by developers or coding agents, verify fixes, [audit dependencies](https://docs.0.security/dependency-audit/) and review [post-quantum readiness](packages/foxguard/README.md#security-modes) with Foxguard. |
-| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
-| **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
-
-For a refund assistant, AppSec checks who can issue a refund. AI Evaluations compares how accurately two models explain the refund policy. AI Security tests whether the assistant can be persuaded to issue a refund without approval.
+<p align="center">
+  <a href="#quick-start">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/evaluations-dark.png">
+      <img src="docs/assets/readme/evaluations-light.png" alt="Support ticket evaluation. The candidate passes three cases instead of two, but now misroutes password resets." width="900">
+    </picture>
+  </a>
+  <br>
+  <sub>The new prompt scores higher. It also misroutes password reset requests. See both before you ship.</sub>
+</p>
 
 ## Quick start
 
@@ -42,7 +43,7 @@ For a refund assistant, AppSec checks who can issue a refund. AI Evaluations com
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-Run `0security` (or `0`) in your project to open the console. Switch workspaces in the upper left. [Windows, Docker and source installs](https://docs.0.security/)
+Run `0security` (or `0`) in your project to open the console. To try the example above without an API key, select **AI Evaluations → Evaluations → View example**. [Windows, Docker and source installs](https://docs.0.security/)
 
 ### Review code
 
@@ -70,6 +71,14 @@ For your app, include both requests the assistant should refuse and ones it shou
 ```
 
 The command exits with `0` when the configured thresholds are met, `1` when a target falls short, and `2` when the run is inconclusive.
+
+## Choose a workspace
+
+| Workspace | What you can do |
+| --- | --- |
+| **AppSec** | [Review code](https://docs.0.security/findings/) written by developers or coding agents, verify fixes, [audit dependencies](https://docs.0.security/dependency-audit/) and review [post-quantum readiness](packages/foxguard/README.md#security-modes) with Foxguard. |
+| **AI Evaluations** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. Review quality, latency and cost where available. [Generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model), inspect regressions and promote or roll back a version. |
+| **AI Security** | [Red team](https://docs.0.security/ai-security/#red-team-from-a-config-file) a model directly, an application through its API or an agent that uses tools. [Inspect model files](https://docs.0.security/ai-security/#check-model-files) and review agent permissions. |
 
 ## See a code review
 
