@@ -8,6 +8,7 @@ import {
   PostgresCollaborationRoomStore,
   PostgresCounterStore,
   PostgresFindingsAccessKeyStore,
+  PostgresFindingsRecordStore,
   PostgresJobQueue,
   PostgresScimStore,
   PostgresSessionStore,
@@ -22,11 +23,13 @@ import {
 } from "@0/enterprise";
 import {
   AUDIT_CHAIN_KIT,
+  FINDINGS_RECORD_KIT,
   type AuditLogStore,
   type AuthStateStore,
   type CollaborationRoomStore,
   type CounterStore,
   type FindingsAccessKeyStore,
+  type FindingsRecordStore,
   type ScimStore,
   type SessionStore,
   type TeamUserStore,
@@ -145,4 +148,21 @@ export async function openHaRuntime(env: NodeJS.ProcessEnv = process.env, option
   const opened = await openPool(env, schema ? { schema } : {});
   if (!opened) return null;
   return new HaRuntime(opened.pool, { label: opened.label, migrated: opened.migrated, ...runtimeOptions });
+}
+
+export interface HaFindingsRecordHandle {
+  /** The shared findings record: scans, findings, verdicts and triage history of every replica. */
+  store: FindingsRecordStore;
+  label: string;
+  migrated: number[];
+  close(): Promise<void>;
+}
+
+/** Open the shared findings record in the shared database the environment names, or null when none is named. */
+export async function openHaFindingsRecord(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } = {}): Promise<HaFindingsRecordHandle | null> {
+  const opened = await openPool(env, options);
+  if (!opened) return null;
+  // The assignment is the compile-time proof that the Postgres store matches the open-engine interface.
+  const store: FindingsRecordStore = new PostgresFindingsRecordStore(opened.pool, FINDINGS_RECORD_KIT);
+  return { store, label: opened.label, migrated: opened.migrated, close: () => opened.pool.end() };
 }

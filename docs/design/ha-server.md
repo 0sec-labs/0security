@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 in progress (team accounts, SCIM, audit and file-backed stores), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 in progress (team accounts, SCIM, audit and file-backed stores), phase 4 in progress (the shared findings record), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -144,6 +144,17 @@ A replica that creates an event writes it, then runs `NOTIFY` on a channel. Ever
 
 A live Thread has an in-process agent runtime, so one replica owns it at a time. The owner holds a lease row. A request for a Thread that another replica owns is routed there: the load balancer uses a cookie hash for stickiness, and a replica that receives a request it does not own forwards it to the owner. When the owner dies, the lease lapses and any replica resumes the Thread from the stored transcript. The interrupted turn is lost and shown as such. This is the hardest part, which is why it comes late.
 
+### Findings database (phase 4)
+
+The drizzle repositories are synchronous and have about 64 callers, including the scan loop, which writes each finding as it is found. Making every one of them async is the 4 to 6 weeks in the phase table. It is also not needed to share findings, so phase 4 uses a narrower boundary:
+
+- **Writers stay local and synchronous.** Scans, agents, Threads and imports keep writing to the replica's own SQLite files, the main database and one per run. `run-storage.ts` already treats these as execution state. Single-node mode does not change at all.
+- **Postgres holds the record.** With a shared database, a replica publishes what its local databases record into `zero_ha_findings_record`: one row per scan, finding, verdict and triage history entry, keyed by kind and ID, with the SQLite row as JSON. A local outbox (a table and triggers that the replica adds to each local database it publishes) lists changed rows in the same transaction as the change. The publisher sends everything the outbox lists in one Postgres transaction, so a scan and its findings arrive together.
+- **One writer at a time.** Every write to the record takes `pg_advisory_xact_lock` on one key and stamps each row it changes with the next value of a sequence. Holding the lock until commit makes commit order match sequence order, so a reader that has seen sequence N has seen everything below N.
+- **Triage belongs to the record.** Triage and workflow columns of a published row are never overwritten by a later publish. A new row of a known family takes the family's current decision, as `saveFinding` does locally. Triage and workflow changes from the console go to Postgres by fingerprint, under the same lock, with the history row in the same transaction. Two replicas that triage one family at once are applied one after the other; the history shows both, in order.
+- **Reads come from a local copy.** Each replica keeps a read copy of the record in its own SQLite file (`ha/findings-record.db`) and pulls rows past its sequence cursor before each findings read and every 2 seconds. The cursor is stored in the same SQLite transaction as the rows. All existing read code runs on this copy unchanged. Triggers refuse every write to the copy except the pull, so a route that was not moved fails loudly instead of writing a change that no other replica sees.
+- **What is shared:** the Findings view (families, scans, scan findings, family detail), triage, workflow, triage history and the findings read API. **Refused with a shared database:** findings-server upload, delete and retention, and impact assessment edits, each with a 409 that names the reason. Other finding edits write the replica's own database and reach the record through its outbox, or fail on the copy. Learning stays local: its writes run inside the workflow store's transactions, which move in phase 3.
+
 ## Minimal topology
 
 - 2 or more replicas of the same image, behind a load balancer with TLS.
@@ -162,7 +173,7 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 1 | `SessionStore` interface, SQLite store, Postgres store, migrations, license gate, contract tests | Not wired to the server yet. Proves the approach. | 1 week, done |
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
 | 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM and audit wired; findings keys, collaboration and webhook secret stores shipped on the bridge; Sentinel and workflow stores still open) |
-| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks |
+| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history; uploads, deletes, retention, finding edits, case graph and learning still open) |
 | 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks |
 | 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks |
@@ -257,3 +268,19 @@ Tests: a fake pool for resignation and repeated calls; real PostgreSQL for a dra
 ### Docs as built
 
 The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness) and what stays on each replica (findings, accounts, audit, Sentinels). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
+
+### Shared findings record as built (phase 4, first part)
+
+- Engine: `storage/findings-record.ts` holds the `FindingsRecordStore` interface, the rules both stores apply (`FINDINGS_RECORD_KIT`: keep the record's decision on publish, inherit it for a new row, triage and workflow patches) and an in-memory store. `repositories/record-repository.ts` adds the outbox and the read copy's guard. Neither runs in single-node mode: a database gets the outbox only when a replica with a shared database publishes it.
+- Enterprise: migration 8 creates `zero_ha_findings_record` and its sequence. `PostgresFindingsRecordStore` in `enterprise/src/ha/postgres-findings-record.ts`. Rows are JSON text, not JSONB, because captured responses can hold NUL characters.
+- Bridge and server: `openHaFindingsRecord` in `ha-bridge.ts`. Server mode publishes and pulls at start (a failure stops the start) and every 2 seconds. `web/findings-record-sync.ts` does both; `web/findings-service.ts` points the Findings view at the read copy. Triage and workflow routes write to the record. Upload, delete and retention answer 409 with a shared database; so do impact assessment edits.
+- Tests: `ha-findings-record.test.ts` runs the store contract and two replicas (scan on A, list, open and triage on B over HTTP, A's rescan keeps the decision; concurrent triage from both; refused writes) on the in-memory store and on PostgreSQL when `ZERO_TEST_POSTGRES_URL` is set. Removing the advisory lock or the decision-keeping merge fails them.
+
+Left in phase 4:
+
+- Findings-server upload, delete and retention on the record. Upload needs the "already known in this repository" check to run there; delete needs a tombstone so a later publish does not bring rows back.
+- Finding edits that act on the owning database (impact assessment, source verification and remediation results, reproduction): today they write the replica's own database, which publishes them, or are refused on the copy.
+- Scan events, work items, artifacts and the case graph. The dashboard's case and queue panels still read the replica's own database.
+- Local deletes (`db reset`, scan delete) do not remove rows from the record.
+- Learning. Its writes run inside the workflow store's transactions, so it moves with that store.
+- The findings API reads the record, which also holds run-database findings; on one node it reads only the main database.

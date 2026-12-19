@@ -7,7 +7,9 @@ Preview. Replicas share coordination, not data: do not use them for production a
 
 Shared in the database: the scheduler role (one replica starts Sentinel triggers), the job queue (nothing enqueues work yet) and readiness (`/readyz` is 503 without the database).
 
-Not shared (each replica's volume): findings, scans, reports, Threads, accounts, SCIM tokens, API keys, the audit log, Sentinels and sign-in sessions.
+Shared findings: each replica publishes the scans, findings, verdicts and triage history it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. With a shared database, findings-server uploads, finding deletes, retention and edits to a finding's details (such as its impact assessment) answer 409 until they are shared too.
+
+Not shared (each replica's volume): scan event timelines, reports, Threads, accounts, SCIM tokens, API keys, the audit log, Sentinels and sign-in sessions.
 
 ## Requirements
 

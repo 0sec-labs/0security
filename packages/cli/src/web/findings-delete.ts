@@ -6,7 +6,7 @@
 // repositories gets 404 for a finding or repository outside its scope, the same answer as for one that does not exist.
 // Deleting stays possible after a license expires (stored data is the customer's); without any license there is nothing to delete.
 import { FindingsAccessError } from "./findings-access-tokens.js";
-import { findingsServiceFor } from "./findings-service.js";
+import { NOT_SHARED_YET, findingsServiceFor, sharedFindings } from "./findings-service.js";
 import { scopeFilterFor } from "./findings-scope.js";
 import { audit } from "./audit.js";
 import type { TeamIdentity } from "./team-auth.js";
@@ -41,6 +41,7 @@ export interface FindingsDeleteContext {
 export async function handleFindingsDeleteRequest(url: URL, route: FindingsDeleteRoute, context: FindingsDeleteContext): Promise<{ status: number; data: unknown }> {
   if (!canReadFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
   if (!canDeleteFindings(context.account)) throw new FindingsAccessError("Only workspace owners can delete findings from the findings server.", 403);
+  if (sharedFindings()) throw new FindingsAccessError(NOT_SHARED_YET, 409);
   const inScope = scopeFilterFor(context.account) ?? (() => true);
   const shared = findingsServiceFor(context.dbPath).sources().sources[0]!;
 
@@ -82,6 +83,7 @@ export async function handleFindingsApiDelete(method: string, url: URL, credenti
 
 /** Run the retention job once: remove ingested findings last seen before the cutoff. Writes an audit row when it removed anything. */
 export async function pruneFindingsServer(dbPath: string | undefined, days: number, cutoffMs: number): Promise<{ findings: number; families: number; uploads: number }> {
+  if (sharedFindings()) throw new FindingsAccessError(`Findings retention: ${NOT_SHARED_YET}`, 409);
   const shared = findingsServiceFor(dbPath).sources().sources[0]!;
   const removed = await shared.withDatabase("write", db => db.pruneIngestedFindings(cutoffMs));
   if (removed.findings > 0 || removed.uploads > 0) {

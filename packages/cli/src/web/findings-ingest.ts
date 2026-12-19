@@ -9,7 +9,7 @@ import { locationLabel, normalizeAttackCategory, parseSarif, redactEvidence, typ
 import type { IngestFindingsResult } from "@0/engine/storage";
 import { FindingsAccessError } from "./findings-access-tokens.js";
 import { WebRequestError } from "./dashboard-http.js";
-import { findingsServiceFor } from "./findings-service.js";
+import { NOT_SHARED_YET, findingsServiceFor, sharedFindings } from "./findings-service.js";
 import { emitFindingsCreated, emitSeverityChanges } from "./outbound-webhook-events.js";
 import {
   INGEST_LIMITS, IngestError, findingsServerMessage, hasFindingsServer, ingestDigest, ingestFingerprint, parseIngestBody, parseIngestLabels,
@@ -106,6 +106,8 @@ export interface IngestReply { status: number; data: IngestFindingsResult & { re
 export async function handleFindingsIngest(req: Pick<IncomingMessage, "headers" | "method"> & IncomingMessage, url: URL, credential: { name: string }, dbPath: string | undefined): Promise<IngestReply> {
   if (req.method !== "POST") throw new FindingsAccessError("Send findings with POST.", 405);
   if (!hasFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
+  // Each upload is checked against the findings already known; with replicas that check must run on the shared record.
+  if (sharedFindings()) throw new FindingsAccessError(NOT_SHARED_YET, 409);
   let labels, body, parsed;
   try {
     labels = parseIngestLabels(url.searchParams, credential.name);

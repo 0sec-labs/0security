@@ -190,6 +190,22 @@ export const MIGRATIONS: readonly Migration[] = [
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`,
   },
+  {
+    version: 8,
+    name: "shared findings record",
+    sql: `CREATE SEQUENCE IF NOT EXISTS zero_ha_findings_record_seq;
+    CREATE TABLE IF NOT EXISTS zero_ha_findings_record (
+      kind TEXT NOT NULL CHECK (kind IN ('scan', 'finding', 'verdict', 'history')),
+      id TEXT NOT NULL,
+      fingerprint TEXT,
+      row TEXT NOT NULL,
+      seq BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (kind, id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS zero_ha_findings_record_by_seq ON zero_ha_findings_record(seq);
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_record_family ON zero_ha_findings_record(fingerprint) WHERE kind = 'finding';`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */
