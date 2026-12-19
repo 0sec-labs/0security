@@ -65,12 +65,14 @@ export async function handleScanLedgerRequest(
         if (!Array.isArray(body.excludeBatches) || body.excludeBatches.length > 10_000 || body.excludeBatches.some(n => !Number.isSafeInteger(n) || (n as number) < 0)) throw new WebRequestError("excludeBatches must be a list of batch numbers.", 400);
         excludeBatches = new Set(body.excludeBatches as number[]);
       }
-      const { claim, reason } = coordinator.claimOutcome({ scanId: route.scanId, ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}), ...(excludeBatches ? { excludeBatches } : {}) });
+      const { claim, reason, retryAfterMs } = coordinator.claimOutcome({ scanId: route.scanId, ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}), ...(excludeBatches ? { excludeBatches } : {}) });
       // "Reserved" tells a worker to wait for live leases to give money back. With none live, nothing will: say so, so a
       // remote worker (which cannot see the others) stops instead of polling forever.
       const shown = reason === "budget_reserved" && ledger.activeLeases(route.scanId).length === 0 ? "budget_exhausted" : reason;
       json(res, 200, {
         ...(shown ? { reason: shown } : {}),
+        // Remaining shared rate-limit pause: every worker waits this long before claiming again.
+        ...(shown === "rate_limited" && retryAfterMs !== undefined ? { retryAfterMs } : {}),
         claim: claim
           ? {
               batch: claim.batch,
@@ -112,10 +114,14 @@ export async function handleScanLedgerRequest(
       unitIds?: string[];
       failureCause?: string;
       permanent?: unknown;
+      retryAfterMs?: unknown;
       findings?: unknown;
     }>(req, RESULT_BODY_MAX_BYTES);
     if (typeof body.leaseId !== "string" || !body.leaseId) throw new WebRequestError("leaseId is required.", 400);
     if (typeof body.reviewed !== "boolean") throw new WebRequestError("reviewed is required.", 400);
+    if (body.retryAfterMs !== undefined && (typeof body.retryAfterMs !== "number" || !Number.isFinite(body.retryAfterMs) || body.retryAfterMs < 0 || body.retryAfterMs > 120_000)) {
+      throw new WebRequestError("retryAfterMs must be a finite number from 0 to 120000.", 400);
+    }
     // Every finding is checked before anything is recorded: a malformed one refuses the result and leaves the lease as it was.
     let findings: RemoteFinding[];
     try { findings = parseRemoteFindings(body.findings); }
@@ -140,6 +146,7 @@ export async function handleScanLedgerRequest(
         ...(body.failureCause !== undefined ? { failureCause: body.failureCause } : {}),
         // A failure the worker knows will not pass on a retry (auth, refusal) parks the units at once.
         ...(body.permanent === true ? { permanent: true } : {}),
+        ...(typeof body.retryAfterMs === "number" ? { retryAfterMs: body.retryAfterMs } : {}),
         ...(body.findings !== undefined ? { findings } : {}),
       },
     });

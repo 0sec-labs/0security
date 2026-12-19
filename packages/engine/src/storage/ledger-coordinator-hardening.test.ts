@@ -5,10 +5,13 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoverageLedger } from "./coverage-ledger.js";
 import { listLiveDatabaseOwners } from "./database-ownership.js";
-import { LedgerCoordinator, MAX_RESULT_FINDINGS, type LedgerCoordinatorOptions } from "./ledger-coordinator.js";
+import { LedgerCoordinator, MAX_RESULT_FINDINGS, resetCoordinatorRateLimits, type LedgerCoordinatorOptions } from "./ledger-coordinator.js";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  resetCoordinatorRateLimits();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function makeDir(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "coord-hard-")));

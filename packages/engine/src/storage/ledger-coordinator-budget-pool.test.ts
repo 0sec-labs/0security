@@ -3,11 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoverageLedger } from "./coverage-ledger.js";
-import { LedgerCoordinator, type LedgerCoordinatorOptions } from "./ledger-coordinator.js";
+import { LedgerCoordinator, resetCoordinatorRateLimits, type LedgerCoordinatorOptions } from "./ledger-coordinator.js";
 
 const dirs: string[] = [];
 const gitHead = "a".repeat(40);
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  resetCoordinatorRateLimits();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function setup(count: number, scanBudgetUsd: number, options: LedgerCoordinatorOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), "coord-pool-"));

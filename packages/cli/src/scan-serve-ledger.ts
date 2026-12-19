@@ -225,7 +225,7 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
       }
 
       if (pausedUntil > now()) await sleep(pausedUntil - now());
-      const { claim, reason } = input.coordinator.claimOutcome({
+      const { claim, reason, retryAfterMs: claimRetryAfterMs } = input.coordinator.claimOutcome({
         scanId: input.scanId,
         ...(input.gitHead !== undefined ? { gitHead: input.gitHead } : {}),
         excludeBatches: finishedForRun,
@@ -234,8 +234,15 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
 
       if (!claim) {
         stopReason = reason;
-        // Another in-process worker still holds the lease or its budget share; wait and retry.
+        // Shared rate-limit pause, or another worker still holding a lease or its budget share: wait and retry.
         // Always yield on a timer so a no-op test sleep cannot starve workers that still hold leases.
+        if (reason === "rate_limited") {
+          const wait = claimRetryAfterMs !== undefined && claimRetryAfterMs > 0 ? claimRetryAfterMs : 25;
+          pausedUntil = Math.max(pausedUntil, now() + wait);
+          await sleep(wait);
+          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          continue;
+        }
         if (reason === "all_leased" || (reason === "budget_reserved" && inFlight > 0)) {
           await sleep(25);
           await new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -299,18 +306,21 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
         const retryable = isRetryable(outcome);
         const nonTransient = !outcome.reviewed && outcome.failed && !outcome.budgetExhausted && !outcome.timedOut && !outcome.batchTimedOut && !retryable;
         const permanent = nonTransient || (retryable && attemptNo > allowedRetries);
-        if (retryable && !permanent) {
-          // The provider's own Retry-After wins over the backoff when it asks for longer.
-          const asked = retryAfterMs(outcome.error ?? outcome.failure?.message);
-          const delay = Math.max(retryDelayMs(rateLimited ? rateLimitStreak : attemptNo, input.random), asked ?? 0);
-          if (rateLimited) pausedUntil = Math.max(pausedUntil, now() + delay);
+        const asked = rateLimited ? retryAfterMs(outcome.error ?? outcome.failure?.message) : undefined;
+        // Rate limits pause every claim through the coordinator. Other transient failures keep the lease while this
+        // worker backs off, so another worker does not take the same batch mid-wait.
+        const holdLeaseBackoff = retryable && !permanent && !rateLimited;
+        const rateLimitDelay = rateLimited
+          ? Math.max(retryDelayMs(rateLimitStreak, input.random), asked ?? 0)
+          : undefined;
+        if (holdLeaseBackoff) {
+          const delay = retryDelayMs(attemptNo, input.random);
           if (input.deadline === undefined || now() + delay <= input.deadline) {
             input.log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attemptNo} of ${allowedRetries})`);
-            // The batch keeps its lease while it waits, so no other worker picks it up before the delay is over.
             await sleep(delay);
           }
-        } else if (rateLimited) {
-          pausedUntil = Math.max(pausedUntil, now() + retryDelayMs(rateLimitStreak, input.random));
+        } else if (rateLimited && rateLimitDelay !== undefined) {
+          pausedUntil = Math.max(pausedUntil, now() + rateLimitDelay);
         }
 
         // Only a scheduled retry may be claimed again in this run. A ceiling hit, a timeout or units left unopened would
@@ -331,11 +341,17 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
               ...(outcome.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: outcome.notOpenedUnitIds } : {}),
               ...(cause !== undefined ? { failureCause: cause } : {}),
               ...(permanent ? { permanent: true } : {}),
+              // Pauses claims for every worker (in-process and --join) that shares this coordinator.
+              ...(rateLimitDelay !== undefined ? { retryAfterMs: asked ?? rateLimitDelay } : {}),
               findings: findingsForCoordinator(outcome),
             },
           });
         } catch (error) {
           input.log?.(`${label}: the coordinator refused the result: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (rateLimited && rateLimitDelay !== undefined && (input.deadline === undefined || now() + rateLimitDelay <= input.deadline)) {
+          input.log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "rate limited"}; every worker waits ${Math.max(1, Math.round(rateLimitDelay / 1000))}s`);
+          await sleep(rateLimitDelay);
         }
         // Reviewed units go to the result log with the real model and settings, as runBatches records them.
         if (outcome.reviewed && input.record) {

@@ -92,9 +92,13 @@ export {
 export {
   CoordinatorError,
   DEFAULT_MAX_UNIT_ATTEMPTS,
+  isProviderRateLimitCause,
   LedgerCoordinator, directorySnapshotKey, isDirectorySnapshotKey,
+  MAX_RATE_LIMIT_PAUSE_MS,
   MAX_RESULT_FINDINGS,
   MAX_RESULT_FINDINGS_BYTES,
+  rateLimitPauseMs,
+  resetCoordinatorRateLimits,
   type BatchResultInput,
   type ClaimOutcome,
   type ClaimRefusal,

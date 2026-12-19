@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { CoverageLedger, LedgerCoordinator, osecDB } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, osecDB, resetCoordinatorRateLimits } from "@0/engine/storage";
 import { mergeScanFindings } from "./scan-rescan.js";
 import { retainedScanSnapshot } from "./web/report-artifacts.js";
 import { handleScanLedgerRequest } from "./web/scan-ledger-routes.js";
@@ -28,7 +28,10 @@ const packageDir = resolve(here, "..");
 const fixture = join(here, "__fixtures__", "join-worker.ts");
 
 const cleanups: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  resetCoordinatorRateLimits();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
 /** A coordinator: a ledger with `batches` batches of two units, and its HTTP routes on a loopback port. */
 async function coordinator(input: { batches: number; budgetUsd: number; leaseTtlMs?: number }) {
@@ -267,6 +270,31 @@ describe("findings of --join workers on other machines", () => {
     expect(errors).toEqual([]);
     expect(merged.map(finding => `${finding.reviewAnnotation?.path}:${finding.reviewAnnotation?.startLine}`).sort()).toEqual(["src/a.js:3", "src/c.js:5"]);
   }, 30_000);
+});
+
+describe("joinLedger shared rate-limit pause", () => {
+  it("waits when the coordinator refuses claims with rate_limited, then continues", async () => {
+    const units = [{ unitId: "u0", kind: "exec", path: "a.js", startLine: 1, batch: 0, status: "pending" as const, updatedAt: "" }];
+    let claims = 0;
+    let slept = 0;
+    const client = {
+      claim: async () => {
+        claims++;
+        if (claims === 1) return { claim: null, reason: "rate_limited" as const, retryAfterMs: 1_500 };
+        if (claims === 2) return { claim: { batch: 0, leaseId: "l1", expiresAtMs: 0, budgetShareUsd: 0.1, units: [...units] } };
+        return { claim: null, reason: "no_pending" as const };
+      },
+      renew: async () => undefined,
+      result: async () => ({ accepted: "complete", unitsMarkedReviewed: true }),
+    };
+    const outcome = await joinLedger({
+      client, gitHead: HEAD, sleep: async ms => { slept += ms; },
+      run: async () => ({ reviewed: true, budgetExhausted: false, timedOut: false, failed: false, costUsd: 0.05, threadId: "t" }),
+    });
+    expect(slept).toBeGreaterThanOrEqual(1_500);
+    expect(outcome.batches).toEqual([expect.objectContaining({ batch: 0, reviewed: true })]);
+    expect(outcome.stopReason).toBe("no_pending");
+  });
 });
 
 describe("the --join client", () => {

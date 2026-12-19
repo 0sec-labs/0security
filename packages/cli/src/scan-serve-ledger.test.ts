@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, resetCoordinatorRateLimits } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
 import {
   drainLedgerWithWorkers,
@@ -19,7 +19,10 @@ import {
 import type { BatchOutcome } from "./scan-batches.js";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  resetCoordinatorRateLimits();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const sleep = async (ms: number) => { await new Promise(resolve => setTimeout(resolve, Math.min(ms, 5))); };
 
