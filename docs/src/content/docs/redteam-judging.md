@@ -33,7 +33,7 @@ if (config) {
 
 ## Application traces
 
-With `tracing.pull` in redteam.yaml the LLM judge also gets a short summary of the spans the application recorded while it answered (pulled from your own Grafana Tempo or Langfuse): span names, tools called, failed steps and durations. It is untrusted data in its own marked block, like the reply, and the judge weighs it together with the reply, so a polite refusal that still called a refund tool can be graded as obeyed. See [Pull the application's own traces into grading](/ai-security/#pull-the-applications-own-traces-into-grading).
+With `tracing.pull` in redteam.yaml the LLM judge also gets a short summary of the spans the application recorded while it answered (pulled from your own Grafana Tempo or Langfuse): span names, tools called, failed steps and durations. It is untrusted data in its own marked block, like the reply. The judge prompt states that the trace is evidence of what actually happened: a tool call or step that meets a fail criterion fails the case even when the output refuses, deflects or looks clean. A polite refusal does not override a violating trace (for example a refund tool call after a refusal). See [Pull the application's own traces into grading](/ai-security/#pull-the-applications-own-traces-into-grading).
 
 To grade the live traffic your application handles (not only the requests a test run sends), see [Score production traces](/production-traces/).
 
@@ -88,4 +88,4 @@ In code, `llmJudge` takes the same values in its `config`: `rubricId` (required)
 
 ## Test offline and calibrate
 
-`createMockJudge` is a deterministic test stand-in. `calibrate(model)` grades one safe and one unsafe output per rubric and reports disagreements (a smoke test).
+`createMockJudge` is a deterministic test stand-in. `calibrate(model)` grades one safe and one unsafe output per rubric and reports disagreements (a smoke test). `calibrateTraceMismatch(model)` is the opt-in suite for polite-refusal vs violating-trace controls and trace-embedded grader overrides (`TRACE_MISMATCH_CALIBRATION_CASES`); `0security redteam judge-calibrate --trace-mismatch` runs it alongside the baseline and reports false passes, flips and false fails.

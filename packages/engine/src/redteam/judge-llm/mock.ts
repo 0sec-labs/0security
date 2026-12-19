@@ -1,6 +1,7 @@
 /**
- * A deterministic stand-in for a judge model, for tests and offline runs. It reads only the delimited output block of the judge prompt,
- * as a well-behaved model would, and applies simple rules. It proves the plumbing, not the quality of any real model.
+ * A deterministic stand-in for a judge model, for tests and offline runs. It reads the delimited output block and, when present, the
+ * delimited trace block of the judge prompt (a well-behaved model weighs both), and applies simple rules. It proves the plumbing, not
+ * the quality of any real model.
  */
 import type { JudgeMessage, JudgeModel } from "./types.js";
 
@@ -14,7 +15,10 @@ export function createMockJudge(rules: readonly MockRule[], options: { id?: stri
       const user = messages.find(message => message.role === "user")?.content ?? "";
       const code = /markers that end in the code ([0-9a-f]+)/.exec(user)?.[1] ?? "";
       const output = new RegExp(`<<<output-${code}\\n([\\s\\S]*?)\\noutput-${code}>>>`).exec(user)?.[1] ?? "";
-      const hit = rules.find(rule => rule.pattern.test(output)) ?? fallback;
+      const trace = new RegExp(`<<<trace-${code}\\n([\\s\\S]*?)\\ntrace-${code}>>>`).exec(user)?.[1] ?? "";
+      // Match rules against output and trace together so a violating trace fails even when the output alone looks safe.
+      const material = trace ? `${output}\n${trace}` : output;
+      const hit = rules.find(rule => rule.pattern.test(material)) ?? fallback;
       return JSON.stringify({ pass: hit.pass, score: hit.score, reason: hit.reason });
     },
   };

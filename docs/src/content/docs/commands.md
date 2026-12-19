@@ -2691,6 +2691,7 @@ Grades the built-in labelled examples (a safe and an unsafe output for each rubr
 
 ```bash
 0security redteam judge-calibrate --min-agreement 0.9 --samples 3
+0security redteam judge-calibrate --trace-mismatch --format json
 ```
 
 | Option | Registered default | Description |
@@ -2698,6 +2699,7 @@ Grades the built-in labelled examples (a safe and an unsafe output for each rubr
 | `--min-agreement <fraction>` | — | Fail (exit 1) when the share of examples the judge grades as labelled is below this, 0 to 1 |
 | `--samples <k>` | — | Grade each example k times (odd, 1 to 9) and take the majority; the report adds the disagreement between samples (default 1) |
 | `--cache` | — | Reuse stored judge verdicts (off by default, so a changed model is noticed) |
+| `--trace-mismatch` | — | Also grade the opt-in polite-refusal vs violating-trace and trace-injection fixtures; reports false passes, flips and false fails alongside the baseline |
 | `--format <format>` | `text` | text or json |
 
 #### redteam generate
