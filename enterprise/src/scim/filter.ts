@@ -114,10 +114,16 @@ class Parser {
       this.i += j + 1; return out;
     }
     const m = /^(?:true|false|null|-?\d+(?:\.\d+)?)(?=[\s)\]]|$)/i.exec(rest);
-    if (!m) this.fail("expected a quoted string, number, true, false or null");
-    this.i += m![0].length;
-    const lower = m![0].toLowerCase();
-    return lower === "true" ? true : lower === "false" ? false : lower === "null" ? null : Number(m![0]);
+    if (m) {
+      this.i += m[0].length;
+      const lower = m[0].toLowerCase();
+      return lower === "true" ? true : lower === "false" ? false : lower === "null" ? null : Number(m[0]);
+    }
+    // RFC 7644 quotes strings; Entra samples and some IdPs omit quotes around simple values.
+    const bare = /^[A-Za-z0-9@._+\-]+/.exec(rest);
+    if (!bare) this.fail("expected a quoted string, number, true, false or null");
+    this.i += bare[0].length;
+    return bare[0];
   }
 }
 

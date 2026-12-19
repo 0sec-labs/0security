@@ -399,6 +399,97 @@ describe("SCIM with the scim license", () => {
   });
 });
 
+describe("SCIM IdP lifecycle simulations", () => {
+  beforeEach(() => { restore = applyTestLicense(["scim", "rbac"]); });
+
+  it("walks the Okta provisioning sequence: discover, filter, create, update, group push, deactivate, reactivate", async () => {
+    const { call, auth } = await fixture();
+    // Discovery: Okta reads capability documents before the first user sync.
+    expect((await call("GET", "/ServiceProviderConfig")).json.patch.supported).toBe(true);
+    expect((await call("GET", "/ResourceTypes")).json.Resources.map((type: { id: string }) => type.id)).toEqual(["User", "Group"]);
+
+    // Lookup before create: empty ListResponse, then create, then the same filter returns the user.
+    const lookup = `/Users?filter=${encodeURIComponent(FILTERS.oktaUserLookup)}&startIndex=1&count=100`;
+    expect((await call("GET", lookup)).json).toMatchObject({ totalResults: 0, Resources: [], schemas: ["urn:ietf:params:scim:api:messages:2.0:ListResponse"] });
+    const created = await call("POST", "/Users", OKTA.createUser);
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({ userName: "test.user@okta.local", displayName: "Test User", active: true, emails: [{ value: "test.user@okta.local" }] });
+    const id = created.json.id as string;
+    expect((await call("GET", lookup)).json.totalResults).toBe(1);
+    expect(auth.lookupUser(id)?.roleName).toBe("viewer");
+
+    // Profile push: replace without a path (Okta habit).
+    expect((await call("PATCH", `/Users/${id}`, OKTA.updateProfile)).json.displayName).toBe("Test User Updated");
+
+    // Group push: create, add the user, rename, then remove-and-add style membership change.
+    const other = (await call("POST", "/Users", user("other.okta"))).json.id as string;
+    const group = await call("POST", "/Groups", { schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"], displayName: "sec-triage", members: [{ value: id }] });
+    expect(group.status).toBe(201);
+    const gid = group.json.id as string;
+    expect(auth.lookupUser(id)?.roleName).toBe("triager");
+    await call("PATCH", `/Groups/${gid}`, { ...OKTA.removeThenAddMember, Operations: [{ op: "remove", path: `members[value eq "${id}"]` }, { op: "add", path: "members", value: [{ value: other, display: "other.okta" }] }] });
+    expect(auth.lookupUser(id)?.roleName).toBe("viewer");
+    expect(auth.lookupUser(other)?.roleName).toBe("triager");
+    expect((await call("PATCH", `/Groups/${gid}`, OKTA.renameGroup)).json.displayName).toBe("Test SCIMv2");
+
+    // Deactivate keeps the user listed as inactive; reactivate restores console access.
+    expect((await call("PATCH", `/Users/${id}`, OKTA.deactivateUser)).json.active).toBe(false);
+    expect(auth.lookupUser(id)).toBeNull();
+    expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
+    expect((await call("PATCH", `/Users/${id}`, OKTA.reactivateUser)).json.active).toBe(true);
+    expect(auth.lookupUser(id)).not.toBeNull();
+  });
+
+  it("walks the Entra provisioning sequence: filter by externalId, create, PATCH attributes, groups, soft-delete, restore", async () => {
+    const { call, auth } = await fixture();
+    // Entra queries by the joining attribute before create (quoted and unquoted forms from the Learn samples).
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(FILTERS.entraExternalId)}`)).json.totalResults).toBe(0);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(FILTERS.entraExternalIdUnquoted)}`)).json.totalResults).toBe(0);
+
+    const created = await call("POST", "/Users", ENTRA.createUser);
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({
+      userName: ENTRA.createUser.userName,
+      externalId: ENTRA.createUser.externalId,
+      emails: [{ value: ENTRA.createUser.emails[0]!.value, type: "work", primary: true }],
+      active: true,
+    });
+    // Client-chosen id and enterprise extension attributes are not echoed as stored fields.
+    expect(created.json.id).toMatch(/^scim-/);
+    expect(created.json).not.toHaveProperty("roles");
+    const id = created.json.id as string;
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(1);
+
+    // Attribute updates: email path filter, displayName, then joining-property rename.
+    const updated = await call("PATCH", `/Users/${id}`, ENTRA.updateUserAttributes);
+    expect(updated.json).toMatchObject({ displayName: "givenName updatedFamilyName", emails: [{ value: "updatedEmail@microsoft.com", type: "work", primary: true }] });
+    const renamed = await call("PATCH", `/Users/${id}`, ENTRA.renameUser);
+    expect(renamed.json.userName).toBe("5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com");
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`userName eq "${renamed.json.userName}"`)}`)).json.totalResults).toBe(1);
+
+    // Groups: create without members, list with excludedAttributes=members, Add/Remove, rename.
+    const member = (await call("POST", "/Users", user("entra-member", { externalId: "member-ext" }))).json.id as string;
+    const group = await call("POST", "/Groups", { schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"], displayName: "sec-triage", members: [] });
+    const gid = group.json.id as string;
+    expect((await call("GET", `/Groups/${gid}?excludedAttributes=members`)).json).not.toHaveProperty("members");
+    expect((await call("GET", `/Groups?excludedAttributes=members&filter=${encodeURIComponent('displayName eq "sec-triage"')}`)).json.Resources[0]).not.toHaveProperty("members");
+    expect((await call("PATCH", `/Groups/${gid}`, { ...ENTRA.addMember, Operations: [{ op: "Add", path: "members", value: [{ $ref: null, value: member }] }] })).json.members.map((m: { value: string }) => m.value)).toEqual([member]);
+    expect(auth.lookupUser(member)?.roleName).toBe("triager");
+    expect((await call("PATCH", `/Groups/${gid}`, { ...ENTRA.removeMember, Operations: [{ op: "Remove", path: "members", value: [{ value: member }] }] })).json.members).toEqual([]);
+    expect(auth.lookupUser(member)?.roleName).toBe("viewer");
+    expect((await call("PATCH", `/Groups/${gid}`, ENTRA.renameGroup)).json.displayName).toBe("updatedDisplayName");
+
+    // Soft-delete (active false) keeps the user listed; string-boolean True restores; DELETE hard-deletes.
+    expect((await call("PATCH", `/Users/${id}`, ENTRA.disableUserWithStringBoolean)).json.active).toBe(false);
+    expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(1);
+    expect((await call("PATCH", `/Users/${id}`, ENTRA.reactivateUser)).json.active).toBe(true);
+    expect((await call("DELETE", `/Users/${id}`)).status).toBe(204);
+    expect((await call("GET", `/Users/${id}`)).status).toBe(404);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(0);
+  });
+});
+
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 
