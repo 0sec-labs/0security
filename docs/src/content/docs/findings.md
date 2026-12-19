@@ -296,7 +296,7 @@ As with `--concurrency`, a running thread can pass its share by one turn, becaus
 
 A batch that ends on its cost ceiling, a time limit, or with units it never opened is not run again in the same command. It stays pending for `--resume`. A transient failure (dropped connection, rate limit, server error) is still retried, up to `--retries`.
 
-Workers speed up a scan only until the provider's quota is reached. Workers on one account share its quota, and a 429 pauses every worker. The quota belongs to your provider account, so check its page:
+Workers speed up a scan only until the provider's quota is reached. Workers on one account share its quota. A 429 pauses every in-process worker and, with `--join`, the coordinator hands out no new claim for the backoff (the provider's Retry-After when present, otherwise 1 s, 2 s, 4 s … up to 120 s). The quota belongs to your provider account, so check its page:
 
 - [Anthropic](https://platform.claude.com/docs/en/api/rate-limits): limits are set at the organization level.
 - [OpenAI](https://developers.openai.com/api/docs/guides/rate-limits): limits are defined at the organization and project level, and vary by model.
@@ -330,7 +330,7 @@ export ZERO_LEDGER_TOKEN=<the coordinator console's control token>
 
 The console and workers a scan starts belong to it, in their own process groups. On SIGINT, SIGTERM or SIGHUP, or on exit, the scan sends SIGTERM, then SIGKILL after 3 seconds, and waits up to 10 seconds for the groups to empty. A batched scan cancels its threads, writes the partial report as `interrupted` and prints the `--resume` command. A second signal sends SIGKILL at once. A console you started yourself is not touched.
 
-One scan runs in one process. To split an audit across machines, scan one folder per machine, each with its own `HOME` (so no two processes share a findings database), and read the reports separately; each states its own coverage and no report covers the whole codebase. Never run two processes with `--resume` on one scan. A shared ledger across machines is not built; see the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
+Never run two processes with `--resume` on one scan: they would both plan and pay for the same pending batches and can corrupt the ledger. Use `--serve-ledger` on one coordinator and `--join` on the workers instead (see above). Splitting by folder, each with its own `HOME` and report, remains the simple option when you do not need one shared coverage ledger; see the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
 
 ### Read the JSON report
 

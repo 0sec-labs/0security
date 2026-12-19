@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CoverageLedger, osecDB } from "@0/engine/storage";
+import { CoverageLedger, osecDB, resetCoordinatorRateLimits } from "@0/engine/storage";
 import { handleApiRequest } from "./dashboard-api.js";
 import { parseScanLedgerPath } from "./scan-ledger-routes.js";
 
@@ -12,6 +12,7 @@ const dirs: string[] = [];
 const servers: Server[] = [];
 
 afterEach(async () => {
+  resetCoordinatorRateLimits();
   for (const server of servers.splice(0)) await new Promise<void>(resolve => server.close(() => resolve()));
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -110,6 +111,37 @@ describe("scan ledger HTTP routes", () => {
     const check = new CoverageLedger(dbPath);
     expect(check.getScan(scan.id)?.threadIds).toEqual(["local-thread"]);
     check.close();
+  });
+
+  it("pauses every claim after a worker reports provider_rate_limit, with retryAfterMs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-http-"));
+    dirs.push(dir);
+    const dbPath = join(dir, "db.sqlite");
+    const ledger = new CoverageLedger(dbPath);
+    const scan = ledger.createScan(
+      { folder: "/repo", label: "/repo", gitHead: "abc", batchSize: 1, budgetUsd: 5 },
+      [
+        { id: "a", kind: "exec", path: "a.js", batch: 0 },
+        { id: "b", kind: "exec", path: "b.js", batch: 1 },
+      ],
+    );
+    ledger.close();
+
+    const { base } = await listen(dbPath);
+    const claimed = await post(base, `/api/scans/${scan.id}/claim`, { gitHead: "abc" });
+    const claim = claimed.json.claim as { batch: number; leaseId: string };
+    const failed = await post(base, `/api/scans/${scan.id}/batches/${claim.batch}/result`, {
+      leaseId: claim.leaseId,
+      reviewed: false,
+      costUsd: 0.01,
+      failureCause: "provider_rate_limit",
+      retryAfterMs: 8_000,
+    });
+    expect(failed.status).toBe(200);
+    const paused = await post(base, `/api/scans/${scan.id}/claim`, { gitHead: "abc" });
+    expect(paused.json).toMatchObject({ claim: null, reason: "rate_limited" });
+    expect(paused.json.retryAfterMs).toBeGreaterThan(0);
+    expect(paused.json.retryAfterMs).toBeLessThanOrEqual(8_000);
   });
 
   it("refuses forged leases and bad costs with 4xx, and says why a claim came back empty", async () => {

@@ -5,10 +5,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LEASE_EXPIRED_REASON } from "./batch-lease.js";
 import { osecDB } from "./database.js";
 import { CoverageLedger } from "./coverage-ledger.js";
-import { directorySnapshotKey, LedgerCoordinator } from "./ledger-coordinator.js";
+import { directorySnapshotKey, LedgerCoordinator, resetCoordinatorRateLimits } from "./ledger-coordinator.js";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  resetCoordinatorRateLimits();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const units = [
   { id: "a", kind: "http-route", path: "a.js", startLine: 1, batch: 0 },

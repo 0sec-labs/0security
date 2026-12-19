@@ -40,6 +40,8 @@ export type RemoteResult = {
   notOpenedUnitIds?: readonly string[];
   failureCause?: string;
   permanent?: boolean;
+  /** Provider Retry-After (ms) after a rate limit: the coordinator pauses every claim for at least this long. */
+  retryAfterMs?: number;
   /** The batch thread's findings as records: the coordinator cannot read this machine's database. */
   findings: RemoteFinding[];
 };
@@ -128,10 +130,17 @@ export class LedgerHttpClient {
     return parsed;
   }
 
-  async claim(input: { gitHead: string; excludeBatches?: readonly number[] }): Promise<{ claim: RemoteClaim | null; reason?: ClaimRefusal }> {
+  async claim(input: { gitHead: string; excludeBatches?: readonly number[] }): Promise<{ claim: RemoteClaim | null; reason?: ClaimRefusal; retryAfterMs?: number }> {
     const body = await this.#post("/claim", { gitHead: input.gitHead, ...(input.excludeBatches?.length ? { excludeBatches: [...input.excludeBatches] } : {}) });
     const raw = body.claim;
-    if (raw === null || raw === undefined) return { claim: null, ...(typeof body.reason === "string" ? { reason: body.reason as ClaimRefusal } : {}) };
+    const retryAfterMs = typeof body.retryAfterMs === "number" && Number.isFinite(body.retryAfterMs) && body.retryAfterMs >= 0 ? body.retryAfterMs : undefined;
+    if (raw === null || raw === undefined) {
+      return {
+        claim: null,
+        ...(typeof body.reason === "string" ? { reason: body.reason as ClaimRefusal } : {}),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      };
+    }
     if (!isRecord(raw) || typeof raw.batch !== "number" || !Number.isSafeInteger(raw.batch) || raw.batch < 0 || typeof raw.leaseId !== "string" || !raw.leaseId
       || typeof raw.budgetShareUsd !== "number" || !Number.isFinite(raw.budgetShareUsd) || raw.budgetShareUsd < 0) throw new LedgerHttpError("The coordinator sent a claim this worker cannot read.");
     return { claim: { batch: raw.batch, leaseId: raw.leaseId, expiresAtMs: typeof raw.expiresAtMs === "number" ? raw.expiresAtMs : 0, budgetShareUsd: raw.budgetShareUsd, units: parseClaimUnits(raw.units, raw.batch), ...(typeof raw.totalBatches === "number" && Number.isSafeInteger(raw.totalBatches) && raw.totalBatches > raw.batch ? { totalBatches: raw.totalBatches } : {}) } };
@@ -220,9 +229,15 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
     if (input.deadline !== undefined && now() > input.deadline) return result({ timedOut: true });
     if (pausedUntil > now()) await sleep(pausedUntil - now());
 
-    const { claim, reason } = await coordinator("claim", () => input.client.claim({ gitHead: input.gitHead, excludeBatches: [...finished] }));
+    const { claim, reason, retryAfterMs: claimRetryAfterMs } = await coordinator("claim", () => input.client.claim({ gitHead: input.gitHead, excludeBatches: [...finished] }));
     if (!claim) {
-      // Other workers hold the rest (or their shares): wait, since a lapsed lease puts a batch back.
+      // Shared rate-limit pause or other workers holding leases/shares: wait; a lapsed lease puts a batch back.
+      if (reason === "rate_limited") {
+        const wait = claimRetryAfterMs !== undefined && claimRetryAfterMs > 0 ? claimRetryAfterMs : pollMs;
+        input.log?.(`claim: coordinator paused for a provider rate limit; waiting ${Math.max(1, Math.round(wait / 1000))}s`);
+        await sleep(wait);
+        continue;
+      }
       if (reason === "all_leased" || reason === "budget_reserved") { await sleep(pollMs); continue; }
       return result({ budgetHit: reason === "budget_exhausted", ...(reason ? { stopReason: reason } : {}) });
     }
@@ -255,8 +270,8 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
 
     const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
     rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
+    const asked = rateLimited ? retryAfterMs(outcome.error ?? outcome.failure?.message) : undefined;
     if (rateLimited) {
-      const asked = retryAfterMs(outcome.error ?? outcome.failure?.message);
       pausedUntil = Math.max(pausedUntil, now() + Math.max(retryDelayMs(rateLimitStreak, input.random), asked ?? 0));
     }
     const retryable = isRetryable(outcome);
@@ -278,6 +293,8 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
         ...(outcome.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: outcome.notOpenedUnitIds } : {}),
         ...(cause !== undefined ? { failureCause: cause } : {}),
         ...(permanent ? { permanent: true } : {}),
+        // So the coordinator pauses every worker's claims, not only this process.
+        ...(rateLimited && asked !== undefined ? { retryAfterMs: asked } : rateLimited ? { retryAfterMs: retryDelayMs(rateLimitStreak, input.random) } : {}),
         findings,
       }).finally(() => { sends++; }));
       accepted = answer.accepted;
