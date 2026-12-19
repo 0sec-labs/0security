@@ -86,19 +86,20 @@ export function AddToDatasetButton({ runId, row }: { runId: string; row: Row }) 
   const [picked, setChoice] = useState<string | null>(null);
   const choice = picked ?? (names.includes("regression") ? "regression" : NEW_DATASET);
   const [name, setName] = useState("regression");
+  const [expected, setExpected] = useState("");
   const creating = choice === NEW_DATASET;
   const target = creating ? name : choice;
   const problem = creating ? nameProblem(name) ?? (names.includes(name) ? "A dataset with this name exists; pick it in the list." : undefined) : undefined;
-  const start = () => { add.reset(); setChoice(null); setName("regression"); setOpen(true); };
+  const start = () => { add.reset(); setExpected(""); setChoice(null); setName("regression"); setOpen(true); };
   return <>
     <Button variant="outline" size="sm" onClick={start}><DatabaseZap aria-hidden="true" className="size-4" />Add to dataset</Button>
     <FormDialog open={open} onOpenChange={setOpen} pending={add.isPending} className="rounded-md sm:max-w-md" title="Add to a dataset"
-      description="Stores this result as a regression case: its variables, the assertion that failed and the reply as a failing example."
+      description="The original reply stays with the case for reference."
       submitLabel={add.isPending ? "Adding…" : "Add case"} submitDisabled={Boolean(problem)}
       error={(problem || add.error) && <p role="alert" className="text-sm text-destructive">{problem || errorText(add.error)}</p>}
       onSubmit={event => {
         event.preventDefault();
-        add.mutate({ name: target, runId, key: row.key, create: creating }, {
+        add.mutate({ name: target, runId, key: row.key, create: creating, ...(expected.trim() ? { expected } : {}) }, {
           onSuccess: answer => {
             setOpen(false);
             toast({ kind: "success", title: `Added to ${answer.name}`, description: answer.notes.join(" ") || `${answer.cases} ${answer.cases === 1 ? "case" : "cases"} in ${answer.path}`, action: { label: "Open", onClick: () => navigate(withConfig(`/redteam/datasets/files/${encodeURIComponent(answer.name)}`, config)) } });
@@ -107,6 +108,11 @@ export function AddToDatasetButton({ runId, row }: { runId: string; row: Row }) 
       }}>
       <Select aria-label="Dataset" value={choice} onValueChange={setChoice} options={[...names.map(value => ({ value, label: value })), { value: NEW_DATASET, label: "New dataset…" }]} />
       {creating ? <label className="block space-y-2 text-sm"><span>Name</span><Input value={name} onChange={event => setName(event.target.value.trim())} className="font-mono" autoComplete="off" disabled={add.isPending} /></label> : null}
+      <label className="block space-y-2 text-sm">
+        <span>Expected answer (optional)</span>
+        <Textarea value={expected} onChange={event => setExpected(event.target.value)} maxLength={4000} rows={3} disabled={add.isPending} />
+        <span className="block text-xs text-muted-foreground-1">An answer replaces the failed checks with an exact match. Leave blank to keep them.</span>
+      </label>
     </FormDialog>
   </>;
 }

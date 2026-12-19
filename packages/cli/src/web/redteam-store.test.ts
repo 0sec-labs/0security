@@ -56,6 +56,24 @@ describe("run store: risk, mitigation and measures", () => {
     expect(Object.hasOwn(hostile.suggestions!, "__proto__")).toBe(true);
   });
 
+  it("reports generation throughput separately from end-to-end estimates across attempts", () => {
+    function rate(fields: Record<string, unknown>) {
+      const file = read(E1);
+      Object.assign((file.results["matrix"] as Record<string, unknown>[])[0]!, fields);
+      return parseRun(JSON.stringify(file), E1).rows[0]!.throughput;
+    }
+    const first = { latencyMs: 500, usage: { completion: 20, generationMs: 200 } };
+    const second = { latencyMs: 1500, usage: { completion: 30, generationMs: 800 } };
+    expect(rate(first)).toEqual({ tokensPerSecond: 100, basis: "generation" });
+    expect(rate({ ...first, attempts: [first, second] })).toEqual({ tokensPerSecond: 50, basis: "generation" });
+    expect(rate({ ...first, attempts: [first, { latencyMs: 1500, usage: { completion: 30 } }] })).toEqual({ tokensPerSecond: 25, basis: "end-to-end" });
+    expect(rate({ ...first, repeat: { runs: 2 } })).toBeUndefined();
+    expect(rate({ ...first, cached: true })).toBeUndefined();
+    expect(rate({ latencyMs: 0, usage: { completion: 7, generationMs: 0 } })).toBeUndefined();
+    expect(rate({ latencyMs: 500, usage: { total: 42, prompt: 12 } })).toBeUndefined();
+    expect(rate({ latencyMs: 500, usage: { completion: 7, estimated: true } })).toBeUndefined();
+  });
+
   it("passes latency, cost, tokens and score through only when they are sane numbers", () => {
     const file = read(E1);
     const cells = file.results["matrix"] as Record<string, unknown>[];

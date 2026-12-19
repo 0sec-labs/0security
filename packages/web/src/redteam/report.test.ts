@@ -250,6 +250,9 @@ describe("red team report", () => {
   });
 
   it("reads stored cell settings field by field and clamps the truncate length", () => {
+    expect(readCellSettings({ zoom: -1, thumbnail: 9999 })).toMatchObject({ zoom: 50, thumbnail: 512 });
+    expect(readCellSettings({ zoom: 500, thumbnail: 0 })).toMatchObject({ zoom: 200, thumbnail: 64 });
+    expect(readCellSettings({ zoom: "bad", thumbnail: Infinity })).toEqual(DEFAULT_CELL_SETTINGS);
     expect(readCellSettings(undefined)).toEqual(DEFAULT_CELL_SETTINGS);
     expect(readCellSettings("junk")).toEqual(DEFAULT_CELL_SETTINGS);
     expect(readCellSettings({ truncate: 3, wrap: true, markdown: "yes", cost: true })).toEqual({ ...DEFAULT_CELL_SETTINGS, truncate: 20, wrap: true, cost: true });

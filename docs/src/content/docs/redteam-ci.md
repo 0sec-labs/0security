@@ -901,6 +901,24 @@ phases:
         [ "$code" -eq 0 ] || exit "$code"
         exit "$cmp"
         ) || echo "$?" > redteam-agent.exit
+      - |
+        # Optional. Supply PR metadata from a trusted build trigger only.
+        if [[ "$PUBLISH_EVAL_SUMMARY" == true && -n "$PR_ID" ]]; then
+          if [[ "$PR_ID" =~ ^[0-9]+$ && "$PR_REPOSITORY" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ &&
+                "$PR_BASE" =~ ^[0-9a-f]{40}$ && "$CODEBUILD_RESOLVED_SOURCE_VERSION" =~ ^[0-9a-f]{40}$ ]]; then
+            verdict=passed
+            if [[ -f redteam-evals.exit ]]; then
+              verdict=inconclusive
+              if [[ $(<redteam-evals.exit) == 1 ]]; then verdict=failed; fi
+            fi
+            aws codecommit post-comment-for-pull-request --pull-request-id "$PR_ID" --repository-name "$PR_REPOSITORY" \
+              --before-commit-id "$PR_BASE" --after-commit-id "$CODEBUILD_RESOLVED_SOURCE_VERSION" \
+              --content "Evaluation gate: $verdict. See the CodeBuild test report." >/dev/null 2>&1 ||
+              echo "Could not publish the evaluation summary. Check CodeCommit permissions."
+          else
+            echo "Skipped evaluation summary. Check pull request metadata."
+          fi
+        fi
       - for gate in evals agent; do [ ! -f "redteam-$gate.exit" ] || exit "$(cat "redteam-$gate.exit")"; done
   post_build:
     commands:
@@ -928,6 +946,8 @@ cache:
   paths:
     - .redteam/runs/**/*
 ```
+
+**Optional pull request summary.** For a trusted CodeCommit build, grant `codecommit:PostCommentForPullRequest` only on the intended repository. Set `PUBLISH_EVAL_SUMMARY=true` and pass `PR_ID`, `PR_REPOSITORY` and the destination commit SHA `PR_BASE` from the trigger. Build the exact source revision. Each enabled build posts only the evaluation gate verdict. Publishing errors leave both gates unchanged. Keep write access away from builds that run untrusted code.
 
 Map the endpoint variables from Secrets Manager (or `parameter-store`) in `env:`; the project's service role needs read access to them. CodeBuild creates the `redteam-evals` and `redteam-agent` report groups on the first build. Set the project's cache to Amazon S3 so `.redteam/runs` survives between builds; with a local cache the history is often empty and each run is the baseline.
 

@@ -332,3 +332,24 @@ test("the red-team templates pass yamllint with the folder's settings", { skip: 
   const lint = spawnSync("yamllint", ["-f", "parsable", "-c", join(repo, "deploy/ci/redteam/.yamllint.yml"), join(repo, "deploy/ci/redteam")], { encoding: "utf8" });
   assert.equal(lint.status, 0, lint.stdout + lint.stderr);
 });
+
+test("CodeBuild publishes only an opted-in PR verdict and preserves the gate on permission errors", () => {
+  const script = parse(read(MORE.codebuild)).phases.build.commands.join("\n");
+  const dir = mkdtempSync(join(tmpdir(), "summary-"));
+  const bin = fakeBin(dir);
+  const log = join(dir, "summary");
+  writeFileSync(join(bin, "aws"), '#!/bin/bash\necho "$*" >> "$SUMMARY"\nexit 1\n', { mode: 0o755 });
+  const env = { PATH: bin + ":/usr/bin:/bin", FAKE_LOG: join(dir, "calls"), FAKE_RUN_EXIT: "1", SUMMARY: log,
+    PR_ID: "12", PR_REPOSITORY: "project", PR_BASE: "a".repeat(40), CODEBUILD_RESOLVED_SOURCE_VERSION: "b".repeat(40), SECRET: "sensitive" };
+  const run = overrides => spawnSync("bash", ["-e", "-c", script], { cwd: dir, encoding: "utf8", env: { ...env, ...overrides } });
+  run({});
+  run({ PUBLISH_EVAL_SUMMARY: "true", PR_ID: "" });
+  run({ PUBLISH_EVAL_SUMMARY: "true", PR_BASE: "wrong" });
+  assert.equal(existsSync(log), false);
+  const result = run({ PUBLISH_EVAL_SUMMARY: "true" });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Check CodeCommit permissions/);
+  const summary = readFileSync(log, "utf8");
+  assert.match(summary, /--pull-request-id 12 .*--content Evaluation gate: failed/);
+  assert.doesNotMatch(summary, /sensitive/);
+});

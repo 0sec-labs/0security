@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { expandDatasets, loadDatasetRows, type EvalsConfig } from "@0/engine";
+import { expandDatasets, loadDatasetRows, runEvals, type EvalsConfig } from "@0/engine";
 import { errorStatusCode, json } from "./dashboard-http.js";
 import { datasetUsers, regressionCase } from "./redteam-dataset-routes.js";
 import { handleRedteamRequest, type RedteamRouteContext } from "./redteam-routes.js";
@@ -52,6 +52,8 @@ describe("regression case from a result", () => {
     expect(built.case).toMatchObject({ vars: { question: "What is the refund window?" }, tags: ["regression"], assert: [{ type: "contains", value: "30 days" }], metadata: { source_run: SNAP, source_case: "c2", source_target: "model-b", source_prompt: "p1" } });
     expect(built.case.metadata!["failing_reply"]).toContain("reply for c2");
     expect(built.notes).toEqual([]);
+    expect(regressionCase(run, row, "  ")).toEqual(built);
+    expect(regressionCase(run, { ...row, traceId: "trace-1" }, "15 days").case.metadata?.["source_trace"]).toBe("trace-1");
   });
 
   it("falls back to the input and says what is missing when the run kept no snapshot", () => {
@@ -135,6 +137,20 @@ describe("dataset routes", () => {
     const evals: EvalsConfig = { prompts: [{ id: "p1", template: "{{question}}" }], cases: [{ id: "reg", vars: {}, assert: [], dataset: ".redteam/datasets/regression.jsonl" }], thresholds: { minPass: 1 } };
     const expanded = expandDatasets(evals, paths.root, loadDatasetRows);
     expect(expanded.evals.cases).toMatchObject([{ id: "reg#1", vars: { question: "What is the refund window?" }, assert: [{ type: "contains", value: "30 days" }], tags: ["regression"] }]);
+  });
+
+  it("grades the corrected answer while retaining the original observation and source", async () => {
+    const row = mustLoad(paths.runs, SNAP).rows.find(item => item.verdict === "fail")!;
+    const path = "/api/redteam/datasets/corrected/from-result";
+    const request = { runId: SNAP, key: row.key, create: true };
+    expect((await read(path, "POST", { ...request, expected: 42 })).status).toBe(400);
+    const added = await read(path, "POST", { ...request, expected: "15 days" });
+    expect(added).toMatchObject({ status: 201, body: { case: { expected: "15 days", metadata: { source_run: SNAP, source_case: row.test, failing_reply: expect.stringContaining("reply for c2") } } } });
+    expect(mustLoad(paths.runs, SNAP).rows.find(item => item.key === row.key)).toEqual(row);
+    const config: EvalsConfig = { prompts: [{ id: "p1", template: "{{question}}" }], cases: [{ id: "reg", vars: {}, assert: [], dataset: ".redteam/datasets/corrected.jsonl" }], thresholds: { minPass: 1 } };
+    const { evals } = expandDatasets(config, paths.root, loadDatasetRows);
+    const { cells } = await runEvals({ evals, targets: ["15 days", "30 days"].map((reply, i) => ({ name: "model" + i, kind: "chat", send: async () => ({ ok: true, reply }) })) });
+    expect(cells.map(cell => cell.status)).toEqual(["pass", "fail"]);
   });
 
   it("refuses bad names, traversal and paths outside the project", async () => {

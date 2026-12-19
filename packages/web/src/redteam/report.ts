@@ -215,16 +215,23 @@ export const snippet = (text: string, max = 80): string => { const flat = text.r
  * keeps line breaks and shows every line instead of two, `markdown` renders it (no raw HTML, remote images only on click),
  * `prettyJson` indents output that is JSON, and the three switches add tokens, latency and cost under the output.
  */
-export interface CellSettings { truncate: number; wrap: boolean; markdown: boolean; prettyJson: boolean; tokens: boolean; latency: boolean; cost: boolean }
-export const DEFAULT_CELL_SETTINGS: CellSettings = { truncate: 90, wrap: false, markdown: false, prettyJson: false, tokens: false, latency: false, cost: false };
+export interface CellSettings { zoom: number; thumbnail: number; truncate: number; wrap: boolean; markdown: boolean; prettyJson: boolean; tokens: boolean; latency: boolean; cost: boolean }
+export const DEFAULT_CELL_SETTINGS: CellSettings = { zoom: 100, thumbnail: 256, truncate: 90, wrap: false, markdown: false, prettyJson: false, tokens: false, latency: false, cost: false };
+export const DISPLAY_RANGES = {
+  zoom: { label: "Matrix zoom", unit: "%", min: 50, max: 200, step: 10 },
+  thumbnail: { label: "Thumbnail size", unit: "px", min: 64, max: 512, step: 32 },
+} as const;
 export const TRUNCATE_LIMITS = { min: 20, max: 5000 } as const;
 
 /** Stored settings, checked field by field: anything missing or of the wrong type falls back to the default. */
 export function readCellSettings(value: unknown): CellSettings {
   const raw = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const flag = (name: keyof CellSettings) => (typeof raw[name] === "boolean" ? raw[name] as boolean : DEFAULT_CELL_SETTINGS[name] as boolean);
-  const truncate = typeof raw["truncate"] === "number" && Number.isFinite(raw["truncate"]) ? Math.round(Math.min(TRUNCATE_LIMITS.max, Math.max(TRUNCATE_LIMITS.min, raw["truncate"]))) : DEFAULT_CELL_SETTINGS.truncate;
-  return { truncate, wrap: flag("wrap"), markdown: flag("markdown"), prettyJson: flag("prettyJson"), tokens: flag("tokens"), latency: flag("latency"), cost: flag("cost") };
+  const bounded = (key: "zoom" | "thumbnail" | "truncate", { min, max }: { min: number; max: number }) => {
+    const input = raw[key];
+    return typeof input === "number" && Number.isFinite(input) ? Math.round(Math.min(max, Math.max(min, input))) : DEFAULT_CELL_SETTINGS[key];
+  };
+  return { zoom: bounded("zoom", DISPLAY_RANGES.zoom), thumbnail: bounded("thumbnail", DISPLAY_RANGES.thumbnail), truncate: bounded("truncate", TRUNCATE_LIMITS), wrap: flag("wrap"), markdown: flag("markdown"), prettyJson: flag("prettyJson"), tokens: flag("tokens"), latency: flag("latency"), cost: flag("cost") };
 }
 
 /** JSON text (an object or array) indented by two spaces; anything else is returned as it is. */

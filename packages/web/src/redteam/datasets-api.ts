@@ -108,7 +108,7 @@ export function useDeleteDataset(name: string, config: string | undefined) {
 export function useAddResultToDataset(config: string | undefined) {
   const { client } = useScope(config); const refresh = useRefresh(config);
   return useMutation({
-    mutationFn: async ({ name, runId, key, create }: { name: string; runId: string; key: string; create: boolean }) => readJson<FromResultAnswer>(await client.request(datasetPath(name, config, "/from-result"), send("POST", { runId, key, create }))),
+    mutationFn: async ({ name, runId, key, create, expected }: { name: string; runId: string; key: string; create: boolean; expected?: string }) => readJson<FromResultAnswer>(await client.request(datasetPath(name, config, "/from-result"), send("POST", { runId, key, create, expected }))),
     onSuccess: answer => refresh(answer.name),
   });
 }
