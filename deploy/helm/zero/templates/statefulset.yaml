@@ -10,9 +10,17 @@ spec:
   # With highAvailability.enabled each replica gets its own volume and shares one PostgreSQL database.
   replicas: {{ include "zero.replicas" . }}
   serviceName: {{ include "zero.fullname" . }}
+  # Pods start one at a time, so the first one applies the shared database migrations (under an advisory lock,
+  # which also makes concurrent starts safe) before the next one starts. No migration Job is needed.
   podManagementPolicy: OrderedReady
+  # A rolling update replaces one pod at a time, from the highest ordinal down, and waits until the new pod is
+  # ready before it takes the next one. With highAvailability the others keep serving throughout.
   updateStrategy:
     type: RollingUpdate
+  {{- if .Values.highAvailability.enabled }}
+  # A new pod must stay ready this long before the update moves on.
+  minReadySeconds: {{ .Values.highAvailability.minReadySeconds }}
+  {{- end }}
   {{- if .Values.persistence.retain }}
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
@@ -53,7 +61,7 @@ spec:
         - name: zero
           image: {{ include "zero.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["--host", "0.0.0.0", "--server-mode"]
+          args: ["--host", "0.0.0.0", "--server-mode"{{ with .Values.shutdownTimeoutSeconds }}, "--shutdown-timeout", {{ . | toString | quote }}{{ end }}]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -106,6 +114,13 @@ spec:
               value: /etc/zero-ha/database-url
             - name: ZERO_LICENSE_FILE
               value: /etc/zero-ha/license
+            # Each replica's own address, so the others can forward requests for a Thread it owns.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: ZERO_HA_REPLICA_URL
+              value: "http://$(POD_IP):48123"
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -186,7 +201,7 @@ spec:
         {{- end }}
       {{- end }}
       {{- if and .Values.highAvailability.enabled (not .Values.affinity) }}
-      # Spread replicas over nodes when the cluster can, so one node loss leaves the others.
+      # Spread replicas over nodes and zones when the cluster can, so one node or zone loss leaves the others.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -194,6 +209,32 @@ spec:
           labelSelector:
             matchLabels:
               {{- include "zero.selectorLabels" . | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "zero.selectorLabels" . | nindent 14 }}
+      {{- if eq .Values.highAvailability.antiAffinity "soft" }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "zero.selectorLabels" . | nindent 20 }}
+      {{- else if eq .Values.highAvailability.antiAffinity "hard" }}
+      # Never two replicas on one node. Needs at least as many schedulable nodes as replicas, also during a drain.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "zero.selectorLabels" . | nindent 18 }}
+      {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

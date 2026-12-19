@@ -20,7 +20,10 @@ const attributionSchema = z.object({ userId: z.string(), displayName: z.string()
 const memberSchema = attributionSchema.extend({ role: roleSchema, joinedAt: z.number() });
 const resourceKindSchema = z.enum(["conversation", "report", "workflow"]);
 export type CollaborationResourceKind = z.infer<typeof resourceKindSchema>;
-export type CollaborationEvent = { type: "presence" } | { type: "changed"; kind: CollaborationResourceKind; id: string };
+/** Shared state a browser should read again: a room's resource, or (with several replicas) Sentinels and findings. */
+const changeKindSchema = z.enum(["conversation", "report", "workflow", "sentinel", "findings"]);
+export type CollaborationChangeKind = z.infer<typeof changeKindSchema>;
+export type CollaborationEvent = { type: "presence" } | { type: "changed"; kind: CollaborationChangeKind; id: string };
 type Room = CollaborationRoom;
 interface CollaborationPresence { userId: string; displayName: string; viewing: boolean; typing: boolean; updatedAt: number }
 interface CollaborationRoomSnapshot {
@@ -84,11 +87,18 @@ export class CollaborationService {
     this.#presenceNotificationPending = true;
     queueMicrotask(() => { this.#presenceNotificationPending = false; this.#publish({ type: "presence" }); });
   }
-  /** Trusted post-write adapter only: the caller proves this resource exists in its workspace. */
-  notifyChanged(kind: CollaborationResourceKind, id: string): void {
-    if (!z.object({ kind: resourceKindSchema, id: z.string().min(1).max(160) }).safeParse({ kind, id }).success) throw new CollaborationError("Invalid changed resource.");
+  /**
+   * Trusted post-write adapter only: the caller proves this resource exists in its workspace. With several replicas
+   * the change is also relayed to the others; `fromReplica` marks one that came from another replica, which is not relayed again.
+   */
+  notifyChanged(kind: CollaborationChangeKind, id: string, options: { fromReplica?: boolean } = {}): void {
+    if (!z.object({ kind: changeKindSchema, id: z.string().min(1).max(160) }).safeParse({ kind, id }).success) throw new CollaborationError("Invalid changed resource.");
     this.#publish({ type: "changed", kind, id });
+    if (!options.fromReplica) this.#relay?.(kind, id);
   }
+  #relay: ((kind: CollaborationChangeKind, id: string) => void) | undefined;
+  /** Several replicas: where a change made here is sent so the other replicas tell their browsers. */
+  relayChanges(relay: ((kind: CollaborationChangeKind, id: string) => void) | undefined): void { this.#relay = relay; }
   async #actor(sessionId: string): Promise<CollaborationIdentity> {
     if (typeof sessionId !== "string" || !sessionId || sessionId.length > 4096) throw new CollaborationError("An authenticated team session is required.", 401);
     const parsed = identitySchema.safeParse(await this.#options.resolveSession(sessionId));

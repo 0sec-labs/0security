@@ -5,12 +5,13 @@ description: Run several server replicas that share one PostgreSQL database for 
 
 Preview. Replicas share coordination and account data, not findings: do not use them for production availability yet. Use one replica ([Server mode](/server-mode/)).
 
-Shared in the database: the scheduler role (one replica starts Sentinel triggers), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, and webhook delivery ids (a delivery starts work once).
+Shared in the database: the scheduler role (one replica starts Sentinel triggers and sends the audit log to your SIEM), replica leases (when a replica stops, the leader marks its unfinished Sentinel runs and turns as failed and says why), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, webhook delivery ids (a delivery starts work once) and webhook rate limits. Changes on one replica reach the team views of the others within a second; polling covers anything missed.
 
-Shared findings: each replica publishes the scans, findings, verdicts and triage history it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. With a shared database, findings-server uploads, finding deletes, retention and edits to a finding's details (such as its impact assessment) answer 409 until they are shared too.
+Shared findings: each replica publishes the scans, findings, verdicts, triage history, scan events, cases, work items and artifacts it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes, the dashboard's cases and queue, and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. Findings-server uploads, deletes and retention, and edits to a finding (impact assessment, and `verify` and `findings reproduce` run on a replica's host) are made on the shared record. A delete holds on every replica; a scan deleted on a replica, and a replica's reset database, leave the shared findings too.
 
-Not shared (each replica's volume): scan event timelines, reports, Threads (a Sentinel's Thread included).
+Shared Threads: one replica owns each open Thread (a Sentinel's Thread included) and keeps its transcript in the database. If that replica stops, the next request for the Thread on another replica takes it over within about 15 seconds, with its history. A turn that was running is lost and the Thread says so; send the message again. Agents inside the Thread and pending approvals show as stopped, as after a restart. Every replica lists every saved Thread.
 
+Not shared (each replica's volume): scan run files, reports and the worker list.
 
 ## Requirements
 
@@ -32,6 +33,7 @@ export ZERO_LICENSE_FILE=/etc/0security/license.txt
 The file holds one line: `postgres://user:password@db.example.com:5432/zero?sslmode=verify-full`
 
 - `ZERO_HA_DATABASE_URL` replaces the file (not both). Only the environment sets it.
+- Optional, for Threads: `ZERO_HA_REPLICA_URL` is the address other replicas use to reach this one, such as `http://10.0.0.12:4321` (same scheme and port on every replica, private addresses or one parent domain). A request for a Thread another replica owns is then forwarded there; without it the answer is 421 with the owner's id. `ZERO_HA_BLOB_DIR` names a directory on a volume every replica mounts; transcripts over 256 KiB go there instead of the database. Set it on all replicas or none.
 - A remote database needs `sslmode` of `require`, `verify-ca` or `verify-full`. The URL may not set `host`, `hostaddr` or `ssl`.
 
 The first replica creates the tables. Each prints its role at start.
@@ -51,7 +53,26 @@ helm install zero deploy/helm/zero -n zero \
   --set 'highAvailability.databaseCIDRs={10.0.0.0/24}'
 ```
 
-The chart refuses an install without the Secrets, shared sign-in or (with a network policy) database CIDRs.
+The chart refuses an install without the Secrets, shared sign-in or (with a network policy) database CIDRs. `replicaCount` above 1 is refused unless `highAvailability.enabled` and the database Secret are set; with them it overrides `highAvailability.replicas`.
+
+With `highAvailability.enabled` the chart also adds:
+
+- A PodDisruptionBudget that lets one replica go at a time.
+- Anti-affinity that prefers one replica per node (`highAvailability.antiAffinity`: `soft`, `hard` or `none`) and a spread over nodes and zones. Your own `affinity` replaces both.
+- A rolling update that replaces one pod at a time and waits until it has been ready for `highAvailability.minReadySeconds`.
+- The `/readyz` readiness and `/healthz` liveness probes (also on one replica) and a `preStop` delay before SIGTERM.
+
+Migrations need no Job: every replica migrates at start under an advisory lock, and pods start one at a time.
+
+Sign-in sessions are in the database, so any replica accepts a cookie. A live Thread and its event stream stay on the replica that runs it, so keep a browser on one replica with cookie affinity at the ingress. With ingress-nginx:
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/session-cookie-name: zero-replica
+    nginx.ingress.kubernetes.io/affinity-mode: persistent
+```
 
 ## Compose
 
@@ -63,13 +84,16 @@ docker compose -f docker-compose.ha.yml up -d
 
 ## Operate
 
-- **Upgrade** one replica at a time. A replica refuses a newer database.
-- **Stop:** on SIGTERM a replica answers 503 on `/readyz`, leaves the scheduler role and finishes jobs within `--shutdown-timeout` (1 to 600 seconds, default 20). The rest return to the queue.
-- **Killed replica:** its jobs return after a 30 second lease.
+Step by step: [Runbooks for replicas](/high-availability-runbooks/) (backup, restore, rolling upgrade, drain, database outage, troubleshooting, and a failure test that needs no cluster).
+
+- **Upgrade** one replica at a time. A replica refuses a newer database, so an image rollback after a migration needs the database backup.
+- **Stop:** on SIGTERM a replica answers 503 on `/readyz`, leaves the scheduler role and finishes jobs within `--shutdown-timeout` (1 to 600 seconds, default 20). The rest return to the queue. Its Threads are saved and released, so another replica opens them on the next request.
+- **Killed replica:** its jobs return after a 30 second lease, and the leader marks its unfinished Sentinel runs and turns as failed, naming the stopped replica. Run them again. Its Threads are taken over after 15 seconds. A replica that stops cleanly ends its lease at once.
 - **Restore:** stop all replicas, restore the database and every [volume](/server-mode/#back-up) from the same time, then start them.
-- **Database down:** `/readyz` is 503, `/healthz` stays 200, replicas recover on their own.
+- **Database down:** `/readyz` is 503, `/healthz` stays 200, sign-in fails, replicas recover on their own.
 
 ## Troubleshooting
 
 - **Stops at start:** check the license (`0security config get license`) and that a remote URL sets `sslmode`.
 - **No replica leads:** all replicas must reach the same database without idle disconnects.
+- More in the [runbooks](/high-availability-runbooks/#troubleshooting).

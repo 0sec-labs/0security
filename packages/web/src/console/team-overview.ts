@@ -49,6 +49,11 @@ export function useTeamOverview(client: TeamClient, { enabled }: { enabled: bool
           void cache.invalidateQueries({ queryKey: queryKeys.consoleSessions() });
           void cache.invalidateQueries({ queryKey: queryKeys.consoleSaved() });
         }
+        // Sent by servers that run as several replicas: a run, turn or trigger changed, or the shared findings did.
+        if (all || change.kind === "sentinel") void cache.invalidateQueries({ queryKey: queryKeys.sentinels(client.backendId) });
+        if (all || change.kind === "findings") {
+          for (const queryKey of [queryKeys.dashboard(client.backendId), queryKeys.chatFindings(client.backendId), queryKeys.findingFamily(client.backendId)]) void cache.invalidateQueries({ queryKey });
+        }
       },
     });
   }, [client, enabled, cache]);

@@ -91,3 +91,22 @@ describe("json() compression and conditional GET", () => {
     } finally { await plain.close(); }
   });
 });
+
+describe("isServiceUnavailable", () => {
+  it("recognises unreachable-database failures, including wrapped ones", async () => {
+    const { isServiceUnavailable } = await import("./dashboard-http.js");
+    expect(isServiceUnavailable(Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code: "ECONNREFUSED" }))).toBe(true);
+    expect(isServiceUnavailable(Object.assign(new Error('database "zero" is not currently accepting connections'), { code: "55000" }))).toBe(true);
+    expect(isServiceUnavailable(Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" }))).toBe(true);
+    expect(isServiceUnavailable(Object.assign(new Error("connection failure"), { code: "08006" }))).toBe(true);
+    expect(isServiceUnavailable(new Error("Connection terminated unexpectedly"))).toBe(true);
+    expect(isServiceUnavailable(new Error("outer", { cause: Object.assign(new Error("x"), { code: "ETIMEDOUT" }) }))).toBe(true);
+  });
+
+  it("leaves ordinary errors and errors with a status alone", async () => {
+    const { isServiceUnavailable } = await import("./dashboard-http.js");
+    expect(isServiceUnavailable(new Error("Finding not found"))).toBe(false);
+    expect(isServiceUnavailable(Object.assign(new Error("connection error"), { statusCode: 400 }))).toBe(false);
+    expect(isServiceUnavailable(undefined)).toBe(false);
+  });
+});

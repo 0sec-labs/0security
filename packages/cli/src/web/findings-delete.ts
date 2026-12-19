@@ -5,8 +5,9 @@
 // under /api/v1/findings with an `admin:findings` API key, which an owner creates. Every delete writes an audit row. An account limited to some
 // repositories gets 404 for a finding or repository outside its scope, the same answer as for one that does not exist.
 // Deleting stays possible after a license expires (stored data is the customer's); without any license there is nothing to delete.
+import { RECORD_LOADS, runOnRecord, type osecDB, type RecordLoad } from "@0/engine/storage";
 import { FindingsAccessError } from "./findings-access-tokens.js";
-import { NOT_SHARED_YET, findingsServiceFor, sharedFindings } from "./findings-service.js";
+import { findingsServiceFor, sharedFindings } from "./findings-service.js";
 import { scopeFilterFor } from "./findings-scope.js";
 import { audit } from "./audit.js";
 import type { TeamIdentity } from "./team-auth.js";
@@ -38,17 +39,25 @@ export interface FindingsDeleteContext {
   actor: string;
 }
 
+/**
+ * Run a findings-server write on the database one server writes, or with replicas on the shared record as one writer:
+ * what it deletes leaves a tombstone there, so no replica publishes those rows again.
+ */
+async function writeFindings<T>(dbPath: string | undefined, load: RecordLoad, op: (db: osecDB) => T): Promise<T> {
+  const record = sharedFindings();
+  if (record) return runOnRecord(record.store, load, op);
+  return findingsServiceFor(dbPath).sources().sources[0]!.withDatabase("write", op);
+}
+
 export async function handleFindingsDeleteRequest(url: URL, route: FindingsDeleteRoute, context: FindingsDeleteContext): Promise<{ status: number; data: unknown }> {
   if (!canReadFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
   if (!canDeleteFindings(context.account)) throw new FindingsAccessError("Only workspace owners can delete findings from the findings server.", 403);
-  if (sharedFindings()) throw new FindingsAccessError(NOT_SHARED_YET, 409);
   const inScope = scopeFilterFor(context.account) ?? (() => true);
-  const shared = findingsServiceFor(context.dbPath).sources().sources[0]!;
 
   if (route.kind === "finding") {
     if (url.search) throw new FindingsAccessError("Deleting one finding takes no query parameters.");
     if (!FINDING_ID.test(route.id)) throw new FindingsAccessError("Invalid finding ID.");
-    const removed = await shared.withDatabase("write", db => {
+    const removed = await writeFindings(context.dbPath, RECORD_LOADS.family(route.id), db => {
       const ref = db.ingestedFinding(route.id);
       if (!ref || !inScope(ref.repo)) return null;
       return db.deleteIngestedFinding(route.id);
@@ -63,7 +72,7 @@ export async function handleFindingsDeleteRequest(url: URL, route: FindingsDelet
   const repo = url.searchParams.get("repo") ?? "";
   if (keys.length !== 1 || keys[0] !== "repo" || !REPO.test(repo)) throw new FindingsAccessError("Name one repository with ?repo=owner/name.");
   if (!inScope(repo)) throw new FindingsAccessError("Repository not found.", 404);
-  const removed = await shared.withDatabase("write", db => db.deleteIngestedRepo(repo));
+  const removed = await writeFindings(context.dbPath, RECORD_LOADS.deleteRepo(repo), db => db.deleteIngestedRepo(repo));
   if (removed.findings === 0 && removed.uploads === 0) throw new FindingsAccessError("Repository not found.", 404);
   audit({ actor: context.actor, action: "findings.delete", subject: repo, outcome: "ok", detail: { kind: "repo", repo, count: removed.findings } });
   return { status: 200, data: { deleted: { kind: "repo", repo, ...removed } } };
@@ -83,9 +92,7 @@ export async function handleFindingsApiDelete(method: string, url: URL, credenti
 
 /** Run the retention job once: remove ingested findings last seen before the cutoff. Writes an audit row when it removed anything. */
 export async function pruneFindingsServer(dbPath: string | undefined, days: number, cutoffMs: number): Promise<{ findings: number; families: number; uploads: number }> {
-  if (sharedFindings()) throw new FindingsAccessError(`Findings retention: ${NOT_SHARED_YET}`, 409);
-  const shared = findingsServiceFor(dbPath).sources().sources[0]!;
-  const removed = await shared.withDatabase("write", db => db.pruneIngestedFindings(cutoffMs));
+  const removed = await writeFindings(dbPath, RECORD_LOADS.prune(), db => db.pruneIngestedFindings(cutoffMs));
   if (removed.findings > 0 || removed.uploads > 0) {
     audit({ actor: "retention", action: "findings.prune", subject: `${days} days`, outcome: "ok", detail: { count: removed.findings, kind: "retention" } });
   }

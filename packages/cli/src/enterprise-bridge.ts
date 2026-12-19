@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, auditAnchorRefusal as enterpriseAuditAnchorRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, buildComplianceReport, renderComplianceHtml, renderComplianceMarkdown, FrameworkPackError, readFrameworkPackFile, type FrameworkPack, type ComplianceFrameworkInput, type ComplianceReport, type ComplianceResultInput, type ComplianceRunInput, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
-import { SIEM_CONFIG_ENV, SiemConfigError, createSiemPush, loadSiemConfig, requestSiemBackfill, type SiemEvent, type SiemHealth, type SiemPush, type SiemQueue, type SiemSource } from "@0/enterprise";
+import { SIEM_CONFIG_ENV, SiemConfigError, createSiemPush, loadSiemConfig, requestSiemBackfill, type SiemEvent, type SiemHandover, type SiemHealth, type SiemPush, type SiemQueue, type SiemSource } from "@0/enterprise";
 
 export { SIEM_CONFIG_ENV, SiemConfigError };
-export type { SiemEvent, SiemHealth, SiemPush, SiemQueue, SiemSource };
+export type { SiemEvent, SiemHandover, SiemHealth, SiemPush, SiemQueue, SiemSource };
 
 /**
  * The durable SIEM push (siem-push), from the file named by ZERO_SIEM_CONFIG. Null when the variable is unset, or when
@@ -14,14 +14,14 @@ export type { SiemEvent, SiemHealth, SiemPush, SiemQueue, SiemSource };
  * throws SiemConfigError, so a feed the operator believes is on is never silently off. The enterprise code checks the
  * license again itself, now and before every poll.
  */
-export function startSiemPush(options: { queue: () => SiemQueue; source: SiemSource; host: string; version?: string; onStatus: (line: string) => void; env?: NodeJS.ProcessEnv }): SiemPush | null {
+export function startSiemPush(options: { queue: () => SiemQueue; source: SiemSource; host: string; version?: string; onStatus: (line: string) => void; env?: NodeJS.ProcessEnv; handover?: SiemHandover }): SiemPush | null {
   const env = options.env ?? process.env;
   if (!env[SIEM_CONFIG_ENV]?.trim()) return null;
   const refusal = enterpriseSiemPushRefusal(process.env, new Date());
   if (refusal) { options.onStatus(`0: ${SIEM_CONFIG_ENV} is set but the SIEM push is not running. ${refusal}`); return null; }
   const config = loadSiemConfig(env);
   if (!config) return null;
-  return createSiemPush({ config, queue: options.queue(), source: options.source, context: { host: options.host, ...(options.version ? { version: options.version } : {}) }, onStatus: options.onStatus });
+  return createSiemPush({ config, queue: options.queue(), source: options.source, context: { host: options.host, ...(options.version ? { version: options.version } : {}) }, onStatus: options.onStatus, ...(options.handover ? { handover: options.handover } : {}) });
 }
 
 /** Stores a backfill request for the running SIEM push. Null when stored, else the message to show (license or input). */

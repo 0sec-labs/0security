@@ -1,5 +1,5 @@
 import { appendRunMetric } from "../run-metrics.js";
-import { osecDB, SentinelStore, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
+import { osecDB, SentinelStore, type ReplicaLiveness, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { homeStateDir, toShareSafeFindings } from "@0/engine/shared";
 import { findingFromRow } from "../state/findings-data.js";
@@ -18,6 +18,22 @@ import type { TeamAuth } from "./team-auth.js";
 import type { UpdateManager } from "./update-manager.js";
 import { getSettings } from "../state/settings-store.js";
 import { archiveIdleSessions } from "../state/session-store.js";
+import { ThreadOwnedElsewhereError, type ThreadReplicator } from "./thread-replication.js";
+
+/**
+ * Restore a Sentinel's standing Thread. With shared Threads it follows the Thread rule: taken over when its owner is
+ * gone, reported (never copied) when another live replica owns it.
+ */
+export async function reopenMission(gateway: Pick<ConsoleGateway, "resume">, id: string, threads?: Pick<ThreadReplicator, "locate" | "locateSaved">): Promise<{ id: string }> {
+  if (threads) {
+    const where = await threads.locate(id);
+    if (where.kind === "local") return { id };
+    if (where.kind === "remote") throw new ThreadOwnedElsewhereError(id, where.owner);
+    const saved = await threads.locateSaved(id);
+    if (saved.kind === "remote") throw new ThreadOwnedElsewhereError(id, saved.owner);
+  }
+  return { id: (await gateway.resume(id)).id };
+}
 
 /** The Sentinel runner's send: keeps the `queue` mode so a trigger firing into a busy standing thread waits its turn instead of failing with 409. */
 export function sendToMission(gateway: Pick<ConsoleGateway, "send">, id: string, text: string, author?: { userId: string; displayName: string }, mode?: "queue", automated?: boolean) {
@@ -41,16 +57,17 @@ export async function archiveIdleExceptAgentThreads(days: number, dbPath: string
   } finally { if (!shared) await store.close(); }
 }
 
-type Options = { mayPollSentinels?: () => boolean; /** Sentinel and workflow stores shared by several replicas; owned by the caller. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
+type Options = { /** Thread leases and transcripts shared by several replicas; owned by the caller. */ threads?: ThreadReplicator; mayPollSentinels?: () => boolean; /** Sentinel and workflow stores shared by several replicas; owned by the caller. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; /** Replica leases for the shared stores. */ lease?: ReplicaLiveness; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
 export async function createWorkspaceServices(options: Options) {
   const skills = new SkillsStore({ workspace: options.workspace ?? process.cwd(), stateDir: options.stateDir ?? homeStateDir(), team: options.auth.enabled });
   const remoteProviderRelays = new RemoteProviderRelayBroker({ epoch: options.relayEpoch ?? randomUUID() });
-  const gateway = new ConsoleGateway({ allowChatGptPlan: !options.auth.enabled, remoteProviderRelays, dbPath: options.dbPath, ...(options.stores ? { workflowStore: options.stores.workflows } : {}), projectPath: options.workspace, sourceReviewTimeoutMs: options.timeCapMs,
+  const gateway = new ConsoleGateway({ ...(options.threads ? { threadReplication: options.threads } : {}), allowChatGptPlan: !options.auth.enabled, remoteProviderRelays, dbPath: options.dbPath, ...(options.stores ? { workflowStore: options.stores.workflows } : {}), projectPath: options.workspace, sourceReviewTimeoutMs: options.timeCapMs,
     sourceReviewCostCapUsd: options.costCapUsd, sourceReviewWorkspace: options.workspace, sourceReviewScanners: options.sourceReviewScanners, sourceReviewRules: options.sourceReviewRules,
     skillAuthoring: (author, workspaceRoot) => { const actor = author ? options.auth.lookupUser(author.userId) : null; return skills.authoring({ canWrite: !options.auth.enabled || Boolean(actor && actor.role !== "viewer"), allowHostEdits: !options.auth.enabled || actor?.role === "owner" }, options.auth.enabled ? undefined : workspaceRoot); },
     skillDiscoveryOptions: workspaceRoot => ({ ...skills.discoveryOptions(), ...(options.auth.enabled ? {} : { projectRoot: workspaceRoot }) }),
     ...(options.stateDir ? { homeDir: options.stateDir } : {}),
   });
+  options.threads?.attach(gateway);
   // Opt-in sweep (archiveIdleDays; 0 = off). Deferred so it never delays startup; failures are ignored.
   setTimeout(() => { try { void archiveIdleExceptAgentThreads(getSettings().archiveIdleDays, options.dbPath, options.stateDir, options.stores?.sentinels).catch(() => undefined); } catch { /* best effort */ } }, 0).unref();
   const engagements = new EngagementStore({ workspace: options.workspace ?? process.cwd(), dbPath: options.dbPath, ...(options.stateDir ? { stateDir: options.stateDir } : {}) });
@@ -72,7 +89,7 @@ export async function createWorkspaceServices(options: Options) {
     engine = new WorkflowEngineService({ token: options.engineBearer ?? options.controlToken, workspace: options.workspace, allowApply: options.allowApply, dbPath: options.dbPath, timeCapMs: options.timeCapMs, costCapUsd: options.costCapUsd }, { gateway, workflows: workflow });
     await engine.ready;
     github = new GitHubPublicationAuth();
-    sentinels = new WebSentinelService({ ...(options.mayPollSentinels ? { mayPoll: options.mayPollSentinels } : {}), ...(options.stores ? { stores: options.stores } : {}), metrics: appendRunMetric, dbPath: options.dbPath, missions: {
+    sentinels = new WebSentinelService({ ...(options.mayPollSentinels ? { mayPoll: options.mayPollSentinels } : {}), ...(options.stores ? { stores: options.stores } : {}), ...(options.lease ? { lease: options.lease } : {}), metrics: appendRunMetric, dbPath: options.dbPath, missions: {
       // `workspacePath` is not a create-time field of the gateway; it is applied right after, and the first send waits for it.
       create: input => createMission(gateway, input),
       send: (id, text, author, mode, automated) => sendToMission(gateway, id, text, author, mode, automated),
@@ -92,7 +109,7 @@ export async function createWorkspaceServices(options: Options) {
           return { status: snapshot.session.status, updatedAt: snapshot.session.updatedAt, ...(clean ? { lastAssistantText: clean } : {}) };
         } catch { return undefined; }
       },
-      reopen: async id => ({ id: (await gateway.resume(id)).id }),
+      reopen: id => reopenMission(gateway, id, options.threads),
       findings: id => {
         const db = new osecDB(options.dbPath);
         try { return toShareSafeFindings(db.getFindings(id).slice(0, 200).map(findingFromRow)); } finally { db.close(); }

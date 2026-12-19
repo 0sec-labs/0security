@@ -7,7 +7,7 @@ import type { Pool } from "pg";
 
 export type HaAuthStateKind = "oidc-pending" | "saml-pending" | "saml-ticket" | "saml-cache";
 export interface HaAuthStateEntry { value: unknown; createdAt: number; expiresAt: number }
-export type HaCounterKind = "team-login" | "access-login" | "access-login-global" | "scim-failures";
+export type HaCounterKind = "team-login" | "access-login" | "access-login-global" | "scim-failures" | "webhook-source" | "webhook-global";
 export interface HaCounterRow { count: number; windowEnd: number; lockedUntil: number }
 
 const keyOf = (key: string): string => createHash("sha256").update(key).digest("hex");

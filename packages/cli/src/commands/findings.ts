@@ -14,6 +14,7 @@ import { resolveFindingId, shortFindingId, shortFingerprint } from "../finding-i
 import { livePhrase, rowLive, rowVerification, verificationJudgment, verificationPhrase } from "../finding-verification.js";
 import { readVariantLinks, VARIANT_FIXED_PENDING_MERGE, rowRootCause, rowVariantOf, variantLines, type VariantLink } from "../finding-variants.js";
 import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhrase, rowReproduction } from "../finding-reproduction.js";
+import { refuseReplicaLocalWrite } from "../ha-finding-edits.js";
 import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
 import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
@@ -341,6 +342,7 @@ async function mutateTriage(
 ): Promise<void> {
   // Validate before opening a database: a bad flag changes nothing.
   const request = buildTriageRequest(triageStatus, flags);
+  refuseReplicaLocalWrite("Triage from the CLI", dbPath);
   const { db } = await openDatabaseHolding(id, dbPath);
   try {
     const rows = db.listFindings({ limit: 5000 }) as FindingRow[];

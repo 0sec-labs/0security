@@ -1,6 +1,8 @@
 # The 0 web console. By default one replica owns one SQLite volume.
-# replicaCount cannot be set: two pods on one volume corrupt the database. For several replicas,
-# set highAvailability.enabled, which gives each replica its own volume.
+# For several replicas, set highAvailability.enabled, which gives each replica its own volume and
+# one shared PostgreSQL database. replicaCount above 1 is refused without it: replicas on separate
+# SQLite volumes would each have their own sign-in and data.
+# replicaCount: 1   # optional; with highAvailability it overrides highAvailability.replicas
 
 image:
   repository: ghcr.io/0sec-labs/0security
@@ -106,12 +108,16 @@ resources:
   limits:
     memory: 8Gi
 
-# The drain deadline is 20 seconds. Add margin. With highAvailability, add preStopSeconds too.
+# The drain deadline (--shutdown-timeout) is 20 seconds unless shutdownTimeoutSeconds is set (1 to 600).
+# Add margin. With highAvailability, add preStopSeconds too: the chart refuses a grace period below
+# preStopSeconds + the drain deadline + 10.
+# shutdownTimeoutSeconds: 20
 terminationGracePeriodSeconds: 40
 
 # Several replicas that share one PostgreSQL database. Needs the enterprise license feature ha.
-# Preview: the replicas share the scheduler role, the job queue and readiness. Findings, accounts
-# and audit data are still stored on each replica's own volume. Read docs/src/content/docs/high-availability.md.
+# Preview: the replicas share sign-in, accounts, audit, Sentinels, automations, the findings record,
+# Threads, findings API keys, webhook secrets and collaboration. Scan run files and reports stay on each
+# replica's own volume. Read docs/src/content/docs/high-availability.md and its runbooks.
 highAvailability:
   enabled: false
   replicas: 2
@@ -131,6 +137,18 @@ highAvailability:
   podDisruptionBudget: true
   # Wait this long after the pod is marked terminating before SIGTERM, so the load balancer drops it first.
   preStopSeconds: 10
+  # During a rolling update, a new pod must stay ready this long before the next pod is replaced.
+  minReadySeconds: 10
+  # Keep replicas on different nodes: soft (preferred), hard (required) or none. Skipped when affinity is set.
+  # Replicas are also spread over nodes and zones where the cluster allows it.
+  antiAffinity: soft
+  # Session affinity: sign-in sessions are in the shared database, so any replica accepts a cookie.
+  # A live Thread and its event stream stay on the replica that runs it, so keep a browser on one
+  # replica with cookie affinity at the ingress, for example with ingress-nginx:
+  #   ingress.annotations:
+  #     nginx.ingress.kubernetes.io/affinity: cookie
+  #     nginx.ingress.kubernetes.io/session-cookie-name: zero-replica
+  #     nginx.ingress.kubernetes.io/affinity-mode: persistent
 
 nodeSelector: {}
 tolerations: []

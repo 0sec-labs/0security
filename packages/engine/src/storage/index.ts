@@ -143,7 +143,7 @@ export {
 } from "./webhook-secret-store.js";
 export { AUDIT_GENESIS_HASH, auditRowHash, checkAuditChain, type AuditChainBreak, type AuditChainReport } from "./audit-chain.js";
 export { AUDIT_EXPORT_FORMATS, AUDIT_EXPORT_SCHEMA, SYSLOG_SD_ID, formatAuditEvent, parseAuditTime, toExportEvent, type AuditExportEvent, type AuditExportFormat, type AuditFormatContext } from "./audit-format.js";
-export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditSinkConfigError, createAuditSink, parseAuditSinkConfig, startAuditSinkFromEnv, type AuditSink, type AuditSinkConfig, type AuditSinkOptions, type AuditSinkStatus } from "./audit-sink.js";
+export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditSinkConfigError, createAuditSink, parseAuditSinkConfig, startAuditSinkFromEnv, type AuditSink, type AuditSinkConfig, type AuditSinkCursor, type AuditSinkOptions, type AuditSinkSource, type AuditSinkStatus } from "./audit-sink.js";
 export { SIEM_QUEUE_TABLES, closeSiemQueue, openSiemQueue, type SiemQueueRow, type SiemQueueStore } from "./siem-queue.js";
 export { MemorySessionStore, SessionConflictError, SqliteSessionStore, sessionKey, type NewSession, type SessionRecord, type SessionStore } from "./session-store.js";
 export { AGENT_ACTIONS, AGENT_EVENT_SCHEMA, AGENT_TRACE_MAX_LINES, agentEventFromTraceLine, hashPayload, ingestAgentTrace, recordAgentEvent, type AgentAction, type AgentEvent, type AgentTraceOptions, type AgentTraceReport, type RecordedAgentEvent } from "./agent-events.js";
@@ -155,13 +155,19 @@ export {
 } from "./database-concurrency-policy.js";
 export { MemoryAuthStateStore, MemoryCounterStore, authStateKey, type AuthStateEntry, type AuthStateKind, type AuthStateStore, type CounterKind, type CounterRow, type CounterStore } from "./auth-state-store.js";
 export {
-  FINDINGS_RECORD_KIT, MemoryFindingsRecordStore, RECORD_KIND_ORDER, RECORD_TABLES, TRIAGE_COLUMNS,
+  APPEND_ONLY_KINDS, DERIVED_KINDS, FINDINGS_RECORD_KIT, MemoryFindingsRecordStore, OWNED_KEY, RECORD_KIND_ORDER, RECORD_REF_FIELDS, RECORD_TABLES, TRIAGE_COLUMNS, recordScope,
   type FamilyChange, type FamilyHistory, type FamilyLabels, type FamilyTriageInput, type FamilyWorkflowInput, type FindingsRecordKit, type FindingsRecordStore,
-  type PulledEntry, type PulledRecord, type RecordEntry, type RecordKind, type RecordRow,
+  type PublishOptions, type PulledEntry, type PulledRecord, type RecordEdit, type RecordEntry, type RecordField, type RecordKey, type RecordKind, type RecordRow,
+  type RecordScope, type RecordTransaction,
 } from "./findings-record.js";
+export { RECORD_LOADS, runOnRecord, type RecordLoad } from "./record-transaction.js";
 export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
 export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
-export type { EitherSyncOrAsync, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
+export type { EitherSyncOrAsync, ReplicaOwnedWork, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
 export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook-delivery-store.js";
+export { SHARED_THREAD_SQLITE_DDL, SQLITE_NOW_MS_SQL, SharedThreadStore, ThreadLeaseLostError, type SharedThreadStoreOptions, type ThreadClaim, type ThreadFence, type ThreadLease, type ThreadTranscriptChange, type ThreadTranscriptRecord } from "./shared-threads.js";
+export { BlobKeyError, FsBlobStore, type BlobStore } from "./blob-store.js";
 export { SharedSentinelStore } from "./shared-sentinels.js";
+export { ReplicaLeaseKeeper, SharedReplicaLeaseStore, lapsedReplicaReason, type ReplicaLeaseKeeperOptions, type ReplicaLeaseStore, type ReplicaLiveness } from "./replica-lease.js";
 export { SharedSecurityWorkflowStore, SharedWorkflowTriggerStore } from "./shared-workflows.js";
+export { CHANGE_KINDS, MemoryChangeHub, parseChangeNotice, type ChangeFeed, type ChangeKind, type ChangeNotice } from "./change-feed.js";

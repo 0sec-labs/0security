@@ -41,7 +41,7 @@ export function turnFromRow(value: unknown): AgentTurn {
   return {
     id: String(r.id), agentId: String(r.agent_id), origin: String(r.origin) as AgentTurnOrigin, detail: JSON.parse(String(r.origin_json)) as AgentTurnOriginDetail, status: String(r.status) as AgentTurn["status"],
     ...pick("sessionId", text("session_id")), ...pick("seq", number("seq")), ...pick("triggerId", text("trigger_id")), ...pick("idempotencyKey", text("idempotency_key")), ...pick("costUsd", number("cost_usd")),
-    ...pick("error", text("error")), ...pick("note", text("note")), ...pick("skippedReason", text("skipped_reason")), ...pick("ownerPid", number("owner_pid")), ...pick("queuedAt", text("queued_at")),
+    ...pick("error", text("error")), ...pick("note", text("note")), ...pick("skippedReason", text("skipped_reason")), ...pick("ownerPid", number("owner_pid")), ...pick("ownerReplica", text("owner_replica")), ...pick("queuedAt", text("queued_at")),
     ...pick("startedAt", text("started_at")), ...pick("finishedAt", text("finished_at")), ...pick("legacyActivationId", text("legacy_activation_id")),
   };
 }
@@ -53,7 +53,7 @@ export function projectActivation(a: SentinelActivation): AgentTurn {
     detail: { via: a.trigger.kind, ...(a.trigger.triggerId ? { triggerId: a.trigger.triggerId } : {}), ...(automationId ? { automationId } : {}), ...(a.trigger.event ? { event: a.trigger.event } : {}) },
     status: a.status, startedAt: a.startedAt, queuedAt: a.startedAt, legacyActivationId: a.id,
     ...(a.missionId ? { sessionId: a.missionId } : {}), ...(a.trigger.triggerId ? { triggerId: a.trigger.triggerId } : {}), ...(a.costUsd !== undefined ? { costUsd: a.costUsd } : {}),
-    ...(a.error ? { error: a.error } : {}), ...(a.status === "skipped" && a.error ? { skippedReason: a.error } : {}), ...(a.note ? { note: a.note } : {}), ...(a.ownerPid !== undefined ? { ownerPid: a.ownerPid } : {}), ...(a.finishedAt ? { finishedAt: a.finishedAt } : {}),
+    ...(a.error ? { error: a.error } : {}), ...(a.status === "skipped" && a.error ? { skippedReason: a.error } : {}), ...(a.note ? { note: a.note } : {}), ...(a.ownerPid !== undefined ? { ownerPid: a.ownerPid } : {}), ...(a.ownerReplica ? { ownerReplica: a.ownerReplica } : {}), ...(a.finishedAt ? { finishedAt: a.finishedAt } : {}),
   };
 }
 

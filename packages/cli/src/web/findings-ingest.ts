@@ -6,10 +6,10 @@ import type { IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
 import { redactLogText } from "@0/engine";
 import { locationLabel, normalizeAttackCategory, parseSarif, redactEvidence, type Finding } from "@0/engine/shared";
-import type { IngestFindingsResult } from "@0/engine/storage";
+import { RECORD_LOADS, runOnRecord, type IngestFindingsInput, type IngestFindingsResult } from "@0/engine/storage";
 import { FindingsAccessError } from "./findings-access-tokens.js";
 import { WebRequestError } from "./dashboard-http.js";
-import { NOT_SHARED_YET, findingsServiceFor, sharedFindings } from "./findings-service.js";
+import { findingsServiceFor, sharedFindings } from "./findings-service.js";
 import { emitFindingsCreated, emitSeverityChanges } from "./outbound-webhook-events.js";
 import {
   INGEST_LIMITS, IngestError, findingsServerMessage, hasFindingsServer, ingestDigest, ingestFingerprint, parseIngestBody, parseIngestLabels,
@@ -106,8 +106,6 @@ export interface IngestReply { status: number; data: IngestFindingsResult & { re
 export async function handleFindingsIngest(req: Pick<IncomingMessage, "headers" | "method"> & IncomingMessage, url: URL, credential: { name: string }, dbPath: string | undefined): Promise<IngestReply> {
   if (req.method !== "POST") throw new FindingsAccessError("Send findings with POST.", 405);
   if (!hasFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
-  // Each upload is checked against the findings already known; with replicas that check must run on the shared record.
-  if (sharedFindings()) throw new FindingsAccessError(NOT_SHARED_YET, 409);
   let labels, body, parsed;
   try {
     labels = parseIngestLabels(url.searchParams, credential.name);
@@ -131,12 +129,16 @@ export async function handleFindingsIngest(req: Pick<IncomingMessage, "headers" 
   const coverageScope = typeof declaredScope === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,99}$/.test(declaredScope)
     ? declaredScope : undefined;
   const digest = ingestDigest(labels.repo, labels.source, body);
-  const service = findingsServiceFor(dbPath);
-  const shared = service.sources().sources[0]!;
-  const result = await shared.withDatabase("write", db => db.ingestFindings({
+  const input: IngestFindingsInput = {
     scanId: `fx-${digest}`, digest, repo: labels.repo, source: labels.source, ...(labels.ref ? { ref: labels.ref } : {}), ...(labels.commit ? { commit: labels.commit } : {}),
     actor: `key:${credential.name}`, format: parsed.format, findings, coverageScope,
-  }));
+  };
+  // With replicas, the upload is stored in the shared record as one writer, so the "already imported" and "already known
+  // in this repository" checks see every replica's uploads.
+  const record = sharedFindings();
+  const result = record
+    ? await runOnRecord(record.store, RECORD_LOADS.ingest(input.scanId, input.repo, findings.map(finding => finding.fingerprint!)), db => db.ingestFindings(input))
+    : await findingsServiceFor(dbPath).sources().sources[0]!.withDatabase("write", db => db.ingestFindings(input));
   const { createdFingerprints = [], severityChanges = [], ...counts } = result;
   // Outbound webhooks (off unless a subscription wants these events): new findings, and severities this upload changed.
   const meta = { repo: labels.repo, source: labels.source, actor: `key:${credential.name}` };
