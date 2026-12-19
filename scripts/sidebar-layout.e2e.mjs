@@ -157,7 +157,16 @@ try {
       assert.equal(await link('Evaluations').getAttribute('data-active'), null);
     }
     await link('Evaluations').click();
-    await page.getByRole('heading', { name: 'No runs yet' }).waitFor();
+    await page.getByRole('heading', { name: 'Test your first prompt' }).waitFor();
+    const cli = page.getByRole('button', { name: 'Run from the CLI' });
+    assert.equal(await cli.getAttribute('aria-expanded'), 'false');
+    await cli.click();
+    await page.getByText('0 test --config evaluation.yaml', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Improve a prompt' }).click();
+    await page.getByRole('heading', { name: 'Start with a baseline' }).waitFor();
+    await cli.click();
+    await page.getByText('0 improve --config evaluation.yaml --variants 2 --rounds 2', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Go to evaluations' }).click();
     assert.equal(await page.getByLabel('Changed verdicts only').count(), 0, 'sample stays out of project history');
     await page.getByRole('link', { name: 'View example' }).click();
     const changed = page.getByLabel('Changed verdicts only');

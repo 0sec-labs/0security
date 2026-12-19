@@ -1,0 +1,22 @@
+[
+  {
+    "id": "original-suggested-1",
+    "from": "original",
+    "template": "Route the customer's message to exactly one support queue: access for login assistance, billing for charges, shipping for delivery issues, or cancellation for ending a plan. Reply with only the queue name that best fits.\n\nMessage: {{ticket}}"
+  },
+  {
+    "id": "original-suggested-2",
+    "from": "original",
+    "template": "Determine the primary reason for this support request and return its queue name only. Use access for login help, billing for charges, shipping for delivery, or cancellation when the customer wants to end a plan.\n\nCustomer message:\n{{ticket}}"
+  },
+  {
+    "id": "original-suggested-3",
+    "from": "original",
+    "template": "Classify the customer's main reason for contacting support. Choose exactly one queue: access for login help, billing for questions or problems about charges, shipping for delivery issues, or cancellation when the customer wants to end a plan. Reply with the queue name only—no explanation or other text.\n\nCustomer message:\n{{ticket}}"
+  },
+  {
+    "id": "original-suggested-4",
+    "from": "original",
+    "template": "Read the message and route it to the single best-matching queue. Use **access** for login assistance, **billing** for charges, **shipping** for delivery, and **cancellation** for requests to end a plan. Return exactly one of these queue names and nothing else.\n\n{{ticket}}"
+  }
+]

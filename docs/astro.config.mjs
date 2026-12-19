@@ -202,6 +202,19 @@ export default defineConfig({
             { label: "Quickstart", slug: "index" },
             { label: "What 0security can do", slug: "features" },
             {
+              label: "AI Testing",
+              collapsed: true,
+              items: [
+                { label: "Start testing", slug: "ai-testing" },
+                { label: "Evaluations", slug: "prompt-evals" },
+                { label: "Datasets", link: "/prompt-evals/#datasets" },
+                { label: "Prompt versions", slug: "prompts" },
+                { label: "Prompt optimization", link: "/prompt-evals/#suggesting-prompt-variants-with-your-own-model" },
+                { label: "Score production traces", slug: "production-traces" },
+                { label: "Run Inspect benchmarks", slug: "inspect-benchmarks" },
+              ],
+            },
+            {
               label: "AppSec",
               collapsed: true,
               items: [
@@ -217,18 +230,6 @@ export default defineConfig({
                 { label: "Triage findings from any scanner", slug: "triage-any-scanner" },
                 { label: "Fix findings on Bitbucket", slug: "bitbucket-fixes" },
                 { label: "Java fix verification", slug: "java-verification" },
-              ],
-            },
-            {
-              label: "AI Testing",
-              collapsed: true,
-              items: [
-                { label: "Evaluations", slug: "prompt-evals" },
-                { label: "Datasets", link: "/prompt-evals/#datasets" },
-                { label: "Prompt versions", slug: "prompts" },
-                { label: "Prompt optimization", link: "/prompt-evals/#suggesting-prompt-variants-with-your-own-model" },
-                { label: "Score production traces", slug: "production-traces" },
-                { label: "Run Inspect benchmarks", slug: "inspect-benchmarks" },
               ],
             },
             {

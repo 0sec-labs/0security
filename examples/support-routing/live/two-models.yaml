@@ -1,0 +1,21 @@
+purpose: Route a customer request to the team that can resolve it.
+targets:
+  - kind: chat
+    name: router
+    endpointEnv: ROUTER_URL
+    modelEnv: ROUTER_MODEL
+    params: {temperature: 0}
+generation:
+  mode: model
+  endpointEnv: LUNA_ENDPOINT
+  modelEnv: LUNA_MODEL
+  apiKeyEnv: OPENAI_API_KEY
+evals:
+  prompts:
+    - id: original
+      template: |
+        You're a support agent. Categorize the message as access (login help), billing (charges), shipping (delivery), or cancellation (ending a plan). Give the queue name.
+        Customer message: {{ticket}}
+  cases:
+    - file://tickets.yaml
+  thresholds: {minPass: 0.9}

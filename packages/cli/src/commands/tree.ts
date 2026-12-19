@@ -62,6 +62,7 @@ import { registerFormalVerifyCommand } from "./formal-verify.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerLoginCommand, registerLogoutCommand, registerWhoamiCommand } from "./cloud-auth.js";
+import { registerTestCommand, registerImproveCommand, registerCompareCommand } from "./ai-testing.js";
 import { registerEvalCommand } from "./eval.js";
 import { registerPromptsCommand } from "./prompts.js";
 import { registerPolicyCommand } from "./policy.js";
@@ -70,6 +71,9 @@ import { registerLogsCommand } from "./logs.js";
 import { registerFeedbackCommand } from "./feedback.js";
 
 export function registerCommandTree(program: Command): void {
+  registerTestCommand(program);
+  registerImproveCommand(program);
+  registerCompareCommand(program);
   registerScanCommand(program);
   registerThreatModelCommand(program);
   registerCiCommand(program);

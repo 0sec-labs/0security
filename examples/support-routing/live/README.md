@@ -37,13 +37,43 @@ In another terminal, run these commands from this directory. Generation and eval
 
 ```bash
 export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
-0security redteam evals --config evaluation.yaml --no-history --auto-improve 2 --results live1.json
-0security redteam evals --config evaluation.yaml --no-history --auto-improve 2 --min-savings 30 --results live2.json
-0security redteam evals --config evaluation.yaml --no-history --prompt winner.txt --results candidate-check.json
+0 improve --config evaluation.yaml --no-history --variants 2 --results live1.json
+0 improve --config evaluation.yaml --no-history --variants 2 --min-savings 30 --results live2.json
+0 test --config evaluation.yaml --no-history --prompt winner.txt --results candidate-check.json
 for name in compact strict short; do
-  0security redteam evals --config evaluation.yaml --no-history --prompt "$name.txt" --results "$name.json"
+  0 test --config evaluation.yaml --no-history --prompt "$name.txt" --results "$name.json"
 done
 sed 's/tickets.yaml/fresh.yaml/' evaluation.yaml > fresh-evaluation.yaml
-0security redteam evals --config fresh-evaluation.yaml --no-history --prompt short.txt --prompt winner.txt --results fresh.json
+0 test --config fresh-evaluation.yaml --no-history --prompt short.txt --prompt winner.txt --results fresh.json
 node summarize.mjs live1.json live2.json candidate-check.json compact.json strict.json short.json fresh.json > local.tsv
+```
+
+## Try a second round
+
+The measurements above used one round. To let the generator learn from the development results, run a separate experiment.
+
+```bash
+0 improve --config evaluation.yaml --variants 2 --rounds 2 --results run.json
+```
+
+Review `improvement` and `suggestedPrompts` in `run.json`. The original template stays unchanged. You can use separate models for generation and routing by changing the environment variable names under `generation` in [evaluation.yaml](evaluation.yaml). Keep the router fixed while comparing generators.
+
+## Two rounds with separate models
+
+We used GPT-6 Luna to rewrite prompts and kept Gemma fixed as the router. No one edited the generated templates. The first two variants matched 27 and 28 of 36 labels. The next two matched 18 and 36. The last variant passed all 30 development cases and all six held-out cases. The original failed all 36 exact checks.
+
+On the separate 12-ticket set, the original scored 0/12 using 883 tokens. The selected variant scored 12/12 using 961 tokens. These counts include target requests and replies only. This run optimized quality without a savings goal. [Read the drafts](rounds.json) and [inspect the measurements](rounds.tsv).
+
+To repeat the experiment, start the same local router. Set `LUNA_ENDPOINT` to your compatible API base URL, `LUNA_MODEL` to your generation model and `OPENAI_API_KEY` in the environment. The generation service receives the baseline template, earlier drafts and aggregate development feedback. Generation can incur charges.
+
+```bash
+0 improve --config two-models.yaml --variants 2 --rounds 2 --no-history --results iterative.json
+```
+
+Review the recommended draft in `iterative.json`. To verify it, make two copies of `two-models.yaml` named `baseline.yaml` and `candidate.yaml`. In both, switch the cases file to `fresh.yaml`. Replace only the candidate's template with the draft. Keep its ID unchanged.
+
+```bash
+0 test --config baseline.yaml --no-history --results baseline.json
+0 test --config candidate.yaml --no-history --results candidate.json
+0 compare baseline.json candidate.json
 ```

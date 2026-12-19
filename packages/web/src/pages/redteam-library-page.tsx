@@ -103,7 +103,7 @@ export function RedteamPromptsPage() {
 export function RedteamDatasetsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
-  return <LibraryFrame section="datasets" title="Datasets" summary="Dataset files you edit here and run with redteam evals, and the test cases seen in saved evaluations." before={<DatasetFilesSection />}>
+  return <LibraryFrame section="datasets" title="Datasets" summary="Reuse test cases across prompts and models." before={<DatasetFilesSection />}>
     {(library, config) => {
       const shown = filterDatasets(library.datasets, deferred);
       if (!library.datasets.length) return <><h2 className="text-sm font-medium">Seen in saved runs</h2><EmptyState variant="inline" title="No saved eval run used a dataset yet." /></>;

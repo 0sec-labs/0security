@@ -39,7 +39,8 @@ export function adoptCommands(program: Command, only?: string): void {
 }
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "prompts", "sbom", "findings", "evidence", "verify", "threads", "sentinels"]],
+  ["AI Testing", ["test", "improve", "compare", "prompts"]],
+  ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "verify", "threads", "sentinels"]],
   ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
   ["Account", ["login", "whoami", "logout"]],
   ["Help", ["logs", "feedback"]],
@@ -88,6 +89,9 @@ const examplesBlock = (lines: readonly string[]): string => `Examples:\n${lines.
 const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   scan: ["0security scan ~/code/app", "0security scan ~/code/app --format sarif -o scan.sarif --fail-on high", "0security scan https://github.com/acme/app --budget 2 --format json", "0security scan . --context .0/threat-model.md --policy ./policies --org-policy ~/org-policies", "0security scan . --scope SECURITY.md --fail-on high", "0security scan --scanner nuclei --target-url http://127.0.0.1:8080 --scope-file scope.txt"],
   probe: ["0security probe https://api.example.com/v1/chat/completions -H \"Authorization: Bearer $OPENAI_API_KEY\" --model gpt-4o-mini", "0security probe https://app.example.com/api/chat --body '{\"message\":\"{{prompt}}\"}' --response-path reply", "0security probe https://app.example.com/api/chat --i-own-this app.example.com --secret sk-live-1234 --format sarif -o probe.sarif --fail-on medium"],
+  test: ["0security test", "0security test --config evaluation.yaml --results baseline.json", "0security test --prompt candidate.txt --results candidate.json"],
+  improve: ["0security improve", "0security improve --variants 3 --rounds 2 --min-savings 20"],
+  compare: ["0security compare previous latest", "0security compare baseline.json candidate.json --format json"],
   prompts: ["0security prompts init", "0security prompts commit", "0security prompts label support-reply current production", "0security prompts diff support-reply:production", "0security prompts render support-reply:production --var question=Hello"],
   eval: ["0security eval example > suite.json", "0security eval validate suite.json", "0security eval run suite.json --repeats 3 --baseline baseline.json --unsafe-no-isolation"],
   redteam: ["0security redteam config --trace /tmp/redteam.jsonl", "0security redteam honeypot --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c", "0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c"],

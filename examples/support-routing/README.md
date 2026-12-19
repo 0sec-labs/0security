@@ -2,12 +2,12 @@
 
 Which prompt sends password resets to the right queue? Run these commands from
 `examples/support-routing` with the 0security CLI. The replies are fixtures.
-No model or API key is needed.
+No model or API key is needed. Use a current source build for `0 test`. Older releases support `0security redteam evals` with the same flags.
 
 ## Check the candidate in CI
 
 ```sh
-0security redteam evals --config evaluation.yaml \
+0 test --config evaluation.yaml \
   --prompt prompts/candidate.txt --model-outputs replies/candidate.json \
   --require-complete --no-history
 ```
@@ -18,7 +18,7 @@ The coverage check fails even though the remaining reply is correct.
 ## Compare both prompts
 
 ```sh
-0security redteam evals --config evaluation.yaml \
+0 test --config evaluation.yaml \
   --model-outputs replies/comparison.json --no-history
 ```
 
@@ -35,3 +35,7 @@ Each recorded reply uses a ticket ID and a prompt filename without its extension
 When you change the inputs or prompts, replace the [replies](replies/) with
 fresh outputs from your application. Editing a prompt alone leaves the saved
 answers unchanged.
+
+## Improve a prompt on live replies
+
+Use [the live suite](live/README.md) to generate alternatives with your model and verify the strongest eligible prompt on held-out tickets.
