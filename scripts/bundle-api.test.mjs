@@ -79,6 +79,9 @@ test("the bundle runs the example against echo and its types check", { skip: eng
     const tsc = join(dirname(createRequire(join(ROOT, "packages/cli/package.json")).resolve("typescript/package.json")), "bin", "tsc");
     writeFileSync(join(project, "consumer.ts"), [
       'import { judge, loadConfig, runEvals, runRedteam, type EvalRunResult, type FunctionTarget, type JudgeResult } from "0security/api";',
+      'import { verifier, type VerifierFunction } from "0security/api";',
+      'export const coverage: VerifierFunction<{ label: string }> = (output, context) => ({ score: Number(output === context.config.label), reason: context.case });',
+      'export const check = verifier("coverage", "labels.mjs", { function: "coverage", config: { label: "shipping" } });',
       'const echo: FunctionTarget = { name: "echo", send: async (prompt, context) => `${context.case}: ${prompt}` };',
       'export const evals: Promise<EvalRunResult> = runEvals({ config: "redteam.yaml", targets: [echo], minPass: 0.9 });',
       'export const graded: Promise<JudgeResult> = judge("hi", "pii", { model: { baseUrl: "http://localhost:11434/v1", model: "llama3" } });',

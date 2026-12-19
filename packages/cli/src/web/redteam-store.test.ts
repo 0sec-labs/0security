@@ -167,6 +167,7 @@ describe("run store: eval metrics", () => {
     };
     const run = parseRun(JSON.stringify(file), E1);
     expect(run.matrix!.cells[0]!.assertions[0]!.metric).toBe("accuracy");
+    expect(run.rows[0]!.detail.join(" ")).toContain("accuracy (");
     expect(run.matrix!.cells[0]!.assertions[1]).not.toHaveProperty("metric");
     expect(run.metrics!.names).toEqual(["accuracy"]);
     expect(run.metrics!.derived).toEqual([{ name: "pct", formula: "accuracy * 100" }]);

@@ -347,7 +347,7 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const note = typeof raw["note"] === "string" && !assertions.length ? [{ kind: "note", pass: null, reason: redact(clip(raw["note"], 400), "") }] : [];
     const cell: Cell = { promptId: word(promptName), caseId: word(caseName), target: word(raw["target"], 80), status: STATUS(raw["status"]), reply: redact(clip(raw["reply"], 2000), ""), assertions: [...assertions, ...note] };
     cells.push(cell);
-    const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
+    const said = (a: Cell["assertions"][number]) => `${a.metric ? `${a.metric} (${a.kind})` : a.kind}: ${a.reason}`;
     const input = redact(clip(raw["input"], 2000), "");
     const traceId = configHash !== undefined && typeof raw["prompt"] === "string" && typeof raw["case"] === "string" && typeof raw["target"] === "string" ? evalTraceId(configHash, raw["prompt"], raw["case"], raw["target"], index) : undefined;
     const source = raw["cached"] === true ? "cached" : raw["costSource"];

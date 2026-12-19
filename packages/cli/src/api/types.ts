@@ -67,6 +67,28 @@ export interface RunEvalsOptions extends CommonRunOptions {
   filterPattern?: string;
 }
 
+/** A reusable, file-backed assertion. Only the script worker loads the implementation. */
+export interface VerifierOptions {
+  function?: string;
+  threshold?: number;
+  config?: Record<string, unknown>;
+}
+
+export interface VerifierAssertion extends VerifierOptions {
+  type: "script";
+  metric: string;
+  file: string;
+  function: string;
+  threshold: number;
+}
+
+/** Implementation contract for a JavaScript verifier exported from a worker file. */
+export type VerifierResult = boolean | number | ({ pass: boolean; score?: number } | { pass?: boolean; score: number }) & { reason?: string };
+export type VerifierFunction<Config = Record<string, unknown>> = (
+  output: string,
+  context: { prompt: string; target: string; case: string; vars: Record<string, string>; config: Config },
+) => VerifierResult | Promise<VerifierResult>;
+
 export type CellStatus = "pass" | "fail" | "inconclusive";
 
 export interface EvalCellResult {
@@ -76,7 +98,7 @@ export interface EvalCellResult {
   status: CellStatus;
   input: string;
   reply?: string;
-  assertions: { type: string; status: CellStatus; detail: string; score?: number; weight?: number }[];
+  assertions: { type: string; status: CellStatus; detail: string; metric?: string; score?: number; weight?: number }[];
   score?: number;
   note?: string;
   latencyMs?: number;

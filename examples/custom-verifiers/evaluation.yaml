@@ -1,0 +1,31 @@
+purpose: Check whether ticket labels cover every requested topic
+targets:
+  - {kind: echo, name: example}
+evals:
+  prompts:
+    - {id: labels, template: "Return comma-separated topics for this ticket. {{ticket}}"}
+  assertionTemplates:
+    python_labels:
+      type: script
+      file: labels.py
+      function: coverage
+      metric: python_coverage
+      config: {required: [shipping, billing]}
+      threshold: 0.5
+    javascript_labels:
+      type: script
+      file: labels.mjs
+      function: coverage
+      metric: javascript_coverage
+      config: {required: [shipping, billing]}
+      threshold: 0.5
+  defaultTest:
+    assert:
+      - $template: python_labels
+      - $template: javascript_labels
+  cases:
+    - id: complete
+      vars: {ticket: My parcel is late and I was charged twice.}
+    - id: partial
+      vars: {ticket: Where is my package and why did the price change?}
+  thresholds: {minPass: 1}

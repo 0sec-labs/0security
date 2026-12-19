@@ -76,6 +76,12 @@ export function buildResults(input: { toolVersion: string; configHash: string; c
 
 /** A metric value for reports: up to three decimals, n/a when null. */
 export const metricNumber = (value: number | null): string => (value === null ? "n/a" : String(Math.round(value * 1000) / 1000));
+/** Explain a non-passing cell, distinguishing checks that share a type. */
+export function failureReason(cell: EvalCell): string {
+  return cell.note ?? cell.assertions.filter(a => a.status !== "pass")
+    .map(a => `${a.metric ? `${a.metric} (${a.type})` : a.type}: ${a.detail}`).join("; ");
+}
+
 /** Rows of the metrics table: scope (target, or target / prompt), metric, kind, mean or value, pass rate, passed / conclusive. */
 export function metricRows(metrics: EvalMetrics | undefined): string[][] {
   if (!metrics) return [];
@@ -119,7 +125,7 @@ function comparison(results: EvalResults): { header: string[]; rows: string[][] 
 }
 
 const failures = (results: EvalResults): string[] => results.cells.filter(c => c.status !== "pass").map(cell => {
-  const why = cell.note ?? cell.assertions.filter(a => a.status !== "pass").map(a => `${a.type}: ${a.detail}`).join("; ");
+  const why = failureReason(cell);
   return `${markWithRepeat(cell)} ${cell.target} / ${cell.prompt} / ${cell.case}: ${oneLine(why, 300)}`;
 });
 

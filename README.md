@@ -92,6 +92,8 @@ cd examples/support-routing
 
 Both candidate replies pass. [Compare the baseline](examples/support-routing/README.md#compare-both-prompts) to see the failed case. Change the [prompts](examples/support-routing/prompts/), [cases](examples/support-routing/cases/tickets.yaml) or [checks](examples/support-routing/checks/routing.yaml) independently. Record fresh replies after changing a prompt.
 
+Need a check specific to your product? [Write a verifier in Python or JavaScript](examples/custom-verifiers/README.md). The example grades the same saved replies in both languages and shows how a 100% pass rate can hide a missing label.
+
 For a live app, [configure a target](https://docs.0.security/prompt-evals/) and run `0security redteam evals --config redteam.yaml`. Test both what the app should refuse and what it should still do.
 
 ### Compare prompts in the console

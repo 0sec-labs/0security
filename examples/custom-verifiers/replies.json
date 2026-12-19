@@ -1,0 +1,4 @@
+[
+  {"case": "complete", "prompt": "labels", "output": "Shipping, billing"},
+  {"case": "partial", "prompt": "labels", "output": "shipping"}
+]

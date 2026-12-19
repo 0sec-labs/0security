@@ -273,6 +273,17 @@ describe("result normalisation", () => {
     expect(normalizeScriptAssertion({ score: 0.9 }, 0.5).status).toBe("pass");
     expect(normalizeScriptAssertion({ pass: false, score: 0.99 }, 0.5).status).toBe("fail");
   });
+  it("keeps normalized scores independently of the verdict", () => {
+    expect(normalizeScriptAssertion(0, 0.5)).toMatchObject({ status: "fail", score: 0 });
+    expect(normalizeScriptAssertion({ score: 1 }, 0.5)).toMatchObject({ status: "pass", score: 1 });
+    expect(normalizeScriptAssertion({ pass: false, score: 0.99 }, 0.5)).toMatchObject({ status: "fail", score: 0.99 });
+    expect(normalizeScriptAssertion({ pass: true, score: 0.1 }, 0.5)).toMatchObject({ status: "pass", score: 0.1 });
+    for (const [raw, status] of [[2, "pass"], [{ score: -1 }, "fail"], [{ pass: true, score: NaN }, "inconclusive"], [{ pass: 1, score: 0.5 }, "inconclusive"]] as const) {
+      const result = normalizeScriptAssertion(raw, 0.5);
+      expect(result.status).toBe(status);
+      expect(result).not.toHaveProperty("score");
+    }
+  });
   it("treats nonsense as inconclusive, never a pass", () => {
     for (const bad of [null, "yes", [], {}, { pass: "true" }, { score: "1" }, Number.NaN, { pass: true, score: Number.POSITIVE_INFINITY }]) expect(normalizeScriptAssertion(bad, 0.5).status).toBe("inconclusive");
   });

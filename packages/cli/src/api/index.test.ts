@@ -4,7 +4,29 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { API_VERSION, judge, loadConfig, runEvals, runRedteam, type FunctionTarget, type JudgeMessage } from "./index.js";
+import { verifier, API_VERSION, judge, loadConfig, runEvals, runRedteam, type FunctionTarget, type JudgeMessage } from "./index.js";
+
+describe("verifier", () => {
+  it("registers a named file check without reading or running it", () => {
+    const required = ["shipping"];
+    const check = verifier("labels", "labels.mjs", { function: "coverage", config: { required } });
+    required.push("billing");
+    expect(check).toEqual({ type: "script", file: "labels.mjs", metric: "labels", function: "coverage", config: { required: ["shipping"] }, threshold: 0.5 });
+    const config = loadConfig({ purpose: "labels", targets: [{ kind: "echo", name: "echo" }], evals: {
+      prompts: [{ id: "p", template: "hello" }], assertionTemplates: { labels: check },
+      cases: [{ id: "one", assert: [{ $template: "labels", threshold: 1 }] }],
+    } });
+    expect(config.evals?.cases[0]?.assert[0]).toMatchObject({ ...check, threshold: 1 });
+    expect(verifier("route", "route.py").function).toBe("check");
+  });
+  it("rejects invalid registrations before execution", () => {
+    expect(() => verifier("two words", "a.py")).toThrow(/metric/);
+    expect(() => verifier("a", "../check.py")).toThrow(/file/);
+    expect(() => verifier("a", "check.py", { function: "x()" })).toThrow(/function/);
+    expect(() => verifier("a", "check.py", { config: { value: Infinity } })).toThrow(/config/);
+    for (const threshold of [NaN, -0.1, 1.1]) expect(() => verifier("a", "check.py", { threshold })).toThrow(/threshold/);
+  });
+});
 
 const EVALS = {
   prompts: [{ id: "plain", template: "{{q}}" }],
