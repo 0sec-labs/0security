@@ -115,8 +115,6 @@ Use this when `main` already carries something that must not ship in the patch (
    gh pr checks
    ```
 
-   Read the result of the `0security - PR Security` comment too; a finding is not a pass.
-
 4. Dry-run the release workflow on the merge commit. For a dry run the `tag` input accepts a commit as well as a tag:
 
    ```sh
