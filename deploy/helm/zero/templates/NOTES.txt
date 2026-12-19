@@ -1,5 +1,6 @@
 {{- if .Values.highAvailability.enabled }}
-The 0 console runs as {{ .Values.highAvailability.replicas }} replicas on one shared PostgreSQL database. Preview: findings, accounts and audit data are still stored per replica.
+The 0 console runs as {{ .Values.highAvailability.replicas }} replicas on one shared PostgreSQL database. Preview: scan timelines, reports, Threads, API keys and collaboration stay on each replica's volume.
+Runbooks: https://docs.0.security/high-availability-runbooks/
 {{- else }}
 The 0 console runs as one replica with one volume.
 {{- end }}

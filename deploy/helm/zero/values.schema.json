@@ -2,13 +2,16 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "replicaCount": { "not": {}, "description": "The console runs as exactly one replica." },
+    "replicaCount": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Above 1 only with highAvailability.enabled and a database Secret; the templates refuse it otherwise." },
+    "shutdownTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600 },
     "highAvailability": {
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
         "replicas": { "type": "integer", "minimum": 2, "maximum": 20 },
         "preStopSeconds": { "type": "integer", "minimum": 0, "maximum": 120 },
+        "minReadySeconds": { "type": "integer", "minimum": 0, "maximum": 600 },
+        "antiAffinity": { "enum": ["soft", "hard", "none"] },
         "databasePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "databaseCIDRs": { "type": "array", "items": { "type": "string" } },
         "databaseSecret": { "type": "object", "properties": { "name": { "type": "string" }, "key": { "type": "string", "minLength": 1 } } },
