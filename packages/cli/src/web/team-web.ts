@@ -144,7 +144,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   if (!match) throw new TeamAuthError("Team resource not found.", 404);
   const id = match[1]!;
   gateway.get(id);
-  if (!collaboration.hasConversation(id)) await collaboration.register(id, session);
+  if (!(await collaboration.hasConversation(id))) await collaboration.register(id, session);
   if (!match[2] && method === "GET") return { status: 200, data: await collaboration.snapshot(id, session) };
   if (match[2] === "presence" && method === "POST") return { status: 200, data: await collaboration.heartbeat(id, session, await readBody()) };
   throw new TeamAuthError("Method not allowed.", 405);
@@ -180,6 +180,6 @@ export async function assertTeamConsoleMutation(req: IncomingMessage, id: string
   gateway.get(id);
   const session = getSessionId(req);
   if (!session || !collaboration) throw new TeamAuthError("Sign in to this workspace.");
-  if (!collaboration.hasConversation(id)) await collaboration.register(id, session);
+  if (!(await collaboration.hasConversation(id))) await collaboration.register(id, session);
   await collaboration.assertWriter(id, session);
 }

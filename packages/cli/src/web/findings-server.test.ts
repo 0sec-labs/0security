@@ -49,7 +49,7 @@ beforeEach(async () => {
       if (org) { await handleFindingsOrgRequest(req, res, url, org, dbPath); return; }
       const family = /^\/api\/finding-family\/([^/]+)\/(triage|workflow)$/.exec(url.pathname);
       if (family) { await handleFindingFamilyRequest(req, res, decodeURIComponent(family[1]!), family[2] as "triage" | "workflow", dbPath, "control", undefined, { engineRequest: false, userId: "user-1" }); return; }
-      const credential = store.authenticate(req, url);
+      const credential = await store.authenticate(req, url);
       if (!credential) throw Object.assign(new Error("A findings API key is required."), { statusCode: 401 });
       const deleted = await handleFindingsApiDelete(req.method ?? "GET", url, credential, dbPath);
       if (deleted) { json(res, deleted.status, deleted.data); return; }
@@ -64,19 +64,19 @@ beforeEach(async () => {
 afterEach(async () => { configureAudit(null); await new Promise(done => server.close(done)); rmSync(directory, { recursive: true, force: true }); });
 
 const sarif = (...rules: string[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "foxguard", rules: rules.map(id => ({ id })) } }, results: rules.map((ruleId, index) => ({ ruleId, level: "error", message: { text: `problem ${ruleId}` }, locations: [{ physicalLocation: { artifactLocation: { uri: `src/${ruleId}.ts` }, region: { startLine: index + 3 } } }] })) }] });
-const writeKey = () => { license.mode = "full"; const token = store.create({ name: "ci-main", scopes: ["write:findings"] }, "owner").token; return token; };
-const readKey = () => store.create({ name: "reader" }, "owner").token;
+const writeKey = async () => { license.mode = "full"; const token = (await store.create({ name: "ci-main", scopes: ["write:findings"] }, "owner")).token; return token; };
+const readKey = async () => (await store.create({ name: "reader" }, "owner")).token;
 const send = (path: string, token: string, body: string, method = "POST") => fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, ...(method === "POST" ? { body } : {}) });
 const get = (path: string, token: string) => fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` } });
 
 describe("keys and scopes", () => {
-  it("refuses to mint a write key without a license, and mints a read key as before", () => {
-    expect(() => store.create({ name: "ci", scopes: ["write:findings"] }, "owner")).toThrow(/needs an enterprise license/);
-    expect(store.create({ name: "reader" }, "owner").credential.scopes).toEqual(["read:findings"]);
+  it("refuses to mint a write key without a license, and mints a read key as before", async () => {
+    await expect(store.create({ name: "ci", scopes: ["write:findings"] }, "owner")).rejects.toThrow(/needs an enterprise license/);
+    expect((await store.create({ name: "reader" }, "owner")).credential.scopes).toEqual(["read:findings"]);
   });
   it("lets a write key send findings and nothing else, and a read key read and nothing else", async () => {
-    const write = writeKey();
-    const read = readKey();
+    const write = await writeKey();
+    const read = await readKey();
     expect((await send("/api/v1/findings/ingest?repo=acme/api", read, sarif("R1"))).status).toBe(403);
     expect((await get("/api/v1/findings", write)).status).toBe(403);
     expect((await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1"))).status).toBe(201);
@@ -86,7 +86,7 @@ describe("keys and scopes", () => {
 
 describe("license gating", () => {
   it("answers 'needs an enterprise license' without a key and stores nothing", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     license.mode = "none";
     const reply = await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1"));
     expect(reply.status).toBe(403);
@@ -95,19 +95,19 @@ describe("license gating", () => {
     try { expect(db.listOrgFindings()).toEqual([]); } finally { db.close(); }
   });
   it("leaves the plain read API free, and gates repo filters and history", async () => {
-    const read = readKey();
+    const read = await readKey();
     expect((await get("/api/v1/findings", read)).status).toBe(200);
     expect((await get("/api/v1/findings?repo=acme/api", read)).status).toBe(403);
     expect((await get("/api/v1/findings/fx:abc/history", read)).status).toBe(403);
   });
   it("stops ingest after expiry but keeps stored data readable", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     expect((await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1"))).status).toBe(201);
     license.mode = "read-only";
     const refused = await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R2"));
     expect(refused.status).toBe(403);
     expect((await refused.json() as { error: string }).error).toMatch(/expired/);
-    const read = readKey();
+    const read = await readKey();
     expect(((await (await get("/api/v1/findings?repo=acme/api", read)).json()) as { findings: unknown[] }).findings).toHaveLength(1);
     const overview = await (await fetch(`${base}/api/findings-server/overview`)).json() as { available: boolean; canWrite: boolean; summary: { total: number } };
     expect(overview).toMatchObject({ available: true, canWrite: false, summary: { total: 1 } });
@@ -119,7 +119,7 @@ describe("license gating", () => {
 
 describe("ingest", () => {
   it("stores SARIF with repo and source labels, and is idempotent", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     const first = await send("/api/v1/findings/ingest?repo=acme/api&source=nightly&commit=abc1234&ref=main", write, sarif("R1", "R2"));
     expect(first.status).toBe(201);
     expect(await first.json()).toMatchObject({ created: 2, known: 0, alreadyImported: false, repo: "acme/api", source: "nightly", format: "sarif" });
@@ -129,7 +129,7 @@ describe("ingest", () => {
     // A later upload with one new finding adds only that one.
     const later = await send("/api/v1/findings/ingest?repo=acme/api&source=nightly", write, sarif("R1", "R2", "R3"));
     expect(await later.json()).toMatchObject({ created: 1, known: 2 });
-    const read = readKey();
+    const read = await readKey();
     const list = await (await get("/api/v1/findings?repo=acme/api&source=nightly", read)).json() as { findings: Array<{ repo: string; source: string }> };
     expect(list.findings).toHaveLength(3);
     expect(list.findings[0]).toMatchObject({ repo: "acme/api", source: "nightly" });
@@ -139,7 +139,7 @@ describe("ingest", () => {
     const coverage = { schema: 1, scope: { kind: "partial-pr" } };
     const body = JSON.stringify(format === "json" ? { findings: [], coverage }
       : { ...JSON.parse(sarif()), properties: { zeroCoverage: coverage } });
-    const reply = await send("/api/v1/findings/ingest?repo=acme/api", writeKey(), body);
+    const reply = await send("/api/v1/findings/ingest?repo=acme/api", await writeKey(), body);
     expect(reply.status).toBe(201);
     const { scanId } = await reply.json() as { scanId: string };
     const overview = await fetch(`${base}/api/findings-server/overview?repo=acme/api`);
@@ -158,13 +158,13 @@ describe("ingest", () => {
     }
   });
   it("defaults the source to the key name and accepts findings JSON", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     const body = JSON.stringify({ findings: [{ title: "Hardcoded key", severity: "high", templateId: "secrets", evidence: { request: "a.ts:4", response: "key=..." } }] });
     const reply = await send("/api/v1/findings/ingest?repo=acme/api", write, body);
     expect(await reply.json()).toMatchObject({ created: 1, source: "ci-main", format: "findings-json" });
   });
   it("accepts a findings rollup export, and does not let it set a triage state", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     const row = (fingerprint: string, triage: string) => ({ repository: "acme/api", fingerprint, title: `Rolled up ${fingerprint}`, severity: "medium", category: "xss", status: "discovered", triage, owner: null, firstSeen: "2026-01-01T00:00:00Z", lastSeen: "2026-01-02T00:00:00Z" });
     const body = JSON.stringify({ schema: "0.findings-rollup.v1", exportedAt: "2026-01-03T00:00:00Z", findings: [row("a", "new"), row("b", "suppressed")] });
     const reply = await send("/api/v1/findings/ingest?repo=acme/api", write, body);
@@ -173,7 +173,7 @@ describe("ingest", () => {
     expect(rows.map(item => item.triageStatus)).toEqual(["new", "new"]);
   });
   it("rejects bad labels, bad JSON, wrong shapes, bad severities and too many findings", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     for (const [query, body, status] of [
       ["", sarif("R1"), 400], ["?repo=nope", sarif("R1"), 400], ["?repo=a/b&commit=zz", sarif("R1"), 400],
       ["?repo=a/b", "{", 400], ["?repo=a/b", "[]", 400], ["?repo=a/b", "{}", 400],
@@ -184,7 +184,7 @@ describe("ingest", () => {
     }
   });
   it("refuses a body over 20 MB before storing it", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     const reply = await send("/api/v1/findings/ingest?repo=a/b", write, " ".repeat(20 * 1024 * 1024 + 10)).catch(() => undefined);
     // The server may close the connection once it has refused; a status, when seen, is 413.
     if (reply) expect(reply.status).toBe(413);
@@ -201,7 +201,7 @@ describe("triage reason and history", () => {
   };
 
   it("requires a reason to suppress, records who and why, and shows the history", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1"));
     const fingerprint = await fingerprintOf();
     const refused = await triage(fingerprint, { triageStatus: "suppressed" });
@@ -212,12 +212,12 @@ describe("triage reason and history", () => {
     const history = (await (await fetch(`${base}/api/findings-server/history/${encodeURIComponent(fingerprint)}`)).json() as { history: Array<{ action: string; actor: string; reason: string | null; prevState: string; newState: string; repo: string }> }).history;
     expect(history.map(row => row.action)).toEqual(["open", "suppress", "reopen"]);
     expect(history[1]).toMatchObject({ actor: "user-1", reason: "test fixture, not shipped", prevState: "new", newState: "suppressed", repo: "acme/api" });
-    const viaApi = await (await get(`/api/v1/findings/${fingerprint}/history`, readKey())).json() as { history: unknown[] };
+    const viaApi = await (await get(`/api/v1/findings/${fingerprint}/history`, await readKey())).json() as { history: unknown[] };
     expect(viaApi.history).toHaveLength(3);
   });
 
   it("does not let Cancelled suppress without a reason, and records Done as an acceptance", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1", "R2"));
     const rows = (await (await fetch(`${base}/api/findings-server/overview`)).json() as { findings: Array<{ fingerprint: string }> }).findings;
     const workflow = (fingerprint: string, workflowStatus: string) => fetch(`${base}/api/finding-family/${encodeURIComponent(fingerprint)}/workflow`, { method: "POST", headers: { "Content-Type": "application/json", "X-0-Control-Token": "control" }, body: JSON.stringify({ workflowStatus }) });
@@ -230,7 +230,7 @@ describe("triage reason and history", () => {
   });
 
   it("leaves the free behaviour alone: no reason needed and no history without a license", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1"));
     const fingerprint = await fingerprintOf();
     license.mode = "none";
@@ -243,7 +243,7 @@ describe("triage reason and history", () => {
 describe("redaction on ingest", () => {
   const stored = () => { const db = new osecDB(dbPath); try { return JSON.stringify(db.listOrgFindings().map(row => db.getFinding(row.id))); } finally { db.close(); } };
   it("removes secret-shaped strings from SARIF and findings JSON before storing", async () => {
-    const write = writeKey();
+    const write = await writeKey();
     const github = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
     const aws = "AKIA" + "ABCDEFGHIJKLMNOP";
     const log = JSON.parse(sarif("R1"));
@@ -260,24 +260,24 @@ describe("redaction on ingest", () => {
 describe("admin:findings key", () => {
   const rows = () => { const db = new osecDB(dbPath); try { return db.listOrgFindings(); } finally { db.close(); } };
   const remove = (path: string, token: string) => fetch(`${base}${path}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-  const adminKey = (name = "cleanup") => store.create({ name, scopes: ["admin:findings"] }, "owner").token;
+  const adminKey = async (name = "cleanup") => (await store.create({ name, scopes: ["admin:findings"] }, "owner")).token;
   const seed = async () => {
-    const write = writeKey();
+    const write = await writeKey();
     await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1", "R2"));
     await send("/api/v1/findings/ingest?repo=acme/web", write, sarif("R3"));
     return write;
   };
 
   it("is minted only with findings server data, and is not implied by or implying another scope", async () => {
-    expect(() => store.create({ name: "cleanup", scopes: ["admin:findings"] }, "owner")).toThrow(/needs an enterprise license/);
-    expect(() => store.create({ name: "both", scopes: ["write:findings", "admin:findings"] }, "owner")).toThrow(/admin:findings scope/);
+    await expect(store.create({ name: "cleanup", scopes: ["admin:findings"] }, "owner")).rejects.toThrow(/needs an enterprise license/);
+    await expect(store.create({ name: "both", scopes: ["write:findings", "admin:findings"] }, "owner")).rejects.toThrow(/admin:findings scope/);
     license.mode = "read-only";
-    expect(store.create({ name: "cleanup", scopes: ["admin:findings"] }, "owner").credential.scopes).toEqual(["admin:findings"]);
+    expect((await store.create({ name: "cleanup", scopes: ["admin:findings"] }, "owner")).credential.scopes).toEqual(["admin:findings"]);
   });
 
   it("deletes one finding and one repository with an audit row naming the key", async () => {
     await seed();
-    const admin = adminKey();
+    const admin = await adminKey();
     configureAudit(dbPath);
     const target = rows().find(row => row.repo === "acme/api")!;
     const one = await remove(`/api/v1/findings/${encodeURIComponent(target.id)}`, admin);
@@ -296,7 +296,7 @@ describe("admin:findings key", () => {
 
   it("can only delete: no reads, no uploads, no browser delete routes", async () => {
     await seed();
-    const admin = adminKey();
+    const admin = await adminKey();
     for (const path of ["/api/v1/findings", "/api/v1/findings/export"]) expect((await get(path, admin)).status).toBe(403);
     const upload = await send("/api/v1/findings/ingest?repo=acme/api", admin, sarif("R9"));
     expect(upload.status).toBe(403);
@@ -307,7 +307,7 @@ describe("admin:findings key", () => {
 
   it("is the only key that deletes: read and write keys are refused and delete nothing", async () => {
     const write = await seed();
-    const read = readKey();
+    const read = await readKey();
     const target = rows()[0]!;
     for (const token of [read, write]) {
       expect((await remove(`/api/v1/findings/${encodeURIComponent(target.id)}`, token)).status).toBe(403);
@@ -318,13 +318,13 @@ describe("admin:findings key", () => {
 
   it("stops when revoked or without a license, and still deletes after expiry", async () => {
     await seed();
-    const admin = adminKey();
+    const admin = await adminKey();
     license.mode = "none";
     expect((await remove("/api/v1/findings?repo=acme/api", admin)).status).toBe(403);
     license.mode = "read-only";
     expect((await remove("/api/v1/findings?repo=acme/api", admin)).status).toBe(200);
-    const id = store.list().find(key => key.name === "cleanup")!.id;
-    store.revoke(id);
+    const id = (await store.list()).find(key => key.name === "cleanup")!.id;
+    await store.revoke(id);
     expect((await remove("/api/v1/findings?repo=acme/web", admin)).status).toBe(401);
     expect(rows().map(row => row.repo)).toEqual(["acme/web"]);
   });
@@ -335,7 +335,7 @@ describe("delete and retention", () => {
   const remove = (path: string) => fetch(`${base}${path}`, { method: "DELETE" });
   const rows = () => { const db = new osecDB(dbPath); try { return db.listOrgFindings(); } finally { db.close(); } };
   const seed = async () => {
-    const write = writeKey();
+    const write = await writeKey();
     await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1", "R2"));
     await send("/api/v1/findings/ingest?repo=acme/web", write, sarif("R3"));
   };

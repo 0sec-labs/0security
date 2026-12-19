@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { configureAudit } from "./audit.js";
-import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "./github-webhook.js";
+import { FileWebhookSecretBackend } from "@0/engine/storage";
+import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, githubWebhookSecrets } from "./github-webhook.js";
 import type { GithubEvent } from "./sentinel-github-events.js";
 
 const dirs: string[] = [];
@@ -22,8 +23,8 @@ async function fixture(options: { repos?: string[]; maxBody?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "zero-webhook-events-"));
   dirs.push(dir);
   configureAudit(join(dir, "audit.db"));
-  const secrets = new WebhookSecretStore(dir);
-  const secret = secrets.create()!;
+  const secrets = githubWebhookSecrets(new FileWebhookSecretBackend(dir));
+  const secret = (await secrets.create())!;
   const delivered: Array<{ id: string; event: GithubEvent }> = [];
   const repos = options.repos ?? ["acme/app"];
   const receiver = new GitHubWebhookReceiver({
@@ -78,7 +79,7 @@ describe("release and check deliveries", () => {
     expect(await f.post("release", releaseBody(), {}, "replay-0001")).toBe(202);
     await f.receiver.settled();
     expect(f.delivered).toHaveLength(1);
-    expect(f.receiver.status().deliveries[0]).toMatchObject({ result: "ignored", reason: "duplicate_delivery" });
+    expect((await f.receiver.status()).deliveries[0]).toMatchObject({ result: "ignored", reason: "duplicate_delivery" });
   });
   it("refuses an oversized body with 413 before verifying or parsing it", async () => {
     const f = await fixture({ maxBody: 2_000 });
@@ -91,11 +92,11 @@ describe("release and check deliveries", () => {
   it("ignores events that are not allowed, and events for a repository no trigger watches", async () => {
     const f = await fixture();
     expect(await f.post("issues", JSON.stringify({ action: "opened" }))).toBe(202);
-    expect(f.receiver.status().deliveries[0]).toMatchObject({ reason: "event_not_allowed" });
+    expect((await f.receiver.status()).deliveries[0]).toMatchObject({ reason: "event_not_allowed" });
     expect(await f.post("release", releaseBody({ repository: { full_name: "other/repo" } }))).toBe(202);
-    expect(f.receiver.status().deliveries[0]).toMatchObject({ reason: "no_matching_trigger" });
+    expect((await f.receiver.status()).deliveries[0]).toMatchObject({ reason: "no_matching_trigger" });
     expect(await f.post("release", releaseBody({ action: "created" }))).toBe(202);
-    expect(f.receiver.status().deliveries[0]).toMatchObject({ reason: "action_not_allowed" });
+    expect((await f.receiver.status()).deliveries[0]).toMatchObject({ reason: "action_not_allowed" });
     await f.receiver.settled();
     expect(f.delivered).toHaveLength(0);
   });
@@ -104,6 +105,6 @@ describe("release and check deliveries", () => {
     expect(await f.post("check_run", JSON.stringify({ action: "completed", repository: { full_name: "acme/app" }, check_run: { id: "nine" } }))).toBe(202);
     await f.receiver.settled();
     expect(f.delivered).toHaveLength(0);
-    expect(f.receiver.status().deliveries[0]).toMatchObject({ reason: "payload_shape" });
+    expect((await f.receiver.status()).deliveries[0]).toMatchObject({ reason: "payload_shape" });
   });
 });

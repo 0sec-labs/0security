@@ -8,11 +8,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { MemoryCounterStore, type CounterStore } from "@0/engine/storage";
+import { FileWebhookSecretBackend, MemoryCounterStore, type CounterStore } from "@0/engine/storage";
 import { dropTestSchema, openHaSessionStore } from "./ha-bridge.js";
 import { configureAudit } from "./web/audit.js";
 import { applyTestLicense } from "./web/__fixtures__/test-license.js";
-import { GitHubWebhookReceiver, WebhookSecretStore } from "./web/github-webhook.js";
+import { GitHubWebhookReceiver, githubWebhookSecrets } from "./web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signOwn } from "./web/signed-webhook.js";
 
 const TRIGGER = "0b9f5d1e-3c5a-4c7e-9a52-1d6f2a7b8c90";
@@ -40,12 +40,13 @@ async function replicas(rates: [CounterStore, CounterStore] | undefined) {
   const dir = mkdtempSync(join(tmpdir(), "zero-ha-rates-"));
   dirs.push(dir);
   configureAudit(join(dir, "audit.db"));
-  const secret = new SignedWebhookSecrets(dir).rotate(TRIGGER);
-  new WebhookSecretStore(dir).create();
+  const backend = new FileWebhookSecretBackend(dir);
+  const secret = await new SignedWebhookSecrets(backend).rotate(TRIGGER);
+  await githubWebhookSecrets(backend).create();
   const replica = async (shared?: CounterStore) => {
     const limits = { sourceLimitPerMinute: 3, globalLimitPerMinute: 2, ...(shared ? { rates: shared } : {}) };
-    const signed = new SignedWebhookReceiver({ secrets: new SignedWebhookSecrets(dir), ...limits, sourceLimitPerMinute: 100, dispatcher: () => ({ deliver: async () => true }) });
-    const github = new GitHubWebhookReceiver({ secrets: new WebhookSecretStore(dir), ...limits, dispatcher: () => ({ targets: () => [], check: async () => true }) });
+    const signed = new SignedWebhookReceiver({ secrets: new SignedWebhookSecrets(backend), ...limits, sourceLimitPerMinute: 100, dispatcher: () => ({ deliver: async () => true }) });
+    const github = new GitHubWebhookReceiver({ secrets: githubWebhookSecrets(backend), ...limits, dispatcher: () => ({ targets: () => [], check: async () => true }) });
     return listen((req, res) => { void (req.url === "/github" ? github.handle(req, res, "203.0.113.9") : signed.handle(req, res, "203.0.113.9", TRIGGER)); });
   };
   const a = await replica(rates?.[0]);

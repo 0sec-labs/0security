@@ -26,14 +26,29 @@ export function collaborationStoreContract(name: string, harness: () => Promise<
     };
 
     it("saves rooms and loads them from another handle", () => each(async (a, b) => {
-      await a.saveRooms([room("c1"), room("c2")]);
-      expect((await b.loadRooms()).map(item => item.id)).toEqual(["c1", "c2"]);
+      const before = await a.load();
+      expect(await a.save([room("c1"), room("c2")], before.version)).toBe(true);
+      const after = await b.load();
+      expect(after.rooms.map(item => item.id)).toEqual(["c1", "c2"]);
+      expect(after.version).toBeGreaterThan(before.version);
     }));
 
     it("replaces the whole room set on save", () => each(async (a, b) => {
-      await a.saveRooms([room("old")]);
-      await a.saveRooms([room("new")]);
-      expect((await b.loadRooms()).map(item => item.id)).toEqual(["new"]);
+      await a.save([room("old")], (await a.load()).version);
+      await a.save([room("new")], (await a.load()).version);
+      expect((await b.load()).rooms.map(item => item.id)).toEqual(["new"]);
+    }));
+
+    it("refuses a save from a stale version so a concurrent writer cannot be overwritten", () => each(async (a, b) => {
+      const start = await a.load();
+      // Both handles read the same version, then both try to write: exactly one wins.
+      expect(await a.save([room("from-a")], start.version)).toBe(true);
+      expect(await b.save([room("from-b")], start.version)).toBe(false);
+      // The loser's change is not lost: it re-reads and applies on top of what the winner wrote.
+      const current = await b.load();
+      expect(current.rooms.map(item => item.id)).toEqual(["from-a"]);
+      expect(await b.save([...current.rooms, room("from-b")], current.version)).toBe(true);
+      expect((await a.load()).rooms.map(item => item.id)).toEqual(["from-a", "from-b"]);
     }));
   });
 }

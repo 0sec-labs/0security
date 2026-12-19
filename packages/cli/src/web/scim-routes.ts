@@ -62,7 +62,7 @@ export async function throttleSize(auth: TeamAuth): Promise<number> { return (aw
 export interface ScimContext {
   auth: TeamAuth;
   /** Revokes the findings API keys a person created. */
-  revokeApiKeys: (userId: string) => number;
+  revokeApiKeys: (userId: string) => number | Promise<number>;
   clientIp: string;
   baseUrl: string;
 }
@@ -164,7 +164,7 @@ async function deprovision(ctx: ScimContext, actor: string, row: TeamUserRow, re
   if (ctx.auth.isLastManager(row.id)) throw new ScimError(409, "mutability", "This is the last account that can manage users, so it cannot be disabled");
   const next = await ctx.auth.scimUpdate(row.id, { active: false, ...(reason === "deleted" ? { deleted: true } : {}) });
   const sessions = await ctx.auth.revokeSessions(row.id);
-  const keys = ctx.revokeApiKeys(row.id);
+  const keys = await ctx.revokeApiKeys(row.id);
   audit({ actor, action: "user.deprovisioned", subject: row.id, detail: { id: row.id, source: "scim", reason, count: sessions + keys } });
   return next;
 }

@@ -69,13 +69,13 @@ describe.each([["licensed with rbac", ["rbac", "saml", "scim"]], ["without a lic
   it.each(NOT_OWNER)("%s: findings API keys cannot be listed, created or revoked", async (_name, userId, sessionRole) => {
     const auth = await start();
     const store = new FindingsAccessTokenStore({ workspaceId: "owner-only", stateDir: join(dir, "keys") });
-    const made = store.create({ name: "ci" }, "owner").credential.id;
+    const made = (await store.create({ name: "ci" }, "owner")).credential.id;
     const cookie = await samlSession(auth, userId, sessionRole);
     const call = (method: string, path: string, body?: unknown) => handleFindingsAccessTokenRequest(req(method, cookie), new URL(path, origin), auth, store, async () => body);
     await expect(call("GET", "/api/findings-access")).rejects.toMatchObject({ statusCode: 403 });
     await expect(call("POST", "/api/findings-access", { name: "mine" })).rejects.toMatchObject({ statusCode: 403 });
     await expect(call("DELETE", `/api/findings-access/${made}`)).rejects.toMatchObject({ statusCode: 403 });
-    expect(store.list()).toHaveLength(1); expect(store.list()[0]!.revokedAt).toBeNull();
+    expect(await store.list()).toHaveLength(1); expect((await store.list())[0]!.revokedAt).toBeNull();
     // The owner can.
     const ownerCall = async (method: string, path: string) => handleFindingsAccessTokenRequest(req(method, await ownerCookie(auth)), new URL(path, origin), auth, store, async () => undefined);
     expect((await ownerCall("GET", "/api/findings-access"))!.status).toBe(200);

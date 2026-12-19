@@ -10,7 +10,7 @@ Runbooks for [replicas on a shared database](/high-availability/). Preview: they
 | Where | What |
 | --- | --- |
 | Shared database | Sign-in sessions and sign-in state, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and runs, automations, webhook delivery ids, the job queue, the findings record (scans, findings, verdicts, triage history) |
-| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan event timelines, reports, Threads, API keys, webhook secrets, collaboration state, and `ha-findings-record.db`, a read copy of the findings record |
+| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan run files, reports, its local copy of each Thread it opened, and `ha-findings-record.db`, a read copy of the findings record. Findings API keys, webhook secrets and collaboration rooms are in the shared database. |
 
 Every table in the shared database starts with `zero_`. `zero_schema_migrations` records the schema version.
 
@@ -105,7 +105,7 @@ When the database answers again, the replicas recover on their own: `/readyz` re
 | No replica leads | All replicas must reach the same database without an idle connection timeout in between. The election holds one connection per replica. |
 | A user is signed out when the load balancer switches replicas | The replicas do not share sign-in: every replica needs the same `ZERO_ACCESS_TOKEN`, or the same team configuration. |
 | A Thread or a live view stops updating, or a Thread is missing | It runs on another replica. Turn on cookie affinity at the load balancer (see [Kubernetes](/high-availability/#kubernetes)). |
-| A webhook fails its signature check on some deliveries | Webhook secrets are still stored on each replica's volume, so a replica that did not create the secret rejects the delivery. Not shared yet. |
+| A webhook fails its signature check on some deliveries | Webhook secrets are in the shared database and read on every delivery, so a rotation applies on the next delivery everywhere. Check that the sender uses the current secret, and that every replica runs a build with shared webhook secrets. |
 | `/readyz` is 503 on one replica only | Its own SQLite database, or its connection to the shared database, failed. Read its log. |
 | Long requests are cut off during a drain | Raise `shutdownTimeoutSeconds` and `terminationGracePeriodSeconds` together. |
 

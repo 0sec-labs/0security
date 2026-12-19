@@ -10,7 +10,8 @@ import { SHARED_STORE_SQLITE_DDL, SharedWebhookDeliveryStore, SqliteSharedSql, t
 import { dropTestSchema, openHaSessionStore } from "./ha-bridge.js";
 import { configureAudit } from "./web/audit.js";
 import { applyTestLicense } from "./web/__fixtures__/test-license.js";
-import { GitHubWebhookReceiver, WebhookSecretStore } from "./web/github-webhook.js";
+import { FileWebhookSecretBackend } from "@0/engine/storage";
+import { GitHubWebhookReceiver, githubWebhookSecrets } from "./web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signOwn } from "./web/signed-webhook.js";
 
 const TRIGGER = "0b9f5d1e-3c5a-4c7e-9a52-1d6f2a7b8c90";
@@ -38,12 +39,13 @@ async function replicas(shared: [WebhookDeliveryStore, WebhookDeliveryStore] | u
   const dir = mkdtempSync(join(tmpdir(), "zero-ha-webhooks-"));
   dirs.push(dir);
   configureAudit(join(dir, "audit.db"));
-  const signedSecret = new SignedWebhookSecrets(dir).rotate(TRIGGER);
-  const githubSecret = new WebhookSecretStore(dir).create()!;
+  const backend = new FileWebhookSecretBackend(dir);
+  const signedSecret = await new SignedWebhookSecrets(backend).rotate(TRIGGER);
+  const githubSecret = (await githubWebhookSecrets(backend).create())!;
   const started: string[] = [];
   const replica = async (name: string, deliveries?: WebhookDeliveryStore) => {
-    const signed = new SignedWebhookReceiver({ secrets: new SignedWebhookSecrets(dir), ...(deliveries ? { deliveries } : {}), dispatcher: () => ({ deliver: async id => { started.push(`${name}:signed:${id}`); return true; } }) });
-    const github = new GitHubWebhookReceiver({ secrets: new WebhookSecretStore(dir), ...(deliveries ? { deliveries } : {}), dispatcher: () => ({ targets: () => [{ id: "pr-trigger" }], check: async id => { started.push(`${name}:github:${id}`); return true; } }) });
+    const signed = new SignedWebhookReceiver({ secrets: new SignedWebhookSecrets(backend), ...(deliveries ? { deliveries } : {}), dispatcher: () => ({ deliver: async id => { started.push(`${name}:signed:${id}`); return true; } }) });
+    const github = new GitHubWebhookReceiver({ secrets: githubWebhookSecrets(backend), ...(deliveries ? { deliveries } : {}), dispatcher: () => ({ targets: () => [{ id: "pr-trigger" }], check: async id => { started.push(`${name}:github:${id}`); return true; } }) });
     const post = await listen((req, res) => { void (req.url === "/github" ? github.handle(req, res, "127.0.0.1") : signed.handle(req, res, "127.0.0.1", TRIGGER)); });
     return { post, settled: async () => { await signed.settled(); await github.settled(); } };
   };

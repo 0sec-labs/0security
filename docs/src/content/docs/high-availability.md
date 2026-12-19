@@ -3,7 +3,7 @@ title: Replicas and a shared database
 description: Run several server replicas that share one PostgreSQL database for coordination (preview, enterprise license).
 ---
 
-Preview. Replicas share coordination, not data: do not use them for production availability yet. Use one replica ([Server mode](/server-mode/)).
+Preview. Replicas share coordination and account data, not findings: do not use them for production availability yet. Use one replica ([Server mode](/server-mode/)).
 
 Shared in the database: the scheduler role (one replica starts Sentinel triggers and sends the audit log to your SIEM), replica leases (when a replica stops, the leader marks its unfinished Sentinel runs and turns as failed and says why), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, webhook delivery ids (a delivery starts work once) and webhook rate limits. Changes on one replica reach the team views of the others within a second; polling covers anything missed.
 
@@ -11,7 +11,7 @@ Shared findings: each replica publishes the scans, findings, verdicts, triage hi
 
 Shared Threads: one replica owns each open Thread (a Sentinel's Thread included) and keeps its transcript in the database. If that replica stops, the next request for the Thread on another replica takes it over within about 15 seconds, with its history. A turn that was running is lost and the Thread says so; send the message again. Agents inside the Thread and pending approvals show as stopped, as after a restart. Every replica lists every saved Thread.
 
-Not shared (each replica's volume): scan run files, reports, the worker list, API keys and collaboration state.
+Not shared (each replica's volume): scan run files, reports and the worker list.
 
 ## Requirements
 

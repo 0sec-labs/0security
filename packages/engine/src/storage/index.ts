@@ -133,7 +133,8 @@ export {
 } from "./findings-access-store.js";
 export {
   FileCollaborationRoomStore, MemoryCollaborationRoomStore, CollaborationStoreError, collaborationRoomSchema,
-  type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomStore,
+  COLLABORATION_ROOM_LIMIT, COLLABORATION_STATE_MAX_BYTES,
+  type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomSet, type CollaborationRoomStore,
 } from "./collaboration-store.js";
 export { takePidLockFile } from "./stale-lock.js";
 export {

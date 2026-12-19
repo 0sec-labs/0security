@@ -180,7 +180,7 @@ export async function handleWebConsoleApiRequest(
     const sentinel = await sentinels.handle(requestUrl.pathname, method, input, requestUrl.searchParams, {
       userId: member?.userId ?? "local", displayName: member?.displayName ?? "Local operator",
       ...(team?.auth.enabled ? { role: member?.role ?? "viewer" } : {}),
-      onMissionCreated: id => { if (team?.auth.enabled && team.collaboration) team.collaboration.register(id, getSessionId(req)!); },
+      onMissionCreated: id => { if (team?.auth.enabled && team.collaboration) void team.collaboration.register(id, getSessionId(req)!).catch(() => undefined); },
     });
     if (sentinel) { json(res, sentinel.status, sentinel.data); return true; }
     const instructions = handleInstructionsRequest(path, method, input, requestUrl.searchParams);

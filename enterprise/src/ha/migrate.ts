@@ -296,6 +296,13 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE UNIQUE INDEX zero_ha_thread_transcripts_seq ON zero_ha_thread_transcripts(seq);
     CREATE TABLE zero_ha_cluster_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at BIGINT NOT NULL);`,
   },
+  {
+    version: 13,
+    name: "collaboration compare-and-swap version",
+    // The room document was replaced whole. A version turns that replace into a compare-and-swap, so a write on one
+    // replica cannot drop a member another replica added between its read and its write.
+    sql: `ALTER TABLE zero_ha_collaboration ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

@@ -5,10 +5,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listAudit } from "@0/engine/storage";
+import { FileWebhookSecretBackend, listAudit } from "@0/engine/storage";
 import { configureAudit } from "./audit.js";
 import {
-  DeliveryDedupe, GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WEBHOOK_MAX_BODY_BYTES, WEBHOOK_ROTATION_GRACE_MS, WebhookSecretStore,
+  DeliveryDedupe, GITHUB_WEBHOOK_PATH, GITHUB_WEBHOOK_SECRET_NAME, GitHubWebhookReceiver, WEBHOOK_MAX_BODY_BYTES, WEBHOOK_ROTATION_GRACE_MS, githubWebhookSecrets,
   handleWebhookConsoleRequest, parsePullRequestEvent, verifySignature,
 } from "./github-webhook.js";
 import { ANONYMOUS_API_EXEMPTIONS, isAnonymousApiExemption, isBrowserOnlyRoute } from "./privileged-routes.js";
@@ -26,8 +26,8 @@ async function fixture(options: { targets?: Array<{ id: string }>; limits?: { so
   const dir = mkdtempSync(join(tmpdir(), "zero-webhook-"));
   dirs.push(dir);
   configureAudit(join(dir, "audit.db"));
-  const secrets = new WebhookSecretStore(dir, () => clock);
-  const secret = options.configured === false ? undefined : secrets.create()!;
+  const secrets = githubWebhookSecrets(new FileWebhookSecretBackend(dir), () => clock);
+  const secret = options.configured === false ? undefined : (await secrets.create())!;
   const checks: string[] = [];
   const targets = vi.fn((_repo: string, _base: string) => options.targets ?? [{ id: "trig-1" }]);
   const receiver = new GitHubWebhookReceiver({
@@ -83,7 +83,7 @@ describe("receiver", () => {
     await f.receiver.settled();
     expect(f.checks).toEqual(["t1", "t2"]);
     expect(f.targets).toHaveBeenCalledWith("acme/app", "main");
-    expect(f.receiver.status()).toMatchObject({ configured: true, lastResult: "received", deliveries: [{ result: "received", event: "pull_request" }] });
+    expect(await f.receiver.status()).toMatchObject({ configured: true, lastResult: "received", deliveries: [{ result: "received", event: "pull_request" }] });
   });
 
   it("returns 404 when no secret exists and 405 for other methods", async () => {
@@ -147,7 +147,7 @@ describe("receiver", () => {
     for (const action of ["opened", "reopened", "synchronize", "ready_for_review"]) expect((await f.post(prPayload({ action }))).status).toBe(202);
     await f.receiver.settled();
     expect(f.checks).toHaveLength(4);
-    const results = f.receiver.status().deliveries;
+    const results = (await f.receiver.status()).deliveries;
     expect(results.length).toBeLessThanOrEqual(5);
   });
 
@@ -156,7 +156,7 @@ describe("receiver", () => {
     expect((await none.post(prPayload())).status).toBe(202);
     await none.receiver.settled();
     expect(none.checks).toEqual([]);
-    expect(none.receiver.status().lastReason).toBe("no_matching_trigger");
+    expect((await none.receiver.status()).lastReason).toBe("no_matching_trigger");
     expect(parsePullRequestEvent({ action: "opened", repository: { full_name: "bad repo" }, pull_request: { state: "open", base: { ref: "main" } } })).toEqual({ ok: false, reason: "payload_shape" });
     expect(parsePullRequestEvent(null)).toEqual({ ok: false, reason: "action_not_allowed" });
   });
@@ -168,7 +168,7 @@ describe("receiver", () => {
     expect((await f.post(prPayload(), headers)).status).toBe(202);
     await f.receiver.settled();
     expect(f.checks).toHaveLength(1);
-    expect(f.receiver.status().lastReason).toBe("duplicate_delivery");
+    expect((await f.receiver.status()).lastReason).toBe("duplicate_delivery");
     expect((await f.post(prPayload(), { "x-github-delivery": undefined })).status).toBe(400);
     const dedupe = new DeliveryDedupe(() => clock, 1000, 3);
     expect(dedupe.claim("a")).toBe(true); expect(dedupe.claim("a")).toBe(false);
@@ -183,7 +183,7 @@ describe("receiver", () => {
     for (let i = 0; i < 3; i++) expect((await f.post(prPayload(), { "x-github-delivery": `forged-000${i}-bbbb` })).status).toBe(202);
     await f.receiver.settled();
     expect(f.checks).toHaveLength(1);
-    expect(f.receiver.status().lastReason).toBe("duplicate_delivery");
+    expect((await f.receiver.status()).lastReason).toBe("duplicate_delivery");
   });
 
   it("an unsigned request cannot burn a delivery id", async () => {
@@ -218,37 +218,39 @@ describe("receiver", () => {
 });
 
 describe("secret lifecycle", () => {
-  it("creates 32 random bytes as hex in a 0600 file once and never returns it from status", () => {
+  it("creates 32 random bytes as hex once and never returns it from status", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zero-webhook-")); dirs.push(dir);
-    const store = new WebhookSecretStore(dir, () => clock);
-    expect(store.configured).toBe(false);
-    const secret = store.create()!;
+    const backend = new FileWebhookSecretBackend(dir);
+    const store = githubWebhookSecrets(backend, () => clock);
+    expect(await store.configured()).toBe(false);
+    const secret = (await store.create())!;
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(store.create()).toBeUndefined();
-    // Windows ignores POSIX group/other bits, so the 0600 mode only holds on POSIX.
-    if (process.platform !== "win32") expect(statSync(store.path).mode & 0o777).toBe(0o600);
-    expect(JSON.stringify(store.status())).not.toContain(secret);
+    expect(await store.create()).toBeUndefined();
+    // The file is 0600 and holds only the secret. Windows ignores POSIX group/other bits.
+    const path = join(dir, GITHUB_WEBHOOK_SECRET_NAME);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(JSON.stringify(await store.status())).not.toContain(secret);
   });
   it("accepts the old secret for 5 minutes after rotation, then only the new one", async () => {
     const f = await fixture();
     const old = f.secret;
-    const next = f.secrets.rotate();
+    const next = await f.secrets.rotate();
     expect(next).not.toBe(old);
     expect(WEBHOOK_ROTATION_GRACE_MS).toBe(300_000);
     const payload = prPayload();
     expect((await f.post(payload, { "x-hub-signature-256": sign(payload, old) })).status).toBe(202);
     expect((await f.post(payload, { "x-hub-signature-256": sign(payload, next) })).status).toBe(202);
-    expect(f.receiver.status().graceUntil).toBeDefined();
+    expect((await f.receiver.status()).graceUntil).toBeDefined();
     clock += WEBHOOK_ROTATION_GRACE_MS + 1;
     expect((await f.post(payload, { "x-hub-signature-256": sign(payload, old) })).status).toBe(401);
     expect((await f.post(payload, { "x-hub-signature-256": sign(payload, next) })).status).toBe(202);
-    expect(f.receiver.status().graceUntil).toBeUndefined();
+    expect((await f.receiver.status()).graceUntil).toBeUndefined();
   });
-  it("a corrupted or world-readable-looking file is treated as unconfigured, not trusted", () => {
+  it("a corrupted secret file is treated as unconfigured, not trusted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zero-webhook-")); dirs.push(dir);
-    const store = new WebhookSecretStore(dir);
-    writeFileSync(store.path, JSON.stringify({ version: 1, current: "short" }));
-    expect(store.configured).toBe(false);
+    const store = githubWebhookSecrets(new FileWebhookSecretBackend(dir));
+    writeFileSync(join(dir, GITHUB_WEBHOOK_SECRET_NAME), JSON.stringify({ version: 1, current: "short" }));
+    expect(await store.configured()).toBe(false);
   });
 });
 
@@ -269,9 +271,9 @@ describe("console surface", () => {
     expect(JSON.stringify((await handleWebhookConsoleRequest("github/webhook", "GET", context))!.data)).not.toContain((rotated.data as { secret: string }).secret);
   });
   it("shows nothing outside server mode", async () => {
-    expect((await handleWebhookConsoleRequest("github/webhook", "GET", {}))).toEqual({ status: 200, data: { webhook: { serverMode: false } } });
+    expect(await handleWebhookConsoleRequest("github/webhook", "GET", {})).toEqual({ status: 200, data: { webhook: { serverMode: false } } });
     expect((await handleWebhookConsoleRequest("github/webhook/secret", "POST", {}))!.status).toBe(404);
-    expect((await handleWebhookConsoleRequest("github/other", "GET", {}))).toBeNull();
+    expect(await handleWebhookConsoleRequest("github/other", "GET", {})).toBeNull();
   });
 });
 
@@ -288,7 +290,7 @@ describe("audit and logs", () => {
     const rows = audits(f.dir);
     const actions = rows.map(row => row.action);
     expect(actions).toEqual(expect.arrayContaining(["webhook.received", "webhook.ignored", "webhook.rejected"]));
-    const everything = JSON.stringify(rows) + JSON.stringify(f.receiver.status()) + errors.mock.calls.join() + logs.mock.calls.join();
+    const everything = JSON.stringify(rows) + JSON.stringify(await f.receiver.status()) + errors.mock.calls.join() + logs.mock.calls.join();
     for (const forbidden of [f.secret, signature, "leak-check-0001", "PAYLOAD-TITLE-MARKER", "a".repeat(40), "acme"]) expect(everything).not.toContain(forbidden);
     expect(rows.find(row => row.action === "webhook.rejected")!.detail).toMatchObject({ reason: "invalid_signature" });
     errors.mockRestore(); logs.mockRestore();

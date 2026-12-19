@@ -90,7 +90,7 @@ describe("0 findings keys", () => {
     h.out.length = 0;
     await h.run("revoke", listed[0]!.id); expect(process.exitCode).toBe(2); // needs --yes
     await h.run("revoke", listed[0]!.id, "--yes");
-    expect(h.store.list()[0]!.revokedAt).not.toBeNull();
+    expect((await h.store.list())[0]!.revokedAt).not.toBeNull();
     expect(process.exitCode).toBe(2);
     process.exitCode = 0;
     await h.run("revoke", "00000000-0000-4000-8000-000000000000", "--yes"); expect(process.exitCode).toBe(1);
