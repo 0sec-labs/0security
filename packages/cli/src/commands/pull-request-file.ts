@@ -24,6 +24,8 @@ export const defaultGitGh: GitGh = {
   async gh(cwd, args) { return (await exec("gh", args, { cwd, env: untrustedGitEnv(cwd), maxBuffer: 32 * 1024 * 1024 })).stdout; },
 };
 
+export const NO_COMMITS_MESSAGE = "This repository has no commits yet, so there is no branch to open a pull request against. Make a first commit and push it, then run this again (or pass --base <branch>).";
+
 /** The branch a pull request opens against: the one asked for, else the remote's default branch, else the current one. */
 export async function defaultBase(deps: Pick<GitGh, "git">, repo: string, requested?: string): Promise<{ ref: string; name: string }> {
   if (requested) return { ref: requested, name: requested.replace(/^origin\//, "") };
@@ -31,7 +33,10 @@ export async function defaultBase(deps: Pick<GitGh, "git">, repo: string, reques
     const head = (await deps.git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).trim();
     if (head) return { ref: head, name: head.replace(/^origin\//, "") };
   } catch { /* no remote HEAD */ }
-  const current = (await deps.git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+  // A repository with no commits has no HEAD to start from: say so instead of passing git's fatal through.
+  let current: string;
+  try { current = (await deps.git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(); }
+  catch { throw new Error(NO_COMMITS_MESSAGE); }
   return { ref: "HEAD", name: current === "HEAD" ? "main" : current };
 }
 
