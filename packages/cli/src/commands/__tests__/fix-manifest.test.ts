@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { FindingRecord } from "../burndown.js";
 import { compareManifestCheck } from "../fix-manifest.js";
@@ -38,9 +38,9 @@ spec:
 `;
 const fixed = pod.replace("hostNetwork: true", "hostNetwork: false");
 const scope = "(manifest fields only).";
-const noCommands = "No commands ran. Only the stated manifest fields were compared. CI state was not recorded.";
+const noCommands = "Recorded by 0: No commands ran. Only the stated manifest fields were compared. CI state was not recorded.";
 
-function fixture(before = pod, after = fixed) {
+function fixture(before = pod, after = fixed, path = rule.path) {
   const root = mkdtempSync(join(tmpdir(), "0-fix-manifest-"));
   onTestFinished(() => rmSync(root, { force: true, recursive: true, maxRetries: 3 }));
   const repo = join(root, "repo");
@@ -52,11 +52,16 @@ function fixture(before = pod, after = fixed) {
   git(repo, ["init", "--quiet", "--template=", "-b", "main"]);
   git(repo, ["remote", "add", "origin", "https://github.com/example/fixture.git"]);
   const commit = (content: string) => {
-    writeFileSync(join(repo, rule.path), content);
-    git(repo, ["add", "--", rule.path]);
+    writeFileSync(join(repo, path), content);
+    git(repo, ["add", "--", path]);
     git(repo, ["commit", "--quiet", "--allow-empty", "-m", "Fixture"]);
     return git(repo, ["rev-parse", "HEAD"]).trim();
   };
+  if (path !== rule.path) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, rule.path), pod);
+    git(repo, ["add", "--", rule.path]);
+  }
   const baseCommit = commit(before);
   const branch = fixBranchName(finding.fingerprint);
   const operatorPolicy = join(root, "operator.json");
@@ -67,7 +72,7 @@ function fixture(before = pod, after = fixed) {
   const records: FixOutcome[] = [];
   let saved: FindingRecord | undefined;
   const proposePiFix = vi.fn<NonNullable<FixDeps["proposePiFix"]>>(async input => {
-    writeFileSync(join(input.folder, rule.path), after);
+    writeFileSync(join(input.folder, path), after);
     return { failed: false, timedOut: false, budgetExhausted: false, sourceHead: baseCommit, costUsd: 0.1, tokens: 10 };
   });
   const deps: FixDeps = {
@@ -183,6 +188,15 @@ it("returns the evidence locally without opening a PR", async () => {
   expect(f.pushes).toEqual([]);
 });
 
+it.each(["pod.yaml", "./pod.yaml"])("resolves %s in the scanned subfolder despite a same-named root file", async citation => {
+  const path = "deploy/pod.yaml";
+  const f = fixture(pod, fixed, path);
+  f.deps.loadFinding = () => ({ ...finding, path: citation, scanTarget: join(f.repo, "deploy"), scanRelativePath: true });
+  writeFileSync(f.operatorPolicy, JSON.stringify({ manifestChecks: [rule, { ...rule, path }] }));
+  expect(await f.run()).toMatchObject({ manifestCheck: { verdict: "PASS" } });
+  expect(f.proposePiFix.mock.calls[0]![0].finding.path).toBe(path);
+});
+
 it.each(["no rule", "other fingerprint", "other path", "repo default", "explicit repo policy"])("keeps the legacy body for %s", async mode => {
   const f = fixture();
   const path = join(f.repo, "fix-policy.json");
@@ -201,7 +215,10 @@ it.each(["no rule", "other fingerprint", "other path", "repo default", "explicit
   expect(outcome).not.toHaveProperty("manifestCheck");
   expect(f.bodies[0]).not.toContain(scope);
   expect(f.bodies[0]).toContain("Nothing was verified");
-  if (opts.repoPolicy || opts.policy === path) expect(f.proposePiFix.mock.calls[0]![0].policy).toEqual({ rules: malformed.rules });
+  const ignored = opts.repoPolicy || opts.policy === path;
+  expect(f.errors.filter(line => line.includes("manifestChecks"))).toEqual(ignored
+    ? ["ignoring manifestChecks: the policy file is inside the repository"] : []);
+  if (ignored) expect(f.proposePiFix.mock.calls[0]![0].policy).toEqual({ rules: malformed.rules });
 });
 
 it("ignores changed invalid manifest rules on a retry of the same stored commit", async () => {
@@ -217,6 +234,7 @@ it("ignores changed invalid manifest rules on a retry of the same stored commit"
   f.deps.gh = gh;
   writeFileSync(f.operatorPolicy, JSON.stringify({ rules: ["changed policy"], manifestChecks: { bad: "must be ignored" } }));
   const retried = await f.run({ retryPublication: true });
+  expect(f.errors.filter(line => line.includes("manifestChecks"))).toEqual(["ignoring manifestChecks: publication retry"]);
   expect(retried).toMatchObject({ commit: saved.commit, pullRequest: { draft: true } });
   expect(retried).not.toHaveProperty("manifestCheck");
   expect(f.bodies[1]).toContain("Republishes the saved fix commit");
@@ -255,7 +273,7 @@ it("compares the named namespace at both commits even if the working file change
 
 it.each([
   ["duplicate keys", fixed.replace("hostPID: false", "hostPID: false\n  hostPID: false")],
-  ["extra document", `${fixed}---\n${fixed}`],
+  ["duplicate matching documents", `${fixed}---\n${fixed}`],
   ["mixed document", `${fixed}AWSTemplateFormatVersion: '2010-09-09'\nResources: {}\n`],
   ["tagged boolean", fixed.replace("hostPID: false", "hostPID: !!bool false")],
   ["alias", fixed.replace("hostPID: false", "hostPID: &off false").replace("hostIPC: false", "hostIPC: *off")],
@@ -272,6 +290,54 @@ it.each([
   expect(await compareManifestCheck(f.repo, rule, f.baseCommit, f.commit(edited))).toMatchObject({
     verdict: "INVALID", reasons: ["INCOMPLETE"], failingIds: [],
   });
+});
+
+it("selects one Deployment and named container across document and container reordering", async () => {
+  const service = "apiVersion: v1\nkind: Service\nmetadata: { name: api, namespace: prod }\n";
+  const sidecar = "        - { name: proxy, securityContext: { privileged: false } }\n";
+  const api = "        - { name: api, securityContext: { privileged: true } }\n";
+  const deployment = `apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: prod }
+spec:
+  template:
+    spec:
+      containers:
+`;
+  const other = deployment.replace("prod", "test") + api;
+  const f = fixture([service, other, deployment + api + sidecar].join("---\n"));
+  const field = ["template", "spec", "containers", { name: "api" }, "securityContext"];
+  const check = { ...rule, apiVersion: "apps/v1", kind: "Deployment", name: "api", namespace: "prod",
+    target: { id: "privileged", field: [...field, "privileged"], expected: false, default: false },
+    controls: [{ id: "proxy", field: ["template", "spec", "containers", { name: "proxy" }, "securityContext", "privileged"], expected: false }] };
+  const parsed = parseFixPolicyDocument(JSON.stringify({ manifestChecks: [check] })).manifestChecks![0]!;
+  const compare = (items: string, extra = service) => compareManifestCheck(f.repo, parsed, f.baseCommit,
+    f.commit([deployment + items, other, extra].join("---\n")));
+  const safe = api.replace("true", "false");
+  expect(await compare(sidecar + safe)).toMatchObject({ verdict: "PASS" });
+  expect(await compare(sidecar + api)).toMatchObject({ verdict: "FAIL", reasons: ["UNRESOLVED"] });
+  expect(await compare(sidecar.replace("false", "true") + safe)).toMatchObject({ verdict: "FAIL", reasons: ["REGRESSION"] });
+  expect(await compare(sidecar)).toMatchObject({ verdict: "INVALID" });
+  expect(await compare(sidecar + safe + api)).toMatchObject({ verdict: "INVALID" });
+  expect(await compare(sidecar + safe, service + "spec: [")).toMatchObject({ verdict: "INVALID" });
+  expect(await compare(sidecar + safe.replace("securityContext", "missing"))).toMatchObject({ verdict: "INVALID" });
+});
+
+it("applies explicit defaults only to absent leaf keys and binds them to the suite digest", async () => {
+  const before = pod.replace("  hostPID: false\n", "");
+  const f = fixture(before);
+  const target = { ...rule.target, default: false };
+  const checks = { ...rule, target, controls: [{ ...rule.controls[0]!, default: false }] };
+  const candidate = f.commit(before.replace("  hostNetwork: true\n", ""));
+  const pass = await compareManifestCheck(f.repo, checks, f.baseCommit, candidate);
+  expect(pass.verdict).toBe("PASS");
+  const alternate = await compareManifestCheck(f.repo, { ...checks, target: { ...target, default: true } }, f.baseCommit, candidate);
+  expect(alternate).toMatchObject({ verdict: "FAIL", reasons: ["UNRESOLVED"] });
+  expect(alternate.suiteDigest).not.toBe(pass.suiteDigest);
+  for (const value of ["null", '"false"', "[]", "{}"]) {
+    const invalid = f.commit(before.replace("hostNetwork: true", "hostNetwork: " + value));
+    expect(await compareManifestCheck(f.repo, checks, f.baseCommit, invalid)).toMatchObject({ verdict: "INVALID" });
+  }
 });
 
 it("treats a numeric field component as a literal map key", async () => {
@@ -300,7 +366,7 @@ it("keeps the operator's default YAML checks separate from model instructions an
   });
   writeFileSync(file, "rules: [keep guidance]\nmanifestChecks: *ignored\n");
   expect(loadFixPolicyFile(repo, { retryPublication: true }, home)).toEqual({
-    policy: { rules: ["keep guidance"] }, source: file, fromRepo: false,
+    policy: { rules: ["keep guidance"] }, source: file, fromRepo: false, ignoredManifestChecks: true,
   });
 });
 
@@ -313,7 +379,7 @@ it("ignores manifestChecks when an explicit path resolves inside the target chec
   symlinkSync(repo, linked, "junction");
   writeFileSync(join(repo, "policy.yaml"), "rules: [keep guidance]\npullRequest: { draft: always }\nmanifestChecks: *ignored\n");
   expect(loadFixPolicyFile(repo, { policy: join(linked, "policy.yaml") })).toMatchObject({
-    policy: { rules: ["keep guidance"] }, conventions: { draft: "always" },
+    policy: { rules: ["keep guidance"] }, conventions: { draft: "always" }, ignoredManifestChecks: true,
   });
   expect(loadFixPolicyFile(repo, { policy: join(linked, "policy.yaml") })).not.toHaveProperty("manifestChecks");
 });
@@ -324,6 +390,10 @@ it.each([
   [{ ...rule, path: "config/*.yaml" }],
   [{ ...rule, path: "config/[ab].yaml" }],
   [{ ...rule, target: { ...rule.target, field: "hostNetwork" } }],
+  [{ ...rule, target: { ...rule.target, field: ["containers", 0, "privileged"] } }],
+  [{ ...rule, target: { ...rule.target, field: ["containers", { name: "*" }, "privileged"] } }],
+  [{ ...rule, target: { ...rule.target, field: ["containers", { name: "api" }] } }],
+  [{ ...rule, target: { ...rule.target, field: ["volumes", { name: "api" }, "optional"] } }],
   [{ ...rule, target: { ...rule.target, id: "bad @id" } }],
   [{ ...rule, target: { ...rule.target, id: rule.controls[0]!.id } }],
   [{ ...rule, controls: [{ ...rule.controls[0], field: rule.target.field }] }],
@@ -331,6 +401,15 @@ it.each([
   [rule, rule],
 ].map(rules => [rules]))("rejects malformed or duplicate trusted declarations", rules => {
   expect(() => parseFixPolicyDocument(JSON.stringify({ manifestChecks: rules }))).toThrow("Invalid manifestChecks");
+});
+
+it("pinpoints the offending rule or field without printing policy values", () => {
+  const parse = (rules: unknown[]) => parseFixPolicyDocument(JSON.stringify({ manifestChecks: rules }));
+  expect(() => parse([rule, rule])).toThrow("manifestChecks[1]");
+  expect(() => parse([{ ...rule, controls: [{ ...rule.controls[0], id: rule.target.id }] }])).toThrow("manifestChecks[0].controls[0].id");
+  expect(() => parse([{ ...rule, target: { ...rule.target, default: "private" } }])).toThrow("manifestChecks[0].target.default");
+  expect(() => parse([{ ...rule, target: { ...rule.target, default: "private" } }])).not.toThrow(/private/);
+  expect(() => parse([{ ...rule, target: { ...rule.target, field: ["containers", { name: "" }, "privileged"] } }])).toThrow("manifestChecks[0].target.field[1]");
 });
 
 it("rejects an invalid trusted mapping before asking for a proposal", async () => {

@@ -3977,11 +3977,11 @@ Exit codes:
 - 2: usage error
 - 3: stopped at the budget or time limit
 
-Exit code 0 with no `--test` means nothing was checked. The pull request is then a draft, unless you passed `--ready` or your policy sets the draft rule to `never`. A draft pull request means the change is not verified, and a pull request opened without checks is not verified even when it is ready. Without a pull request (`--no-pr`), the same exit codes apply.
+Exit code 0 with no `--test` does not mean a test command passed. The pull request is then a draft, unless you passed `--ready` or your policy sets the draft rule to `never`. A draft pull request means the change is not verified, and a pull request opened without checks is not verified even when it is ready. Without a pull request (`--no-pr`), the same exit codes apply.
 
 A fix policy (approved libraries, forbidden patterns, rules, notes; JSON or YAML) can steer the thread. It comes only from `--policy <file>` or from your own `~/.0/fix-policy.json|yaml|yml`.
 
-A policy file inside the repository being fixed is not read unless you pass `--repo-policy`, because whoever controls the repository would then control the prompt. `--repo-policy` prints a warning, and a file that links outside the repository is refused. The policy is lower-priority guidance: the rules to never commit, push or merge override it.
+0 searches the repository for policy files only with `--repo-policy`, because whoever controls the repository would then control the prompt. `--repo-policy` prints a warning, and a file that links outside the repository is refused. The policy is lower-priority guidance. The rules to never commit, push or merge override it. Keep [Kubernetes manifest checks](#kubernetes-manifest-checks) outside the repository, even with an explicit `--policy` path.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4034,6 +4034,39 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
 | `--db-path <path>` | — | Control database of the local engine to attach to |
+
+##### Kubernetes manifest checks
+
+For a bounded Pi fix, add `manifestChecks` to an operator policy **outside the repository being fixed**. Use `--policy <file>` or your own `~/.0/fix-policy.yaml`. 0 ignores these checks with a warning on stderr for in-repository files (including explicit paths) and on `--retry-publication`. The checks stay out of the model prompt.
+
+This example checks that the `api` container stops running privileged while the Pod keeps host networking off. Replace the fingerprint with the finding's full fingerprint.
+
+```yaml
+manifestChecks:
+  - fingerprint: "demo:privileged-api"
+    path: deploy/app.yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+    namespace: prod
+    target:
+      id: privileged
+      field: [template, spec, containers, {name: api}, securityContext, privileged]
+      expected: false
+    controls:
+      - id: host-network
+        field: [template, spec, hostNetwork]
+        expected: false
+        default: false
+```
+
+- A policy file can be up to 64 KiB and contain up to 64 rules. Each pair of `fingerprint` and `path` must be unique. Use the exact Git path from the repository root with forward slashes and a `.yaml` or `.yml` extension, even for a subfolder scan. Globs and parent directories are rejected.
+- Exactly one document in each commit must match `apiVersion`, `kind`, `metadata.name` and `metadata.namespace`. Omit `namespace` only when the resource omits it. The entire file must be supported Kubernetes YAML (up to 64 KiB per revision, YAML 1.2, string keys, no duplicate keys, aliases, explicit tags or merge keys).
+- Each rule has one `target` and 1–16 `controls`. Each check needs a unique `id` (1–48 letters, digits, underscores or hyphens, starting with a letter or digit), a unique `field` path and a boolean `expected`.
+- Start `field` **inside the resource's `spec`**. Use 1–8 steps. Strings are literal map keys. After `containers`, `initContainers` or `ephemeralContainers`, use `{name: api}` to select exactly one entry by name. Indices and wildcards are unsupported.
+- An optional boolean `default` supplies the value of an absent final key in either commit. A missing parent, missing container, explicit null or non-boolean still gives `INVALID`. 0 does not infer cluster defaults.
+
+The target must change to its expected value and all controls must match on both commits. `INVALID` means the comparison was incomplete or the base was unsuitable. See [how to read the result](/findings/#check-a-kubernetes-fix). The verdict is advisory and does not change exit codes or draft rules.
 
 #### Pull request conventions
 

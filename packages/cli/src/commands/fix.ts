@@ -297,7 +297,7 @@ export function recordedResultLine(checks: CheckResult[], manifestCompared = fal
 }
 function recordedChecksLine(checks: CheckResult[], manifestCompared: boolean): string {
   if (!checks.length) return manifestCompared
-    ? "No commands ran. Only the stated manifest fields were compared. CI state was not recorded."
+    ? "Recorded by 0: No commands ran. Only the stated manifest fields were compared. CI state was not recorded."
     : "Recorded by 0: No checks were run. Nothing was verified. CI state was not recorded.";
   const failed = checks.filter(check => check.code !== 0);
   return failed.length
@@ -537,6 +537,10 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const loaded: LoadedFixPolicy | undefined = bundle
       ? { ...parseFixPolicyDocument(bundle.policyText, "the policy bundle", !options.retryPublication), source: `signed policy bundle ${bundle.source} (version ${bundle.version})`, fromRepo: false }
       : deps.loadPolicy(repo, options);
+    if (loaded?.ignoredManifestChecks) {
+      deps.err(options.retryPublication ? "ignoring manifestChecks: publication retry"
+        : "ignoring manifestChecks: the policy file is inside the repository");
+    }
     const policyConventions: PullRequestConventions | undefined = loaded && !loaded.fromRepo ? loaded.conventions : undefined;
     const conventions = withCliConventions(policyConventions, options);
     if (options.linkIssue && options.ticket && options.linkIssue.toUpperCase() !== options.ticket.toUpperCase()) throw new UsageError("--link-issue and --ticket name different keys; pass one key.");
@@ -620,6 +624,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     let inferredSource: Awaited<ReturnType<typeof solePiFixSource>>;
     let usedScanFile = false;
     if (requirePi || deps.proposePiFix) {
+      // Resolve scan-relative citations once, before both the edit and the policy lookup.
+      if (finding.path && finding.scanTarget && !options.sourceFile && !isAbsolute(finding.path)) {
+        const path = finding.path.split(sep).join("/").replace(/^(?:\.\/)+/, "");
+        if (path !== finding.path && supportsPiSourceFix({ ...finding, path })) finding = { ...finding, path };
+      }
       inferredSource = options.sourceFile ? undefined : await scanRelativeFixSource(finding, repo, tree, deps.git);
       if (inferredSource) {
         finding = { ...finding, path: inferredSource.path };
@@ -729,10 +738,12 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       const allowed = new Set([finding.path!, ...(options.includeFile ?? [])]);
       const entries = (await deps.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]))
         .split("\0").filter(Boolean);
-      if (!entries.includes(` M ${finding.path}`) || entries.some(entry => !entry.startsWith(" M ") || !allowed.has(entry.slice(3)))) {
+      const primary = entries.find(entry => entry === ` M ${finding.path}`);
+      if (!primary || entries.some(entry => !entry.startsWith(" M ") || !allowed.has(entry.slice(3)))) {
         throw new Error("The disposable worktree contains changes outside the approved Pi fix scope.");
       }
       return {
+        primaryPath: primary.slice(3),
         paths: entries.map(entry => entry.slice(3)),
         head: (await deps.git(tree, ["rev-parse", "HEAD"])).trim(),
         patch: await deps.git(tree, ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--"]),
@@ -869,8 +880,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       verifiedParent = parent;
     }
     committedBranch = true;
-    const manifestRule = loaded?.fromRepo ? undefined : loaded?.manifestChecks?.find(rule =>
-      rule.fingerprint === finding.fingerprint && rule.path === finding.path);
+    const manifestRule = proposedPatch && !loaded?.fromRepo ? loaded?.manifestChecks?.find(rule =>
+      rule.fingerprint === finding.fingerprint && rule.path === proposedPatch.primaryPath) : undefined;
     const manifestCheck = manifestRule && verifiedCommit && verifiedParent
       ? await compareManifestCheck(repo, manifestRule, verifiedParent, verifiedCommit) : undefined;
     if (manifestCheck) {

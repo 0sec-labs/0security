@@ -1,16 +1,27 @@
 import { createHash } from "node:crypto";
 import { isIaCYamlPath, isReviewableIaCYaml, MAX_IAC_YAML_BYTES } from "@0/engine";
-import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
+import { isAlias, isMap, isScalar, isSeq, parseAllDocuments, visit, type Document } from "yaml";
 import { z } from "zod";
 import { readPinnedCommitText } from "../scan-pinned-source.js";
 import { UsageError } from "./output.js";
 
 const CONTROL = /[\x00-\x1f\x7f\u2028\u2029]/;
 const text = (max: number) => z.string().min(1).max(max).refine(value => !CONTROL.test(value) && value.trim().length > 0);
+const dnsLabel = z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
+const fieldStep = z.union([text(128).refine(key => key !== "<<"), z.strictObject({ name: dnsLabel })]);
 const manifestCase = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/),
-  field: z.array(text(128).refine(key => key !== "<<")).min(1).max(8),
+  field: z.array(fieldStep).min(1).max(8).superRefine((field, ctx) => {
+    field.forEach((step, index) => {
+      if (typeof step === "string") return;
+      const key = field[index - 1];
+      if (typeof key !== "string" || !["containers", "initContainers", "ephemeralContainers"].includes(key) || index === field.length - 1) {
+        ctx.addIssue({ code: "custom", path: [index], message: "Select a named container between a container list and a field." });
+      }
+    });
+  }),
   expected: z.boolean(),
+  default: z.boolean().optional(),
 });
 const ruleSchema = z.strictObject({
   fingerprint: text(256),
@@ -19,22 +30,39 @@ const ruleSchema = z.strictObject({
   apiVersion: z.string().max(128).regex(/^[a-z0-9][a-z0-9./-]*$/),
   kind: z.string().max(63).regex(/^[A-Za-z][A-Za-z0-9]*$/),
   name: z.string().max(253).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/),
-  namespace: z.string().max(63).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).optional(),
+  namespace: dnsLabel.optional(),
   target: manifestCase,
   controls: z.array(manifestCase).min(1).max(16),
-}).refine(({ target, controls }) => {
-  const cases = [target, ...controls];
-  return new Set(cases.map(item => item.id)).size === cases.length
-    && new Set(cases.map(item => JSON.stringify(item.field))).size === cases.length;
+}).superRefine(({ target, controls }, ctx) => {
+  const ids = new Set([target.id]);
+  const fields = new Set([JSON.stringify(target.field)]);
+  controls.forEach(({ id, field }, index) => {
+    if (ids.has(id)) ctx.addIssue({ code: "custom", path: ["controls", index, "id"], message: "Duplicate case ID." });
+    const key = JSON.stringify(field);
+    if (fields.has(key)) ctx.addIssue({ code: "custom", path: ["controls", index, "field"], message: "Duplicate field." });
+    ids.add(id);
+    fields.add(key);
+  });
 });
-const manifestChecksSchema = z.array(ruleSchema).max(64).refine(rules =>
-  new Set(rules.map(({ fingerprint, path }) => JSON.stringify([fingerprint, path]))).size === rules.length);
+const manifestChecksSchema = z.array(ruleSchema).max(64).superRefine((rules, ctx) => {
+  const seen = new Set<string>();
+  rules.forEach(({ fingerprint, path }, index) => {
+    const key = JSON.stringify([fingerprint, path]);
+    if (seen.has(key)) ctx.addIssue({ code: "custom", path: [index], message: "Duplicate fingerprint and path." });
+    seen.add(key);
+  });
+});
 
 export type ManifestCheckRule = z.infer<typeof ruleSchema>;
 
 export function parseManifestChecks(value: unknown): ManifestCheckRule[] {
   const result = manifestChecksSchema.safeParse(value);
-  if (!result.success) throw new UsageError("Invalid manifestChecks in fix policy. Use unique rules and case IDs with explicit boolean fields.");
+  if (!result.success) {
+    const issue = result.error.issues[0]!;
+    const path = issue.path.map(key => typeof key === "number" ? `[${key}]` : `.${String(key)}`).join("");
+    const reason = issue.code === "unrecognized_keys" ? "Unknown property." : issue.message;
+    throw new UsageError(`Invalid manifestChecks in fix policy. manifestChecks${path}: ${reason}`);
+  }
   return result.data;
 }
 
@@ -51,13 +79,13 @@ export type ManifestCheckReport = {
   | { verdict: "PASS"; reasons: ["CASES_PASSED"] }
 );
 
-const caseTriple = ({ id, field, expected }: z.infer<typeof manifestCase>) => [id, field, expected];
+type ManifestCase = z.infer<typeof manifestCase>;
+const caseProjection = ({ id, field, expected, default: fallback }: ManifestCase) =>
+  fallback === undefined ? [id, field, expected] : [id, field, expected, fallback];
 
-function observations(content: string | undefined, rule: ManifestCheckRule): boolean[] | undefined {
-  if (content === undefined || !isReviewableIaCYaml(content)) return;
-  const doc = parseDocument(content, { schema: "core", strict: true, merge: false, uniqueKeys: true });
+function supportedDocument(doc: Document): boolean {
   if (doc.errors.length || doc.warnings.length || doc.directives?.yaml.version !== "1.2"
-    || !isMap(doc.contents) || doc.has("AWSTemplateFormatVersion")) return;
+    || !isMap(doc.contents) || doc.has("AWSTemplateFormatVersion")) return false;
 
   let unsupported = false;
   visit(doc, {
@@ -74,23 +102,43 @@ function observations(content: string | undefined, rule: ManifestCheckRule): boo
       }
     },
   });
-  if (unsupported) return;
+  return !unsupported;
+}
 
-  const { kind, apiVersion, name, namespace, target, controls } = rule;
-  const metadata = doc.get("metadata", true);
-  if (!isMap(metadata) || doc.get("apiVersion") !== apiVersion || doc.get("kind") !== kind
-    || metadata.get("name") !== name || metadata.has("namespace") !== (namespace !== undefined)
-    || metadata.get("namespace") !== namespace) return;
-
-  const values: boolean[] = [];
-  for (const { field } of [target, ...controls]) {
-    let value = doc.get("spec", true);
-    for (const key of field) {
+function readField(spec: unknown, check: ManifestCase): boolean | undefined {
+  let value = spec;
+  for (const [index, key] of check.field.entries()) {
+    if (typeof key === "string") {
       if (!isMap(value)) return;
+      if (index === check.field.length - 1 && !value.has(key)) return check.default;
       value = value.get(key, true);
+    } else {
+      if (!isSeq(value)) return;
+      const matches = value.items.filter(item => isMap(item) && item.get("name") === key.name);
+      if (matches.length !== 1) return;
+      value = matches[0];
     }
-    if (!isScalar(value) || typeof value.value !== "boolean") return;
-    values.push(value.value);
+  }
+  return isScalar(value) && typeof value.value === "boolean" ? value.value : undefined;
+}
+
+function observations(content: string | undefined, rule: ManifestCheckRule): boolean[] | undefined {
+  if (content === undefined || !isReviewableIaCYaml(content)) return;
+  const docs = parseAllDocuments(content, { schema: "core", strict: true, merge: false, uniqueKeys: true });
+  if (!docs.every(supportedDocument)) return;
+  const matches = docs.filter(doc => {
+    const metadata = doc.get("metadata", true);
+    return isMap(metadata) && doc.get("apiVersion") === rule.apiVersion && doc.get("kind") === rule.kind
+      && metadata.get("name") === rule.name && metadata.has("namespace") === (rule.namespace !== undefined)
+      && metadata.get("namespace") === rule.namespace;
+  });
+  if (matches.length !== 1) return;
+  const spec = matches[0]!.get("spec", true);
+  const values: boolean[] = [];
+  for (const check of [rule.target, ...rule.controls]) {
+    const value = readField(spec, check);
+    if (value === undefined) return;
+    values.push(value);
   }
   return values;
 }
@@ -99,7 +147,7 @@ export async function compareManifestCheck(
   repo: string, rule: ManifestCheckRule, baseCommit: string, candidateCommit: string,
 ): Promise<ManifestCheckReport> {
   const { fingerprint, path, apiVersion, kind, name, namespace, target, controls } = rule;
-  const projection = [fingerprint, path, apiVersion, kind, name, namespace ?? null, caseTriple(target), controls.map(caseTriple)];
+  const projection = [fingerprint, path, apiVersion, kind, name, namespace ?? null, caseProjection(target), controls.map(caseProjection)];
   const common = { targetId: target.id, controlCount: controls.length, baseCommit, candidateCommit,
     suiteDigest: createHash("sha256").update(JSON.stringify(projection)).digest("hex") };
   const incomplete: ManifestCheckReport = { ...common, verdict: "INVALID", reasons: ["INCOMPLETE"], failingIds: [] };

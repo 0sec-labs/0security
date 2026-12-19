@@ -27,6 +27,7 @@ interface FixPolicyDocument {
   /** Pull request settings (`pullRequest` key). Only ever set for the operator's own policy, never for a repository's. */
   conventions?: PullRequestConventions;
   manifestChecks?: ManifestCheckRule[];
+  ignoredManifestChecks?: true;
 }
 export interface LoadedFixPolicy extends FixPolicyDocument {
   /** The file it came from, for the operator's log. */
@@ -42,13 +43,14 @@ export function parseFixPolicy(content: string, filename?: string): FixPolicy {
 /** Only the model policy is sent to the model. */
 export function parseFixPolicyDocument(content: string, filename?: string, readManifestChecks = true): FixPolicyDocument {
   let raw: unknown;
+  let ignoredManifestChecks = false;
   try {
     raw = JSON.parse(content);
   } catch {
     try {
       const doc = parseDocument(content, { schema: "core", merge: false });
       if (doc.errors.length) throw doc.errors[0];
-      if (!readManifestChecks && isMap(doc.contents)) doc.delete("manifestChecks");
+      if (!readManifestChecks && isMap(doc.contents)) ignoredManifestChecks = doc.delete("manifestChecks");
       raw = doc.toJS();
     } catch (yamlErr) {
       throw new UsageError(`Failed to parse fix policy${filename ? ` from ${filename}` : ""}: ${(yamlErr as Error).message}`);
@@ -58,6 +60,7 @@ export function parseFixPolicyDocument(content: string, filename?: string, readM
     throw new UsageError(`Fix policy${filename ? ` in ${filename}` : ""} must be an object with approvedLibraries, forbiddenPatterns, or rules.`);
   }
   const obj = raw as Record<string, unknown>;
+  if (!readManifestChecks && Object.hasOwn(obj, "manifestChecks")) ignoredManifestChecks = true;
   const approvedLibraries = Array.isArray(obj.approvedLibraries) ? obj.approvedLibraries : undefined;
   const forbiddenPatterns = Array.isArray(obj.forbiddenPatterns) ? obj.forbiddenPatterns : undefined;
   const rules = Array.isArray(obj.rules) ? obj.rules.map(String) : undefined;
@@ -75,6 +78,7 @@ export function parseFixPolicyDocument(content: string, filename?: string, readM
     },
     ...(conventions ? { conventions } : {}),
     ...(manifestChecks ? { manifestChecks } : {}),
+    ...(ignoredManifestChecks ? { ignoredManifestChecks: true } : {}),
   };
 }
 
@@ -109,7 +113,8 @@ export function loadFixPolicyFile(repoRoot: string, options: FixPolicyOptions = 
       const inside = relative(realpathSync(repoRoot), realpathSync(path));
       if (inside.startsWith("..") || isAbsolute(inside)) throw new UsageError(`Fix policy ${path} points outside the repository.`);
       // A repository is untrusted: its pull request settings (labels, reviewers, branch names) are not applied.
-      return { policy: readPolicy(path, path, false).policy, source: path, fromRepo: true };
+      const { policy, ignoredManifestChecks } = readPolicy(path, path, false);
+      return { policy, ...(ignoredManifestChecks ? { ignoredManifestChecks } : {}), source: path, fromRepo: true };
     }
   }
   return undefined;
