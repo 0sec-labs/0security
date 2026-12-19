@@ -273,6 +273,7 @@ export default defineConfig({
             { label: "Server mode and Docker", slug: "server-mode" },
             { label: "Single sign-on (OIDC and SAML)", slug: "sso" },
             { label: "Replicas and a shared database", slug: "high-availability" },
+            { label: "Runbooks for replicas", slug: "high-availability-runbooks" },
             { label: "Self-hosted trial guide", slug: "self-hosted-trial" },
             { label: "Self-hosting on Azure and AWS", slug: "self-hosting" },
             { label: "Reference deployment on AWS", slug: "aws-reference" },

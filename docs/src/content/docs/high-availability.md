@@ -50,7 +50,26 @@ helm install zero deploy/helm/zero -n zero \
   --set 'highAvailability.databaseCIDRs={10.0.0.0/24}'
 ```
 
-The chart refuses an install without the Secrets, shared sign-in or (with a network policy) database CIDRs.
+The chart refuses an install without the Secrets, shared sign-in or (with a network policy) database CIDRs. `replicaCount` above 1 is refused unless `highAvailability.enabled` and the database Secret are set; with them it overrides `highAvailability.replicas`.
+
+With `highAvailability.enabled` the chart also adds:
+
+- A PodDisruptionBudget that lets one replica go at a time.
+- Anti-affinity that prefers one replica per node (`highAvailability.antiAffinity`: `soft`, `hard` or `none`) and a spread over nodes and zones. Your own `affinity` replaces both.
+- A rolling update that replaces one pod at a time and waits until it has been ready for `highAvailability.minReadySeconds`.
+- The `/readyz` readiness and `/healthz` liveness probes (also on one replica) and a `preStop` delay before SIGTERM.
+
+Migrations need no Job: every replica migrates at start under an advisory lock, and pods start one at a time.
+
+Sign-in sessions are in the database, so any replica accepts a cookie. A live Thread and its event stream stay on the replica that runs it, so keep a browser on one replica with cookie affinity at the ingress. With ingress-nginx:
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/session-cookie-name: zero-replica
+    nginx.ingress.kubernetes.io/affinity-mode: persistent
+```
 
 ## Compose
 
@@ -62,13 +81,16 @@ docker compose -f docker-compose.ha.yml up -d
 
 ## Operate
 
-- **Upgrade** one replica at a time. A replica refuses a newer database.
+Step by step: [Runbooks for replicas](/high-availability-runbooks/) (backup, restore, rolling upgrade, drain, database outage, troubleshooting, and a failure test that needs no cluster).
+
+- **Upgrade** one replica at a time. A replica refuses a newer database, so an image rollback after a migration needs the database backup.
 - **Stop:** on SIGTERM a replica answers 503 on `/readyz`, leaves the scheduler role and finishes jobs within `--shutdown-timeout` (1 to 600 seconds, default 20). The rest return to the queue.
 - **Killed replica:** its jobs return after a 30 second lease.
 - **Restore:** stop all replicas, restore the database and every [volume](/server-mode/#back-up) from the same time, then start them.
-- **Database down:** `/readyz` is 503, `/healthz` stays 200, replicas recover on their own.
+- **Database down:** `/readyz` is 503, `/healthz` stays 200, sign-in fails, replicas recover on their own.
 
 ## Troubleshooting
 
 - **Stops at start:** check the license (`0security config get license`) and that a remote URL sets `sslmode`.
 - **No replica leads:** all replicas must reach the same database without idle disconnects.
+- More in the [runbooks](/high-availability-runbooks/#troubleshooting).
