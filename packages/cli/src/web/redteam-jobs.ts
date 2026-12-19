@@ -226,7 +226,7 @@ export class RedteamJobs {
     this.prune();
     const launch = (this.options.launch ?? cliLaunch)();
     // Production traces run no target and no script, so they take no isolation flag.
-    const args = input.proof ? [...launch.prefix, ...proofArgs(input.proof, basename(input.configPath))]
+    const args = input.proof ? [...launch.prefix, ...proofArgs(input.proof, basename(input.configPath), input.unsafeNoIsolation)]
       : input.kind === "traces" ? [...launch.prefix, "redteam", "traces", "score", "--config", basename(input.configPath), "--pull"]
       : [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
         ...(input.suggestPrompts !== undefined ? ["--suggest-prompts", String(input.suggestPrompts)] : []),
@@ -352,9 +352,10 @@ export function checkProofJob(proof: ProofJob): void {
 }
 
 /** The argv of a proof job: fixed flags, values in `--flag=value` form so none can read as an option. */
-export function proofArgs(proof: ProofJob, configFile: string): string[] {
+export function proofArgs(proof: ProofJob, configFile: string, unsafeNoIsolation = false): string[] {
   const start = proof.run !== undefined && proof.result !== undefined;
-  return ["redteam", "proof", proof.action, ...(start ? [] : [proof.id]), `--config=${configFile}`, ...(start ? [`--run=${proof.run}`, `--result=${proof.result}`] : []), ...(proof.control ? ["--control"] : [])];
+  // Agent, command and script targets replay in the sandbox, as in a run; --unsafe-no-isolation only when the caller sent it as true.
+  return ["redteam", "proof", proof.action, ...(start ? [] : [proof.id]), `--config=${configFile}`, ...(start ? [`--run=${proof.run}`, `--result=${proof.result}`] : []), ...(proof.control ? ["--control"] : []), ...(unsafeNoIsolation ? ["--unsafe-no-isolation"] : [])];
 }
 
 /** A saved job as read back from jobs.json: every field checked, text cleaned again (the file sits in the project folder). */

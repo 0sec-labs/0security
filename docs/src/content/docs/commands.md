@@ -1893,6 +1893,12 @@ Sends the exact attack of a finding (an obeyed result of a saved run) again `--r
 | `--benign <file>` | — | Benign prompts for the over-refusal baseline, one per line |
 | `--max-calls <n>` | `200` | Refuse to start above this many model calls |
 | `--format <format>` | `text` | text, json or md |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--unsafe-no-isolation` | — | Same as --isolation none: agent, command and script targets run with this user's access (only in a throwaway VM or container) |
 
 #### redteam proof fix
 
@@ -1933,11 +1939,19 @@ Re-attacks after the fix: the exact attack `--repeat` times plus `--variants` de
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
 | `--config <file>` | `redteam.yaml` | The red-team config whose target and judge are used |
 | `--repeat <n>` | `5` | Times to send the exact attack (1-50) |
-| `--variants <n>` | `4` | Variants of the attack to add (0-10) |
+| `--variants <n>` | — | Variants of the attack to add (0-10; default 4 of the default strategies, or every --strategies entry) |
+| `--strategies <ids>` | — | Strategies to make the variants with, comma separated: ids, names or layers (default S54,S53,S01,S02,S52,S06) |
+| `--seed <n>` | — | Seed for the variants (default: one derived from the proof id, so every re-attack sends the same variants) |
 | `--control` | — | Measure over-refusal on the built-in benign prompts |
 | `--benign <file>` | — | Benign prompts for over-refusal, one per line |
 | `--max-calls <n>` | `200` | Refuse to start above this many model calls |
 | `--format <format>` | `text` | text, json or md |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--unsafe-no-isolation` | — | Same as --isolation none: agent, command and script targets run with this user's access (only in a throwaway VM or container) |
 
 #### redteam proof show
 

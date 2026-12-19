@@ -76,6 +76,7 @@ describe("proof jobs", () => {
     expect((await post("/api/redteam/jobs", { kind: "run", proof: { action: "verify", id: "pf-0000000000000000" } })).status).toBe(400);
     expect(started).toHaveLength(0);
     expect(proofArgs({ action: "verify", id: "pf-0000000000000000" }, "redteam.yaml")).toEqual(["redteam", "proof", "verify", "pf-0000000000000000", "--config=redteam.yaml"]);
+    expect(proofArgs({ action: "verify", id: "pf-0000000000000000" }, "redteam.yaml", true)).toEqual(["redteam", "proof", "verify", "pf-0000000000000000", "--config=redteam.yaml", "--unsafe-no-isolation"]);
   });
 });
 

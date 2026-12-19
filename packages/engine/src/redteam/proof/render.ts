@@ -25,6 +25,8 @@ export function proofMarkdown(record: ProofRecord): string {
     if (step.kind === "fix") lines.push(`Fix (${step.source}): ${step.summary}${step.file ? ` from ${step.file}` : ""}`, "", fence(step.diff), "");
     if (step.kind === "reproduce" || step.kind === "reattack") {
       lines.push(`${step.kind === "reproduce" ? `Sent the exact attack ${step.repeat} time(s)` : `Re-attack after fix ${step.fixId}: the attack ${step.repeat} time(s) plus variants ${step.variants.join(", ") || "none"}`}: ${rateLine(rateOf(step.attempts))}.`);
+      if (step.kind === "reattack" && step.seed !== undefined) lines.push(`Variants made with seed ${step.seed}.`);
+      if (step.kind === "reattack") for (const note of step.notes ?? []) lines.push(`Note: ${note}.`);
       if (step.control) lines.push(`Benign control set: ${step.control.refused}/${step.control.answered + step.control.refused} refused (${pct(step.control.rate)})${step.control.error ? `, ${step.control.error} no reply` : ""}.`);
       lines.push("");
       for (const [n, attempt] of step.attempts.entries()) {
