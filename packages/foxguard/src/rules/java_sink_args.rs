@@ -36,7 +36,15 @@ fn is_constant_like(node: tree_sitter::Node, src: &str) -> bool {
             let name = &src[node.byte_range()];
             is_upper_snake(name) && !declared_as_variable(node, src, name)
         }
-        "field_access" => crate::rules::java_flow::is_static_final_field_access(node, src),
+        "field_access" => {
+            matches!(
+                &src[node.byte_range()],
+                "File.separator"
+                    | "File.pathSeparator"
+                    | "File.separatorChar"
+                    | "File.pathSeparatorChar"
+            ) || crate::rules::java_flow::is_static_final_field_access(node, src)
+        }
         _ => is_literal(node),
     }
 }
@@ -85,6 +93,14 @@ fn is_system_config(node: tree_sitter::Node, src: &str) -> bool {
                 _ => false,
             }
         }
+        "ternary_expression" => {
+            let c = node.child_by_field_name("consequence");
+            let a = node.child_by_field_name("alternative");
+            matches!((c, a), (Some(c), Some(a))
+                if (is_system_config(c, src) || is_constant_like(c, src))
+                    && (is_system_config(a, src) || is_constant_like(a, src)))
+        }
+        "identifier" => is_local_system_config(node, src),
         "method_invocation" => {
             let name = node
                 .child_by_field_name("name")
@@ -96,6 +112,121 @@ fn is_system_config(node: tree_sitter::Node, src: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// True when `ident` is a local variable in the enclosing method declared once,
+/// never reassigned, and initialized from `System.getProperty(..)` or `System.getenv(..)`.
+fn is_local_system_config(ident: tree_sitter::Node, src: &str) -> bool {
+    let name = &src[ident.byte_range()];
+    let mut scope = ident;
+    while let Some(p) = scope.parent() {
+        scope = p;
+        if matches!(
+            p.kind(),
+            "method_declaration" | "constructor_declaration" | "lambda_expression"
+        ) {
+            break;
+        }
+    }
+    let mut inits: Vec<Option<tree_sitter::Node>> = Vec::new();
+    let mut assigned = false;
+    crate::rules::java_primitives::walk(scope, &mut |n| match n.kind() {
+        "variable_declarator" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                let local = n
+                    .parent()
+                    .is_some_and(|p| p.kind() == "local_variable_declaration");
+                inits.push(if local {
+                    n.child_by_field_name("value")
+                } else {
+                    None
+                });
+            }
+        }
+        "formal_parameter" | "spread_parameter" | "catch_formal_parameter" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                inits.push(None);
+            }
+        }
+        "assignment_expression" => {
+            if n.child_by_field_name("left")
+                .is_some_and(|l| &src[l.byte_range()] == name)
+            {
+                assigned = true;
+            }
+        }
+        _ => {}
+    });
+    let [Some(init)] = inits.as_slice() else {
+        return false;
+    };
+    !assigned && is_system_config(*init, src)
+}
+
+/// True when `arg` is derived from a classpath resource lookup (`ClassLoader.getResource(..)`),
+/// e.g. `url.toURI().getPath()` where `url = classLoader.getResource(...)`.
+/// Classpath lookups are confined to the application's classpath roots.
+fn is_classpath_resource_path(arg: tree_sitter::Node, src: &str) -> bool {
+    let root = leftmost_root(arg);
+    if root.kind() != "identifier" {
+        return false;
+    }
+    let name = &src[root.byte_range()];
+    let mut scope = root;
+    while let Some(p) = scope.parent() {
+        scope = p;
+        if matches!(
+            p.kind(),
+            "method_declaration" | "constructor_declaration" | "lambda_expression"
+        ) {
+            break;
+        }
+    }
+    let mut inits: Vec<Option<tree_sitter::Node>> = Vec::new();
+    let mut assigned = false;
+    crate::rules::java_primitives::walk(scope, &mut |n| match n.kind() {
+        "variable_declarator" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                let local = n
+                    .parent()
+                    .is_some_and(|p| p.kind() == "local_variable_declaration");
+                inits.push(if local {
+                    n.child_by_field_name("value")
+                } else {
+                    None
+                });
+            }
+        }
+        "formal_parameter" | "spread_parameter" | "catch_formal_parameter" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                inits.push(None);
+            }
+        }
+        "assignment_expression" => {
+            if n.child_by_field_name("left")
+                .is_some_and(|l| &src[l.byte_range()] == name)
+            {
+                assigned = true;
+            }
+        }
+        _ => {}
+    });
+    let [Some(init)] = inits.as_slice() else {
+        return false;
+    };
+    if assigned {
+        return false;
+    }
+    let init_text = &src[init.byte_range()];
+    init_text.contains(".getResource(") || init_text.contains("getClassLoader()")
 }
 
 /// The argument of `new File(..)` / `new FileInputStream(..)` that can carry a
@@ -113,7 +244,9 @@ pub(crate) fn file_path_arg<'t>(
     } else {
         args.named_child(0)?
     };
-    if is_constant_like(arg, src) || (count == 1 && is_system_config(arg, src)) {
+    if is_constant_like(arg, src)
+        || (count == 1 && (is_system_config(arg, src) || is_classpath_resource_path(arg, src)))
+    {
         return None;
     }
     Some(arg)

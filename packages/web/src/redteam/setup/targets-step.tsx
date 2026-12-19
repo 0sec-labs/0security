@@ -141,9 +141,8 @@ export function TargetsStep({ targets, options, onChange }: { targets: FormTarge
     {targets.map((target, index) => <TargetCard key={index} target={target} options={options} onChange={next => onChange(targets.map((item, i) => (i === index ? next : item)))}
       {...(targets.length > 1 ? { onRemove: () => onChange(removeAt(targets, index)) } : {})} />)}
     <ImportRequest taken={targets.map(target => target.name)} onAdd={target => onChange([...targets, target])} />
-    <div className="flex flex-wrap items-center gap-1">
-      <span className="mr-1 text-xs text-muted-foreground-1">Add</span>
+    <Disclosure summary="Add another target" className="rounded-md border border-border-1 p-2" contentClassName="flex flex-wrap gap-1 pt-2">
       {builderKinds(options).map(kind => <Button key={kind} type="button" variant="ghost" size="sm" onClick={() => add(kind)}>{KIND_LABEL[kind]}</Button>)}
-    </div>
+    </Disclosure>
   </div>;
 }

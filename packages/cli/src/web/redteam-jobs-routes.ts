@@ -20,13 +20,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { basename, join } from "node:path";
 import { proofIdOf, proofsDirOf } from "@0/engine";
-import { checkProofJob, configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent, type ProofJob } from "./redteam-jobs.js";
+import { validSuggestionCount, checkProofJob, configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent, type ProofJob } from "./redteam-jobs.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { RUN_ID } from "./redteam-store.js";
 import { configTeam, configVisible, memberTeamsOf, teamVisible } from "./redteam-teams.js";
 
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume", "proof"]);
+const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume", "proof", "suggestPrompts"]);
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
@@ -136,6 +136,8 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     if (unknown.length) throw new WebRequestError(`Unknown field: ${unknown[0]!.slice(0, 40)}.`, 400);
     if (body["config"] !== undefined && typeof body["config"] !== "string") throw new WebRequestError("config must be a file path.", 400);
     if (body["kind"] !== "run" && body["kind"] !== "evals" && body["kind"] !== "proof") throw new WebRequestError("kind must be run, evals or proof.", 400);
+    const suggestPrompts = body["suggestPrompts"];
+    if (suggestPrompts !== undefined && !validSuggestionCount(body["kind"], suggestPrompts)) throw new WebRequestError("suggestPrompts requires an evals job and a whole number from 1 to 10.", 400);
     if (body["unsafeNoIsolation"] !== undefined && typeof body["unsafeNoIsolation"] !== "boolean") throw new WebRequestError("unsafeNoIsolation must be true or false.", 400);
     const { configPath, dir } = runsLocation(context.root, (body["config"] as string | undefined) || null);
     const problem = configProblem(configPath);
@@ -145,7 +147,7 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const rerun = rerunOf(body, body["kind"], dir);
     const proof = proofOf(body, body["kind"], dir);
     try {
-      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
+      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(suggestPrompts !== undefined ? { suggestPrompts } : {}), ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
       json(res, 202, job);
     } catch (error) {
       if (!(error instanceof JobBusyError)) throw error;

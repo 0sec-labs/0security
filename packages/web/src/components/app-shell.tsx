@@ -80,7 +80,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       sidebar={isSettings ? <SettingsNavigation returnTo={consoleReturn(search)} onToggle={toggleSidebar} /> : <ConsoleNavigationRail onToggle={toggleSidebar} onHistorySlot={setHistorySlot} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} />}
       mobileSidebar={<MobileSidebar settings={isSettings} returnTo={consoleReturn(search)} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} onHistorySlot={setDrawerHistorySlot} />}
       openControl={<ConsoleNavigationOpenButton onToggle={toggleSidebar} />}>
-      {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(mode === "ai" ? <RecentAiWork /> : <HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
+      {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(mode !== "appsec" ? <RecentAiWork /> : <HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
       {isConsole ? children : <SharedWorkspaceLayout onNew={mode === "appsec" ? () => navigate(newChatPath(mode)) : undefined}>
         {children}
         <Sheet open={Boolean(panel)} onOpenChange={(open) => { if (!open) dismissPanel(); }}>

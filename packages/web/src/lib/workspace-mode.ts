@@ -1,4 +1,9 @@
-export type WorkspaceMode = "appsec" | "ai";
+export type WorkspaceMode = "appsec" | "ai" | "security";
+export const workspaceHome = { appsec: "/chats?new=1", ai: "/redteam", security: "/redteam/security" } as const;
+
+export function isEvaluationSetup(params: URLSearchParams) {
+  return params.get("mode") === "eval" && Boolean(params.get("output")?.trim() || params.get("config")?.trim());
+}
 export const newChatPath = (mode: WorkspaceMode) => mode === "ai" ? "/chats?new=1&mode=ai" : "/chats?new=1";
 export const chatKey = (host: string, id: string) => JSON.stringify([host, id]);
 
@@ -8,9 +13,13 @@ export function chatMode(ids: readonly string[], host: string, id: string, saved
 }
 
 export function routeMode(path: string, search: string, fallback: WorkspaceMode, lookup: (id: string) => WorkspaceMode): WorkspaceMode {
-  if (/^\/(redteam|prompts)(\/|$)/.test(path)) return "ai";
-  if (/^\/(findings|reports|runs|sentinels|metrics)(\/|$)/.test(path)) return "appsec";
   const params = new URLSearchParams(search);
+  if (/^\/redteam\/(models|security|proofs)(\/|$)/.test(path)) return "security";
+  if (/^\/redteam\/setup\/?$/.test(path)) return isEvaluationSetup(params) ? "ai" : "security";
+  if (path.startsWith("/redteam/runs/") && params.get("workspace") === "security") return "security";
+  if (/^\/(redteam|prompts|optimization)(\/|$)/.test(path)) return "ai";
+  if (/^\/(findings|supply-chain|cryptography|reports|runs|sentinels|metrics)(\/|$)/.test(path)) return "appsec";
+
   if (path === "/settings" && params.get("section") === "git") return "appsec";
   if (path === "/chats" && params.get("mode") === "ai") return "ai";
   const session = /^\/chats\/(?:saved\/)?([^/]+)/.exec(path);

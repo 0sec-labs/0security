@@ -208,6 +208,20 @@ describe("saved job table", () => {
   beforeEach(() => { root = project(); file = join(root, ".redteam", "jobs.json"); });
   const start = (jobs: RedteamJobs, config = "redteam.yaml") => jobs.start({ root, configPath: join(root, config), runsDir: join(root, ".redteam", "runs"), kind: "run", unsafeNoIsolation: false });
 
+  it("keeps an evaluation suggestion count after restart and rejects invalid direct requests", async () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn });
+    jobs.persist(file);
+    const input = { root, configPath: join(root, "evals", "redteam.yaml"), runsDir: join(root, "evals", ".redteam", "runs"), unsafeNoIsolation: false, suggestPrompts: 1 };
+    expect(() => jobs.start({ ...input, kind: "run" })).toThrow(/suggestPrompts/);
+    expect(() => jobs.start({ ...input, kind: "evals", suggestPrompts: 11 })).toThrow(/suggestPrompts/);
+    const job = jobs.start({ ...input, kind: "evals" });
+    await fake.started[0]!.process.close(0);
+    const after = new RedteamJobs({ spawn: fake.spawn });
+    after.persist(file);
+    expect(after.get(job.id)).toMatchObject({ kind: "evals", suggestPrompts: 1 });
+  });
+
   it("saves jobs to jobs.json (0600) and loads them after a restart, a running one as an error", async () => {
     const fake = fakeSpawner();
     const jobs = new RedteamJobs({ spawn: fake.spawn });
@@ -278,6 +292,20 @@ describe("jobs routes", () => {
   beforeEach(async () => { root = project(); fake = fakeSpawner(); handle = await serve({ root, jobs: new RedteamJobs({ spawn: fake.spawn }), heartbeatMs: 20 }); });
   afterEach(async () => { await handle.close(); });
   const post = (path: string, body?: unknown) => fetch(`${handle.base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  it("accepts only bounded integer suggestions on evals jobs", async () => {
+    const config = "evals/redteam.yaml";
+    for (const suggestPrompts of [null, 0, -1, 1.5, 11, "2", true, [1], {}]) {
+      expect((await post("/api/redteam/jobs", { kind: "evals", config, suggestPrompts })).status).toBe(400);
+    }
+    expect((await post("/api/redteam/jobs", { kind: "run", suggestPrompts: 2 })).status).toBe(400);
+    expect(fake.started).toHaveLength(0);
+    const response = await post("/api/redteam/jobs", { kind: "evals", config, suggestPrompts: 10 });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ kind: "evals", suggestPrompts: 10 });
+    expect(fake.started[0]!.args.slice(-2)).toEqual(["--suggest-prompts", "10"]);
+    await fake.started[0]!.process.close(0);
+  });
 
   it("starts a job, refuses a second on the same config and a third overall", async () => {
     const first = await post("/api/redteam/jobs", { kind: "run" });

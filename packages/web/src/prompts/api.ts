@@ -1,3 +1,5 @@
+import { withConfig } from "@/redteam/model";
+import { optimizationRun } from "./optimization";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBackendApi } from "@/api";
 import { ApiError } from "@/lib/api-error";
@@ -73,4 +75,24 @@ export function useRollback(name: string) {
 export function useCommitPrompt(name: string) {
   const { client } = useBackendApi(); const refresh = useRefresh(name);
   return useMutation({ mutationFn: async () => readJson<{ version: string; created: boolean }>(await client.request(base(name, "/commit"), post({}))), onSuccess: refresh });
+}
+
+export function useOptimizationRun(id: string, config?: string) {
+  const { client } = useBackendApi();
+  const path = "/api/redteam/runs/" + encodeURIComponent(id) + "/export";
+  return useQuery({
+    queryKey: queryKeys.redteamRun(client.backendId, config ?? "", id, "optimization"),
+    queryFn: async () => optimizationRun(await readJson(await client.request(withConfig(path, config, { format: "json" })))),
+    staleTime: 60_000, retry: noRetryOn4xx,
+  });
+}
+
+export function useRecordCandidate(name: string, config?: string) {
+  const { client } = useBackendApi();
+  const refresh = useRefresh(name);
+  return useMutation({
+    mutationFn: async (input: { runId: string; promptId: string; template: string; sourceVersion: string }) =>
+      readJson<{ version: string; created: boolean }>(await client.request(withConfig(base(name, "/candidate"), config), post(input))),
+    onSuccess: refresh,
+  });
 }

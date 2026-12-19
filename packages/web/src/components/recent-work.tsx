@@ -14,7 +14,7 @@ export const useRecentWork = () => useContext(Visits);
 // Keep record names in this shell only. No report contents or query strings go to storage.
 export function RecentWorkProvider({ children }: { children: ReactNode }) {
   const mode = useWorkspaceMode();
-  const [items, setItems] = useState<{ ai: Visit[]; appsec: Visit[] }>({ ai: [], appsec: [] });
+  const [items, setItems] = useState<{ ai: Visit[]; security: Visit[]; appsec: Visit[] }>({ ai: [], security: [], appsec: [] });
   const record = useCallback((item: Visit) => {
     setItems(previous => {
       const rest = previous[mode].filter(entry => entry.href !== item.href);

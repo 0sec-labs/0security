@@ -58,7 +58,17 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
   const [search, setSearch] = useSearchParams();
   const recordTitle = query.data ? query.data.description || displayTime(query.data.createdAt) : undefined;
   useBreadcrumbLabel(recordTitle);
-  useRecordVisit("Evaluation", withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config), recordTitle);
+  const security = query.data?.kind === "attack";
+  const wrongMode = security !== (search.get("workspace") === "security");
+  useEffect(() => {
+    if (!query.data || !wrongMode) return;
+    const next = new URLSearchParams(search);
+    if (security) next.set("workspace", "security"); else next.delete("workspace");
+    setSearch(next, { replace: true });
+  }, [query.data, wrongMode, security, search, setSearch]);
+  useRecordVisit(security ? "Report" : "Evaluation", withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config, {
+    workspace: security ? "security" : undefined,
+  }), wrongMode ? undefined : recordTitle);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
@@ -86,6 +96,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
       actions={<div className="flex flex-wrap items-start gap-2 sm:justify-end">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}
+        {eval_ && <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config, { run: id })} />}>Compare prompts</Button>}
         <ExportMenu run={run} config={config} />
         <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setDetailsRun(expanded ? undefined : id)}>
           Run details<ChevronDown aria-hidden="true" className={expanded ? "rotate-180" : ""} />

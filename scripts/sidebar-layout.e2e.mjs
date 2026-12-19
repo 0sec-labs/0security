@@ -96,14 +96,45 @@ try {
       const button = header.getByRole('button', { name, exact: true });
       assert.ok(await button.locator('svg').isVisible(), `${name} icon is visible`);
     }
-    for (const name of ['New chat', 'Repositories', 'Findings', 'Reports', 'Automations', 'Runs']) {
+    for (const name of ['New chat', 'Repositories', 'Findings', 'Supply chain', 'Cryptography', 'Reports', 'Automations', 'Runs']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Evaluations').count(), 0);
+    await link('Cryptography').click();
+    await page.getByRole('button', { name: 'Open CBOM' }).waitFor();
+    await page.locator('input[type=file][accept*="json"]').setInputFiles({
+      name: 'test.cdx.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ bomFormat: 'CycloneDX', components: [
+        { type: 'cryptographic-asset', name: 'Example certificate', cryptoProperties: { assetType: 'certificate' } },
+      ] })),
+    });
+    const certificate = page.getByRole('cell', { name: 'Example certificate' });
+    await certificate.waitFor();
+    await switchWorkspace('AppSec', 'AI Evaluations');
+    await switchWorkspace('AI Evaluations', 'AppSec');
+    await certificate.waitFor();
+    await page.getByRole('button', { name: 'Close file' }).click();
+    assert.equal(await certificate.count(), 0);
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/reports');
-    await switchWorkspace('AppSec', 'AI Security');
-    for (const name of ['Evaluations', 'Datasets', 'Reports', 'Model scans']) {
+    await switchWorkspace('AppSec', 'AI Evaluations');
+    await switchWorkspace('AI Evaluations', 'AI Security');
+    await page.waitForURL(url => url.pathname === '/redteam/security');
+    for (const name of ['Assessments', 'Red teaming', 'Model scans']) assert.ok(await link(name).isVisible(), name);
+    assert.equal(await link('Evaluations').count(), 0);
+    await link('Model scans').click();
+    await page.waitForURL(url => url.pathname === '/redteam/models');
+    await switchWorkspace('AI Security', 'AI Evaluations');
+    await link('Prompt optimization').click();
+    await page.getByRole('heading', { name: 'Prompt optimization', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Generate variants' }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await switchWorkspace('AI Evaluations', 'AI Security');
+    await page.waitForURL(url => url.pathname === '/redteam/models');
+    await switchWorkspace('AI Security', 'AI Evaluations');
+    await page.waitForURL(url => url.pathname === '/optimization');
+    await link('Evaluations').click();
+    for (const name of ['Evaluations', 'Prompt optimization', 'Datasets', 'Reports']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
@@ -113,13 +144,12 @@ try {
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     const tools = nav.getByRole('group', { name: 'Evaluation tools' });
     const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
-    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
-    await toggleTools.click();
-    assert.equal(await tools.getByRole('link').count(), 4);
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
+    assert.equal(await tools.getByRole('link').count(), 3);
     await toggleTools.click();
     assert.equal(await tools.count(), 0);
     await link('Evaluations').click();
-    assert.ok(await tools.getByRole('link', { name: 'Red teaming setup' }).isVisible());
+    assert.ok(await tools.getByRole('link', { name: 'Production traces' }).isVisible());
     for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
       await link(name).click();
       await page.getByRole('heading', { name, exact: true }).waitFor({ timeout: 8000 });
@@ -153,7 +183,7 @@ try {
     await nav.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
     await page.keyboard.press('Escape');
-    await checkBrand('AI Security');
+    await checkBrand('AI Evaluations');
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
     await toggleTools.click();
     await link('Prompt library').click();
@@ -163,13 +193,13 @@ try {
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    await switcher('AI Security').locator('[data-brand-mark]').click();
+    await switcher('AI Evaluations').locator('[data-brand-mark]').click();
     await page.getByRole('menuitem', { name: /AppSec/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
     await page.setViewportSize({ width: 1280, height: 720 });
     await historyRows.first().waitFor();
-    await switchWorkspace('AppSec', 'AI Security');
+    await switchWorkspace('AppSec', 'AI Evaluations');
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
     await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
@@ -205,7 +235,7 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByText('Saved in this browser').waitFor();
     assert.equal(await page.getByText('Agent v2').count(), 0);
-    await switchWorkspace('AI Security', 'AppSec');
+    await switchWorkspace('AI Evaluations', 'AppSec');
     await historyRows.first().waitFor();
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
