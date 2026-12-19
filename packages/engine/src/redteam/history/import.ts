@@ -28,6 +28,8 @@ export interface RunImportOptions {
   force?: boolean;
   /** The imported file's name; stored as the run's config file when the file does not name one. */
   sourceName?: string;
+  /** The team that owns the stored run (the console's config team); null stores it without one. Replaces any team in the file. */
+  team?: string | null;
   /** Eight hex characters, for tests. */
   hex?: string;
 }
@@ -99,7 +101,8 @@ export function importRun(text: string, options: RunImportOptions): ImportResult
   const summary = summarizeRun(draft.kind, clean);
   // Same field order as parseRun returns and `history export` writes, so export, import and export again give the same file.
   const record: StoredRun = {
-    schema: RUN_SCHEMA, id, kind: draft.kind, createdAt: draft.createdAt.slice(0, 40), configHash: draft.configHash.slice(0, 128), configFile: basename(draft.configFile).slice(0, 200), summary,
+    schema: RUN_SCHEMA, id, kind: draft.kind, createdAt: draft.createdAt.slice(0, 40), configHash: draft.configHash.slice(0, 128), configFile: basename(draft.configFile).slice(0, 200),
+    ...(options.team ? { team: options.team } : {}), summary,
     ...(labels.description ? { description: labels.description } : {}), ...(labels.tags && Object.keys(labels.tags).length ? { tags: labels.tags } : {}),
     ...(draft.updatedAt ? { updatedAt: draft.updatedAt } : {}),
     results: clean,

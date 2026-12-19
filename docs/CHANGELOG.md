@@ -202,6 +202,9 @@ on the GitHub Release tag.
 
 ### Security
 
+- Console prompt routes (`POST /api/prompts/<name>/commit`, `/labels`, `/rollback`) no longer write or read through a symbolic link: a planted `prompts/.versions/<name>.jsonl` or `.versions` link, also a dangling one, is refused instead of creating or appending to a file outside the project.
+- Red-team proof routes and console proof jobs resolve `.redteam/proofs` inside the project folder, so a linked `.redteam/proofs` can no longer make the console read or write proofs outside it; `redteam proof` refuses a `.redteam/proofs` that is a symbolic link. A dangling symbolic link at a console data folder (`.redteam/runs`, `reviews`, `datasets`, `proofs`) is refused too.
+- Team mode: a run published (`POST /api/redteam/runs/publish`) or imported (`POST /api/redteam/runs/import`) belongs to the team of the config it is stored under, never to a team named in the file, so a member of one team can no longer publish an untagged run that another team reads; a forced import keeps the team of the run it replaces.
 - Red-team console routes for publishing, importing, editing and deleting runs and for the library now check team ownership, so a member of one team cannot read or change another team's runs (#1462).
 - The private-address check used for outbound requests also refuses Azure WireServer (`168.63.129.16`), Oracle Cloud metadata (`192.0.0.192`), multicast and reserved IPv4 and IPv6 ranges (#1464).
 - The egress policy unwraps 6to4 (`2002::/16`) and local-use NAT64 (`64:ff9b:1::/48`) addresses before its metadata check, and an `allowHosts` suffix wildcard only matches public addresses (#1408).

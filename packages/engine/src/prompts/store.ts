@@ -5,7 +5,7 @@
  *
  * A version is recorded only when someone asks (`prompts commit`, or `prompts label` on the working copy). Reading never writes.
  */
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync, type Stats } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { parsePromptRef, parsePromptText, PROMPT_LABEL, PROMPT_NAME, PromptError, promptContent, promptVersion, shortVersion, validatePromptDocument, type PromptContent, type PromptFile, type PromptRef } from "./file.js";
 
@@ -65,11 +65,16 @@ function isLabelEvent(value: unknown): value is LabelEvent {
     && (v["previous"] === null || (typeof v["previous"] === "string" && /^[0-9a-f]{64}$/.test(v["previous"]))) && typeof v["at"] === "string";
 }
 
+/** lstat that answers undefined for a missing path. A symbolic link is reported as one, never followed (a dangling one too). */
+function lstatOf(path: string): Stats | undefined {
+  try { return lstatSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+}
+
 export class PromptStore {
   constructor(readonly dir: string, private readonly now: () => Date = () => new Date()) {}
 
   private filePath(name: string): string | undefined {
-    for (const ext of [".yaml", ".yml"]) { const path = join(this.dir, `${name}${ext}`); if (existsSync(path)) return path; }
+    for (const ext of [".yaml", ".yml"]) { const path = join(this.dir, `${name}${ext}`); if (lstatOf(path)) return path; }
     return undefined;
   }
   private logPath(name: string): string { return join(this.dir, VERSIONS_DIR, `${name}.jsonl`); }
@@ -83,7 +88,7 @@ export class PromptStore {
       if ((ext === ".yaml" || ext === ".yml") && PROMPT_NAME.test(name)) names.add(name);
     }
     const logs = join(this.dir, VERSIONS_DIR);
-    if (existsSync(logs)) for (const entry of readdirSync(logs)) if (entry.endsWith(".jsonl") && PROMPT_NAME.test(entry.slice(0, -6))) names.add(entry.slice(0, -6));
+    if (lstatOf(logs)?.isDirectory()) for (const entry of readdirSync(logs)) if (entry.endsWith(".jsonl") && PROMPT_NAME.test(entry.slice(0, -6))) names.add(entry.slice(0, -6));
     return [...names].sort();
   }
 
@@ -102,8 +107,10 @@ export class PromptStore {
     this.checkName(name);
     const path = this.logPath(name);
     const events: PromptEvent[] = []; let skippedLines = 0;
-    if (existsSync(path)) {
-      if (statSync(path).size > MAX_LOG) throw new PromptStoreError(`the version log of '${name}' is larger than ${MAX_LOG / 1024 / 1024} MiB`);
+    const stat = lstatOf(path);
+    if (stat && !stat.isFile()) throw new PromptStoreError(`${VERSIONS_DIR}/${name}.jsonl is not a regular file`);
+    if (stat) {
+      if (stat.size > MAX_LOG) throw new PromptStoreError(`the version log of '${name}' is larger than ${MAX_LOG / 1024 / 1024} MiB`);
       for (const line of readFileSync(path, "utf8").split("\n")) {
         if (!line.trim()) continue;
         let value: unknown; try { value = JSON.parse(line); } catch { skippedLines++; continue; }
@@ -119,12 +126,18 @@ export class PromptStore {
   }
 
   private append(name: string, event: PromptEvent): void {
+    // Neither the folder nor the log may be a symbolic link, also a dangling one: a write must never land outside the prompt folder.
     const dir = join(this.dir, VERSIONS_DIR);
-    if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) throw new PromptStoreError(`${VERSIONS_DIR} must not be a symbolic link`);
-    mkdirSync(dir, { recursive: true });
+    const dirStat = lstatOf(dir);
+    if (dirStat && !dirStat.isDirectory()) throw new PromptStoreError(`${VERSIONS_DIR} must be a folder, not a symbolic link`);
+    if (!dirStat) mkdirSync(dir, { recursive: true });
     const path = this.logPath(name);
-    if (existsSync(path) && !lstatSync(path).isFile()) throw new PromptStoreError(`${VERSIONS_DIR}/${name}.jsonl is not a regular file`);
-    appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o644 });
+    const stat = lstatOf(path);
+    if (stat && !stat.isFile()) throw new PromptStoreError(`${VERSIONS_DIR}/${name}.jsonl is not a regular file`);
+    let fd: number;
+    try { fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o644); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new PromptStoreError(`${VERSIONS_DIR}/${name}.jsonl is not a regular file`); throw error; }
+    try { writeSync(fd, `${JSON.stringify(event)}\n`); } finally { closeSync(fd); }
   }
 
   /** Records the working file as a version when it is not in the log yet. */

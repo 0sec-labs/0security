@@ -95,7 +95,7 @@ function rerunOf(body: Record<string, unknown>, kind: string, dir: string): { on
 }
 
 /** `proof` of a start body: checked; a new proof's run must exist, an existing proof's file must. */
-function proofOf(body: Record<string, unknown>, kind: string, dir: string): ProofJob | undefined {
+function proofOf(body: Record<string, unknown>, kind: string, dir: string, root: string): ProofJob | undefined {
   const raw = body["proof"];
   if (kind !== "proof") { if (raw !== undefined) throw new WebRequestError("proof is for kind proof.", 400); return undefined; }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new WebRequestError("proof must be { action, id } or { action: reproduce, run, result }.", 400);
@@ -106,8 +106,10 @@ function proofOf(body: Record<string, unknown>, kind: string, dir: string): Proo
   const id = start && typeof given["run"] === "string" && typeof given["result"] === "string" ? proofIdOf(given["run"], given["result"]) : given["id"];
   const proof = { action: given["action"], id, ...(start ? { run: given["run"], result: given["result"] } : {}), ...(given["control"] !== undefined ? { control: given["control"] } : {}) } as ProofJob;
   try { checkProofJob(proof); } catch (error) { throw new WebRequestError(error instanceof Error ? error.message : String(error), 400); }
+  // The job writes the proof under `.redteam/proofs`: refused when that folder leads out of the project (a linked folder).
+  const proofs = resolveInProject(root, proofsDirOf(dir), "proofs directory", { followLeaf: true });
   if (proof.run !== undefined && !existsSync(join(dir, `${proof.run}.json`))) throw new WebRequestError(`No run ${proof.run} next to this config.`, 400);
-  if (proof.run === undefined && !existsSync(join(proofsDirOf(dir), `${proof.id}.json`))) throw new WebRequestError(`No proof ${proof.id} next to this config.`, 400);
+  if (proof.run === undefined && !existsSync(join(proofs, `${proof.id}.json`))) throw new WebRequestError(`No proof ${proof.id} next to this config.`, 400);
   return proof;
 }
 
@@ -145,7 +147,7 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const owner = configTeam(configPath);
     if (!configVisible(configPath, teams)) throw new WebRequestError(`${basename(configPath)} does not exist.`, 400);
     const rerun = rerunOf(body, body["kind"], dir);
-    const proof = proofOf(body, body["kind"], dir);
+    const proof = proofOf(body, body["kind"], dir, context.root);
     try {
       const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(suggestPrompts !== undefined ? { suggestPrompts } : {}), ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
       json(res, 202, job);

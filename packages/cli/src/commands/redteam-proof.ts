@@ -93,7 +93,13 @@ const readFile = (deps: ProofDeps, path: string, flag: string): string => {
   try { return deps.readText(path); } catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`${flag}: cannot read ${path}.`); }
 };
 const configPathOf = (options: Common): string => options.config ?? "redteam.yaml";
-const proofsDir = (options: Common): string => proofsDirOf(historyDir(configPathOf(options)));
+/** `.redteam/proofs` beside the config. Never a symbolic link (also a dangling one): a proof is not read or written through one. */
+const proofsDir = (options: Common): string => {
+  const dir = proofsDirOf(historyDir(configPathOf(options)));
+  let link = false; try { link = lstatSync(dir).isSymbolicLink(); } catch { /* not there yet */ }
+  if (link) throw new UsageError(`${dir} is a symbolic link; proofs are kept in a real folder beside the config.`);
+  return dir;
+};
 const wrap = <T>(work: () => T): T => {
   try { return work(); } catch (error) { if (error instanceof ProofError || error instanceof HistoryError) throw new UsageError(error.message); throw error; }
 };
