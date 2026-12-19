@@ -8,7 +8,18 @@ import { exec } from "../verifier/process.js";
 import { resolveSolverBinary } from "./capability.js";
 import type { FormalBackendId } from "../shared/formal-verify.js";
 import type { SolverBackend, SolverProbe, SolverQuery, SolverResult } from "./port.js";
-import { parseStateMachineOutput } from "./state-machine-parse.js";
+import { parseStateMachineOutput, type ParsedTraceOutput } from "./state-machine-parse.js";
+
+/**
+ * `quint verify` hands the spec to Apalache, and Quint downloads Apalache from GitHub the
+ * first time it has no local copy. 0 makes no undeclared network call, so `verify` runs only
+ * when the operator sets this variable; otherwise the Quint backend uses the simulator alone.
+ */
+export const QUINT_VERIFY_ENV = "ZERO_QUINT_VERIFY";
+
+export function quintVerifyAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[QUINT_VERIFY_ENV] === "1";
+}
 
 async function runExec(
   file: string,
@@ -35,10 +46,11 @@ abstract class BaseStateBackend implements SolverBackend {
     timedOut: boolean,
     invariant: string,
     spawnError?: string,
+    preParsed?: ParsedTraceOutput,
   ): SolverResult {
     const durationMs = Date.now() - started;
     if (spawnError) return { status: "error", backend: this.id, durationMs, detail: spawnError, rawOutput: output };
-    const parsed = parseStateMachineOutput(output, timedOut, this.id, invariant);
+    const parsed = preParsed ?? parseStateMachineOutput(output, timedOut, this.id, invariant);
     return {
       status: parsed.status,
       backend: this.id,
@@ -50,7 +62,11 @@ abstract class BaseStateBackend implements SolverBackend {
   }
 }
 
-/** Quint: prefer `quint verify` (Apalache) then fall back to `quint run` simulator. */
+/**
+ * Quint: the `quint run` simulator samples random traces. A violation it finds is a real
+ * trace; "no violation" is only a sampled result. `quint verify` (Apalache) runs afterwards
+ * only when ZERO_QUINT_VERIFY=1 (see QUINT_VERIFY_ENV).
+ */
 export class QuintBackend extends BaseStateBackend {
   readonly id = "quint" as const;
   constructor(private readonly binaryPath?: string) {
@@ -83,8 +99,8 @@ export class QuintBackend extends BaseStateBackend {
         return { status: "error", backend: "quint", durationMs: Date.now() - started, detail: `spec not found: ${specPath}` };
       }
 
-      // Prefer the Quint simulator (`run`): it finds counterexamples without Apalache.
-      // Fall back to `verify` (Apalache) when the simulator returns unknown.
+      // Both steps share one deadline: query.timeoutMs bounds the whole check.
+      const deadline = started + query.timeoutMs;
       const maxSteps = String(query.maxSteps ?? 20);
       const maxSamples = "100";
       const run = await runExec(
@@ -93,12 +109,13 @@ export class QuintBackend extends BaseStateBackend {
         query.timeoutMs,
         dirname(specPath),
       );
-      const runParsed = parseStateMachineOutput(run.output, run.timedOut, "quint", query.invariant);
-      if (runParsed.status === "sat" || runParsed.status === "unsat") {
-        return this.finish(started, run.output, run.timedOut, query.invariant, run.spawnError);
+      const runParsed = parseStateMachineOutput(run.output, run.timedOut, "quint", query.invariant, "sampled");
+      const remaining = deadline - Date.now();
+      if (run.spawnError || runParsed.status === "sat" || runParsed.status === "timeout" || !quintVerifyAllowed() || remaining <= 0) {
+        return this.finish(started, run.output, run.timedOut, query.invariant, run.spawnError, runParsed);
       }
 
-      const verify = await runExec(path, ["verify", "--invariant", query.invariant, specPath], query.timeoutMs, dirname(specPath));
+      const verify = await runExec(path, ["verify", "--invariant", query.invariant, specPath], remaining, dirname(specPath));
       return this.finish(started, verify.output, verify.timedOut, query.invariant, verify.spawnError);
     } finally {
       try {

@@ -30,7 +30,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   sbom: "Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration",
   findings: "Browse findings and change their status",
   evidence: "Check that an evidence folder was signed with your key and is unchanged",
-  verify: "Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings",
+  verify: "Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers; it cannot model your code yet",
   threads: "Start, follow and stop threads",
   sentinels: "Create, run and change Sentinels",
   skills: "Skills and extensions: list, add",

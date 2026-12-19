@@ -38,7 +38,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
 | `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
-| `0security verify` | Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings. Distinct from `findings verify`. | none |
+| `0security verify` | Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers shipped with 0. It cannot model your code yet. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
 | `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |
@@ -3729,23 +3729,25 @@ The command exits 0 when the signature and every file match, 1 when something do
 
 ### verify
 
-Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) search for concrete counterexamples to security invariants; only counterexamples that replay against the real unmodified target become findings. Distinct from `0security findings verify`. See the design note in `docs/design/formal-verify.md`.
+Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) search for concrete counterexamples to security invariants, and the harness replays each one on the code it models. Distinct from `0security findings verify`. See the design note in `docs/design/formal-verify.md`.
+
+0 cannot model your own code yet. Pointed at a folder, `verify` checks nothing, says so and exits 2. `--demo` runs the bundled example cases, which model and replay against example handlers shipped with 0, not your code; the output is labelled as a demo, emits no findings and exits 0.
 
 ```text
 0security verify [options] [target]
 ```
 
 ```bash
-0security verify . --variant vulnerable
-0security verify . --variant patched --json
+0security verify --demo
+0security verify --demo --variant patched --json
 0security verify --check-solvers
 ```
 
-Only replay-confirmed counterexamples emit findings. UNSAT, timeout, UNKNOWN, missing solvers, and spurious model mismatches never become findings. Exit 1 when at least one finding was confirmed; exit 0 when none were.
+Only counterexamples that replay count. A counterexample with a missing value or no replayable steps is a replay error, never filled in. UNSAT, timeout, UNKNOWN, missing solvers and spurious model mismatches never count. The Quint simulator samples random traces, so "no violation" from it is reported as `no-counterexample-found (sampled)`, not UNSAT. `quint verify` runs only when `ZERO_QUINT_VERIFY=1` is set, because Quint downloads Apalache from GitHub the first time it has no local copy. `--budget` bounds the whole run: each solver call gets at most the time left, and a solver and every process it started are stopped at its timeout.
 
 | Argument | Required | Description |
 | --- | --- | --- |
-| `target` | No | Directory with formal.verify.json or any path (runs built-in security cases against fixture handlers) |
+| `target` | No | Folder to verify. Not supported yet: 0 cannot model your code, so a folder is refused; use --demo |
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -3753,8 +3755,9 @@ Only replay-confirmed counterexamples emit findings. UNSAT, timeout, UNKNOWN, mi
 | `--max-refinements <n>` | — | Max model-refinement iterations after spurious counterexamples (default 3) |
 | `--timeout <ms>` | — | Per-query solver timeout in milliseconds (default 15000) |
 | `--budget <ms>` | — | Wall-clock budget for the whole run in milliseconds (default 300000) |
-| `--cases <ids>` | — | Comma-separated case ids to run |
-| `--variant <name>` | — | vulnerable\|patched (default vulnerable) |
+| `--demo` | — | Run the bundled example cases against example handlers shipped with 0 (not your code); no findings, exit 0 |
+| `--cases <ids>` | — | With --demo: comma-separated case ids to run |
+| `--variant <name>` | — | With --demo: vulnerable\|patched example handlers (default vulnerable) |
 | `--check-solvers` | — | Probe installed solvers (z3, quint, tlc, apalache) and exit |
 | `--json` | — | Print the full report as JSON |
 

@@ -43,3 +43,32 @@ export function tokenFromSmt(value: string | number | boolean): PathToken {
   if (/escape/i.test(s)) return "p_escape";
   return "p_other";
 }
+
+/** Abstract class of a concrete path, as the SMT model's Path enum sees it. */
+export function pathClass(path: string): PathToken {
+  if (path.startsWith("/safe/")) return "p_safe";
+  if (path.startsWith("/other/")) return "p_other";
+  return "p_escape";
+}
+
+/** Concrete candidate paths the replay may use to realize an abstract witness. */
+const CANDIDATES = [
+  "/safe/readme.txt",
+  "/other/x",
+  "/secret/key",
+  "/safe/../secret/key",
+  "/safe/../other/x",
+  "/other/../safe/readme.txt",
+];
+
+/**
+ * A concrete raw path whose raw form has class `rawToken` and whose normalized form has
+ * class `normalizedToken`, or undefined when no candidate has both.
+ */
+export function concretePathFor(rawToken: string, normalizedToken: string): string | undefined {
+  const known = (t: string): t is PathToken => t === "p_safe" || t === "p_escape" || t === "p_other";
+  if (!known(rawToken) || !known(normalizedToken)) return undefined;
+  const raw = rawToken;
+  const norm = normalizedToken;
+  return CANDIDATES.find((p) => pathClass(p) === raw && pathClass(normalizePath(p)) === norm);
+}

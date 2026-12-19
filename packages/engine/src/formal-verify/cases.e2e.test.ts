@@ -51,7 +51,7 @@ describe.skipIf(!hasZ3)("formal verify Z3 cases (1–4, 7) with real z3", () => 
     expect(vuln.summary.confirmed).toBe(1);
     expect(vuln.results[0]!.solverStatus).toBe("sat");
     expect(vuln.results[0]!.replayOutcome).toBe("replay_confirmed");
-    const finding = findingFromFormalEvidence(vuln.results[0]!.evidence, formalCasesById(["tenant-idor"])[0]!);
+    const finding = findingFromFormalEvidence(vuln.results[0]!.evidence, formalCasesById(["tenant-idor"])[0]!, { demo: false });
     expect(finding?.formalVerify?.replayOutcome).toBe("replay_confirmed");
 
     const patched = await runVariant("patched", ["tenant-idor"]);

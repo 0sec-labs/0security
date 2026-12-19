@@ -46,6 +46,8 @@ export interface FormalVerifyOptions {
   variant?: string;
   /** Preloaded cases (tests / CLI target loader). */
   cases: FormalCase[];
+  /** The cases are the bundled demo: they replay against example handlers, not the user's code. */
+  demo?: boolean;
 }
 
 export interface FormalCaseResult {
@@ -69,6 +71,8 @@ export interface FormalVerifyReport {
   durationMs: number;
   targetDir: string;
   variant?: string;
+  /** Set when the run used the bundled demo cases (example handlers shipped with 0). */
+  demo?: boolean;
   solvers: Array<{ id: FormalBackendId; available: boolean; version?: string; detail?: string }>;
   results: FormalCaseResult[];
   findings: FormalVerifyEvidence[];
@@ -76,6 +80,8 @@ export interface FormalVerifyReport {
     cases: number;
     sat: number;
     unsat: number;
+    /** A random simulator sampled traces and found no violation: not a proof, not counted in unsat. */
+    sampled: number;
     confirmed: number;
     spurious: number;
     skipped: number;

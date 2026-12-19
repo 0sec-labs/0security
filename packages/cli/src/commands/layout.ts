@@ -115,7 +115,7 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "findings context": ["0security findings context check context.json"],
   "findings context check": ["0security findings context check context.json", "0security findings context check context.json --repository acme/api --json"],
   evidence: ["0security evidence verify ./evidence --pub evidence-key.pub.pem"],
-  verify: ["0security verify --check-solvers", "0security verify . --variant vulnerable", "0security verify . --variant patched --json", "0security verify ~/code/app --cases tenant-idor,billing-arithmetic --backend z3"],
+  verify: ["0security verify --check-solvers", "0security verify --demo", "0security verify --demo --variant patched --json", "0security verify --demo --cases tenant-idor,billing-arithmetic --backend z3"],
   "config siem-backfill": ["0security config siem-backfill --from 1", "0security config siem-backfill --from 4200 --sink splunk"],
   "config audit-prune": ["0security config audit-prune --older-than 365d --archive audit-2025.ndjson", "0security config audit-prune --older-than 365d --archive audit-2025.ndjson --yes"],
   "config audit-verify": ["0security config audit-verify", "0security config audit-verify --file audit-2025.ndjson", "0security config audit-verify --anchor anchor-1042.json --tsa-ca tsa-ca.pem"],

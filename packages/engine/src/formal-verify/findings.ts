@@ -1,5 +1,5 @@
 /**
- * Build Finding objects only from replay-confirmed formal evidence.
+ * Build Finding objects only from replay-confirmed formal evidence against a real target.
  */
 import type { AttackCategory } from "../shared/attack-template.js";
 import type { Finding } from "../shared/finding.js";
@@ -17,10 +17,16 @@ function mapCategory(label?: string): AttackCategory {
   return "other";
 }
 
+/**
+ * A bundled demo case replays against example handlers shipped with 0, so a demo
+ * counterexample is never a finding about the user's code: `demo` runs return nothing.
+ */
 export function findingFromFormalEvidence(
   evidence: FormalVerifyEvidence,
   formalCase: FormalCase,
+  options: { demo: boolean },
 ): Finding | undefined {
+  if (options.demo) return undefined;
   if (!isFormalFinding(evidence)) return undefined;
   const id = randomUUID();
   const fingerprint = createHash("sha256")
@@ -50,7 +56,7 @@ export function findingFromFormalEvidence(
     evidence: {
       request,
       response: evidence.reason,
-      analysis: `Refutation-first formal verification: solver ${evidence.backend} found a counterexample that replayed against the real target (${evidence.refinementIterations} refinement iteration(s)).`,
+      analysis: `Refutation-first formal verification: solver ${evidence.backend} found a counterexample that the harness replayed against the target's own code (${evidence.refinementIterations} refinement iteration(s)).`,
     },
     fingerprint,
     timestamp: Date.now(),

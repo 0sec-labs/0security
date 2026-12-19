@@ -1,11 +1,17 @@
 /**
- * Built-in formal verification cases (security scenarios 1–7).
+ * Bundled demo cases (security scenarios 1–7). They model and replay against example
+ * handlers shipped in `__fixtures__/`, never against the user's code; `0 verify --demo` runs them.
  * Case 8 (safety/edge) is covered by unit tests with fake solvers.
+ *
+ * Replay rule: a counterexample is replayed exactly as the solver reported it. A witness
+ * missing a value, or a trace without replayable steps, is a `replay_error`; the replay
+ * never substitutes a known violating input.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CounterexampleTrace, CounterexampleWitness } from "../shared/formal-verify.js";
+import type { ReplayResult } from "./replay-gate.js";
 import { appendSmtAssertion } from "./refine.js";
 import type { FormalCase } from "./types.js";
 import {
@@ -20,9 +26,8 @@ import { computeTotalPatched, computeTotalVulnerable } from "./__fixtures__/hand
 import {
   allowReadPatched,
   allowReadVulnerable,
+  concretePathFor,
   normalizePath,
-  PATH_MAP,
-  tokenFromSmt,
 } from "./__fixtures__/handlers/path-traversal.js";
 import {
   applyPatched as walletPatched,
@@ -37,7 +42,19 @@ import {
   type AuthAction,
 } from "./__fixtures__/handlers/mfa-session.js";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Spec folders to search: next to this module (source and the engine build, which copies
+ * `__fixtures__/specs`), and `formal-verify-specs/` next to the CLI bundle (`dist/0.js`).
+ */
+export function formalSpecDirs(): string[] {
+  return [
+    join(MODULE_DIR, "__fixtures__", "specs"),
+    join(MODULE_DIR, "formal-verify-specs"),
+    join(MODULE_DIR, "..", "formal-verify-specs"),
+  ];
+}
 
 function isVulnerable(variant?: string): boolean {
   return variant !== "patched";
@@ -55,17 +72,35 @@ function roleFrom(v: string | number | boolean): "admin" | "member" | "guest" {
   return "member";
 }
 
-function num(v: string | number | boolean | undefined, fallback = 0): number {
+function num(v: string | number | boolean): number | undefined {
   if (typeof v === "number") return v;
-  if (typeof v === "boolean") return v ? 1 : 0;
   if (typeof v === "string" && /^-?\d+$/.test(v)) return Number(v);
-  return fallback;
+  return undefined;
 }
 
-function bool(v: string | number | boolean | undefined): boolean {
+function bool(v: string | number | boolean): boolean | undefined {
   if (typeof v === "boolean") return v;
-  return String(v).toLowerCase() === "true";
+  const s = String(v).toLowerCase();
+  return s === "true" ? true : s === "false" ? false : undefined;
 }
+
+/** The witness must carry every value the replay reads; nothing is filled in. */
+function missingValues(w: CounterexampleWitness, keys: string[]): ReplayResult | undefined {
+  const missing = keys.filter((k) => w.assignments[k] === undefined);
+  return missing.length
+    ? { outcome: "replay_error", reason: "witness_missing_values", detail: `solver witness has no value for: ${missing.join(", ")}` }
+    : undefined;
+}
+
+function unreadable(name: string, value: unknown): ReplayResult {
+  return { outcome: "replay_error", reason: "witness_value_unreadable", detail: `cannot read ${name}=${String(value)}` };
+}
+
+const NO_STEPS: ReplayResult = {
+  outcome: "replay_error",
+  reason: "trace_without_replayable_steps",
+  detail: "the solver reported a violation but its trace has no steps that map to handler actions",
+};
 
 /** Case 1: tenant IDOR */
 const tenantCase: FormalCase = {
@@ -83,11 +118,17 @@ const tenantCase: FormalCase = {
   },
   replay(cex, ctx) {
     const w = asWitness(cex);
+    const missing = missingValues(w, ["role", "caller_tenant", "resource_tenant", "scope"]);
+    if (missing) return missing;
+    const callerTenant = num(w.assignments.caller_tenant!);
+    const resourceTenant = num(w.assignments.resource_tenant!);
+    if (callerTenant === undefined) return unreadable("caller_tenant", w.assignments.caller_tenant);
+    if (resourceTenant === undefined) return unreadable("resource_tenant", w.assignments.resource_tenant);
     const req = {
-      role: roleFrom(w.assignments.role ?? "member"),
-      callerTenant: num(w.assignments.caller_tenant, 1),
-      resourceTenant: num(w.assignments.resource_tenant, 2),
-      scope: String(w.assignments.scope ?? "*"),
+      role: roleFrom(w.assignments.role!),
+      callerTenant,
+      resourceTenant,
+      scope: String(w.assignments.scope),
     };
     const allow = isVulnerable(ctx.variant) ? allowResourceVulnerable(req) : allowResourcePatched(req);
     const violates = allow && req.callerTenant !== req.resourceTenant && req.role !== "admin";
@@ -113,10 +154,14 @@ const jwtCase: FormalCase = {
   },
   replay(cex, ctx) {
     const w = asWitness(cex);
+    const missing = missingValues(w, ["path", "has_role_claim", "role_claim"]);
+    if (missing) return missing;
+    const hasRoleClaim = bool(w.assignments.has_role_claim!);
+    if (hasRoleClaim === undefined) return unreadable("has_role_claim", w.assignments.has_role_claim);
     const req = {
-      path: String(w.assignments.path ?? "/admin/users"),
-      hasRoleClaim: bool(w.assignments.has_role_claim ?? true),
-      roleClaim: String(w.assignments.role_claim ?? "user"),
+      path: String(w.assignments.path),
+      hasRoleClaim,
+      roleClaim: String(w.assignments.role_claim),
     };
     const allow = isVulnerable(ctx.variant) ? allowAdminVulnerable(req) : allowAdminPatched(req);
     const violates = allow && req.roleClaim !== "admin";
@@ -142,12 +187,16 @@ const billingCase: FormalCase = {
   },
   replay(cex, ctx) {
     const w = asWitness(cex);
-    const cart = {
-      price: num(w.assignments.price, 100),
-      qty: num(w.assignments.qty, 1),
-      pctOff: num(w.assignments.pct_off, 100),
-      flatOff: num(w.assignments.flat_off, 1),
-    };
+    const keys = ["price", "qty", "pct_off", "flat_off"] as const;
+    const missing = missingValues(w, [...keys]);
+    if (missing) return missing;
+    const values: Record<string, number> = {};
+    for (const k of keys) {
+      const n = num(w.assignments[k]!);
+      if (n === undefined) return unreadable(k, w.assignments[k]);
+      values[k] = n;
+    }
+    const cart = { price: values.price!, qty: values.qty!, pctOff: values.pct_off!, flatOff: values.flat_off! };
     const total = isVulnerable(ctx.variant) ? computeTotalVulnerable(cart) : computeTotalPatched(cart);
     return total <= 0
       ? { outcome: "replay_confirmed", reason: "non_positive_total", observations: { cart, total } }
@@ -171,12 +220,18 @@ const pathCase: FormalCase = {
   },
   replay(cex, ctx) {
     const w = asWitness(cex);
-    const rawToken = tokenFromSmt(w.assignments.raw ?? "p_escape");
-    // Use the escape concrete path whenever the model can justify a raw/normalized mismatch.
-    const raw =
-      rawToken === "p_escape" || String(w.assignments.normalized ?? "").includes("escape")
-        ? PATH_MAP.p_escape.raw
-        : (PATH_MAP[rawToken]?.raw ?? PATH_MAP.p_escape.raw);
+    const missing = missingValues(w, ["raw", "normalized"]);
+    if (missing) return missing;
+    // Concretize the abstract (raw, normalized) pair the solver chose into a path with exactly
+    // those classes; no matching path means the witness cannot be replayed.
+    const raw = concretePathFor(String(w.assignments.raw), String(w.assignments.normalized));
+    if (!raw) {
+      return {
+        outcome: "replay_error",
+        reason: "no_concrete_path_for_witness",
+        detail: `no concrete path has raw=${String(w.assignments.raw)} and normalized=${String(w.assignments.normalized)}`,
+      };
+    }
     const allow = isVulnerable(ctx.variant) ? allowReadVulnerable(raw) : allowReadPatched(raw);
     const norm = normalizePath(raw);
     const realViolation = allow && !norm.startsWith("/safe/");
@@ -186,16 +241,19 @@ const pathCase: FormalCase = {
   },
 };
 
-function loadSpec(name: string): string {
-  return readFileSync(join(FIXTURES, "specs", name), "utf8");
+export function loadSpec(name: string): string {
+  for (const dir of formalSpecDirs()) {
+    const file = join(dir, name);
+    if (existsSync(file)) return readFileSync(file, "utf8");
+  }
+  throw new Error(`formal spec ${name} not found (looked in ${formalSpecDirs().join(", ")})`);
 }
 
-function actionsFromTrace(trace: CounterexampleTrace, names: string[]): string[] {
-  const fromSteps = trace.steps.map((s) => s.action).filter((a): a is string => !!a);
-  if (fromSteps.length > 0) return fromSteps;
-  // Fallback: synthesize a violating sequence for vulnerable fixtures when the
-  // simulator reports a violation without a structured action list.
-  return names;
+/** Action names the solver reported, without bookkeeping steps. */
+function actionsFromTrace(trace: CounterexampleTrace): string[] {
+  return trace.steps
+    .map((s) => s.action)
+    .filter((a): a is string => !!a && !/^(init|step|stutter)$/i.test(a));
 }
 
 /** Case 5: wallet double-spend */
@@ -222,12 +280,14 @@ const walletCase: FormalCase = {
     if (cex.backend === "z3") {
       return { outcome: "replay_error", reason: "expected_trace" };
     }
-    const named = actionsFromTrace(cex, []);
-    let seq: WalletAction[] = named.map((name): WalletAction => {
-      if (name.toLowerCase().includes("spend")) return { type: "spend", amount: 5 };
-      if (name.toLowerCase().includes("credit")) return { type: "credit", amount: 1 };
-      return { type: "redeem", coupon: "SAVE10", amount: 10 };
-    });
+    const named = actionsFromTrace(cex);
+    const seq: WalletAction[] = [];
+    for (const name of named) {
+      const n = name.toLowerCase();
+      if (n === "spend") seq.push({ type: "spend", amount: 5 });
+      else if (n === "redeem") seq.push({ type: "redeem", coupon: "SAVE10", amount: 10 });
+      else return { outcome: "replay_error", reason: "unknown_trace_action", detail: `no handler action for ${name}` };
+    }
     // Infer redeems from Quint [State] balance increases when actions are unlabeled.
     if (seq.length === 0 && cex.steps.length >= 2) {
       for (let i = 1; i < cex.steps.length; i++) {
@@ -237,12 +297,7 @@ const walletCase: FormalCase = {
         else if (next < prev) seq.push({ type: "spend", amount: prev - next });
       }
     }
-    if (isVulnerable(ctx.variant) && seq.filter((a) => a.type === "redeem").length < 2) {
-      seq = [
-        { type: "redeem", coupon: "SAVE10", amount: 10 },
-        { type: "redeem", coupon: "SAVE10", amount: 10 },
-      ];
-    }
+    if (seq.length === 0) return NO_STEPS;
     const apply = isVulnerable(ctx.variant) ? walletVulnerable : walletPatched;
     let state = createWallet(0);
     for (const a of seq) state = apply(state, a);
@@ -275,15 +330,17 @@ const mfaCase: FormalCase = {
   },
   replay(cex, ctx) {
     if (cex.backend === "z3") return { outcome: "replay_error", reason: "expected_trace" };
-    const names = actionsFromTrace(cex, []);
-    let seq: AuthAction[] = names.map((name) => {
-      const n = name.toLowerCase();
-      if (n.includes("revoke")) return { type: "revoke_invite" };
-      if (n.includes("mfa")) return { type: "mfa" };
-      if (n.includes("open")) return { type: "open_session" };
-      if (n.includes("accept")) return { type: "accept_invite" };
-      return { type: "password" };
-    });
+    const names = actionsFromTrace(cex);
+    const seq: AuthAction[] = [];
+    for (const name of names) {
+      const n = name.toLowerCase().replace(/[^a-z]/g, "");
+      if (n === "revokeinvite" || n === "revoke") seq.push({ type: "revoke_invite" });
+      else if (n === "mfa" || n === "passmfa") seq.push({ type: "mfa" });
+      else if (n === "opensession") seq.push({ type: "open_session" });
+      else if (n === "acceptinvite") seq.push({ type: "accept_invite" });
+      else if (n === "password" || n === "loginpassword") seq.push({ type: "password" });
+      else return { outcome: "replay_error", reason: "unknown_trace_action", detail: `no handler action for ${name}` };
+    }
     // Infer from Quint state trace when actions are unlabeled.
     if (seq.length === 0 && cex.steps.length >= 2) {
       for (let i = 1; i < cex.steps.length; i++) {
@@ -295,9 +352,7 @@ const mfaCase: FormalCase = {
         else if (next.sessionOpen === true && prev.sessionOpen !== true) seq.push({ type: "open_session" });
       }
     }
-    if (isVulnerable(ctx.variant) && !seq.some((a) => a.type === "open_session")) {
-      seq = [{ type: "password" }, { type: "open_session" }];
-    }
+    if (seq.length === 0) return NO_STEPS;
     const apply = isVulnerable(ctx.variant) ? authVulnerable : authPatched;
     const state = seq.reduce((s, a) => apply(s, a), createAuth(true));
     const violates = state.sessionOpen && !state.mfaPassed;

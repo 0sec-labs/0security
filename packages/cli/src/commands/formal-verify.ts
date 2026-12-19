@@ -1,13 +1,17 @@
 /**
- * `0 verify <target>`: refutation-first formal verification.
+ * `0 verify`: refutation-first formal verification.
  *
  * Distinct from `0 findings verify` (LLM triage of existing findings).
- * Solvers propose counterexamples; only replay-confirmed violations emit findings.
+ * Solvers propose counterexamples; only replay-confirmed violations count.
+ *
+ * 0 cannot model a user's own code yet, so a target folder is refused. `--demo` runs the
+ * bundled cases against example handlers shipped with 0; that output is labelled as a demo,
+ * emits no findings and exits 0 whatever the solvers report.
  */
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  findingFromFormalEvidence,
+  FORMAL_TARGET_UNSUPPORTED_MESSAGE,
   loadFormalTarget,
   probeAllSolvers,
   runFormalVerify,
@@ -29,7 +33,11 @@ export interface FormalVerifyCliOptions {
   variant?: string;
   json?: boolean;
   checkSolvers?: boolean;
+  demo?: boolean;
 }
+
+const DEMO_NOTE =
+  "Demo: bundled example cases, modelled and replayed against example handlers shipped with 0, not your code. Nothing here is a finding in your code.";
 
 export interface FormalVerifyCliDeps {
   out(text: string): void;
@@ -75,13 +83,14 @@ export async function runFormalVerifyCommand(
       return { solvers };
     }
 
-    if (!target) throw new UsageError("target path is required (or pass --check-solvers)");
+    if (!options.demo) throw new UsageError(FORMAL_TARGET_UNSUPPORTED_MESSAGE);
     const backend = parseBackend(options.backend);
     const maxRefinements = parseIntOpt("--max-refinements", options.maxRefinements, 3);
     const timeoutMs = parseIntOpt("--timeout", options.timeout, 15_000);
     const budgetMs = parseIntOpt("--budget", options.budget, 300_000);
     const caseIds = options.cases?.split(",").map((s) => s.trim()).filter(Boolean);
-    const loaded = loadFormalTarget(resolve(target), {
+    const loaded = loadFormalTarget(target === undefined ? undefined : resolve(target), {
+      demo: true,
       ...(caseIds?.length ? { caseIds } : {}),
       ...(options.variant ? { variant: options.variant } : {}),
     });
@@ -94,33 +103,27 @@ export async function runFormalVerifyCommand(
         maxRefinements,
         timeoutMs,
         budgetMs,
-        ...(loaded.variant ? { variant: loaded.variant } : options.variant ? { variant: options.variant } : { variant: "vulnerable" }),
+        demo: true,
+        variant: loaded.variant ?? "vulnerable",
       },
       deps.registry ?? new SolverRegistry(),
     );
 
-    const findings = report.results
-      .map((r) => {
-        const formalCase = loaded.cases.find((c) => c.id === r.caseId);
-        return formalCase ? findingFromFormalEvidence(r.evidence, formalCase) : undefined;
-      })
-      .filter((f): f is NonNullable<typeof f> => !!f);
-
     if (options.json) {
-      deps.out(JSON.stringify({ ...report, emittedFindings: findings }, null, 2));
+      deps.out(JSON.stringify({ ...report, demo: true, note: DEMO_NOTE, emittedFindings: [] }, null, 2));
     } else {
-      deps.out(`Formal verify: ${report.summary.cases} cases, ${report.summary.confirmed} replay-confirmed finding(s), ${report.summary.unsat} UNSAT, ${report.summary.spurious} spurious.`);
+      const s = report.summary;
+      deps.out(DEMO_NOTE);
+      deps.out(
+        `Demo (${report.variant ?? "vulnerable"} handlers): ${s.cases} cases, ${s.confirmed} counterexample(s) replayed on the example handlers, ${s.unsat} UNSAT, ${s.sampled} sampled with no counterexample (not a proof), ${s.spurious} spurious, ${s.skipped} skipped.`,
+      );
       for (const r of report.results) {
         deps.out(`- ${r.caseId}: ${formalVerifyLine(r.evidence)}`);
       }
-      if (findings.length > 0) {
-        deps.out("");
-        deps.out("Findings (replay-confirmed only):");
-        for (const f of findings) deps.out(`  [${f.severity}] ${f.title}`);
-      }
     }
 
-    process.exitCode = report.summary.confirmed > 0 ? 1 : 0;
+    // The demo says nothing about the user's code, so its exit code never signals findings.
+    process.exitCode = 0;
     return report;
   } catch (error) {
     finishWithError(error, deps, options.json);
@@ -132,18 +135,19 @@ export function registerFormalVerifyCommand(program: Command, deps: FormalVerify
   program
     .command("verify")
     .description(GROUP_DESCRIPTIONS.verify!)
-    .argument("[target]", "Directory with formal.verify.json or any path (runs built-in security cases against fixture handlers)")
+    .argument("[target]", "Folder to verify. Not supported yet: 0 cannot model your code, so a folder is refused; use --demo")
     .option("--backend <name>", "Solver backend: auto|z3|quint|tlc|apalache", "auto")
     .option("--max-refinements <n>", "Max model-refinement iterations after spurious counterexamples (default 3)")
     .option("--timeout <ms>", "Per-query solver timeout in milliseconds (default 15000)")
     .option("--budget <ms>", "Wall-clock budget for the whole run in milliseconds (default 300000)")
-    .option("--cases <ids>", "Comma-separated case ids to run")
-    .option("--variant <name>", "vulnerable|patched (default vulnerable)")
+    .option("--demo", "Run the bundled example cases against example handlers shipped with 0 (not your code); no findings, exit 0")
+    .option("--cases <ids>", "With --demo: comma-separated case ids to run")
+    .option("--variant <name>", "With --demo: vulnerable|patched example handlers (default vulnerable)")
     .option("--check-solvers", "Probe installed solvers (z3, quint, tlc, apalache) and exit")
     .option("--json", "Print the full report as JSON")
     .addHelpText(
       "after",
-      "\nOnly replay-confirmed counterexamples emit findings. UNSAT, timeout, UNKNOWN, missing solvers, and spurious model mismatches never become findings. Distinct from `0 findings verify`.",
+      "\n0 cannot model your own code yet; --demo shows the method on example handlers shipped with 0. Only replay-confirmed counterexamples count. UNSAT, timeout, UNKNOWN, a sampled run with no violation, missing solvers and spurious model mismatches never do. Distinct from `0 findings verify`.",
     )
     .action(async (target: string | undefined, options: FormalVerifyCliOptions) => {
       await runFormalVerifyCommand(target, options, deps);

@@ -14,7 +14,43 @@ import { pickBackend } from "./capability.js";
 import { DEFAULT_MAX_REFINEMENTS } from "./refine.js";
 import { runReplayGate } from "./replay-gate.js";
 import { SolverRegistry } from "./registry.js";
+import type { SolverQuery, SolverResult } from "./port.js";
+import { SAMPLED_NO_COUNTEREXAMPLE } from "./state-machine-parse.js";
 import type { FormalCaseResult, FormalVerifyOptions, FormalVerifyReport } from "./types.js";
+
+/** Extra time a backend gets past the remaining budget before the run stops waiting for it. */
+const BUDGET_GRACE_MS = 5_000;
+
+/** Run one solver check without letting it outlive the remaining wall-clock budget. */
+async function checkWithinBudget(
+  check: (q: SolverQuery) => Promise<SolverResult>,
+  query: SolverQuery,
+  leftMs: number,
+  backend: FormalBackendId,
+): Promise<SolverResult> {
+  const capped = { ...query, timeoutMs: Math.max(1, Math.min(query.timeoutMs, leftMs)) } as SolverQuery;
+  let timer: NodeJS.Timeout | undefined;
+  const started = Date.now();
+  const overrun = new Promise<SolverResult>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ status: "timeout", backend, durationMs: Date.now() - started, detail: "budget_exhausted" }),
+      leftMs + BUDGET_GRACE_MS,
+    );
+  });
+  try {
+    return await Promise.race([
+      check(capped).catch((error: unknown) => ({
+        status: "error" as const,
+        backend,
+        durationMs: Date.now() - started,
+        detail: `solver_failed: ${error instanceof Error ? error.message : String(error)}`,
+      })),
+      overrun,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -62,6 +98,7 @@ export async function runFormalVerify(
   const timeoutMs = options.timeoutMs ?? 15_000;
   const budgetMs = options.budgetMs ?? 5 * 60_000;
   const preferred = options.backend ?? "auto";
+  const budgetLeft = () => budgetMs - (Date.now() - wallStart);
 
   const probes = await registry.probeAll();
   const cases = options.caseIds?.length
@@ -139,7 +176,40 @@ export async function runFormalVerify(
       continue;
     }
 
-    let query = formalCase.buildQuery({ timeoutMs, variant: options.variant });
+    let query: SolverQuery;
+    try {
+      query = formalCase.buildQuery({ timeoutMs, variant: options.variant });
+    } catch (error) {
+      // A case that cannot be set up (for example a spec file that is not there) fails alone.
+      const message = error instanceof Error ? error.message : String(error);
+      const finishedAt = nowIso();
+      const ev = evidenceFrom({
+        caseId: formalCase.id,
+        backend: selected,
+        invariant: formalCase.invariant,
+        solverStatus: "error",
+        replayOutcome: "not_attempted",
+        refinementIterations: 0,
+        durationMs: Date.now() - caseStart,
+        startedAt: caseStartedAt,
+        finishedAt,
+        reason: "case_setup_failed",
+        logTail: message.slice(-2048),
+      });
+      results.push({
+        caseId: formalCase.id,
+        title: formalCase.title,
+        backend: selected,
+        solverStatus: "error",
+        replayOutcome: "not_attempted",
+        refinementIterations: 0,
+        durationMs: ev.durationMs,
+        evidence: ev,
+        findingEmitted: false,
+        detail: `case setup failed: ${message}`,
+      });
+      continue;
+    }
     let refinementIterations = 0;
     let lastDetail: string | undefined;
     let emitted = false;
@@ -149,8 +219,26 @@ export async function runFormalVerify(
     let finalReplay: FormalVerifyEvidence["replayOutcome"] = "not_attempted";
 
     while (refinementIterations <= maxRefinements) {
+      const left = budgetLeft();
+      if (left <= 0) {
+        const finishedAt = nowIso();
+        finalEvidence = evidenceFrom({
+          caseId: formalCase.id,
+          backend: selected,
+          invariant: formalCase.invariant,
+          solverStatus: "unknown",
+          replayOutcome: "not_attempted",
+          refinementIterations,
+          durationMs: Date.now() - caseStart,
+          startedAt: caseStartedAt,
+          finishedAt,
+          reason: "budget_exhausted",
+        });
+        lastDetail = "budget exhausted";
+        break;
+      }
       const backend = registry.get(selected);
-      const solverResult = await backend.check(query);
+      const solverResult = await checkWithinBudget((q) => backend.check(q), query, left, selected);
       finalSolverStatus = solverResult.status;
 
       if (solverResult.status !== "sat") {
@@ -173,7 +261,9 @@ export async function runFormalVerify(
       }
 
       const counterexample: FormalCounterexample | undefined = solverResult.witness ?? solverResult.trace;
-      if (!counterexample) {
+      const replayable =
+        counterexample !== undefined && (counterexample.backend === "z3" || counterexample.steps.length > 0);
+      if (!counterexample || !replayable) {
         const finishedAt = nowIso();
         finalEvidence = evidenceFrom({
           caseId: formalCase.id,
@@ -185,7 +275,7 @@ export async function runFormalVerify(
           durationMs: Date.now() - caseStart,
           startedAt: caseStartedAt,
           finishedAt,
-          reason: "sat_without_counterexample",
+          reason: counterexample ? "sat_without_replayable_trace" : "sat_without_counterexample",
           logTail: solverResult.rawOutput?.slice(-2048),
         });
         finalSolverStatus = "error";
@@ -308,6 +398,7 @@ export async function runFormalVerify(
     cases: results.length,
     sat: results.filter((r) => r.solverStatus === "sat").length,
     unsat: results.filter((r) => r.solverStatus === "unsat").length,
+    sampled: results.filter((r) => r.evidence.reason === SAMPLED_NO_COUNTEREXAMPLE).length,
     confirmed: results.filter((r) => r.findingEmitted).length,
     spurious: results.filter((r) => r.replayOutcome === "spurious_model_mismatch").length,
     skipped: results.filter((r) => r.solverStatus === "missing" || r.evidence.reason === "budget_exhausted").length,
@@ -319,6 +410,7 @@ export async function runFormalVerify(
     durationMs: Date.now() - wallStart,
     targetDir: options.targetDir,
     ...(options.variant ? { variant: options.variant } : {}),
+    ...(options.demo ? { demo: true } : {}),
     solvers: probes.map((p) => ({
       id: p.id,
       available: p.available,

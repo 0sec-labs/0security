@@ -139,6 +139,20 @@ const copySkillYaml = (relDir) => {
 copySkillYaml("");
 console.log(`Copied ${skillYamlCopied} skill YAML files → chunks/agent/skills/`);
 
+// Formal-verify Quint specs: cases.ts reads them at runtime. In the bundle its code lands in
+// dist/0.js or dist/chunks/, and formalSpecDirs() looks in dist/formal-verify-specs/ for both
+// (mirrors copy-build-assets.mjs, which copies them next to the engine build).
+const formalSpecsSrc = "packages/engine/src/formal-verify/__fixtures__/specs";
+let formalSpecsCopied = 0;
+mkdirSync(`${outdir}/formal-verify-specs`, { recursive: true });
+for (const entry of readdirSync(formalSpecsSrc)) {
+  if (!entry.endsWith(".qnt") && !entry.endsWith(".tla")) continue;
+  copyFileSync(join(formalSpecsSrc, entry), `${outdir}/formal-verify-specs/${entry}`);
+  formalSpecsCopied++;
+}
+if (formalSpecsCopied === 0) throw new Error(`No formal-verify specs found in ${formalSpecsSrc}`);
+console.log(`Copied ${formalSpecsCopied} formal-verify spec files → formal-verify-specs/`);
+
 // Fix double shebang
 const bundlePath = `${outdir}/0.js`;
 const bundle = readFileSync(bundlePath, "utf8").replace(

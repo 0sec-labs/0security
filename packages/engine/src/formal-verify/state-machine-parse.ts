@@ -8,7 +8,15 @@ export interface ParsedTraceOutput {
   status: FormalSolverStatus;
   trace?: CounterexampleTrace;
   detail?: string;
+  /**
+   * True when a random simulator (`quint run`) sampled traces and found no violation.
+   * That is not a proof: status stays `unknown`, never `unsat`.
+   */
+  sampled?: boolean;
 }
+
+/** Detail for a sampled run with no violation. */
+export const SAMPLED_NO_COUNTEREXAMPLE = "no-counterexample-found (sampled)";
 
 function backendOf(id: FormalBackendId): "quint" | "tlc" | "apalache" {
   if (id === "z3") throw new Error("z3 is not a state-machine backend");
@@ -39,8 +47,11 @@ function parseStateBlocks(text: string): Array<{ action?: string; state: Record<
   }
   if (steps.length > 0) return steps;
 
-  // TLC / verbose: "State N:" or "-> action" then key=value lines
-  const stateChunks = text.split(/(?:^|\n)(?:\[?State\s+\d+\]?|=>\s*state|\{\s*"states")/i);
+  // TLC / verbose: "State N:" headers then key=value lines. Text before the first header
+  // (banners, seeds, timings) is never a state.
+  const header = /(?:^|\n)(?:\[?State\s+\d+\]?|=>\s*state)/i;
+  if (!header.test(text)) return steps;
+  const stateChunks = text.split(/(?:^|\n)(?:\[?State\s+\d+\]?|=>\s*state)/i).slice(1);
   for (const chunk of stateChunks) {
     const state: Record<string, unknown> = {};
     let action: string | undefined;
@@ -77,11 +88,27 @@ function parseItfJson(text: string): Array<{ action?: string; state: Record<stri
   return undefined;
 }
 
+/** A reported violation becomes `sat` only with a parsed trace; otherwise it is an error. */
+function violationResult(text: string, backend: FormalBackendId, invariant: string): ParsedTraceOutput {
+  const steps = parseItfJson(text) ?? parseStateBlocks(text);
+  if (steps.length === 0) {
+    return {
+      status: "error",
+      detail: "solver reported a violation but printed no trace that could be parsed; nothing to replay",
+    };
+  }
+  return {
+    status: "sat",
+    trace: { backend: backendOf(backend), invariant, steps, rawTrace: text.slice(0, 8192) },
+  };
+}
+
 export function parseStateMachineOutput(
   output: string,
   timedOut: boolean,
   backend: FormalBackendId,
   invariant: string,
+  mode: "exhaustive" | "sampled" = "exhaustive",
 ): ParsedTraceOutput {
   if (timedOut) return { status: "timeout", detail: "state-machine solver timed out" };
   const text = output.trim();
@@ -89,17 +116,16 @@ export function parseStateMachineOutput(
 
   const lower = text.toLowerCase();
   if (/\[violation\]|invariant\s+violated|counterexample|found a violation|violation of/i.test(text)) {
-    const steps = parseItfJson(text) ?? parseStateBlocks(text);
-    const trace: CounterexampleTrace = {
-      backend: backendOf(backend),
-      invariant,
-      steps: steps.length > 0 ? steps : [{ state: { note: "violation reported; trace text retained in rawTrace" } }],
-      rawTrace: text.slice(0, 8192),
-    };
-    return { status: "sat", trace };
+    return violationResult(text, backend, invariant);
   }
 
-  if (/\[ok\]\s*no violation|no\s+violation found|invariant\s+holds|checking\s+ok|pass(ed)?\b/i.test(lower) && !/\[violation\]|invariant violated/i.test(lower)) {
+  const noViolation =
+    /\[ok\]\s*no violation|no\s+violation found|invariant\s+holds|no error has been found|checker reports no error|model checking completed\. no error/i.test(
+      lower,
+    );
+  if (noViolation) {
+    // A random simulator only sampled some traces: report that, never UNSAT.
+    if (mode === "sampled") return { status: "unknown", detail: SAMPLED_NO_COUNTEREXAMPLE, sampled: true };
     return { status: "unsat" };
   }
 
@@ -112,18 +138,7 @@ export function parseStateMachineOutput(
   }
 
   // Quint run may print "Violation of" differently; also accept explicit marker we inject in tests.
-  if (/\[FORMAL_CEX\]/.test(text)) {
-    const steps = parseItfJson(text) ?? parseStateBlocks(text);
-    return {
-      status: "sat",
-      trace: {
-        backend: backendOf(backend),
-        invariant,
-        steps: steps.length > 0 ? steps : [{ state: { marker: "FORMAL_CEX" } }],
-        rawTrace: text.slice(0, 8192),
-      },
-    };
-  }
+  if (/\[FORMAL_CEX\]/.test(text)) return violationResult(text, backend, invariant);
 
   return { status: "unknown", detail: `unrecognized state-machine output: ${text.slice(0, 300)}` };
 }

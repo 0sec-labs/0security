@@ -277,6 +277,8 @@ export {
   BUILTIN_FORMAL_CASES,
   formalCasesById,
   loadFormalTarget,
+  FormalTargetUnsupportedError,
+  FORMAL_TARGET_UNSUPPORTED_MESSAGE,
   findingFromFormalEvidence,
   tenantIsolationSmt,
   jwtMiddlewareSmt,
@@ -296,7 +298,6 @@ export type {
   FormalVerifyOptions,
   FormalVerifyReport,
   ReplayFn,
-  FormalTargetManifest,
   LoadedFormalTarget,
 } from "./formal-verify/index.js";
 

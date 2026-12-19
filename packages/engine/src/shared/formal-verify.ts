@@ -151,6 +151,12 @@ export function formalVerifyLine(evidence: FormalVerifyEvidence): string {
   if (evidence.solverStatus === "unsat") {
     return `Formal verify: UNSAT for ${evidence.invariant}; no finding.`;
   }
+  if (evidence.reason === "no-counterexample-found (sampled)") {
+    return `Formal verify: no counterexample found in sampled traces for ${evidence.invariant} (sampled, not a proof); no finding.`;
+  }
+  if (evidence.reason === "budget_exhausted") {
+    return `Formal verify: budget exhausted before ${evidence.invariant} was checked; no finding.`;
+  }
   if (evidence.solverStatus === "timeout" || evidence.solverStatus === "unknown") {
     return `Formal verify: ${evidence.solverStatus} for ${evidence.invariant}; no finding.`;
   }
