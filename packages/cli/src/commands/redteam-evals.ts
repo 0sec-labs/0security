@@ -43,6 +43,7 @@ import { evalConversations } from "./redteam-conversation.js";
 import { registerGenerateCasesCommand } from "./redteam-evals-generate.js";
 import { registerGenerateAssertionsCommand } from "./redteam-evals-assertions.js";
 import { registerEvalsImportCommand } from "./redteam-evals-import.js";
+import { validateImprovement, checkImprovementCases, assessImprovement } from "./eval-improvement.js";
 import { addSuggestedPrompts, suggestCount } from "./redteam-evals-suggest.js";
 import { defaultWatchDeps, watchAndRerun, type WatchDeps } from "./watch-rerun.js";
 import { HOOKS_WARNING, resolveHooks, strictExit, type HookCliOptions } from "./redteam-hooks.js";
@@ -52,6 +53,7 @@ import { addOutputOptions, JsonlStream, planOutputs, tableOptions, writeOutputs,
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html", "jsonl", "yaml", "eval-xml"];
 export interface EvalsCliOptions extends EvalTraceOptions, IsolationCliOptions, EvalExecCliOptions, EvalFilterOptions, HookCliOptions, QuietOptions { config: string; /** One name, or several (repeatable, comma separated). */ target?: string | string[]; /** Regex on target names. */ filterTargets?: string; format?: string; /** One report file, or several by extension; a .jsonl one gets a line per finished cell. */ output?: string | string[]; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean; watch?: boolean; /** Labels stored with the saved run. */ description?: string; tag?: string[]; suggestPrompts?: number; /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge (see redteam-grader.ts). */ grader?: string;
+  autoImprove?: number; minSavings?: number;
   checkpoint?: string; resume?: string;
   baseline?: string; saveBaseline?: string; tolerance?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions & EvalsAdHocOptions;
@@ -76,6 +78,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const outputs = planOutputs(sheetsOutput !== undefined ? undefined : options.output, options.format, EVAL_FORMATS);
   const tables = tableOptions(options);
   const labels = runLabelsOf(options);
+  validateImprovement(options);
   const traceSettings = evalTraceSettings(options);
   if (traceSettings && options.modelOutputs !== undefined) throw new UsageError("--otlp-receive needs live HTTP requests, not --model-outputs.");
   const checkpointDir = options.checkpoint ?? options.resume;
@@ -104,7 +107,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     baseline = parseEvalBaseline(text);
     if (!baseline.ok) throw new UsageError(`Invalid baseline ${options.baseline}: ${baseline.error}.`);
   }
-  const suggest = suggestCount(options.suggestPrompts);
+  const suggest = suggestCount(options.autoImprove ?? options.suggestPrompts);
   if (suggest !== undefined && options.filterFailing !== undefined) throw new UsageError("--suggest-prompts adds new prompts, so it cannot be combined with --filter-failing (which re-runs saved cells only).");
   if (suggest !== undefined && options.modelOutputs !== undefined) throw new UsageError("--suggest-prompts adds new prompts, so it cannot be combined with --model-outputs (which grades replies that were already recorded).");
   if (suggest !== undefined && options.retryErrors !== undefined) throw new UsageError("--suggest-prompts adds new prompts, so it cannot be combined with --retry-errors (which re-runs saved cells only).");
@@ -167,6 +170,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     datasetNotes.push(`${missing} cell(s) have no recorded reply and were skipped`);
   }
   const include = filters.include && recordedPlan?.include ? (cell: { prompt: string; case: string; target: string }) => filters.include!(cell) && recordedPlan.include!(cell) : filters.include ?? recordedPlan?.include;
+  if (options.autoImprove !== undefined) checkImprovementCases(evals);
   if (validating) {
     const problems = validationProblems(evals).map(p => `problem: ${p}`);
     const lines = [...datasetNotes, ...(suggest !== undefined ? ["note: --suggest-prompts is not run by a check; the variants are written when the eval runs"] : [])];
@@ -183,7 +187,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   if (filters.nothingToRun) { deps.out(`${stripControl(filters.nothingToRun)}.\n`); return 0; }
   // Prompt variants from the operator's own generation model (opt-in by the flag); they join the matrix as extra prompts.
   let suggestedPrompts: Awaited<ReturnType<typeof addSuggestedPrompts>>["suggestions"] | undefined;
-  if (suggest !== undefined) ({ evals, suggestions: suggestedPrompts } = await addSuggestedPrompts(evals, suggest, config, options.config, deps, extras.fetch));
+  if (suggest !== undefined) ({ evals, suggestions: suggestedPrompts } = await addSuggestedPrompts(evals, suggest, config, options.config, deps, extras.fetch, options.minSavings));
   const minPass = options.minPass ?? evals.thresholds.minPass;
 
   const skippedAgents = config.targets.filter(target => target.kind === "agent").length;
@@ -289,7 +293,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   if (usesHooks) deps.err(HOOKS_WARNING);
   const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: usesScripts || usesHooks, parentEnv: deps.env, isolation });
   const hookRunner = new HookRunner(scripts, hooks, deps.err);
-  const exec = resolveExecution(options, evals.execution, dirname(resolve(options.config)), process.cwd());
+  const exec = resolveExecution(options.autoImprove === undefined ? options : { ...options, cache: false }, evals.execution, dirname(resolve(options.config)), process.cwd());
   if (exec.cache && chosen.some(target => target.kind === "command")) warnings.push("command targets are never cached");
   if (exec.cache && chosen.some(target => target.kind === "script")) warnings.push("script targets are never cached");
   if (exec.cache && evals.cases.some(c => (c.options?.repeat ?? 1) > 1)) warnings.push("repeated cases bypass the response cache");
@@ -422,6 +426,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     ...(evals.derivedMetrics ? { derivedMetrics: evals.derivedMetrics } : {}), ...(exec.repeat > 1 ? { repeat: exec.repeat } : {}),
     ...(suggestedPrompts ? { suggestedPrompts } : {}),
   });
+  if (options.autoImprove !== undefined) deps.err(assessImprovement(results, options.minSavings));
   if (regressions.length && results.exitCode === 0) results.exitCode = 1;
   if (options.saveBaseline) {
     if (outcome.stopped) deps.err("warning: the run was stopped early, so no baseline was saved");
@@ -501,6 +506,7 @@ export function evalsWatchFiles(configPath: string, readText: (path: string) => 
 
 /** `--watch`: run, then re-run on every change to the config or a file it names, with the response cache on unless --no-cache. */
 export function watchRedteamEvals(options: EvalsRunOptions, deps: RunDeps = defaultRunDeps, extras: EvalExtras = extrasDefault, watchDeps: WatchDeps = defaultWatchDeps): Promise<number> {
+  validateImprovement({ ...options, watch: true });
   if (options.checkpoint !== undefined || options.resume !== undefined) throw new UsageError("--watch cannot be combined with --checkpoint or --resume.");
   if (options.results !== undefined) throw new UsageError(`--watch cannot be combined with --results: watch mode writes each run to ${DEFAULT_EVAL_RESULTS_FILE}. Drop --results, or run once without --watch.`);
   if (options.validate || options.validateDataset) throw new UsageError("--watch cannot be combined with --validate or --validate-dataset.");
@@ -560,6 +566,8 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
     .option("--unsafe-no-isolation", "Same as --isolation none: command targets, stdio MCP servers and script targets and checks run with this user's access (only in a throwaway VM or container). Required for hooks, script prompts and requestTransform script steps")
     .option("--grader <names>", GRADER_FLAG_HELP)
+    .option("--auto-improve <n>", "Generate 1 to 10 alternatives for one prompt, rank on development cases and verify the winner on held-out cases. Writes a recommendation without changing the prompt or suite gate", Number)
+    .option("--min-savings <percent>", "With --auto-improve, require this much inference cost reduction on both splits (0–100). Missing costs are inconclusive", Number)
     .option("--suggest-prompts <n>", "Before the run, have your own generation model (the config's generation: block) write n variants (1 to 10) of each template prompt; they run as extra prompts next to the original and are listed in the report", (value: string) => Number(value))
     .option("-x, --extension <file:function>", "Call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--require-complete", "With --model-outputs, reject missing replies for any selected prompt and case on each recorded target")

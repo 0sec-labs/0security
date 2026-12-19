@@ -2515,6 +2515,8 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--unsafe-no-isolation` | — | Same as --isolation none: command targets, stdio MCP servers and script targets and checks run with this user's access (only in a throwaway VM or container). Required for hooks, script prompts and requestTransform script steps |
 | `--grader <names>` | — | Judge endpoint for this run, as ENDPOINT_ENV:MODEL_ENV or ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV (names of environment variables): replaces the config's judge, and turns on model grading when judge mode is deterministic. Without a key name, REDTEAM_JUDGE_API_KEY is used, as for a judge block with no apiKeyEnv |
+| `--auto-improve <n>` | — | Generate 1 to 10 alternatives for one prompt, rank on development cases and verify the winner on held-out cases. Writes a recommendation without changing the prompt or suite gate |
+| `--min-savings <percent>` | — | With --auto-improve, require this much inference cost reduction on both splits (0–100). Missing costs are inconclusive |
 | `--suggest-prompts <n>` | — | Before the run, have your own generation model (the config's generation: block) write n variants (1 to 10) of each template prompt; they run as extra prompts next to the original and are listed in the report |
 | `-x, --extension <file:function>` | — | Call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable) |
 | `--require-complete` | — | With --model-outputs, reject missing replies for any selected prompt and case on each recorded target |

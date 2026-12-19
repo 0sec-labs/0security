@@ -18,15 +18,15 @@ const workspace = join(base, 'project');
 
 const prompts = join(workspace, 'prompts');
 let child, browser, page;
-const template = "Welcome {{who}}!";
+const template = "Greet {{who}} politely.";
 const stub = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   const { model, messages } = JSON.parse(body);
   const prompt = messages.at(-1).content;
   const content = model === "generator"
-    ? JSON.stringify({ variants: [template] })
-    : prompt.startsWith("Welcome") ? "Hi" : "Good morning";
+    ? JSON.stringify({ variants: ["Welcome {{who}}!", template] })
+    : prompt.startsWith("Welcome") || (prompt.startsWith("Greet") && !prompt.includes("Alex")) ? "Hi" : "Good morning";
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ model, choices: [{ message: { role: "assistant", content } }] }));
 });
@@ -46,6 +46,7 @@ evals:
     - {id: original, ref: "greet:staging"}
   cases:
     - {id: formal, vars: {who: Alex}, assert: [{type: contains, value: "Good morning"}]}
+    - {id: afternoon, vars: {who: Jo}, assert: [{type: contains, value: "Hi"}]}
     - {id: casual, vars: {who: Pat}, assert: [{type: contains, value: "Hi"}]}
 `);
   await new Promise(done => stub.listen(0, "127.0.0.1", done));
@@ -69,11 +70,24 @@ evals:
   page.setDefaultTimeout(8000);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/optimization');
-  await button('Improve prompt').click();
+  await button('Auto-improve').click();
+  const minimum = page.getByRole('dialog').getByRole('combobox', { name: 'Minimum target savings' });
+  await minimum.click();
+  await page.getByRole('option', { name: '20%', exact: true }).click();
   await button('Generate and run').click();
   await page.getByRole('link', { name: 'Compare variants' }).first().click({ timeout: 15000 });
   await page.getByText('1 regressed', { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('savings'), '20');
+  const summary = page.getByRole('region', { name: 'Auto-improve recommendation' });
+  await summary.getByText('Insufficient evidence').waitFor();
+  await summary.getByRole('combobox', { name: 'Minimum target savings' }).click();
+  await page.getByRole('option', { name: 'No minimum', exact: true }).click();
+  await summary.getByText(/Ready for review/).waitFor();
+  await button('Review holdout').click();
   await page.getByText('1 improved', { exact: true }).waitFor();
+  await page.getByText('0 regressed', { exact: true }).waitFor();
+  await page.getByText(template, { exact: true }).waitFor();
+  assert.equal(registry.resolve('greet:staging').version, baseline);
   await button('Save candidate').click();
   await button('Promote').click();
   assert.equal(registry.resolve('greet:staging').version, baseline);
@@ -87,8 +101,8 @@ evals:
   await page.getByRole('link', { name: 'View quality, latency and cost' }).click();
   const measures = page.getByRole('table', { name: 'Compare prompts and targets' });
   await measures.waitFor();
-  assert.equal(await measures.getByRole('row').count(), 3);
-  assert.ok((await measures.innerText()).includes('0/2 priced'));
+  assert.equal(await measures.getByRole('row').count(), 4);
+  assert.ok((await measures.innerText()).includes('0/3 priced'));
   await page.getByRole('link', { name: 'Compare prompts' }).click();
   await page.getByText('1 regressed', { exact: true }).waitFor();
   console.log('Prompt generation, comparison, promotion, rollback and cost coverage passed');

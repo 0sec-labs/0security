@@ -1,0 +1,2 @@
+Classify the customer message. Output only the queue name: access, billing, shipping, cancellation.
+Message: {{ticket}}

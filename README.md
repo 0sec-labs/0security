@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Open-source code security and AI testing</h1>
+<h1 align="center">Safer code and better AI with every change</h1>
 
 <p align="center">
   <sub>By the Swiss Applied AI &amp; Cybersecurity Research Lab</sub>
@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Review code for security risks. Test how a change affects AI answers and agent behavior.<br>Compare results locally or in CI before you merge.
+  Open-source testing, prompt optimization and security for code, AI applications and agents.<br>Give developers and coding agents a way to verify changes before they merge.
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh
 
 The installer adds `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
 
-[Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
+[Auto-improve a prompt](#auto-improve-a-prompt) · [Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 
 ### Use the CLI
 
@@ -81,6 +81,24 @@ To add checks to every pull request, run the following command in your repositor
 ```
 
 Only scan code you own or are authorized to test.
+
+### Auto-improve a prompt
+
+> Improve support ticket routing. Keep every correct decision and check whether we can cut inference cost by 30%.
+
+Give your coding agent the [routing suite](examples/support-routing/live/) and a model endpoint. From a source checkout with the latest CLI built, run the following.
+
+```bash
+cd examples/support-routing/live
+export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
+0security redteam evals --config evaluation.yaml --auto-improve 2 --min-savings 30 --results run.json
+```
+
+0security generates alternatives, ranks them on development cases and checks the best qualifying prompt on held-out cases. Review the recommendation before changing the prompt. A failing baseline can still fail the suite.
+
+**What happened on Gemma 4 E4B?** The router expected `access` and received `**Queue Name:** Access`. In a quality-only run, Auto-improve raised exact matches from 0/36 to 36/36 on synthetic tickets, but used 24.6% more tokens. The separate savings run was inconclusive because the endpoint supplied no prices.
+
+We then tested three hand-written alternatives. On 12 fresh tickets, the best short prompt and the generated quality winner both scored **12/12**, using **541 vs. 1,081 tokens**. [Inspect every reply and rerun the experiments](examples/support-routing/live/README.md).
 
 ### Test AI behavior
 

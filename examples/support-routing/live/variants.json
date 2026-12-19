@@ -1,0 +1,26 @@
+{
+  "live1": [
+    {
+      "id": "original-suggested-1",
+      "from": "original",
+      "template": "<<<PROMPT\nAs a support agent, your task is to analyze the following customer message and assign it to one of these categories: access (for login assistance), billing (for charge inquiries), shipping (for delivery issues), or cancellation (for plan termination). Please output only the appropriate queue name.\nCustomer message: {{ticket}}\nPROMPT>>>"
+    },
+    {
+      "id": "original-suggested-2",
+      "from": "original",
+      "template": "<<<PROMPT\nAnalyze the customer message provided below. Based on its content, determine the correct support queue: access (if related to login), billing (if related to charges), shipping (if related to delivery), or cancellation (if related to ending a plan). State the queue name clearly.\nCustomer message: {{ticket}}\nPROMPT>>>"
+    }
+  ],
+  "live2": [
+    {
+      "id": "original-suggested-1",
+      "from": "original",
+      "template": "<<<PROMPT\nClassify the following customer message into one of these categories: access (login help), billing (charges), shipping (delivery), or cancellation (ending a plan). Output only the queue name.\nMessage: {{ticket}}\nPROMPT>>>"
+    },
+    {
+      "id": "original-suggested-2",
+      "from": "original",
+      "template": "<<<PROMPT\nGiven the customer message below, assign it to the correct queue: access (login help), billing (charges), shipping (delivery), or cancellation (ending a plan). Respond only with the queue name.\n{{ticket}}\nPROMPT>>>"
+    }
+  ]
+}

@@ -13,6 +13,9 @@ export interface VariantCell {
 }
 
 export interface OptimizationRun {
+  stopped?: boolean;
+  minPass?: number;
+  minSavingsPercent?: number;
   cells: VariantCell[];
   suggestedPrompts: { id: string; from: string; template: string }[];
 }
@@ -69,14 +72,42 @@ export function compareVariants(cells: VariantCell[], baseline: string, candidat
 }
 
 export function optimizationRun(raw: unknown): OptimizationRun {
-  const data = raw as Partial<OptimizationRun> | null;
+  const data = raw as (Partial<OptimizationRun> & { improvement?: { minSavingsPercent?: number } }) | null;
+  const goal = data?.improvement?.minSavingsPercent;
   const suggestions = data?.suggestedPrompts ?? [];
-  if (!Array.isArray(data?.cells) || !data.cells.every(c => c && typeof c.prompt === "string"
+  if ((goal !== undefined && (typeof goal !== "number" || !Number.isFinite(goal) || goal < 0 || goal > 100))
+    || (data?.minPass !== undefined && (typeof data.minPass !== "number" || !Number.isFinite(data.minPass) || data.minPass < 0 || data.minPass > 1))
+    || !Array.isArray(data?.cells) || !data.cells.every(c => c && typeof c.prompt === "string"
     && typeof c.target === "string" && typeof c.case === "string" && ["pass", "fail", "inconclusive"].includes(c.status)
     && [c.promptRef, c.promptVersion, c.reply].every(field => field === undefined || typeof field === "string"))
     || !Array.isArray(suggestions) || !suggestions.every(p => p && typeof p.id === "string"
       && typeof p.from === "string" && typeof p.template === "string")) {
     throw new Error("This run does not contain valid prompt results.");
   }
-  return { cells: data.cells, suggestedPrompts: suggestions };
+  return {
+    cells: data.cells, suggestedPrompts: suggestions,
+    ...(data.minPass !== undefined ? { minPass: data.minPass } : {}),
+    ...(data.stopped ? { stopped: true } : {}),
+    ...(goal !== undefined ? { minSavingsPercent: goal } : {}),
+  };
+}
+
+export const savingsOptions = [
+  { label: "No minimum", value: "" },
+  ...[5, 10, 20, 30, 50].map(percent => ({ label: percent + "%", value: String(percent) })),
+];
+
+export function savingsTarget(search: URLSearchParams, saved?: number): string {
+  const target = search.get("savings");
+  if (target === "none") return "";
+  return savingsOptions.find(option => option.value === target)?.value ?? (saved === undefined ? "" : String(saved));
+}
+
+/** A generator might have rewritten several unrelated templates in one run. */
+export function candidatesFor(run: OptimizationRun, baseline: string): string[] {
+  const prompts = new Set(run.cells.map(cell => cell.prompt));
+  const variants = run.suggestedPrompts.filter(item => item.from === baseline);
+  if (variants.length) return [...new Set(variants.map(item => item.id).filter(id => id !== baseline && prompts.has(id)))];
+  const generated = new Set(run.suggestedPrompts.map(item => item.id));
+  return [...prompts].filter(id => id !== baseline && !generated.has(id));
 }

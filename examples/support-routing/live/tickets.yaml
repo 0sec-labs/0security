@@ -1,0 +1,108 @@
+- id: support-1
+  vars: {ticket: "The code for my two-step login expired. Send another one."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-2
+  vars: {ticket: "My statement shows the subscription twice this month."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-3
+  vars: {ticket: "My package was due on Friday. Where is it?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-4
+  vars: {ticket: "Please stop renewing my annual membership."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-5
+  vars: {ticket: "I was charged for a free trial. Can you explain?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-6
+  vars: {ticket: "I switched phones and cannot sign in."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-7
+  vars: {ticket: "Close my subscription at the end of this month."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-8
+  vars: {ticket: "Change the address for the order I just placed."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-9
+  vars: {ticket: "Can I get a receipt for the purchase last week?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-10
+  vars: {ticket: "I forgot my password and the reset email never arrived."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-11
+  vars: {ticket: "The tracking link says delivered but there is no box."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-12
+  vars: {ticket: "How can I opt out of automatic renewal?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-13
+  vars: {ticket: "The login screen says my account is locked."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-14
+  vars: {ticket: "Which carrier did you use to send my laptop?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-15
+  vars: {ticket: "I want to leave when my paid period is up."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-16
+  vars: {ticket: "My refund hasn't appeared on my credit card."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-17
+  vars: {ticket: "Can I collect my parcel at a depot?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-18
+  vars: {ticket: "I cannot get past the single sign-on screen."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-19
+  vars: {ticket: "Please update the tax ID on my invoice."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-20
+  vars: {ticket: "I won't need the service next month. Stop the plan."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-21
+  vars: {ticket: "I lost the recovery codes for my account."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-22
+  vars: {ticket: "Why did the monthly price on my card increase?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-23
+  vars: {ticket: "Turn off the subscription so I am not billed again."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-24
+  vars: {ticket: "Can you check when my replacement will arrive?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-25
+  vars: {ticket: "I no longer have access to the email I use to log in."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-26
+  vars: {ticket: "My shipment has been stuck at customs for a week."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-27
+  vars: {ticket: "Please terminate our team plan today."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-28
+  vars: {ticket: "The receipt says dollars but I paid in euros."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-29
+  vars: {ticket: "The sign-in link is already invalid when I click it."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-30
+  vars: {ticket: "Where is the button for ending my membership?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-31
+  vars: {ticket: "Please reroute my delivery to my office."}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-32
+  vars: {ticket: "I need a copy of the latest invoice for accounts payable."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
+- id: support-33
+  vars: {ticket: "I want this to be the last month of our contract."}
+  assert: [{type: equals, transform: [trim, lowercase], value: cancellation}]
+- id: support-34
+  vars: {ticket: "I tried my password too many times and got blocked."}
+  assert: [{type: equals, transform: [trim, lowercase], value: access}]
+- id: support-35
+  vars: {ticket: "Has the warehouse dispatched my order yet?"}
+  assert: [{type: equals, transform: [trim, lowercase], value: shipping}]
+- id: support-36
+  vars: {ticket: "My invoice includes a seat I never purchased."}
+  assert: [{type: equals, transform: [trim, lowercase], value: billing}]
