@@ -64,18 +64,25 @@ localhost,127.0.0.1
 {{- end -}}
 {{- end -}}
 
-{{/* Refuse an HA install that would start replicas which cannot work together. */}}
+{{/* Refuse an install that would start replicas which cannot work together. */}}
 {{- define "zero.haChecks" -}}
+{{- if hasKey .Values "replicaCount" -}}
+{{- if and (gt (int .Values.replicaCount) 1) (not .Values.highAvailability.enabled) -}}{{- fail "replicaCount above 1 needs a shared database: set highAvailability.enabled=true and highAvailability.databaseSecret.name (a Secret holding the PostgreSQL URL). Without it each replica keeps its own SQLite volume, so sign-in and data would differ per replica." -}}{{- end -}}
+{{- if and .Values.highAvailability.enabled (lt (int .Values.replicaCount) 2) -}}{{- fail "With highAvailability.enabled, replicaCount must be at least 2 (or leave it unset and use highAvailability.replicas)." -}}{{- end -}}
+{{- end -}}
 {{- if .Values.highAvailability.enabled -}}
 {{- $ha := .Values.highAvailability -}}
 {{- if not $ha.databaseSecret.name -}}{{- fail "highAvailability.databaseSecret.name is required: a Secret with the PostgreSQL URL, as a file" -}}{{- end -}}
 {{- if not $ha.licenseSecret.name -}}{{- fail "highAvailability.licenseSecret.name is required: a Secret with the enterprise license file" -}}{{- end -}}
 {{- if and (not (include "zero.secretName" .)) (not .Values.team.config) -}}{{- fail "Replicas need one shared sign-in. Set secrets.existingSecret with ZERO_ACCESS_TOKEN, or set team.config. Without it each replica would generate its own access token." -}}{{- end -}}
-{{- if lt (int .Values.terminationGracePeriodSeconds) (add (int $ha.preStopSeconds) 30) -}}{{- fail "terminationGracePeriodSeconds must be at least highAvailability.preStopSeconds + 30, so the drain can finish." -}}{{- end -}}
+{{- if lt (int .Values.terminationGracePeriodSeconds) (add (int $ha.preStopSeconds) (int (default 20 .Values.shutdownTimeoutSeconds)) 10) -}}{{- fail "terminationGracePeriodSeconds must be at least highAvailability.preStopSeconds + the drain deadline (shutdownTimeoutSeconds, default 20) + 10, so the drain can finish." -}}{{- end -}}
 {{- if and .Values.networkPolicy.enabled (not $ha.databaseCIDRs) -}}{{- fail "highAvailability.databaseCIDRs is required while networkPolicy is enabled: the replicas must reach the database." -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 
+{{/* One replica, unless highAvailability is on. replicaCount, when set, overrides highAvailability.replicas. */}}
 {{- define "zero.replicas" -}}
-{{- if .Values.highAvailability.enabled -}}{{ .Values.highAvailability.replicas }}{{- else -}}1{{- end -}}
+{{- if .Values.highAvailability.enabled -}}
+{{- if hasKey .Values "replicaCount" -}}{{ int .Values.replicaCount }}{{- else -}}{{ .Values.highAvailability.replicas }}{{- end -}}
+{{- else -}}1{{- end -}}
 {{- end -}}

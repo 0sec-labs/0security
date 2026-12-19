@@ -7,8 +7,9 @@
 #   docker compose -f docker-compose.ha.yml up -d
 #
 # The database is yours: a managed PostgreSQL 16 or newer with TLS, backups and its own failover. This file does
-# not start one. The replicas share the scheduler role, the job queue and readiness. Findings, accounts and audit
-# data stay on each replica's own volume. See docs/src/content/docs/high-availability.md.
+# not start one. The replicas share sign-in, accounts, audit, Sentinels, automations and the findings record. Scan
+# timelines, reports, Threads, API keys and collaboration stay on each replica's own volume.
+# See docs/src/content/docs/high-availability.md and high-availability-runbooks.md.
 name: zero-ha
 
 x-replica: &replica
