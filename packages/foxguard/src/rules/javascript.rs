@@ -643,7 +643,8 @@ fn is_pure_math_expr(node: tree_sitter::Node, src: &str) -> bool {
             }
             node.child_by_field_name("arguments").is_some_and(|a| {
                 let mut c = a.walk();
-                let ok = a.named_children(&mut c)
+                let ok = a
+                    .named_children(&mut c)
                     .all(|arg| is_pure_math_expr(arg, src));
                 ok
             })
@@ -761,8 +762,7 @@ fn is_generated_math_piece(
             };
             if obj.kind() == "identifier" {
                 let arr_name = &src[obj.byte_range()];
-                return local_single_init(fn_scope, arr_name, src)
-                    .is_some_and(is_literal_array);
+                return local_single_init(fn_scope, arr_name, src).is_some_and(is_literal_array);
             }
             is_literal_array(obj)
         }
@@ -790,10 +790,7 @@ fn eval_arg_is_generated_math(eval_call: tree_sitter::Node, src: &str) -> bool {
         fn_scope = p;
         if matches!(
             p.kind(),
-            "function_declaration"
-                | "function_expression"
-                | "arrow_function"
-                | "method_definition"
+            "function_declaration" | "function_expression" | "arrow_function" | "method_definition"
         ) {
             break;
         }
@@ -1693,7 +1690,8 @@ fn is_readdir_entry_ident(sink_node: tree_sitter::Node, ident: &str, src: &str) 
                     }
                 } else if right.kind() == "identifier" {
                     let coll_name = &src[right.byte_range()];
-                    if let Some(dir_arg) = ident_initialized_by_readdir_sync(parent, coll_name, src) {
+                    if let Some(dir_arg) = ident_initialized_by_readdir_sync(parent, coll_name, src)
+                    {
                         if dir_arg == ident {
                             return true;
                         }
@@ -1702,25 +1700,28 @@ fn is_readdir_entry_ident(sink_node: tree_sitter::Node, ident: &str, src: &str) 
             }
         }
         // Case 2: files.forEach((ident) => { ... }) inside fs.readdir(..., (err, files) => { ... })
-        if matches!(parent.kind(), "arrow_function" | "function_expression") {
-            if arrow_first_param_matches(parent, ident, src) {
-                if let Some(call) = parent.parent().and_then(|a| a.parent()) {
-                    if call.kind() == "call_expression" {
-                        if let Some(func) = call.child_by_field_name("function") {
-                            if func.kind() == "member_expression" {
-                                let prop = func
-                                    .child_by_field_name("property")
-                                    .map(|p| &src[p.byte_range()])
-                                    .unwrap_or("");
-                                if matches!(prop, "forEach" | "map" | "filter") {
-                                    if let Some(obj) = func.child_by_field_name("object") {
-                                        if obj.kind() == "identifier" {
-                                            let coll_name = &src[obj.byte_range()];
-                                            if is_readdir_callback_files_param(call, coll_name, src)
-                                                || ident_initialized_by_readdir_sync(call, coll_name, src).is_some()
-                                            {
-                                                return true;
-                                            }
+        if matches!(parent.kind(), "arrow_function" | "function_expression")
+            && arrow_first_param_matches(parent, ident, src)
+        {
+            if let Some(call) = parent.parent().and_then(|a| a.parent()) {
+                if call.kind() == "call_expression" {
+                    if let Some(func) = call.child_by_field_name("function") {
+                        if func.kind() == "member_expression" {
+                            let prop = func
+                                .child_by_field_name("property")
+                                .map(|p| &src[p.byte_range()])
+                                .unwrap_or("");
+                            if matches!(prop, "forEach" | "map" | "filter") {
+                                if let Some(obj) = func.child_by_field_name("object") {
+                                    if obj.kind() == "identifier" {
+                                        let coll_name = &src[obj.byte_range()];
+                                        if is_readdir_callback_files_param(call, coll_name, src)
+                                            || ident_initialized_by_readdir_sync(
+                                                call, coll_name, src,
+                                            )
+                                            .is_some()
+                                        {
+                                            return true;
                                         }
                                     }
                                 }
@@ -1924,7 +1925,10 @@ fn ident_is_safe_path_source(sink_node: tree_sitter::Node, ident: &str, src: &st
     // Walk top-level statements + enclosing function body
     let mut cursor = root.walk();
     for child in root.named_children(&mut cursor) {
-        if matches!(child.kind(), "lexical_declaration" | "variable_declaration" | "export_statement") {
+        if matches!(
+            child.kind(),
+            "lexical_declaration" | "variable_declaration" | "export_statement"
+        ) {
             walk_tree(child, src, &mut check_node);
         }
     }
@@ -1970,9 +1974,9 @@ fn path_arg_is_guarded(
                 break;
             }
             if parent.kind() == "if_statement" {
-                let in_consequence = parent
-                    .child_by_field_name("consequence")
-                    .is_some_and(|c| c.start_byte() <= sink_node.start_byte() && sink_node.end_byte() <= c.end_byte());
+                let in_consequence = parent.child_by_field_name("consequence").is_some_and(|c| {
+                    c.start_byte() <= sink_node.start_byte() && sink_node.end_byte() <= c.end_byte()
+                });
                 if in_consequence {
                     if let Some(cond) = parent.child_by_field_name("condition") {
                         if condition_blocks_traversal(cond, src, ident) {
