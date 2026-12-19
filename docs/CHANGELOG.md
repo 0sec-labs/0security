@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Security
+- **BREAKING:** `0security redteam run --config` ran the config's own code on this machine without asking: lifecycle `hooks:` (and `-x`), `strategies: [{script: ...}]` and `requestTransform` script steps ran unsandboxed with no flag, even though the docs and `redteam evals` require `--unsafe-no-isolation` for them. The run now stops with a usage error before any of that code is loaded. Who is affected: configs with hooks, script strategies or a requestTransform script step that ran without the flag. To opt in, run them in a throwaway VM or container and pass `--unsafe-no-isolation` (or `--isolation none`). Other red-team commands that read a config already refused these.
+
 ### Changed
 - SCIM filters accept unquoted comparison values (the form Entra's Learn samples use, for example `externalId eq jyoung`). Automated tests walk the full Okta and Entra provisioning sequences from those vendors' documentation (discovery, filter-before-create, create, PATCH profile and groups, soft-delete and restore, hard delete). Server-mode docs cover Okta and Entra SCIM setup; live tenants are still not verified.
 

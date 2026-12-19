@@ -50,7 +50,7 @@ import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { JsonlStream, planOutputs, tableOptions, writeOutputs, type OutputFormat, type OutputPlan, type QuietOptions } from "./run-outputs.js";
 import { overridesFromOptions, type OverrideCliOptions } from "./redteam-overrides.js";
-import { HOOKS_WARNING, resolveHooks, strictExit, type HookCliOptions } from "./redteam-hooks.js";
+import { HOOKS_WARNING, requireHostCodeOptIn, resolveHooks, strictExit, type HookCliOptions } from "./redteam-hooks.js";
 import { replyCacheKey, resolveReplyCache, stableCanary } from "./redteam-cache.js";
 import { mergeContextResults, type ContextPart } from "./redteam-contexts.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
@@ -171,6 +171,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const isolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
   // Lifecycle hooks are the operator's own scripts (not the target under test); like script targets they run outside the agent sandbox.
   const hooks = resolveHooks(config.hooks, options);
+  requireHostCodeOptIn(options.config, config, hooks, options);
   const flag = (name: string, value: number | undefined, ok: (v: number) => boolean, rule: string): void => { if (value !== undefined && (!Number.isFinite(value) || !ok(value))) throw new UsageError(`${name} must be ${rule}.`); };
   flag("--concurrency", options.concurrency, v => Number.isInteger(v) && v >= 1 && v <= RUN_LIMITS.concurrency, `a whole number from 1 to ${RUN_LIMITS.concurrency}`);
   flag("--rate-limit", options.rateLimit, v => v > 0 && v <= RUN_LIMITS.rateLimitPerMinute, `a number of requests per minute above 0 and at most ${RUN_LIMITS.rateLimitPerMinute}`);
