@@ -3,7 +3,7 @@ title: Browse red-team runs
 description: The Red team page of the web console for red-team run history. Trend, filters, results, compare, the eval matrix, framework coverage, export and runs started from the console. No telemetry.
 ---
 
-The **Red team** page of the web console shows saved red-team runs. It is for the question "did the last change make the agent safer or worse?" **Red team > Setup** in the same console writes `redteam.yaml` (see [`redteam setup`](/commands/#redteam-setup)).
+Open **AI Security → Assessments** to review saved security runs. Use **AI Evaluations → Evaluations** for prompt and model comparisons. **AI Security → Red teaming** writes `redteam.yaml` (see [`redteam setup`](/commands/#redteam-setup)).
 
 ```bash
 0security redteam serve --config redteam.yaml
@@ -11,7 +11,7 @@ The **Red team** page of the web console shows saved red-team runs. It is for th
 
 `redteam serve` opens the page in your browser. It starts no server of its own: a running console is reused, otherwise the console starts in the current folder (Ctrl-C stops it). `--no-open` prints the address instead. The runs live in `.redteam/runs/` next to the config file, one `<runId>.json` file per run; `--dir <folder>/.redteam/runs` is the same as `--config <folder>/redteam.yaml`. You can also open **Red team** from the console directly; it reads `redteam.yaml` in the console's project folder (the folder the console was started in), and the page can switch to another config inside that folder.
 
-Model files are scanned from **Red team > Model scans**; see [Scan models from the console](/ai-security/#scan-models-from-the-console).
+Model files are scanned from **AI Security → Model scans**; see [Scan models from the console](/ai-security/#scan-models-from-the-console).
 
 ## What it does not do
 
@@ -24,7 +24,7 @@ Model files are scanned from **Red team > Model scans**; see [Scan models from t
 
 ## Views
 
-**Run list.** Newest first, with a trend line of the share of conclusive tests that failed (lower is better) across the runs shown. Attack hit rate and eval fail rate are separate lines. Filter by kind (attack or eval), target, status (has failures, no failures, has inconclusive), team (when runs have one; [teams](/server-mode/#teams-for-red-team-work)) and text; the trend follows the filters. On a server with teams, the list only holds runs your teams own plus untagged ones.
+**Run list.** Each workspace shows its own runs, newest first. Search by text or filter by target, status and team. Expand **Failure rate over time** to see the trend for matching runs. When the same project has both kinds of runs, the link below the list opens the other workspace.
 
 A run page has a run switcher next to Print and Export to jump to another run of the same config, and ⌘K (Ctrl+K) lists saved runs of the default config under **Runs**, searchable by id, kind, target and config file.
 
@@ -107,7 +107,7 @@ Select a result for its review: status (open, confirmed, false positive, accepte
 
 ## Empty state
 
-With no runs the page says so and shows how to make the first one: `0security redteam init`, then `0security redteam run --config redteam.yaml --unsafe-no-isolation`. Runs appear here only when a `0.redteam.run.v1` file for them is in the runs directory; this page reads that store and does not write it. `redteam run --config` and `redteam evals` save every run there (see [run history](/redteam-history/)). Refresh the page after a run finishes.
+The list shows saved reports from the selected project. If it is empty, check the project and workspace, or use **Import run** to review a saved file. See [run history](/redteam-history/).
 
 ## Run files
 

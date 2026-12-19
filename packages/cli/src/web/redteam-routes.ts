@@ -238,6 +238,12 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     const { handleRedteamJobsRequest } = await import("./redteam-jobs-routes.js");
     if (await handleRedteamJobsRequest(req, res, url, context)) return true;
   }
+  if (route === "inventory/software" || route === "inventory/crypto") {
+    if (!reading) throw new WebRequestError("Use GET to read the project inventory.", 405);
+    const { projectInventory } = await import("./project-inventory.js");
+    json(res, 200, { report: await projectInventory(context.root, route === "inventory/software" ? "software" : "crypto") });
+    return true;
+  }
   if (route === "model-scans" || route.startsWith("model-scans/")) {
     const { handleModelScanRequest } = await import("./model-scan-routes.js");
     if (await handleModelScanRequest(req, res, url, context)) return true;

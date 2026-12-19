@@ -63,7 +63,7 @@ export function DeleteRunButton({ run, config }: { run: RunMeta; config: string 
       description={`Run ${run.id} and its triage (status, comments) are removed from .redteam/ for good. Findings already sent stay in Findings.`}
       confirmLabel="Delete" destructive pending={remove.isPending} spinner
       error={remove.error ? <p role="alert" className="text-sm text-destructive">{errorText(remove.error)}</p> : null}
-      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setOpen(false); toast({ title: "Run deleted" }); navigate(withConfig("/redteam", config)); } })} />
+      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setOpen(false); toast({ title: "Run deleted" }); navigate(withConfig(run.kind === "attack" ? "/redteam/security" : "/redteam", config)); } })} />
   </>;
 }
 

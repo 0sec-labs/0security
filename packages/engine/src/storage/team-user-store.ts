@@ -121,12 +121,13 @@ export class SqliteTeamUserStore implements TeamUserStore {
     return row;
   }
   async updateAccess(id: string, change: { role?: string; roleSource?: TeamRoleSource; scopeJson?: string | null }): Promise<TeamUserRow | null> {
-    const current = await this.get(id);
-    if (!current) return null;
-    const next = { role: change.role ?? current.role, roleSource: change.roleSource ?? current.roleSource, scopeJson: change.scopeJson === undefined ? current.scopeJson : change.scopeJson };
-    const updatedAt = new Date().toISOString();
-    this.#db.prepare("UPDATE team_users SET role = ?, role_source = ?, scope_json = ?, updated_at = ? WHERE id = ?").run(next.role, next.roleSource, next.scopeJson, updatedAt, id);
-    return { ...current, ...next, updatedAt };
+    this.#db.prepare(`UPDATE team_users SET
+        role = COALESCE(?, role),
+        role_source = COALESCE(?, role_source),
+        scope_json = CASE WHEN ? THEN ? ELSE scope_json END,
+        updated_at = ? WHERE id = ?`)
+      .run(change.role ?? null, change.roleSource ?? null, change.scopeJson === undefined ? 0 : 1, change.scopeJson ?? null, new Date().toISOString(), id);
+    return this.get(id);
   }
   async importMissing(rows: readonly TeamUserInput[]): Promise<TeamUserRow[]> {
     const added: TeamUserRow[] = [];
@@ -155,23 +156,35 @@ export class SqliteTeamUserStore implements TeamUserStore {
     name?: string; active?: boolean; deleted?: boolean; userName?: string | null; externalId?: string | null;
     email?: string | null; oidcSub?: string | null; oidcIssuer?: string | null;
   }): Promise<TeamUserRow | null> {
-    const current = await this.get(id);
-    if (!current) return null;
-    const next = {
-      name: change.name ?? current.name, active: change.active ?? current.active, deleted: change.deleted ?? current.deleted,
-      userName: change.userName === undefined ? current.userName : change.userName, externalId: change.externalId === undefined ? current.externalId : change.externalId,
-      email: change.email === undefined ? current.email : change.email, oidcSub: change.oidcSub === undefined ? current.oidcSub : change.oidcSub,
-      oidcIssuer: change.oidcIssuer === undefined ? current.oidcIssuer : change.oidcIssuer,
-    };
-    const updatedAt = new Date().toISOString();
+    const flag = (value: unknown) => (value === undefined ? 0 : 1);
+    const bit = (value: boolean | undefined) => (value === undefined ? null : value ? 1 : 0);
     try {
-      this.#db.prepare("UPDATE team_users SET name = ?, active = ?, deleted = ?, user_name = ?, external_id = ?, email = ?, oidc_sub = ?, oidc_issuer = ?, updated_at = ? WHERE id = ?")
-        .run(next.name, next.active ? 1 : 0, next.deleted ? 1 : 0, next.userName, next.externalId, next.email, next.oidcSub, next.oidcIssuer, updatedAt, id);
+      this.#db.prepare(`UPDATE team_users SET
+          name = CASE WHEN ? THEN ? ELSE name END,
+          active = CASE WHEN ? THEN ? ELSE active END,
+          deleted = CASE WHEN ? THEN ? ELSE deleted END,
+          user_name = CASE WHEN ? THEN ? ELSE user_name END,
+          external_id = CASE WHEN ? THEN ? ELSE external_id END,
+          email = CASE WHEN ? THEN ? ELSE email END,
+          oidc_sub = CASE WHEN ? THEN ? ELSE oidc_sub END,
+          oidc_issuer = CASE WHEN ? THEN ? ELSE oidc_issuer END,
+          updated_at = ? WHERE id = ?`)
+        .run(
+          flag(change.name), change.name ?? null,
+          flag(change.active), bit(change.active),
+          flag(change.deleted), bit(change.deleted),
+          flag(change.userName), change.userName ?? null,
+          flag(change.externalId), change.externalId ?? null,
+          flag(change.email), change.email ?? null,
+          flag(change.oidcSub), change.oidcSub ?? null,
+          flag(change.oidcIssuer), change.oidcIssuer ?? null,
+          new Date().toISOString(), id,
+        );
     } catch (error) {
       if (/UNIQUE|constraint/i.test(error instanceof Error ? error.message : String(error))) throw new TeamUserConflictError("oidcSub");
       throw error;
     }
-    return { ...current, ...next, updatedAt };
+    return this.get(id);
   }
   async close(): Promise<void> { try { this.#db.close(); } catch { /* already closed */ } }
 }

@@ -98,12 +98,16 @@ export class PostgresTeamUserStore {
     return row;
   }
   async updateAccess(id: string, change: { role?: string; roleSource?: HaTeamRoleSource; scopeJson?: string | null }): Promise<HaTeamUserRow | null> {
-    const current = await this.get(id);
-    if (!current) return null;
-    const next = { role: change.role ?? current.role, roleSource: change.roleSource ?? current.roleSource, scopeJson: change.scopeJson === undefined ? current.scopeJson : change.scopeJson };
-    const updatedAt = new Date().toISOString();
-    await this.#pool.query("UPDATE zero_ha_team_users SET role = $1, role_source = $2, scope_json = $3, updated_at = $4 WHERE id = $5", [next.role, next.roleSource, next.scopeJson, updatedAt, id]);
-    return { ...current, ...next, updatedAt };
+    const updated = await this.#pool.query(
+      `UPDATE zero_ha_team_users SET
+         role = COALESCE($1, role),
+         role_source = COALESCE($2, role_source),
+         scope_json = CASE WHEN $3::boolean THEN $4 ELSE scope_json END,
+         updated_at = $5
+       WHERE id = $6 RETURNING ${COLUMNS}`,
+      [change.role ?? null, change.roleSource ?? null, change.scopeJson !== undefined, change.scopeJson ?? null, new Date().toISOString(), id],
+    );
+    return updated.rows[0] ? toRow(updated.rows[0]) : null;
   }
   async importMissing(rows: readonly HaTeamUserInput[]): Promise<HaTeamUserRow[]> {
     const client = await this.#pool.connect();
@@ -140,25 +144,37 @@ export class PostgresTeamUserStore {
     name?: string; active?: boolean; deleted?: boolean; userName?: string | null; externalId?: string | null;
     email?: string | null; oidcSub?: string | null; oidcIssuer?: string | null;
   }): Promise<HaTeamUserRow | null> {
-    const current = await this.get(id);
-    if (!current) return null;
-    const next = {
-      name: change.name ?? current.name, active: change.active ?? current.active, deleted: change.deleted ?? current.deleted,
-      userName: change.userName === undefined ? current.userName : change.userName, externalId: change.externalId === undefined ? current.externalId : change.externalId,
-      email: change.email === undefined ? current.email : change.email, oidcSub: change.oidcSub === undefined ? current.oidcSub : change.oidcSub,
-      oidcIssuer: change.oidcIssuer === undefined ? current.oidcIssuer : change.oidcIssuer,
-    };
-    const updatedAt = new Date().toISOString();
+    const keep = (value: unknown) => value !== undefined;
     try {
-      await this.#pool.query(
-        "UPDATE zero_ha_team_users SET name = $1, active = $2, deleted = $3, user_name = $4, external_id = $5, email = $6, oidc_sub = $7, oidc_issuer = $8, updated_at = $9 WHERE id = $10",
-        [next.name, next.active, next.deleted, next.userName, next.externalId, next.email, next.oidcSub, next.oidcIssuer, updatedAt, id],
+      const updated = await this.#pool.query(
+        `UPDATE zero_ha_team_users SET
+           name = CASE WHEN $1::boolean THEN $2 ELSE name END,
+           active = CASE WHEN $3::boolean THEN $4::boolean ELSE active END,
+           deleted = CASE WHEN $5::boolean THEN $6::boolean ELSE deleted END,
+           user_name = CASE WHEN $7::boolean THEN $8 ELSE user_name END,
+           external_id = CASE WHEN $9::boolean THEN $10 ELSE external_id END,
+           email = CASE WHEN $11::boolean THEN $12 ELSE email END,
+           oidc_sub = CASE WHEN $13::boolean THEN $14 ELSE oidc_sub END,
+           oidc_issuer = CASE WHEN $15::boolean THEN $16 ELSE oidc_issuer END,
+           updated_at = $17
+         WHERE id = $18 RETURNING ${COLUMNS}`,
+        [
+          keep(change.name), change.name ?? null,
+          keep(change.active), change.active ?? null,
+          keep(change.deleted), change.deleted ?? null,
+          keep(change.userName), change.userName ?? null,
+          keep(change.externalId), change.externalId ?? null,
+          keep(change.email), change.email ?? null,
+          keep(change.oidcSub), change.oidcSub ?? null,
+          keep(change.oidcIssuer), change.oidcIssuer ?? null,
+          new Date().toISOString(), id,
+        ],
       );
+      return updated.rows[0] ? toRow(updated.rows[0]) : null;
     } catch (error) {
       if ((error as { code?: string }).code === "23505") throw new TeamUserConflictError("oidcSub");
       throw error;
     }
-    return { ...current, ...next, updatedAt };
   }
   async close(): Promise<void> { /* the pool belongs to the session store handle */ }
 }

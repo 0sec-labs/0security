@@ -368,7 +368,13 @@ evals:
 
 ### Suggesting prompt variants with your own model
 
-`redteam evals --suggest-prompts N` asks your own [`generation:` model](/ai-security/#tailored-payloads-from-your-own-model) for N rewritten versions (1 to 10) of each template prompt before the run, and runs them as extra prompts next to the original, so the report compares them side by side on the same cases and targets. It is off unless you pass the flag; it never uses a default model or a vendor service, and without a `generation:` block it stops before sending anything.
+In **AI Evaluations → Prompt optimization**, choose **Generate variants**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
+
+Open **Compare variants** when the job finishes. Choose a baseline and candidate. Only unique, conclusive results for the same case and target count. Filter to regressions to see the replies that got worse. **View quality, latency and cost** opens the run overview. A missing price means the cost is unknown.
+
+To keep a suggestion, start from a [prompt file](/prompts/) referenced by the evaluation. **Save candidate** records a version. Confirm **Promote** to change a label. **Roll back** returns a label to its previous version when available. These actions leave the working file unchanged.
+
+`redteam evals --suggest-prompts N` asks your own [`generation:` model](/ai-security/#tailored-payloads-from-your-own-model) for N rewritten versions (1 to 10) of each template prompt before the run, and runs them as extra prompts next to the original, so the report compares them side by side on the same cases and targets. Generation requires this flag or an explicit request in the console. It never uses a default model or a vendor service, and without a `generation:` block it stops before sending anything.
 
 ```bash
 0security redteam evals --config redteam.yaml --suggest-prompts 3
@@ -668,7 +674,7 @@ Use the allowlists to catch a model that strays outside the schema it was given 
 | `meteor` | `value` (text or list), `threshold` (default 0.5), optional `alpha`, `beta`, `gamma` | METEOR with exact and stem matches reaches the threshold (see below) |
 | `similar` | `value` (text or list), `threshold`, `mode` | similarity to a reference reaches the threshold (see below) |
 | `latency` | `value` (milliseconds) | the target replied within it; the runner measures every cell |
-| `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
+| `max-cost` | `value` (US dollars) | the reported or estimated target cost is at or below the limit. Missing costs make this check inconclusive |
 | `finish-reason` | `value`: `stop`, `length`, `tool_calls` or `content_filter` | the model stopped for that reason; inconclusive when the target reports none |
 | `guardrails` | none | no provider guardrail flagged the prompt or the reply (see below); `not-guardrails` expects a block; inconclusive when the target reports no signal |
 | `perplexity` | `value` (1 or more) | the perplexity of the reply is at most `value`; inconclusive without log probabilities |
@@ -1233,13 +1239,19 @@ A `hooks:` block (or `-x file:function`) calls your own Python or Node function 
 
 ## Reading the result
 
+In the console, open **Overview** to compare each target and prompt on pass rate, mean latency and cost per case. Pass rates count conclusive cases. Latency uses measured cases. Compare runs on the same inputs and repeat settings.
+
+A target can report a cost directly. Otherwise, when it returns token usage and a model name, the runner estimates the cost from your configured prices or its built-in table. Cache hits count as zero. A mixed source combines different kinds of costs. Older reports can lack source information. These amounts cover target replies only and exclude judge calls.
+
+A missing price leaves the cost unknown, including when only some turns or attempts have prices. The console shows pricing coverage instead of a partial average.
+
 The report shows each target's tally and a table with one row per prompt and case and one column per target, so two models or two prompt wordings sit side by side. The same data is written to `redteam-eval-results.json` (schema `0.redteam.eval.v1`, with the tool version and config hash); `--results` moves it.
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | every target passed at or above `minPass`, with nothing inconclusive |
 | `1` | a target is below `minPass` because of failed cells |
-| `2` | inconclusive or misconfigured: a target gave no reply, a model-graded check had no judge, a cost was not reported, nothing ran, or the config is invalid |
+| `2` | inconclusive or misconfigured: a target gave no reply, a model-graded check had no judge, a required cost was unavailable, nothing ran, or the config is invalid |
 
 Inconclusive cells count against the pass rate and are never reported as passed. A reply is stored with credential-like text masked, control characters removed and the text cut to 2000 characters; assertions run on the reply as received. A passing eval shows these checks held on these replies, not that the prompt is safe.
 

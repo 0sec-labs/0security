@@ -181,7 +181,7 @@ export function CommandPalette({
 
   const items = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
-      ...WORKSPACE_DESTINATIONS.filter(item => mode !== "ai" || item.to !== "/chats").map(({ to, label, icon }): PaletteAction => ({
+      ...WORKSPACE_DESTINATIONS.filter(item => mode === "appsec" || item.to !== "/chats").map(({ to, label, icon }): PaletteAction => ({
         id: `page-${to.slice(1)}`, group: "Pages", label, icon, href: to,
         meta: to === "/sentinels" ? "Schedules, triggers and profiles" : `Open ${label.toLowerCase()}`,
         keywords: [label, to.slice(1), ...(to === "/sentinels" ? ["automations workflows schedules audit"] : [])],
@@ -190,7 +190,11 @@ export function CommandPalette({
           navigate(`${to}${sessionId && to === "/settings" ? `?session=${encodeURIComponent(sessionId)}&return=${encodeURIComponent(location.pathname)}` : ""}`);
         },
       })),
-      mode === "ai" ? {
+      mode === "security" ? {
+        id: "review-model-scans", group: "Actions", label: "Review model scans",
+        meta: "View project scan history", icon: CapyComposeIcon, keywords: ["models", "files"],
+        href: "/redteam/models", run: () => navigate("/redteam/models"),
+      } : mode === "ai" ? {
         id: "new-evaluation",
         group: "Actions",
         label: "New evaluation",

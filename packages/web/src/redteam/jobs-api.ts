@@ -14,6 +14,7 @@ export interface JobView {
   id: string; kind: JobKind; status: JobStatus; config: string; startedAt: string; endedAt?: string; exitCode?: number; runId?: string;
   unsafeNoIsolation: boolean; needsUnsafe?: boolean;
   /** `--only-failed`: "previous" or a run id. */
+  suggestPrompts?: number;
   onlyFailed?: string;
   /** `--resume`: a run id. */
   resume?: string;
@@ -25,7 +26,7 @@ export interface JobView {
 export interface JobDetail extends JobView { log: string; truncated: boolean }
 export interface JobsResponse { jobs: JobView[]; config: { path: string; exists: boolean; kind: "run" | "evals" } }
 /** onlyFailed and resume are for kind run, one of them at most. */
-export interface Rerun { onlyFailed?: string; resume?: string }
+export interface Rerun { suggestPrompts?: number; onlyFailed?: string; resume?: string }
 export interface StartJob extends Rerun { config?: string; kind: JobKind; unsafeNoIsolation?: boolean; proof?: ProofJob }
 
 export const JOB_LABEL: Record<JobStatus, string> = { running: "Running", passed: "Passed", failed: "Failed", inconclusive: "Inconclusive", error: "Error", cancelled: "Cancelled" };

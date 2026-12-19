@@ -98,6 +98,7 @@ export const queryKeys = {
   redteamDataset: key("redteam-dataset"),
   redteamDatasetHistory: key("redteam-dataset-history"),
   redteamDatasetDiff: key("redteam-dataset-diff"),
+  projectInventory: key("project-inventory"),
   modelScans: key("model-scans"),
   modelScan: key("model-scan"),
   redteamClip: key("redteam-clip"),
