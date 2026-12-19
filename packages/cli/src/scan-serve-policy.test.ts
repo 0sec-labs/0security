@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, resetCoordinatorRateLimits } from "@0/engine/storage";
 import { drainLedgerWithWorkers, parseWorkerCount, runServedBatches, serveCoordinatorOptions, serveFlagWarnings } from "./scan-serve-ledger.js";
 import { unitRecord } from "./scan-unit-results.js";
 import type { BatchOutcome } from "./scan-batches.js";
@@ -10,6 +10,7 @@ import type { BatchOutcome } from "./scan-batches.js";
 const dirs: string[] = [];
 afterEach(() => {
   vi.useRealTimers();
+  resetCoordinatorRateLimits();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -92,12 +93,12 @@ describe("serve mode retry policy", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     const result = await pending;
     expect(stamps).toHaveLength(3);
-    // First retry waits for the provider's 9 s (longer than the 2 s backoff); the second for the 4 s backoff (attempt 2 of a rate-limit streak of 2).
+    // First pause is the provider's 9 s Retry-After; the second is the streak-2 backoff (2 s with this random).
     expect(stamps[1]! - stamps[0]!).toBeGreaterThanOrEqual(9_000);
-    expect(stamps[2]! - stamps[1]!).toBeGreaterThanOrEqual(4_000);
+    expect(stamps[2]! - stamps[1]!).toBeGreaterThanOrEqual(2_000);
     expect(ledger.units(scan.id)[0]!.status).toBe("failed");
     expect(result.retried).toEqual([expect.objectContaining({ attempts: 3, recovered: false })]);
-    expect(logs.some(line => /trying again in 9s/.test(line))).toBe(true);
+    expect(logs.some(line => /every worker waits 9s/.test(line))).toBe(true);
     ledger.close();
   });
 
@@ -113,6 +114,30 @@ describe("serve mode retry policy", () => {
     });
     expect(claims).toHaveLength(2);
     expect(claims[1]! - claims[0]!).toBeGreaterThanOrEqual(1_000);
+    ledger.close();
+  });
+
+  it("pauses every worker's claims when one batch hits a provider rate limit", async () => {
+    const { ledger, scan, batches } = setup(10, 4);
+    const starts = new Map<number, number>();
+    let now = 1_000_000;
+    const coordinator = new LedgerCoordinator(ledger, serveCoordinatorOptions({ batchTimeoutSeconds: 60, maxUnitAttempts: 3 }));
+    await drainLedgerWithWorkers({
+      coordinator, scanId: scan.id, gitHead: "abc", batches, workers: parseWorkerCount("2"), maxRetries: 0, random: () => 0,
+      now: () => now, sleep: async ms => { now += ms; },
+      run: async batch => {
+        starts.set(batch.index, now);
+        if (batch.index === 0) return fail("provider_rate_limit", true, "429 Retry-After: 5");
+        return ok();
+      },
+    });
+    // Batches already in flight may finish; batches claimed after the 429 wait for the shared pause.
+    expect(starts.get(0)).toBeDefined();
+    for (const later of [2, 3]) {
+      expect(starts.get(later)).toBeDefined();
+      expect(starts.get(later)! - starts.get(0)!).toBeGreaterThanOrEqual(5_000);
+    }
+    expect(ledger.units(scan.id, "reviewed").length).toBe(3);
     ledger.close();
   });
 });

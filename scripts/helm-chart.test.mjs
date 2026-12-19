@@ -5,16 +5,58 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const chart = join(dirname(fileURLToPath(import.meta.url)), "..", "deploy", "helm", "zero");
+const inCi = Boolean(process.env.CI);
 const hasHelm = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
-const skip = hasHelm ? false : "helm is not installed";
+const skip = hasHelm ? false : inCi ? false : "helm is not installed";
 
 function template(...args) {
   return spawnSync("helm", ["template", "r", chart, ...args], { encoding: "utf8" });
 }
 
+test("helm is available when CI runs the smoke suite", () => {
+  if (!inCi) return;
+  assert.equal(hasHelm, true, "install helm in the static CI job (see main.yml)");
+});
+
 test("the chart lints", { skip }, () => {
   const lint = spawnSync("helm", ["lint", chart], { encoding: "utf8" });
   assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+});
+
+test("OIDC team config, model endpoint and storage values reach the manifests", { skip }, () => {
+  const out = template(
+    "--set", "model.provider=bedrock",
+    "--set", "model.name=global.anthropic.claude-sonnet-5-5",
+    "--set", "model.awsRegion=eu-central-1",
+    "--set", "model.baseUrl=https://vpce.example",
+    "--set", "persistence.size=50Gi",
+    "--set", "persistence.storageClassName=zero-gp3",
+    "--set", "team.config.workspace.id=security",
+    "--set", "team.config.oidc.issuer=https://identity.example.com",
+    "--set", "team.config.oidc.clientId=client",
+    "--set", "team.config.oidc.clientSecretEnv=ZERO_TEAM_OIDC_SECRET",
+    "--set", "secrets.existingSecret=zero-secrets",
+  );
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /ZERO_SELECTED_PROVIDER\n\s+value: "bedrock"/);
+  assert.match(out.stdout, /ZERO_MODEL\n\s+value: "global\.anthropic\.claude-sonnet-5-5"/);
+  assert.match(out.stdout, /BEDROCK_BASE_URL\n\s+value: "https:\/\/vpce\.example"/);
+  assert.match(out.stdout, /AWS_REGION\n\s+value: "eu-central-1"/);
+  assert.match(out.stdout, /storage: 50Gi/);
+  assert.match(out.stdout, /storageClassName: "zero-gp3"/);
+  assert.match(out.stdout, /ZERO_TEAM_CONFIG/);
+  assert.match(out.stdout, /identity\.example\.com/);
+  assert.match(out.stdout, /kind: ConfigMap/);
+  assert.match(out.stdout, /helm\.sh\/hook: test/);
+});
+
+test("values.example.yaml templates cleanly", { skip }, () => {
+  const example = join(chart, "values.example.yaml");
+  const out = spawnSync("helm", ["template", "zero", chart, "-f", example], { encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /kind: Ingress/);
+  assert.match(out.stdout, /DO_NOT_TRACK/);
+  assert.match(out.stdout, /replicas: 1\n/);
 });
 
 test("the console is one replica with a retained volume and probes", { skip }, () => {

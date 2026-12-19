@@ -11,6 +11,11 @@
  * connects to a checked address (fetchScoped in ../http.ts), so a DNS answer cannot change between the check and the
  * connection. Metadata and link-local addresses are always refused. Internal addresses (isPrivateAddress) are reached only
  * when the user named an internal host: the source itself, or a redirect or realm reached from one.
+ *
+ * When HTTPS_PROXY or HTTP_PROXY applies to a hop (NO_PROXY is honoured, as fetch reads it), the hop goes through that proxy
+ * instead. The proxy resolves the name, so the address cannot be pinned; the same rules are applied to what the URL itself
+ * says: metadata names and metadata or link-local literals (in any spelling the URL parser accepts) are always refused, and
+ * an internal name or literal is reached only from a host the user named that is internal. A note says so once per run.
  */
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
@@ -18,6 +23,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fetchScoped, isPrivateAddress } from "../http.js";
+import { proxyForUrl, proxySettingsFromEnv, redactProxyUrl, type EnvProxySettings } from "../proxy-env.js";
 import { classifyAddress } from "../policy/scoped-target.js";
 import { modelScanRole } from "./scan.js";
 import { signV4, uriEncode } from "./sigv4.js";
@@ -49,6 +55,8 @@ export interface RemoteOptions {
   tempRoot?: string;
   /** Aborts every request; the temporary folder is removed. */
   signal?: AbortSignal;
+  /** Where the one-time proxy note goes. Default: stderr. */
+  onNote?: (text: string) => void;
 }
 export interface RemoteFile { path: string; size: number }
 export interface RemoteDownload {
@@ -190,6 +198,9 @@ export class DownloadSession {
   readonly maxFiles: number;
   readonly metadata: boolean;
   readonly signal?: AbortSignal;
+  readonly #proxy: EnvProxySettings | undefined;
+  readonly #onNote: (text: string) => void;
+  #proxyNoted = false;
   #removed = false;
   /** Origins the user named whose host is internal by its DNS answer. */
   readonly #internalOrigins = new Set<string>();
@@ -202,6 +213,8 @@ export class DownloadSession {
     this.maxFiles = options.maxFiles ?? DEFAULT_REMOTE_LIMITS.maxFiles;
     this.metadata = options.metadata !== false;
     if (options.signal) this.signal = options.signal;
+    this.#proxy = proxySettingsFromEnv(this.env);
+    this.#onNote = options.onNote ?? (text => { process.stderr.write(`${text}\n`); });
     this.dir = mkdtempSync(join(options.tempRoot ?? tmpdir(), "0-modelscan-"));
   }
 
@@ -252,15 +265,35 @@ export class DownloadSession {
     return isInternalHost(url) || this.#internalOrigins.has(url.origin);
   }
 
-  /** One hop. The default transport resolves once, checks every answer and connects to a checked address. */
+  /**
+   * The checks for a hop that goes through the operator's proxy, which resolves the name itself: a metadata name is refused,
+   * and an internal name only when the user named this host or reached it from an internal host they named. A literal
+   * address gets the full address check in fetchScoped (authorizeAddress).
+   */
+  #checkProxiedHost(url: URL, from: URL | undefined): void {
+    const host = bareHost(url);
+    if (METADATA_HOSTS.has(host)) throw new RemoteSourceError(`Refused ${url.host}: it is a metadata host, which is never fetched.`);
+    if (isIP(host) || !from || !isInternalHost(url) || this.isInternalSource(from)) return;
+    throw new RemoteSourceError(`Refused ${url.host}: it is an internal host, and ${from.host}, which sent us there, is not an internal host you named.`);
+  }
+
+  /** One hop. The default transport resolves once, checks every answer and connects to a checked address, or goes through the operator's proxy. */
   #send(url: URL, headers: Record<string, string>, download: boolean, from: URL | undefined): Promise<Response> {
     const timeoutMs = download ? DOWNLOAD_TIMEOUT_MS : METADATA_TIMEOUT_MS;
     const init: RequestInit = { headers, redirect: "manual", signal: this.signalFor(timeoutMs) };
     if (this.fetch) return this.fetch(url.href, init);
+    const proxy = proxyForUrl(url, this.#proxy);
+    if (proxy) {
+      this.#checkProxiedHost(url, from);
+      if (!this.#proxyNoted) {
+        this.#proxyNoted = true;
+        this.#onNote(`Model downloads go through the proxy ${redactProxyUrl(proxy)}. The proxy resolves host names, so the address a name resolves to is not checked or pinned; metadata and link-local addresses written in a URL are still refused.`);
+      }
+    }
     return fetchScoped(url.href, init, {
       baseUrl: url.href, allowPublicNetwork: true, maxRedirects: 0, timeoutMs, maxResponseBytes: Number.MAX_SAFE_INTEGER,
       authorizeAddress: (target, address) => this.#checkAddress(target, address, from),
-      ...(this.lookup ? { lookup: this.lookup } : {}),
+      ...(proxy ? { proxy } : this.lookup ? { lookup: this.lookup } : {}),
     });
   }
 

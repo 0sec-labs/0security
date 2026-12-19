@@ -1,19 +1,34 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { closeAuditLog, closeSiemQueue, listAudit, recordAudit, resolveOsecDbPath, type AuditInput } from "@0/engine/storage";
+import { closeAuditLog, closeSiemQueue, listAudit, recordAudit, resolveOsecDbPath, type AuditInput, type AuditLogStore } from "@0/engine/storage";
 import { getSettings } from "../state/settings-store.js";
 
 /**
  * Local append-only audit log of privileged actions. Nothing is written until the dashboard calls
- * configureAudit(dbPath), so tests and tools that reach handlers never touch the operator's real database.
- * Details carry key names and non-secret old/new values only; recordAudit whitelists and redacts again.
+ * configureAudit(dbPath) or configureAudit(store), so tests and tools that reach handlers never touch the
+ * operator's real database. Details carry key names and non-secret old/new values only; recordAudit and the
+ * store redact again. A shared AuditLogStore (HA) shares the chain across replicas; SQLite stays the default.
  */
 let auditDbPath: string | undefined;
-/** `undefined` selects the default control database, `null` turns auditing off. */
-export function configureAudit(dbPath?: string | null): void { auditDbPath = dbPath === null ? undefined : resolveOsecDbPath(dbPath); }
-/** The database the audit log currently writes to; undefined while auditing is off. */
+let auditStore: AuditLogStore | undefined;
+/** `undefined` selects the default control database, `null` turns auditing off. Pass an AuditLogStore for HA. */
+export function configureAudit(dbPathOrStore?: string | null | AuditLogStore): void {
+  if (dbPathOrStore && typeof dbPathOrStore === "object") {
+    auditStore = dbPathOrStore;
+    auditDbPath = undefined;
+    return;
+  }
+  auditStore = undefined;
+  auditDbPath = dbPathOrStore === null ? undefined : resolveOsecDbPath(dbPathOrStore);
+}
+/** The SQLite database the audit log currently writes to; undefined while auditing is off or using a shared store. */
 export function currentAuditDbPath(): string | undefined { return auditDbPath; }
-export function audit(event: AuditInput): void { if (auditDbPath) recordAudit(event, { dbPath: auditDbPath }); }
+/** The shared audit store when HA is configured; undefined for the SQLite path. */
+export function currentAuditStore(): AuditLogStore | undefined { return auditStore; }
+export function audit(event: AuditInput): void {
+  if (auditStore) { void auditStore.append(event); return; }
+  if (auditDbPath) recordAudit(event, { dbPath: auditDbPath });
+}
 
 export interface AuditCaller { engineRequest: boolean; teamEnabled?: boolean; displayName?: string; userId?: string }
 export function auditActor(caller: AuditCaller): string {
@@ -117,7 +132,7 @@ export function setAuditSinkStatus(read: (() => unknown) | undefined): void { si
 let siemHealth: (() => unknown) | undefined;
 export function setSiemHealth(read: (() => unknown) | undefined): void { siemHealth = read; }
 
-export function handleAuditLogRequest(path: string, method: string, query: URLSearchParams, caller: { teamEnabled: boolean; role?: string; permissions?: readonly string[] }): { status: number; data: unknown } | null {
+export async function handleAuditLogRequest(path: string, method: string, query: URLSearchParams, caller: { teamEnabled: boolean; role?: string; permissions?: readonly string[] }): Promise<{ status: number; data: unknown } | null> {
   if (path !== "audit-log" && path !== "siem-health") return null;
   if (method !== "GET") return { status: 405, data: { error: "Use GET." } };
   if (caller.teamEnabled && !(caller.permissions ? caller.permissions.includes("audit.read") : caller.role === "owner")) return { status: 403, data: { code: "owner_required", error: "Your role cannot read the audit log." } };
@@ -125,14 +140,19 @@ export function handleAuditLogRequest(path: string, method: string, query: URLSe
     // 200 with the health when the push runs; 404 when it is not configured or not licensed, so a monitor can tell.
     return siemHealth ? { status: 200, data: siemHealth() } : { status: 404, data: { code: "siem_off", error: "The SIEM push is not running on this server (ZERO_SIEM_CONFIG is unset or the license does not include siem-push)." } };
   }
-  if (!auditDbPath) return { status: 200, data: { events: [], nextBefore: null } };
+  if (!auditStore && !auditDbPath) return { status: 200, data: { events: [], nextBefore: null } };
   const limit = Number(query.get("limit")); const before = Number(query.get("before"));
-  const page = listAudit({ ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}), ...(Number.isFinite(before) && before > 0 ? { before } : {}), q: query.get("q") ?? "" }, { dbPath: auditDbPath });
+  const queryOpts = { ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}), ...(Number.isFinite(before) && before > 0 ? { before } : {}), q: query.get("q") ?? "" };
+  const page = auditStore ? await auditStore.list(queryOpts) : listAudit(queryOpts, { dbPath: auditDbPath });
   return { status: 200, data: { ...page, ...(sinkStatus ? { sink: sinkStatus() } : {}), ...(siemHealth ? { siem: siemHealth() } : {}) } };
 }
 
 /** The reset replaced the database file: drop the stale handle, then log the reset as the first event of the fresh log. */
 export function auditDatabaseReset(seed: string, caller: AuditCaller): void {
+  if (auditStore) {
+    audit({ actor: auditActor(caller), action: "database.reset", subject: "local database", detail: { seed } });
+    return;
+  }
   if (!auditDbPath) return;
   closeAuditLog(auditDbPath);
   closeSiemQueue(auditDbPath);

@@ -142,7 +142,7 @@ export async function handleWebConsoleApiRequest(
     if (refreshMetrics) { json(res, refreshMetrics.status, refreshMetrics.data); return true; }
     const metrics = handleMetricsRequest(path, method, requestUrl.searchParams, !team?.auth.enabled || member?.role === "owner");
     if (metrics) { json(res, metrics.status, metrics.data); return true; }
-    const auditLog = handleAuditLogRequest(path, method, requestUrl.searchParams, { teamEnabled: team?.auth.enabled === true, ...(member?.role ? { role: member.role, permissions: member.permissions } : {}) });
+    const auditLog = await handleAuditLogRequest(path, method, requestUrl.searchParams, { teamEnabled: team?.auth.enabled === true, ...(member?.role ? { role: member.role, permissions: member.permissions } : {}) });
     if (auditLog) { json(res, auditLog.status, auditLog.data); return true; }
     const webhooks = await handleOutboundWebhookRequest(path, method, input, requestUrl.searchParams, { teamEnabled: team?.auth.enabled === true, ...(member?.role ? { role: member.role } : {}) });
     if (webhooks) { json(res, webhooks.status, webhooks.data); return true; }

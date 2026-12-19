@@ -52,12 +52,12 @@ describe("team user store", () => {
   it("stores a teammate added at run time, so it survives a restart", async () => {
     const restore = applyTestLicense(["rbac"]); onTestFinished(restore);
     const { auth } = await start();
-    auth.addMember({ id: "cy", name: "Cy", role: "editor", passwordHash: hash });
+    await auth.addMember({ id: "cy", name: "Cy", role: "editor", passwordHash: hash });
     auth.closeStore();
     const again = ((await start())).auth;
     expect(again.lookupUser("cy")).toMatchObject({ displayName: "Cy", role: "editor" });
     expect((await again.login({ userId: "cy", password: "correct horse battery" })).user.userId).toBe("cy");
-    expect(() => again.addMember({ id: "cy", name: "Other", role: "viewer", passwordHash: hash })).toThrow("already exists");
+    await expect(again.addMember({ id: "cy", name: "Other", role: "viewer", passwordHash: hash })).rejects.toThrow("already exists");
   });
 
   it("holds up to five accounts on the free tier and refuses a sixth with a message that names the number, the feature and the docs page", async () => {
@@ -66,13 +66,13 @@ describe("team user store", () => {
     table.close();
     const { auth } = await start();
     expect(auth.memberCount()).toBe(5); expect(auth.atMemberLimit()).toBe(true);
-    expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow(/up to 5 accounts.*`rbac`.*docs\.0\.security\/server-mode/);
+    await expect(auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).rejects.toThrow(/up to 5 accounts.*`rbac`.*docs\.0\.security\/server-mode/);
     const restore = applyTestLicense(["rbac"], { seats: 6 });
     try {
       expect(auth.atMemberLimit()).toBe(false);
-      expect(auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash }).userId).toBe("late");
+      expect((await auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).userId).toBe("late");
       expect(auth.atMemberLimit()).toBe(true);
-      expect(() => auth.addMember({ id: "later", name: "Later", role: "viewer", passwordHash: hash })).toThrow("all 6 seats");
+      await expect(auth.addMember({ id: "later", name: "Later", role: "viewer", passwordHash: hash })).rejects.toThrow("all 6 seats");
     } finally { restore(); }
     expect(auth.atMemberLimit()).toBe(true);
   });
@@ -91,7 +91,7 @@ describe("team user store", () => {
       expect(user.role).toBe(role); expect(user.roleName).toBe(role);
     }
     expect(auth.members().map(user => [user.userId, user.role])).toEqual(roles.map((role, i) => [`old-${i}`, role]));
-    expect(() => auth.addMember({ id: "sixth", name: "Sixth", role: "viewer", passwordHash: hash })).toThrow(/`rbac`/);
+    await expect(auth.addMember({ id: "sixth", name: "Sixth", role: "viewer", passwordHash: hash })).rejects.toThrow(/`rbac`/);
     expect(auth.memberCount()).toBe(5);
     // Refusing the sixth changed nothing for the others: no account was disabled, removed or re-roled, also after a restart.
     auth.closeStore();

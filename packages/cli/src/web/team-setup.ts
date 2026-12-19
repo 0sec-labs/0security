@@ -107,7 +107,7 @@ export class TeamSetupService {
       // The lock is shared with `0 config set team add-user`; CAS also catches external manual edits.
       if (auth.configurationDigest() !== baseline || configDigest(readPrivateConfig(this.configPath)) !== baseline) throw new TeamAuthError("Workspace configuration changed during this update", 409);
       renameSync(tempPath, this.configPath);
-      const added = auth.addMember(member);
+      const added = await auth.addMember(member);
       audit({ actor: auditActor({ engineRequest: false, teamEnabled: true, displayName: actor.displayName }), action: "user.created", subject: added.userId, detail: { id: added.userId, role: added.roleName, source: "local" } });
       return { user: added };
     } catch (error) {
@@ -137,8 +137,8 @@ export class TeamSetupService {
         workspace: { id: randomUUID(), name: data.workspaceName },
         users: [{ id: data.userId, name: data.displayName, role: "owner", passwordHash: await hashTeamPassword(data.password) }],
       };
-      const sessions = this.options.currentAuth().sessionStoreFactory?.();
-      const auth = new TeamAuth({ config, origin: this.options.origin(), ...(sessions ? { sessions } : {}) });
+      const shared = this.options.currentAuth().sessionStoreFactory?.();
+      const auth = new TeamAuth({ config, origin: this.options.origin(), ...(shared ?? {}) });
       const session = await auth.login({ userId: data.userId, password: data.password });
       const paths = isolatedTeamPaths(config.workspace.id, this.stateRoot);
       mkdirSync(dirname(this.configPath), { recursive: true, mode: 0o700 });

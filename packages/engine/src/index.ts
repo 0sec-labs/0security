@@ -17,6 +17,7 @@ export {
   isPrivateAddress,
   isAllowedLocalOrigin,
 } from "./http.js";
+export { noProxyMatches, proxyForUrl, proxySettingsFromEnv, redactProxyUrl, type EnvProxySettings } from "./proxy-env.js";
 export {
   validateCyberAccessProgram,
   createRuntime,

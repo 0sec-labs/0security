@@ -61,24 +61,24 @@ describe("console audit wiring", () => {
 });
 
 describe("GET audit-log", () => {
-  it("pages, filters, and restricts team mode to owners", () => {
+  it("pages, filters, and restricts team mode to owners", async () => {
     for (let i = 0; i < 3; i++) audit({ actor: "system", action: i === 1 ? "mcp.delete" : "a", subject: `s${i}` });
     const solo = { teamEnabled: false };
-    const page = handleAuditLogRequest("audit-log", "GET", new URLSearchParams("limit=2"), solo)!;
+    const page = (await handleAuditLogRequest("audit-log", "GET", new URLSearchParams("limit=2"), solo))!;
     expect((page.data as { events: unknown[]; nextBefore: number }).events).toHaveLength(2);
-    expect((handleAuditLogRequest("audit-log", "GET", new URLSearchParams("q=mcp"), solo)!.data as { events: unknown[] }).events).toHaveLength(1);
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "member" })).toMatchObject({ status: 403, data: { code: "owner_required" } });
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true })).toMatchObject({ status: 403 });
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "owner" })!.status).toBe(200);
-    expect(handleAuditLogRequest("audit-log", "POST", new URLSearchParams(), solo)!.status).toBe(405);
-    expect(handleAuditLogRequest("other", "GET", new URLSearchParams(), solo)).toBeNull();
+    expect(((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams("q=mcp"), solo))!.data as { events: unknown[] }).events).toHaveLength(1);
+    expect(await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "member" })).toMatchObject({ status: 403, data: { code: "owner_required" } });
+    expect(await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true })).toMatchObject({ status: 403 });
+    expect((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), { teamEnabled: true, role: "owner" }))!.status).toBe(200);
+    expect((await handleAuditLogRequest("audit-log", "POST", new URLSearchParams(), solo))!.status).toBe(405);
+    expect(await handleAuditLogRequest("other", "GET", new URLSearchParams(), solo)).toBeNull();
   });
-  it("adds the SIEM sink counters only while a sink runs", () => {
+  it("adds the SIEM sink counters only while a sink runs", async () => {
     audit({ actor: "system", action: "a" });
     const solo = { teamEnabled: false };
-    expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), solo)!.data).not.toHaveProperty("sink");
+    expect((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), solo))!.data).not.toHaveProperty("sink");
     setAuditSinkStatus(() => ({ label: "https://siem.example.net", sent: 4, dropped: 1 }));
-    try { expect(handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), solo)!.data).toMatchObject({ sink: { sent: 4, dropped: 1 } }); }
+    try { expect((await handleAuditLogRequest("audit-log", "GET", new URLSearchParams(), solo))!.data).toMatchObject({ sink: { sent: 4, dropped: 1 } }); }
     finally { setAuditSinkStatus(undefined); }
   });
 });

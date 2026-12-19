@@ -70,21 +70,62 @@ export const FILTERS = {
   caseInsensitiveAttribute: 'Username eq "john"',
   oktaUserLookup: 'userName eq "test.user@okta.local"',
   entraExternalId: 'externalId eq "jyoung"',
+  /** Entra sample without quotes around the comparison value (Learn tutorial example 1). */
+  entraExternalIdUnquoted: "externalId eq jyoung",
   entraGroupName: 'displayName eq "Test SCIMv2"',
   entraWorkEmail: 'emails[type eq "work"].value',
 } as const;
 
 /** Entra ID request shapes (docs: Tutorial: develop a SCIM endpoint for user provisioning). */
 export const ENTRA = {
+  /** Create-user body from the Learn tutorial (enterprise extension and roles are ignored). */
+  createUser: {
+    schemas: ["urn:ietf:params:scim:schemas:core:2.0:User", "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],
+    externalId: "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+    userName: "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+    active: true,
+    emails: [{ primary: true, type: "work", value: "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com" }],
+    meta: { resourceType: "User" },
+    name: { formatted: "givenName familyName", familyName: "familyName", givenName: "givenName" },
+    roles: [],
+  },
+  /** Multi-valued and single-valued attribute updates in one PATCH. */
+  updateUserAttributes: {
+    schemas: [PATCH],
+    Operations: [
+      { op: "Replace", path: 'emails[type eq "work"].value', value: "updatedEmail@microsoft.com" },
+      { op: "Replace", path: "name.familyName", value: "updatedFamilyName" },
+      { op: "Replace", path: "displayName", value: "givenName updatedFamilyName" },
+    ],
+  },
+  renameUser: {
+    schemas: [PATCH],
+    Operations: [{ op: "Replace", path: "userName", value: "5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com" }],
+  },
   disableUser: { Operations: [{ op: "Replace", path: "active", value: false }], schemas: [PATCH] },
   disableUserWithStringBoolean: { Operations: [{ op: "Replace", path: "active", value: "False" }], schemas: [PATCH] },
+  reactivateUser: { Operations: [{ op: "Replace", path: "active", value: "True" }], schemas: [PATCH] },
   addMember: { schemas: [PATCH], Operations: [{ op: "Add", path: "members", value: [{ $ref: null, value: "f648f8d5ea4e4cd38e9c" }] }] },
   removeMember: { schemas: [PATCH], Operations: [{ op: "Remove", path: "members", value: [{ $ref: null, value: "f648f8d5ea4e4cd38e9c" }] }] },
+  renameGroup: { schemas: [PATCH], Operations: [{ op: "Replace", path: "displayName", value: "updatedDisplayName" }] },
 };
 
 /** Okta request shapes (docs: SCIM 2.0 protocol, Okta Outbound SCIM). */
 export const OKTA = {
+  createUser: {
+    schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+    userName: "test.user@okta.local",
+    name: { givenName: "Test", familyName: "User" },
+    emails: [{ primary: true, value: "test.user@okta.local", type: "work" }],
+    displayName: "Test User",
+    active: true,
+  },
+  updateProfile: {
+    schemas: [PATCH],
+    Operations: [{ op: "replace", value: { displayName: "Test User Updated", name: { givenName: "Test", familyName: "Updated" } } }],
+  },
   deactivateUser: { schemas: [PATCH], Operations: [{ op: "replace", value: { active: false } }] },
+  reactivateUser: { schemas: [PATCH], Operations: [{ op: "replace", value: { active: true } }] },
   removeThenAddMember: {
     schemas: [PATCH],
     Operations: [

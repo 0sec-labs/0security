@@ -1,7 +1,8 @@
 import { lookup } from "node:dns/promises";
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpRequest, type IncomingMessage, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 import { Readable, Transform, pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
@@ -21,6 +22,12 @@ export interface ScopedHttpPolicy {
   authorizeAddress?: (url: URL, address: string) => void;
   /** Replaces DNS (tests). Called once per hop; its answer is checked and connected to, never looked up again. */
   lookup?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  /**
+   * Send through this forward proxy (an http:// or https:// URL): a CONNECT tunnel for https, an absolute-URI request for
+   * http. The proxy resolves the host, so nothing is looked up here and only a literal address reaches authorizeAddress;
+   * the caller checks host names itself. Absent: connect directly to a checked address.
+   */
+  proxy?: string;
 }
 
 const privateNetworks = new BlockList();
@@ -158,6 +165,7 @@ async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /**
  * Check every hop and DNS answer, then connect using that exact address.
+ * With `policy.proxy` the hop goes through that proxy instead and only literal addresses are checked.
  * No shared dispatcher, proxy, DNS cache, or TLS override is installed.
  * Redirects are manual unless explicitly requested; response bodies are streamed
  * with a decoded-byte ceiling and one deadline through DNS, headers and body.
@@ -179,6 +187,7 @@ async function fetchScopedInternal(
       !Number.isSafeInteger(maxRedirects) || maxRedirects < 0) {
     throw new Error("Invalid scoped HTTP timeout, body limit, or redirect limit");
   }
+  const proxy = policy.proxy === undefined ? undefined : parseProxyUrl(policy.proxy);
   let url = authorizeHttpUrl(input, policy);
   let method = (init.method ?? "GET").toUpperCase();
   let body = init.body;
@@ -199,24 +208,26 @@ async function fetchScopedInternal(
       url = authorizeHttpUrl(url.href, policy);
       const hostname = url.hostname.replace(/^\[|\]$/g, "");
       const literalFamily = isIP(hostname);
+      // Through a proxy the proxy resolves the name; only a literal address can be checked here.
       const addresses = literalFamily
         ? [{ address: hostname, family: literalFamily }]
-        : await abortable(policy.lookup ? policy.lookup(hostname) : lookup(hostname, { all: true }), signal);
-      if (!addresses.length) throw new Error("DNS returned no addresses");
+        : proxy ? [] : await abortable(policy.lookup ? policy.lookup(hostname) : lookup(hostname, { all: true }), signal);
+      if (!addresses.length && !proxy) throw new Error("DNS returned no addresses");
       for (const address of addresses) authorizeAddress(url, address.address, policy);
       await abortable(Promise.resolve(policy.beforeRequest?.(url.href)), signal);
       // Approval/authority may have changed while DNS or the rate limiter waited.
       authorizeHttpUrl(url.href, policy);
       for (const address of addresses) authorizeAddress(url, address.address, policy);
       signal.throwIfAborted();
-      const pinned = addresses[0];
       const request = new Request(url, {
         ...init, method, body, headers, signal,
         ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
       } as RequestInit);
-      const response = await new Promise<IncomingMessage>((resolve, reject) => {
-        const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-        const outgoing = send({
+      let response: IncomingMessage;
+      if (proxy) response = await sendThroughProxy(url, proxy, request, signal);
+      else {
+        const pinned = addresses[0]!;
+        response = await issue(url.protocol === "https:" ? httpsRequest : httpRequest, {
           protocol: url.protocol,
           port: url.port || undefined,
           path: url.pathname + url.search,
@@ -229,17 +240,8 @@ async function fetchScopedInternal(
           family: pinned.family,
           // Connect to the literal approved address. Host and TLS identity stay
           // bound to the original URL, without a runtime-dependent DNS callback.
-        }, resolve);
-        outgoing.once("error", reject);
-        outgoing.once("upgrade", (_response, socket) => {
-          socket.destroy();
-          reject(new Error("HTTP protocol upgrades are not supported"));
-        });
-        if (request.body) {
-          const source = Readable.fromWeb(request.body as import("node:stream/web").ReadableStream);
-          pipeline(source, outgoing, error => { if (error) reject(error); });
-        } else outgoing.end();
-      });
+        } as RequestOptions, request);
+      }
       activeResponse = response;
       const status = response.statusCode!;
       const isRedirect = [301, 302, 303, 307, 308].includes(status);
@@ -318,6 +320,96 @@ async function fetchScopedInternal(
     finish();
     throw error;
   }
+}
+
+/** Send one request and wait for the response head; the request body (if any) is streamed. */
+function issue(send: typeof httpRequest, options: RequestOptions, request: Request): Promise<IncomingMessage> {
+  return new Promise<IncomingMessage>((resolve, reject) => {
+    const outgoing = send(options, resolve);
+    outgoing.once("error", reject);
+    outgoing.once("upgrade", (_response, socket) => {
+      socket.destroy();
+      reject(new Error("HTTP protocol upgrades are not supported"));
+    });
+    if (request.body) {
+      const source = Readable.fromWeb(request.body as import("node:stream/web").ReadableStream);
+      pipeline(source, outgoing, error => { if (error) reject(error); });
+    } else outgoing.end();
+  });
+}
+
+function parseProxyUrl(raw: string): URL {
+  let proxy: URL;
+  try { proxy = new URL(raw); } catch { throw new Error("The proxy URL in HTTPS_PROXY/HTTP_PROXY is not a valid URL"); }
+  if (proxy.protocol !== "http:" && proxy.protocol !== "https:") {
+    throw new Error(`Proxy protocol ${proxy.protocol} is not supported; use an http:// or https:// proxy URL`);
+  }
+  return proxy;
+}
+
+const proxyAuthorization = (proxy: URL): Record<string, string> => proxy.username || proxy.password
+  ? { "proxy-authorization": `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}` }
+  : {};
+
+const isBun = (): boolean => typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
+
+/** Bun's node:http cannot send CONNECT; its fetch takes the proxy itself. The body stays encoded, as on the direct path. */
+async function sendThroughBunFetch(url: URL, proxy: URL, request: Request, signal: AbortSignal): Promise<IncomingMessage> {
+  const response = await fetch(url, {
+    method: request.method, headers: request.headers, body: request.body, signal, redirect: "manual",
+    proxy: proxy.href, decompress: false, ...(request.body ? { duplex: "half" } : {}),
+  } as RequestInit);
+  const rawHeaders: string[] = [];
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, key) => { rawHeaders.push(key, value); headers[key] = value; });
+  const stream = response.body ? Readable.fromWeb(response.body as import("node:stream/web").ReadableStream) : Readable.from([]);
+  return Object.assign(stream, { statusCode: response.status, statusMessage: response.statusText, headers, rawHeaders }) as unknown as IncomingMessage;
+}
+
+/** Open a CONNECT tunnel to the URL's host and port through the proxy. */
+function connectTunnel(url: URL, proxy: URL, signal: AbortSignal): Promise<Socket> {
+  const authority = `${url.hostname}:${url.port || 443}`;
+  return new Promise<Socket>((resolve, reject) => {
+    const send = proxy.protocol === "https:" ? httpsRequest : httpRequest;
+    const outgoing = send({
+      protocol: proxy.protocol, hostname: proxy.hostname.replace(/^\[|\]$/g, ""), port: proxy.port || undefined,
+      method: "CONNECT", path: authority, headers: { host: authority, ...proxyAuthorization(proxy) }, signal, agent: false,
+    });
+    outgoing.once("connect", (response, socket, head) => {
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`The proxy refused the tunnel to ${authority} (HTTP ${response.statusCode})`));
+        return;
+      }
+      if (head.length) socket.unshift(head);
+      resolve(socket as Socket);
+    });
+    outgoing.once("error", reject);
+    outgoing.end();
+  });
+}
+
+/**
+ * One hop through the operator's proxy. https: a CONNECT tunnel, then TLS end to end with the target (the certificate is
+ * checked against the URL's host). http: the request goes to the proxy with the absolute URL as its target.
+ */
+async function sendThroughProxy(url: URL, proxy: URL, request: Request, signal: AbortSignal): Promise<IncomingMessage> {
+  if (isBun()) return sendThroughBunFetch(url, proxy, request, signal);
+  const headers = { ...Object.fromEntries(request.headers), host: url.host };
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.protocol === "https:") {
+    const tunnel = await connectTunnel(url, proxy, signal);
+    return issue(httpsRequest, {
+      hostname, port: url.port || 443, path: url.pathname + url.search, method: request.method, headers, signal,
+      createConnection: () => tlsConnect({ socket: tunnel, host: hostname, ...(isIP(hostname) ? {} : { servername: hostname }), ALPNProtocols: ["http/1.1"] }),
+    } as RequestOptions, request);
+  }
+  const target = new URL(url.href);
+  target.hash = "";
+  return issue(proxy.protocol === "https:" ? httpsRequest : httpRequest, {
+    protocol: proxy.protocol, hostname: proxy.hostname.replace(/^\[|\]$/g, ""), port: proxy.port || undefined,
+    path: target.href, method: request.method, headers: { ...headers, ...proxyAuthorization(proxy) }, signal, agent: false,
+  }, request);
 }
 
 export interface HttpResponse {

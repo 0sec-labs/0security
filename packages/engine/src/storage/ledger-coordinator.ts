@@ -31,9 +31,11 @@ export type ClaimRequest = {
   nowMs?: number;
 };
 
-export type ClaimRefusal = "no_pending" | "all_leased" | "budget_exhausted" | "budget_reserved";
+export type ClaimRefusal = "no_pending" | "all_leased" | "budget_exhausted" | "budget_reserved" | "rate_limited";
 
-export type ClaimOutcome = { claim: ClaimResponse; reason?: undefined } | { claim: null; reason: ClaimRefusal };
+export type ClaimOutcome =
+  | { claim: ClaimResponse; reason?: undefined; retryAfterMs?: undefined }
+  | { claim: null; reason: ClaimRefusal; /** Remaining pause when reason is rate_limited. */ retryAfterMs?: number };
 
 export type ClaimResponse = {
   batch: number;
@@ -83,6 +85,12 @@ export type BatchResultInput = {
   failureCause?: string;
   /** The failure is final (not transient, or the worker used up its retries): park the units as `failed` now instead of re-queuing them. */
   permanent?: boolean;
+  /**
+   * How long the provider asked this worker to wait after a rate limit (ms). When `failureCause` is
+   * `provider_rate_limit`, the coordinator hands out no new claim until at least this long has passed, so every
+   * worker that shares the account slows down together.
+   */
+  retryAfterMs?: number;
   /** Optional echo of the batch's unit ids; must equal the lease's when present. */
   unitIds?: readonly string[];
   findings?: unknown;
@@ -138,6 +146,35 @@ export const MAX_RESULT_FINDINGS = 500;
 export const MAX_RESULT_FINDINGS_BYTES = 1_000_000;
 export const MAX_RESULT_UNIT_IDS = 10_000;
 const MAX_FAILURE_CAUSE_CHARS = 200;
+/** Longest a shared rate-limit pause may hold claims (matches the per-request Retry-After cap). */
+export const MAX_RATE_LIMIT_PAUSE_MS = 120_000;
+const BASE_RATE_LIMIT_PAUSE_MS = 1_000;
+
+/** Typed cause workers send for a 429; also matches a cleaned free-text cause that starts with it. */
+export function isProviderRateLimitCause(cause: string | undefined): boolean {
+  return cause === "provider_rate_limit" || /^provider_rate_limit\b/i.test(cause ?? "");
+}
+
+/** Pause length for streak `n` (1 = first rate limit): 1 s, 2 s, 4 s … capped, without jitter so every worker agrees. */
+export function rateLimitPauseMs(streak: number, askedMs?: number): number {
+  const n = Math.max(1, Math.floor(streak));
+  const backoff = Math.min(MAX_RATE_LIMIT_PAUSE_MS, BASE_RATE_LIMIT_PAUSE_MS * 2 ** Math.max(0, n - 1));
+  const asked = askedMs !== undefined && Number.isFinite(askedMs) ? Math.max(0, Math.min(MAX_RATE_LIMIT_PAUSE_MS, Math.round(askedMs))) : 0;
+  return Math.max(backoff, asked);
+}
+
+/**
+ * Shared across every LedgerCoordinator in this process: the HTTP claim/result routes open a fresh coordinator per
+ * request, so the pause must not live on one instance. A coordinator restart clears it; a new 429 sets it again.
+ */
+const rateLimitUntilByScan = new Map<string, number>();
+const rateLimitStreakByScan = new Map<string, number>();
+
+/** Clear shared rate-limit pauses (tests). */
+export function resetCoordinatorRateLimits(): void {
+  rateLimitUntilByScan.clear();
+  rateLimitStreakByScan.clear();
+}
 
 /** Match runBatches: available pool up to the per-batch ceiling. */
 function batchBudget(available: number, ceiling: number): number {
@@ -183,6 +220,9 @@ function validateResultShape(result: BatchResultInput): void {
     bad("costUsd must be a finite number >= 0.");
   }
   if (result.threadId !== undefined && (typeof result.threadId !== "string" || result.threadId.length > 200)) bad("threadId is invalid.");
+  if (result.retryAfterMs !== undefined && (typeof result.retryAfterMs !== "number" || !Number.isFinite(result.retryAfterMs) || result.retryAfterMs < 0 || result.retryAfterMs > MAX_RATE_LIMIT_PAUSE_MS)) {
+    bad(`retryAfterMs must be a finite number from 0 to ${MAX_RATE_LIMIT_PAUSE_MS}.`);
+  }
   for (const [name, list] of [["notOpenedUnitIds", result.notOpenedUnitIds], ["unitIds", result.unitIds]] as const) {
     if (list === undefined) continue;
     if (!Array.isArray(list) || list.length > MAX_RESULT_UNIT_IDS || list.some(id => typeof id !== "string")) bad(`${name} must be a list of unit ids.`);
@@ -229,6 +269,25 @@ export class LedgerCoordinator {
 
   get ledger(): CoverageLedger {
     return this.#ledger;
+  }
+
+  /** When claims for this scan may resume after a shared rate-limit pause (0 when none). */
+  rateLimitUntilMs(scanId: string): number {
+    return rateLimitUntilByScan.get(scanId) ?? 0;
+  }
+
+  /** Note a rate limit reported by a worker: no new claim until the pause ends. */
+  noteRateLimit(scanId: string, nowMs: number, askedMs?: number): number {
+    const streak = (rateLimitStreakByScan.get(scanId) ?? 0) + 1;
+    rateLimitStreakByScan.set(scanId, streak);
+    const pause = rateLimitPauseMs(streak, askedMs);
+    const until = nowMs + pause;
+    rateLimitUntilByScan.set(scanId, Math.max(rateLimitUntilByScan.get(scanId) ?? 0, until));
+    return pause;
+  }
+
+  #clearRateLimit(scanId: string): void {
+    rateLimitStreakByScan.set(scanId, 0);
   }
 
   /** Failed attempts so far: unit_results rows that neither reviewed the unit nor merely skipped it. */
@@ -310,6 +369,12 @@ export class LedgerCoordinator {
       }
       if ((pinned || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
         throw new CoordinatorError(`Worker git HEAD ${input.gitHead} does not match scan ${scan.gitHead}.`, 409);
+      }
+
+      // A worker that hit a 429 pauses every claim for this scan, so remote workers on one account slow down together.
+      const pausedUntil = rateLimitUntilByScan.get(input.scanId) ?? 0;
+      if (pausedUntil > nowMs) {
+        return { claim: null, reason: "rate_limited", retryAfterMs: pausedUntil - nowMs };
       }
 
       const live = this.#ledger.activeLeases(input.scanId);
@@ -472,6 +537,10 @@ export class LedgerCoordinator {
         if (result.reviewed) {
           const skipped = new Set(result.notOpenedUnitIds ?? []);
           marked = this.#ledger.reviveAsReviewed(input.scanId, open.filter(id => !skipped.has(id)), result.threadId, now).length > 0;
+          this.#clearRateLimit(input.scanId);
+        } else if (isProviderRateLimitCause(result.failureCause) || isProviderRateLimitCause(cleanCause(result.failureCause))) {
+          // A late 429 still slows every worker on the account; the units are already someone else's or pending.
+          this.noteRateLimit(input.scanId, nowMs, result.retryAfterMs);
         }
         return { accepted: "late", lease: expired, unitsMarkedReviewed: marked };
       }
@@ -492,11 +561,15 @@ export class LedgerCoordinator {
         const opened = this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => !skipped.has(id)), { status: "reviewed", ...thread }, now);
         unitsMarkedReviewed = opened.length > 0;
         this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...thread }, now);
+        this.#clearRateLimit(input.scanId);
       } else if (pinned?.unitResults) {
         this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds, { status: "pending", reason: cleanCause(result.failureCause), ...thread }, now);
       } else {
         const cause = cleanCause(result.failureCause);
         this.#requeueOrPark(input.scanId, lease, "failed", cause, "thread failed", result.threadId, nowMs, result.permanent === true);
+        if (isProviderRateLimitCause(cause) || isProviderRateLimitCause(result.failureCause)) {
+          this.noteRateLimit(input.scanId, nowMs, result.retryAfterMs);
+        }
       }
       if (pinned?.unitResults) this.#ledger.appendUnitResults(pinned.unitResults);
       return { accepted: "complete", lease: completed.lease, unitsMarkedReviewed };

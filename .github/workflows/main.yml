@@ -165,6 +165,14 @@ jobs:
           # docs:check compares pinned script digests with the files at the release tag.
           fetch-tags: true
       - uses: ./.github/actions/setup-ci
+      # Helm chart and EKS Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs).
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.16.4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
       - name: Fetch the shared build
         id: shared-build
         continue-on-error: true

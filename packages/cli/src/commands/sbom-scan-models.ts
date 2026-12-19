@@ -208,7 +208,7 @@ export async function runScanModelsSource(path: string, options: ScanModelsOptio
   }
   const signals = [deps.signal, deadline === undefined ? undefined : AbortSignal.timeout(Math.max(1, deadline - Date.now()))].filter((item): item is AbortSignal => item !== undefined);
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
-  const common = { ...(deps.fetch ? { fetch: deps.fetch } : {}), env: deps.env ?? process.env, maxBytes, metadata: options.metadata !== false, ...(signal ? { signal } : {}) };
+  const common = { ...(deps.fetch ? { fetch: deps.fetch } : {}), env: deps.env ?? process.env, onNote: deps.err, maxBytes, metadata: options.metadata !== false, ...(signal ? { signal } : {}) };
   let download: RemoteDownload;
   let view: ScanView;
   try {

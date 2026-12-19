@@ -41,7 +41,7 @@ import { findTeamConfigPath, handleTeamSetupRequest, TeamSetupService } from "..
 import { TeamAuth, TeamAuthError } from "../web/team-auth.js";
 import { CollaborationService } from "../web/collaboration.js";
 import { scopeFilterFor, scopedRouteDenied } from "../web/findings-scope.js";
-import { SCIM_BASE, handleScimRequest } from "../web/scim-routes.js";
+import { SCIM_BASE, handleScimRequest, useSharedScimCounters } from "../web/scim-routes.js";
 import { authorizeTeamApi, handleTeamRequest, assertTeamConsoleMutation } from "../web/team-web.js";
 import { isTeamSsoRoute } from "../web/team-sso-routes.js";
 import { handleTeamPresenceStream } from "../web/team-presence-stream.js";
@@ -64,7 +64,7 @@ import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
-import { listAudit, TeamUserTable, type AuditSink } from "@0/engine/storage";
+import { listAudit, SqliteTeamUserStore, type AuditSink } from "@0/engine/storage";
 import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "../web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signedWebhookTriggerId } from "../web/signed-webhook.js";
 
@@ -200,8 +200,9 @@ export function registerDashboardCommand(program: Command): void {
       const publicOrigin = serverMode && publicUrl ? new URL(publicUrl).origin : origin;
       // Sessions live in memory on one server. With a shared database they live there, so any replica can read them.
       const haSessions = serverMode ? await openHaSessionStore(process.env) : null;
-      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store } : {}) });
-      if (haSessions) teamAuth.sessionStoreFactory = () => haSessions.store;
+      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters } : {}) });
+      if (haSessions) teamAuth.sessionStoreFactory = () => ({ sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters });
+      if (haSessions) useSharedScimCounters(teamAuth, haSessions.counters);
       let serverGuard: ServerModeGuard | undefined;
       let generatedAccess: { path?: string; token: string } | undefined;
       if (serverMode) {
@@ -214,7 +215,7 @@ export function registerDashboardCommand(program: Command): void {
           accessToken = secret.token;
           if (secret.generated) generatedAccess = secret;
         } else if (configured) console.error(chalk.yellow("  Team sign-in is configured, so the access token is ignored."));
-        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore } : {}) });
+        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore, counters: haSessions.counters } : {}) });
       }
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
@@ -240,12 +241,14 @@ export function registerDashboardCommand(program: Command): void {
       let collaboration = teamAuth.enabled ? new CollaborationService({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory!, "collaboration"), resolveSession: sessionId => teamAuth.resolveSessionId(sessionId) }) : undefined;
       // Never recover another live host's database while opening a second UI.
       assertLocalEngineAvailable(opts.dbPath);
-      configureAudit(opts.dbPath);
+      configureAudit(haSessions ? haSessions.audit : opts.dbPath);
       // Outbound webhooks: nothing is sent until the owner adds a subscription under Settings > Notifications > Webhooks.
       configureOutboundWebhooks(new OutboundWebhookDispatcher(new OutboundWebhookStore(homeStateDir()), new DeliveryLog(homeStateDir()), { warn: line => console.error(chalk.yellow(`  ${line}`)) }));
-      // Team accounts live in the server database. Users in the team file are imported once; the database wins afterwards.
+      // Team accounts live in the server database (or the shared HA database). Users in the team file are imported once; the database wins afterwards.
       if (teamAuth.enabled) {
-        const accounts = await teamAuth.attachStore(new TeamUserTable(opts.dbPath));
+        const accounts = haSessions
+          ? await teamAuth.attachStore(haSessions.teamUsers, haSessions.scim)
+          : await teamAuth.attachStore(new SqliteTeamUserStore(opts.dbPath));
         if (accounts.imported > 0) console.error(chalk.dim(`  Imported ${accounts.imported} team account${accounts.imported === 1 ? "" : "s"} from the team file into the server database.`));
       }
       // Optional SIEM push (ZERO_AUDIT_SINK_URL, environment only). A refused setting stops the start: a feed the operator thinks is on must not be silently off.
@@ -380,6 +383,7 @@ export function registerDashboardCommand(program: Command): void {
           activate: async prepared => {
             if (consoleGateway.hasActiveTurns() || workflows.hasActiveWork()) throw new TeamAuthError("Finish active work before creating a team workspace.", 409);
             const nextHandshake = createBackendHandshake(prepared.dbPath, capabilities);
+            if (haSessions) useSharedScimCounters(prepared.auth, haSessions.counters);
             const next = await buildServices(prepared.auth, prepared.dbPath, prepared.stateDir, nextHandshake.serverInstanceId);
             let nextBackends: BackendConnectionRegistry | undefined;
             let nextUnregister: (() => void) | undefined;
@@ -396,7 +400,7 @@ export function registerDashboardCommand(program: Command): void {
               stopHostReconnect?.();
               await localProviderSessions.dispose();
               modelBackends.dispose(); backends.dispose(); unregisterLocalEngine?.();
-              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
+              services = next; teamAuth = prepared.auth; teamDirectory = prepared.stateDir; opts.dbPath = prepared.dbPath; configureAudit(haSessions ? haSessions.audit : opts.dbPath); collaboration = nextCollaboration; localHandshake = nextHandshake; backends = nextBackends; modelBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake }); localProviderSessions = new LocalProviderSessions({ registry: modelRegistry }); unregisterLocalEngine = nextUnregister;
               ({ skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = next); engine = next.engine; findingsAccess = nextAccess; findingsRead = nextRead; serviceAccounts = nextServiceAccounts;
               startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
               stopHostReconnect = watchManagedHosts();

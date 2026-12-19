@@ -38,7 +38,7 @@ async function fixture(extra: Partial<TeamConfig> = {}) {
   servers.push(server);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const token = auth.scim!.createToken("test idp").token;
+  const token = (await auth.scim!.createToken("test idp")).token;
   const call = (method: string, path: string, body?: unknown, bearer: string | null = token): Promise<Reply> => new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = request({ host: "127.0.0.1", port, path: `${SCIM_BASE}${path}`, method, headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(payload ? { "Content-Type": "application/scim+json" } : {}) } }, res => {
@@ -61,7 +61,7 @@ describe("SCIM with the scim license", () => {
     expect(none.json).toMatchObject({ schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], status: "401" });
     expect((await call("GET", "/Users", undefined, "scim_wrong")).status).toBe(401);
     expect((await call("GET", "/Users")).status).toBe(200);
-    auth.scim!.revokeToken(auth.scim!.listTokens()[0]!.id);
+    await auth.scim!.revokeToken((await auth.scim!.listTokens())[0]!.id);
     expect((await call("GET", "/Users", undefined, token)).status).toBe(401);
     expect(listAudit({ q: "scim.auth_failed" }, { dbPath }).events.length).toBeGreaterThanOrEqual(3);
   });
@@ -78,43 +78,43 @@ describe("SCIM with the scim license", () => {
     const now = 1_000_000;
     const addresses: string[] = [];
     for (let i = 0; i < THROTTLE_MAX_ENTRIES * 3; i++) addresses.push(i % 2 === 0 ? `10.${(i >> 8) & 255}.${i & 255}.${(i >> 4) & 255}` : `2001:db8:${(i >> 8).toString(16)}:${(i & 255).toString(16)}::${i.toString(16)}`);
-    for (const address of addresses) throttle.fail(address, now);
-    expect(throttle.size).toBeLessThanOrEqual(THROTTLE_MAX_ENTRIES);
-    expect(throttle.size).toBeGreaterThan(THROTTLE_MAX_ENTRIES / 2);
+    for (const address of addresses) await throttle.fail(address, now);
+    expect(await throttle.size()).toBeLessThanOrEqual(THROTTLE_MAX_ENTRIES);
+    expect(await throttle.size()).toBeGreaterThan(THROTTLE_MAX_ENTRIES / 2);
     // The most recent addresses are still tracked; the oldest were forgotten.
-    for (let k = 0; k < 10; k++) throttle.fail(addresses.at(-1)!, now);
-    expect(throttle.retryAfter(addresses.at(-1)!, now)).toBeGreaterThan(0);
-    expect(throttle.retryAfter(addresses[0]!, now)).toBe(0);
+    for (let k = 0; k < 10; k++) await throttle.fail(addresses.at(-1)!, now);
+    expect(await throttle.retryAfter(addresses.at(-1)!, now)).toBeGreaterThan(0);
+    expect(await throttle.retryAfter(addresses[0]!, now)).toBe(0);
   });
 
-  it("forgets expired entries first, and a throttled address stays throttled until its window ends", () => {
+  it("forgets expired entries first, and a throttled address stays throttled until its window ends", async () => {
     const throttle = new FailureThrottle(5);
-    for (let i = 0; i < 10; i++) throttle.fail("203.0.113.9", 0);
-    expect(throttle.retryAfter("203.0.113.9", 1_000)).toBeGreaterThan(0);
-    expect(throttle.retryAfter("203.0.113.9", 61_000)).toBe(0);
-    for (let i = 0; i < 4; i++) throttle.fail(`198.51.100.${i}`, 0);
-    throttle.fail("192.0.2.1", 120_000); // the older rows have expired and go first
-    expect(throttle.size).toBe(1);
-    throttle.clear("192.0.2.1");
-    expect(throttle.size).toBe(0);
+    for (let i = 0; i < 10; i++) await throttle.fail("203.0.113.9", 0);
+    expect(await throttle.retryAfter("203.0.113.9", 1_000)).toBeGreaterThan(0);
+    expect(await throttle.retryAfter("203.0.113.9", 61_000)).toBe(0);
+    for (let i = 0; i < 4; i++) await throttle.fail(`198.51.100.${i}`, 0);
+    await throttle.fail("192.0.2.1", 120_000); // the older rows have expired and go first
+    expect(await throttle.size()).toBe(1);
+    await throttle.clear("192.0.2.1");
+    expect(await throttle.size()).toBe(0);
   });
 
-  it("treats one IPv6 /64 as one client, and an IPv4-mapped address as its IPv4 address", () => {
+  it("treats one IPv6 /64 as one client, and an IPv4-mapped address as its IPv4 address", async () => {
     expect(throttleKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(throttleKey("2001:0db8:0001:0002::1"));
     expect(throttleKey("2001:db8:1:3::1")).not.toBe(throttleKey("2001:db8:1:2::1"));
     expect(throttleKey("::ffff:203.0.113.7")).toBe("203.0.113.7");
     expect(throttleKey("fe80::1%eth0")).toBe(throttleKey("fe80::2"));
     expect(throttleKey("::1").length).toBeLessThanOrEqual(64);
     const throttle = new FailureThrottle();
-    for (let i = 0; i < 12; i++) throttle.fail(`2001:db8:1:2:${i.toString(16)}::${i.toString(16)}`, 0);
-    expect(throttle.size).toBe(1);
-    expect(throttle.retryAfter("2001:db8:1:2::ffff", 0)).toBeGreaterThan(0);
+    for (let i = 0; i < 12; i++) await throttle.fail(`2001:db8:1:2:${i.toString(16)}::${i.toString(16)}`, 0);
+    expect(await throttle.size()).toBe(1);
+    expect(await throttle.retryAfter("2001:db8:1:2::ffff", 0)).toBeGreaterThan(0);
   });
 
   it("bounds the table in the real handler, and still throttles one address", async () => {
     const { call, auth } = await fixture();
     for (let i = 0; i < 12; i++) await call("GET", "/Users", undefined, `scim_bad${i}`);
-    expect(throttleSize(auth)).toBe(1);
+    expect(await throttleSize(auth)).toBe(1);
     expect((await call("GET", "/Users", undefined, "scim_bad")).status).toBe(429);
   });
 
@@ -387,7 +387,7 @@ describe("SCIM with the scim license", () => {
       ]) { expect(reply.status).toBe(409); expect(reply.json.detail).toContain("manage users"); stays(); }
       const group = (await f.call("GET", `/Groups/${f.gid}`)).json;
       expect(group).toMatchObject({ displayName: "sec-admins", members: [{ value: f.boss }] });
-      expect(f.auth.scim!.getGroup(f.gid)?.memberIds).toEqual([f.boss]);
+      expect((await f.auth.scim!.getGroup(f.gid))?.memberIds).toEqual([f.boss]);
     });
 
     it("allows it when another account can still manage users", async () => {
@@ -396,6 +396,97 @@ describe("SCIM with the scim license", () => {
       expect((await f.call("PATCH", `/Groups/${f.gid}`, { Operations: [{ op: "Remove", path: "members", value: [{ value: f.boss }] }] })).status).toBe(200);
       expect(f.auth.lookupUser(f.boss)?.roleName).toBe("viewer");
     });
+  });
+});
+
+describe("SCIM IdP lifecycle simulations", () => {
+  beforeEach(() => { restore = applyTestLicense(["scim", "rbac"]); });
+
+  it("walks the Okta provisioning sequence: discover, filter, create, update, group push, deactivate, reactivate", async () => {
+    const { call, auth } = await fixture();
+    // Discovery: Okta reads capability documents before the first user sync.
+    expect((await call("GET", "/ServiceProviderConfig")).json.patch.supported).toBe(true);
+    expect((await call("GET", "/ResourceTypes")).json.Resources.map((type: { id: string }) => type.id)).toEqual(["User", "Group"]);
+
+    // Lookup before create: empty ListResponse, then create, then the same filter returns the user.
+    const lookup = `/Users?filter=${encodeURIComponent(FILTERS.oktaUserLookup)}&startIndex=1&count=100`;
+    expect((await call("GET", lookup)).json).toMatchObject({ totalResults: 0, Resources: [], schemas: ["urn:ietf:params:scim:api:messages:2.0:ListResponse"] });
+    const created = await call("POST", "/Users", OKTA.createUser);
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({ userName: "test.user@okta.local", displayName: "Test User", active: true, emails: [{ value: "test.user@okta.local" }] });
+    const id = created.json.id as string;
+    expect((await call("GET", lookup)).json.totalResults).toBe(1);
+    expect(auth.lookupUser(id)?.roleName).toBe("viewer");
+
+    // Profile push: replace without a path (Okta habit).
+    expect((await call("PATCH", `/Users/${id}`, OKTA.updateProfile)).json.displayName).toBe("Test User Updated");
+
+    // Group push: create, add the user, rename, then remove-and-add style membership change.
+    const other = (await call("POST", "/Users", user("other.okta"))).json.id as string;
+    const group = await call("POST", "/Groups", { schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"], displayName: "sec-triage", members: [{ value: id }] });
+    expect(group.status).toBe(201);
+    const gid = group.json.id as string;
+    expect(auth.lookupUser(id)?.roleName).toBe("triager");
+    await call("PATCH", `/Groups/${gid}`, { ...OKTA.removeThenAddMember, Operations: [{ op: "remove", path: `members[value eq "${id}"]` }, { op: "add", path: "members", value: [{ value: other, display: "other.okta" }] }] });
+    expect(auth.lookupUser(id)?.roleName).toBe("viewer");
+    expect(auth.lookupUser(other)?.roleName).toBe("triager");
+    expect((await call("PATCH", `/Groups/${gid}`, OKTA.renameGroup)).json.displayName).toBe("Test SCIMv2");
+
+    // Deactivate keeps the user listed as inactive; reactivate restores console access.
+    expect((await call("PATCH", `/Users/${id}`, OKTA.deactivateUser)).json.active).toBe(false);
+    expect(auth.lookupUser(id)).toBeNull();
+    expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
+    expect((await call("PATCH", `/Users/${id}`, OKTA.reactivateUser)).json.active).toBe(true);
+    expect(auth.lookupUser(id)).not.toBeNull();
+  });
+
+  it("walks the Entra provisioning sequence: filter by externalId, create, PATCH attributes, groups, soft-delete, restore", async () => {
+    const { call, auth } = await fixture();
+    // Entra queries by the joining attribute before create (quoted and unquoted forms from the Learn samples).
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(FILTERS.entraExternalId)}`)).json.totalResults).toBe(0);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(FILTERS.entraExternalIdUnquoted)}`)).json.totalResults).toBe(0);
+
+    const created = await call("POST", "/Users", ENTRA.createUser);
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({
+      userName: ENTRA.createUser.userName,
+      externalId: ENTRA.createUser.externalId,
+      emails: [{ value: ENTRA.createUser.emails[0]!.value, type: "work", primary: true }],
+      active: true,
+    });
+    // Client-chosen id and enterprise extension attributes are not echoed as stored fields.
+    expect(created.json.id).toMatch(/^scim-/);
+    expect(created.json).not.toHaveProperty("roles");
+    const id = created.json.id as string;
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(1);
+
+    // Attribute updates: email path filter, displayName, then joining-property rename.
+    const updated = await call("PATCH", `/Users/${id}`, ENTRA.updateUserAttributes);
+    expect(updated.json).toMatchObject({ displayName: "givenName updatedFamilyName", emails: [{ value: "updatedEmail@microsoft.com", type: "work", primary: true }] });
+    const renamed = await call("PATCH", `/Users/${id}`, ENTRA.renameUser);
+    expect(renamed.json.userName).toBe("5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com");
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`userName eq "${renamed.json.userName}"`)}`)).json.totalResults).toBe(1);
+
+    // Groups: create without members, list with excludedAttributes=members, Add/Remove, rename.
+    const member = (await call("POST", "/Users", user("entra-member", { externalId: "member-ext" }))).json.id as string;
+    const group = await call("POST", "/Groups", { schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"], displayName: "sec-triage", members: [] });
+    const gid = group.json.id as string;
+    expect((await call("GET", `/Groups/${gid}?excludedAttributes=members`)).json).not.toHaveProperty("members");
+    expect((await call("GET", `/Groups?excludedAttributes=members&filter=${encodeURIComponent('displayName eq "sec-triage"')}`)).json.Resources[0]).not.toHaveProperty("members");
+    expect((await call("PATCH", `/Groups/${gid}`, { ...ENTRA.addMember, Operations: [{ op: "Add", path: "members", value: [{ $ref: null, value: member }] }] })).json.members.map((m: { value: string }) => m.value)).toEqual([member]);
+    expect(auth.lookupUser(member)?.roleName).toBe("triager");
+    expect((await call("PATCH", `/Groups/${gid}`, { ...ENTRA.removeMember, Operations: [{ op: "Remove", path: "members", value: [{ value: member }] }] })).json.members).toEqual([]);
+    expect(auth.lookupUser(member)?.roleName).toBe("viewer");
+    expect((await call("PATCH", `/Groups/${gid}`, ENTRA.renameGroup)).json.displayName).toBe("updatedDisplayName");
+
+    // Soft-delete (active false) keeps the user listed; string-boolean True restores; DELETE hard-deletes.
+    expect((await call("PATCH", `/Users/${id}`, ENTRA.disableUserWithStringBoolean)).json.active).toBe(false);
+    expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(1);
+    expect((await call("PATCH", `/Users/${id}`, ENTRA.reactivateUser)).json.active).toBe(true);
+    expect((await call("DELETE", `/Users/${id}`)).status).toBe(204);
+    expect((await call("GET", `/Users/${id}`)).status).toBe(404);
+    expect((await call("GET", `/Users?filter=${encodeURIComponent(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json.totalResults).toBe(0);
   });
 });
 
@@ -477,7 +568,7 @@ describe("SCIM past the license grace period", () => {
     const call = (method: string, path: string, body?: unknown) => handleTeamRequest({ method, headers: { cookie }, socket: { remoteAddress: "127.0.0.1" } } as never, new URL(`/api/team/${path}`, origin), f.auth, {} as never, {} as never, async () => body);
     expect(((await call("GET", "scim-tokens"))!.data as { tokens: unknown[] }).tokens).toHaveLength(1);
     await expect(call("POST", "scim-tokens", { name: "new" })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("expired") });
-    const id = f.auth.scim!.listTokens()[0]!.id;
+    const id = (await f.auth.scim!.listTokens())[0]!.id;
     expect((await call("DELETE", `scim-tokens/${id}`))!.status).toBe(200);
     expect((await f.call("GET", "/Users")).status).toBe(401);
   });

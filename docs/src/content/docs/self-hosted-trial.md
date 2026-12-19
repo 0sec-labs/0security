@@ -44,7 +44,7 @@ helm install zero deploy/helm/zero -n zero \
   --set model.name=eu.anthropic.claude-sonnet-5-5 \
   --set model.awsRegion=eu-central-1
 helm test zero -n zero
-kubectl port-forward svc/zero-zero 48123:80 -n zero
+kubectl port-forward svc/zero 48123:80 -n zero
 ```
 
 The chart default volume (20Gi) is below the 30 GB minimum. Telemetry is on by default; add `DO_NOT_TRACK=1` under `extraEnv`. More values: [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
