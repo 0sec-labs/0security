@@ -11,16 +11,27 @@
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { ConfigError, cosineDense, createEmbedder, createOpenAiCompatibleJudge, DEFAULT_EMBEDDINGS_ENV, judgeConfigFromEnv, lexicalSimilarity, refusalMatch, getQualityRubric, llmJudge, parseConfigText, resolveRubric, RUBRICS, QUALITY_RUBRICS, usageFromTokens, type EvalSendResult, type EvalTargetRun, type JudgeModel, type LlmRubric } from "@0/engine";
+import { METRIC_NAME, readScriptCheck, ConfigError, cosineDense, createEmbedder, createOpenAiCompatibleJudge, DEFAULT_EMBEDDINGS_ENV, judgeConfigFromEnv, lexicalSimilarity, refusalMatch, getQualityRubric, llmJudge, parseConfigText, resolveRubric, RUBRICS, QUALITY_RUBRICS, usageFromTokens, type EvalSendResult, type EvalTargetRun, type JudgeModel, type LlmRubric } from "@0/engine";
 import { defaultRunDeps, type RunDeps } from "../commands/redteam-run.js";
 import { runRedteamEvals } from "../commands/redteam-evals.js";
 import { runRedteamConfigured } from "../commands/redteam-config-run.js";
-import type { ConfigInput, EmbeddingsInput, RefusalResult, SimilarityOptions, SimilarityResult, EvalRunResult, FunctionTarget, FunctionTargetReply, JudgeModelInput, JudgeOptions, JudgeResult, JudgeRubric, RedteamConfig, RedteamRunResult, RunEvalsOptions, RunRedteamOptions } from "./types.js";
+import type { VerifierOptions, VerifierAssertion, ConfigInput, EmbeddingsInput, RefusalResult, SimilarityOptions, SimilarityResult, EvalRunResult, FunctionTarget, FunctionTargetReply, JudgeModelInput, JudgeOptions, JudgeResult, JudgeRubric, RedteamConfig, RedteamRunResult, RunEvalsOptions, RunRedteamOptions } from "./types.js";
 
 export type * from "./types.js";
 
 /** The version of this API's contract; it follows the release version (see the semver note in types.ts). */
 export const API_VERSION = 1;
+
+/** Build a named assertion without loading any code. Relative files resolve at evaluation time. */
+export function verifier(name: string, file: string, options: VerifierOptions = {}): VerifierAssertion {
+  if (typeof name !== "string" || !METRIC_NAME.test(name)) throw new TypeError("verifier: use a metric name of up to 64 letters, digits and underscores, starting with a letter or underscore.");
+  const { function: fn = "check", threshold = 0.5, config } = options;
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new TypeError("verifier: threshold must be a number from 0 to 1.");
+  const check: VerifierAssertion = { type: "script", file, function: fn, metric: name, threshold, ...(config !== undefined ? { config } : {}) };
+  const { problems } = readScriptCheck({ ...check }, "check");
+  if (problems.length) throw new TypeError(problems.map(([key, message]) => `verifier.${key}: ${message}`).join("; "));
+  return structuredClone(check);
+}
 
 const INLINE_CONFIG = "(inline config).yaml";
 const RESULTS_FILE = "(api results).json";

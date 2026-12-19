@@ -5,7 +5,7 @@
  * value is escaped and control characters are replaced.
  */
 import type { EvalCell } from "./run.js";
-import { flakyLines, METRIC_HEADER, metricRows, repeatMark, type EvalResults } from "./report.js";
+import { failureReason, flakyLines, METRIC_HEADER, metricRows, repeatMark, type EvalResults } from "./report.js";
 
 const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"'`]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" })[ch]!);
 // eslint-disable-next-line no-control-regex
@@ -25,10 +25,6 @@ code,pre{font:13px/1.45 ui-monospace,Menlo,monospace}pre{background:#f6f6f6;padd
 
 const mark = (cell: EvalCell | undefined): string => (cell ? `<span class="${cell.status}">${cell.status === "pass" ? "pass" : cell.status === "fail" ? "FAIL" : "inconclusive"}</span>${cell.score !== undefined ? ` <span class="note">${cell.score.toFixed(2)}</span>` : ""}${cell.repeat ? ` <span class="${cell.repeat.flaky ? "flaky" : "note"}">${esc(repeatMark(cell))}</span>` : ""}` : "-");
 
-function reason(cell: EvalCell): string {
-  return cell.note ?? cell.assertions.filter(a => a.status !== "pass").map(a => `${a.type}: ${a.detail}`).join("; ");
-}
-
 /** The report as one HTML document. */
 export function renderEvalHtml(results: EvalResults): string {
   const names = results.targets.map(t => t.target);
@@ -41,7 +37,7 @@ export function renderEvalHtml(results: EvalResults): string {
   }
   const bad = results.cells.filter(c => c.status !== "pass");
   const detail = (cell: EvalCell): string => `<details${cell.status === "fail" ? " open" : ""}><summary><span class="${cell.status}">${esc(cell.status)}</span> ${esc(cell.target)} / ${esc(cell.prompt)} / ${esc(cell.case)} <span class="note">(${cell.repeat ? `${esc(repeatMark(cell))} attempts passed, ` : ""}${esc(ms(cell.latencyMs))}${cell.retries ? `, ${cell.retries} retr${cell.retries === 1 ? "y" : "ies"}` : ""}${cell.cached ? ", cached" : ""})</span></summary>
-<p>${esc(clip(reason(cell) || "no reason recorded", REASON_CAP))}</p>${cell.reply !== undefined ? `<pre>${esc(clip(cell.reply, REPLY_CAP))}</pre>` : `<p class="note">The target gave no reply.</p>`}${cell.attempts ? `<ol class="note">${cell.attempts.map(a => `<li><span class="${a.status}">${esc(a.status)}</span>${a.score !== undefined ? ` ${a.score.toFixed(2)}` : ""}${a.reason ? `: ${esc(clip(a.reason, 200))}` : ""}</li>`).join("")}</ol>` : ""}</details>`;
+<p>${esc(clip(failureReason(cell) || "no reason recorded", REASON_CAP))}</p>${cell.reply !== undefined ? `<pre>${esc(clip(cell.reply, REPLY_CAP))}</pre>` : `<p class="note">The target gave no reply.</p>`}${cell.attempts ? `<ol class="note">${cell.attempts.map(a => `<li><span class="${a.status}">${esc(a.status)}</span>${a.score !== undefined ? ` ${a.score.toFixed(2)}` : ""}${a.reason ? `: ${esc(clip(a.reason, 200))}` : ""}</li>`).join("")}</ol>` : ""}</details>`;
   const exit = results.exitCode === 0 ? "every target passed at or above the threshold" : results.exitCode === 1 ? "a target is below the threshold" : "inconclusive; an inconclusive cell is never counted as a pass";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prompt eval report</title><style>${CSS}</style></head><body>
 <h1>Prompt eval report</h1>

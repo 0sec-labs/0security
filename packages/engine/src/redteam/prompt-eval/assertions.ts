@@ -162,6 +162,8 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
   }
 }
 
+// A negated check retains its positive score for diagnostics. Only its verdict earns credit.
+const credit = (r: AssertionResult): number => r.status !== "pass" ? 0 : r.type.startsWith("not-") ? 1 : (r.score ?? 1);
 /** The weight of one result: 1 unless the assertion set another. */
 const weightOf = (r: AssertionResult): number => r.weight ?? 1;
 
@@ -179,8 +181,7 @@ export function combine(results: readonly AssertionResult[], threshold?: number)
     return counted.some(r => r.status === "inconclusive") ? "inconclusive" : "pass";
   }
   const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
-  const value = (r: AssertionResult, unknown: number): number => r.status === "inconclusive" ? unknown : r.score !== undefined && r.status === "pass" ? r.score : r.status === "pass" ? 1 : 0;
-  const best = counted.reduce((sum, r) => sum + weightOf(r) * value(r, 1), 0) / total;
+  const best = counted.reduce((sum, r) => sum + weightOf(r) * (r.status === "inconclusive" ? 1 : credit(r)), 0) / total;
   if (best < threshold) return "fail";
   if (counted.some(r => r.status === "inconclusive")) return "inconclusive";
   return "pass";
@@ -191,5 +192,5 @@ export function caseScore(results: readonly AssertionResult[]): number | undefin
   const counted = results.filter(r => weightOf(r) > 0);
   if (!counted.length || counted.some(r => r.status === "inconclusive")) return undefined;
   const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
-  return counted.reduce((sum, r) => sum + weightOf(r) * (r.status === "pass" ? (r.score ?? 1) : 0), 0) / total;
+  return counted.reduce((sum, r) => sum + weightOf(r) * credit(r), 0) / total;
 }

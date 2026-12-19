@@ -28,6 +28,29 @@ print(results.exit_code)  # 0 pass, 1 below the threshold, 2 inconclusive
 
 Documentation: https://docs.0.security/python/
 
+## Write a verifier
+
+Save this function as `routing.py` in your project.
+
+```python
+def check(output, context):
+    return output == context["config"]["queue"]
+```
+
+Run the test from the project directory with a CLI that supports isolated script checks.
+
+```python
+from zerosecurity import assert_eval, verifier
+
+route = verifier("ticket_route", "routing.py", config={"queue": "access"})
+result = assert_eval("access", route, base_dir=".")
+assert result.assertions[0].metric == "ticket_route"
+```
+
+The CLI resolves the file relative to `base_dir`. The SDK temporarily writes the test config there and removes
+it after grading. Reuse the same mapping in a case’s `assert` list with `run_evals`. For numeric scores,
+set `threshold` on `verifier` (default 0.5).
+
 ## Development
 
 ```sh

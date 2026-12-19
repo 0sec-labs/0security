@@ -10,6 +10,7 @@ The `0security` Python package runs [prompt evals](/prompt-evals/) and red-team 
 | `run_evals(config, targets=...)` | `0security redteam evals --config` | `EvalResults`, with `exit_code` |
 | `run_redteam(config, targets=...)` | `0security redteam run --config` | `RedteamResults`, with `exit_code` |
 | `check(reply, checks, input=, context=)` | grading one recorded reply (`--model-outputs`) | `CheckResult` |
+| `verifier(name, file, ...)` | a named script check | An assertion dict for `check`, `assert_eval` or `run_evals` |
 | `judge(reply, rubric, input=, reference=)` | one model-graded check | `Verdict`: `passed`, `score`, `reason` |
 | `assert_eval(reply, checks, input=, context=)` | `check`, then raise unless every check passed | `CheckResult`, or `AssertionError` |
 
@@ -36,6 +37,21 @@ The package finds the CLI in this order:
 6. `npx --no 0security`, which uses a local install and never downloads one.
 
 A CLI too old to have `redteam evals` is reported as such, with how to update it.
+
+## Register a verifier
+
+The [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) supplies `labels.py`. From the repository root, run this with matching SDK and CLI builds.
+
+```python
+from zerosecurity import assert_eval, verifier
+
+labels = verifier("coverage", "labels.py", function="coverage",
+                  config={"required": ["shipping", "billing"]})
+result = assert_eval("shipping", labels, base_dir="examples/custom-verifiers")
+assert result.assertions[0].score == 0.5
+```
+
+The default function is `check`. Set `threshold=1` to fail this test when any required label is missing. The CLI's [script isolation rules](/custom-scripts/) apply. For a single reply, pass a writable `base_dir` containing the verifier. The SDK writes the temporary config there and removes it after the call.
 
 ## Check one reply
 

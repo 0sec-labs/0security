@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -246,13 +245,15 @@ class Client:
             return
         body = json.dumps(data) if data is not None else (text or "")
         folder = Path(base_dir) if base_dir is not None else tmp
-        out = folder / (f".0security-sdk-{secrets.token_hex(6)}.yaml" if base_dir is not None else "redteam.yaml")
-        out.write_text(body, encoding="utf-8")
+        # Create an owner-only file even when the caller supplies a shared project directory.
+        fd, name = tempfile.mkstemp(dir=folder, prefix=".0security-sdk-", suffix=".yaml")
+        out = Path(name)
         try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body)
             yield out, args, shown
         finally:
-            if base_dir is not None:
-                out.unlink(missing_ok=True)
+            out.unlink(missing_ok=True)
 
     # -- public API -------------------------------------------------------------------------------------------------
 
@@ -358,12 +359,13 @@ class Client:
         *,
         input: str | None = None,
         context: str | None = None,
+        base_dir: str | os.PathLike[str] | None = None,
         vars: Mapping[str, str] | None = None,
     ) -> CheckResult:
         """Grades one reply with assertions from the catalog (``contains``, ``regex``, ``refusal``, ``is-json``,
         ``llm-rubric``, ``similar`` and the rest), the same way ``redteam evals`` grades a cell. No target is called;
         model-graded checks call only the judge. A check is a dict such as ``{"type": "contains", "value": "refund"}``,
-        or a type name alone such as ``"refusal"``.
+        or a type name alone such as ``"refusal"``. Set ``base_dir`` to resolve verifier files under that folder.
 
         ``input`` is the prompt the reply answers (the judge sees it). ``context`` is retrieved text: checks that read
         context get it when they name none. ``vars`` fill ``{{name}}`` in the checks.
@@ -389,23 +391,23 @@ class Client:
         }
         with tempfile.TemporaryDirectory(prefix="zerosecurity-") as tmp_name:
             tmp = Path(tmp_name)
-            config_path, outputs_path = tmp / "redteam.yaml", tmp / "replies.json"
-            config_path.write_text(json.dumps(config), encoding="utf-8")
+            outputs_path = tmp / "replies.json"
             outputs_path.write_text(
                 json.dumps([{"case": "reply", "prompt": "input", "output": reply}]), encoding="utf-8"
             )
             env = self._base_env()
-            args = [
-                "redteam",
-                "evals",
-                "--config",
-                str(config_path),
-                "--model-outputs",
-                str(outputs_path),
-                "--no-history",
-            ]
-            args += self._grader_args(env, from_env=True)
-            exit_code, data = self._invoke(args, tmp / "results.json", env)
+            with self._config_file(config, tmp, [], base_dir, target_config_ok=True) as (config_path, _, _):
+                args = [
+                    "redteam",
+                    "evals",
+                    "--config",
+                    str(config_path),
+                    "--model-outputs",
+                    str(outputs_path),
+                    "--no-history",
+                ]
+                args += self._grader_args(env, from_env=True)
+                exit_code, data = self._invoke(args, tmp / "results.json", env)
         results = EvalResults.from_dict(data, exit_code=exit_code)
         if not results.cells:
             return CheckResult("inconclusive", [], reply, 2, results.warnings, note="the CLI graded nothing")

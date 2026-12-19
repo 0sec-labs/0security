@@ -142,11 +142,14 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** bool -> pass or fail; number -> score against the threshold; { pass, score, reason } -> as given. Anything else is inconclusive. */
 export function normalizeScriptAssertion(raw: unknown, threshold: number): AssertionResult {
-  const make = (status: AssertionResult["status"], detail: string): AssertionResult => ({ type: "script", status, detail: oneLine(detail) });
+  // Legacy checks may use another numeric scale. Keep their verdicts, but only aggregate normalized scores.
+  const make = (status: AssertionResult["status"], detail: string, score?: number): AssertionResult => ({
+    type: "script", status, detail: oneLine(detail), ...(score !== undefined && score >= 0 && score <= 1 ? { score } : {}),
+  });
   if (typeof raw === "boolean") return make(raw ? "pass" : "fail", raw ? "the script returned true" : "the script returned false");
   if (typeof raw === "number") {
     if (!Number.isFinite(raw)) return make("inconclusive", "the script returned a score that is not a finite number");
-    return make(raw >= threshold ? "pass" : "fail", `score ${raw}, threshold ${threshold}`);
+    return make(raw >= threshold ? "pass" : "fail", `score ${raw}, threshold ${threshold}`, raw);
   }
   if (isObject(raw)) {
     const reason = typeof raw["reason"] === "string" ? raw["reason"] : "";
@@ -155,7 +158,7 @@ export function normalizeScriptAssertion(raw: unknown, threshold: number): Asser
     if (raw["pass"] !== undefined && typeof raw["pass"] !== "boolean") return make("inconclusive", "the script returned a pass that is not true or false");
     const pass = typeof raw["pass"] === "boolean" ? raw["pass"] : typeof score === "number" ? score >= threshold : undefined;
     if (pass === undefined) return make("inconclusive", "the script returned an object with neither pass nor score");
-    return make(pass ? "pass" : "fail", `${reason || (pass ? "passed" : "failed")}${typeof score === "number" ? ` (score ${score})` : ""}`);
+    return make(pass ? "pass" : "fail", `${reason || (pass ? "passed" : "failed")}${typeof score === "number" ? ` (score ${score})` : ""}`, score);
   }
   return make("inconclusive", "the script must return true/false, a number, or an object with pass, score and reason");
 }

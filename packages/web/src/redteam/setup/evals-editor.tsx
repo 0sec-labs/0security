@@ -22,7 +22,14 @@ const numberOrNull = (text: string): number | null => (text.trim() === "" ? null
 
 export function AssertionRow({ assertion, types, onChange, onRemove }: { assertion: Assertion; types: CheckOption[]; onChange: (next: Assertion) => void; onRemove: () => void }) {
   const definition = types.find(option => option.value === assertion.type)?.definition;
-  const field = definition?.editor;
+  const inline = definition?.kind === "script" && (assertion.value !== undefined || assertion.inline !== undefined);
+  const field = inline ? undefined : definition?.editor;
+  const optionalText = (key: "metric" | "function", value: string) => {
+    const next = { ...assertion };
+    if (value) next[key] = value;
+    else delete next[key];
+    onChange(next);
+  };
   const raw = field ? assertion[field.key] : undefined;
   const text = Array.isArray(raw) ? raw.join(", ") : raw === undefined ? "" : String(raw);
   // Keep a trailing comma while typing a list. Only normalized items reach the config.
@@ -46,12 +53,18 @@ export function AssertionRow({ assertion, types, onChange, onRemove }: { asserti
       <summary className="cursor-pointer">Check details</summary>
       <p className="my-1">{assertion.type.startsWith("not-") ? "Inverts this check. " : ""}{definition.summary}</p>
       <code className="break-all">{definition.example}</code>
-      {definition.scored && <Field label="Score threshold">{id => <Input id={id} type="number" min={0} step="any" placeholder="Default"
-        value={String(assertion.threshold ?? "")} onChange={event => {
-          const threshold = numberOrNull(event.target.value);
-          const { threshold: _old, ...rest } = assertion;
-          onChange(threshold === null ? rest : { ...rest, threshold });
-        }} />}</Field>}
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Field label="Metric name">{id => <Input id={id} maxLength={64} placeholder="Optional" value={String(assertion.metric ?? "")}
+          onChange={event => optionalText("metric", event.target.value)} />}</Field>
+        {definition.kind === "script" && !inline && <Field label="Function">{id => <Input id={id} maxLength={64} placeholder="check" value={String(assertion.function ?? "")}
+          onChange={event => optionalText("function", event.target.value)} />}</Field>}
+        {definition.scored && <Field label="Score threshold">{id => <Input id={id} type="number" min={0} step="any" placeholder="Default"
+          value={String(assertion.threshold ?? "")} onChange={event => {
+            const threshold = numberOrNull(event.target.value);
+            const { threshold: _old, ...rest } = assertion;
+            onChange(threshold === null ? rest : { ...rest, threshold });
+          }} />}</Field>}
+      </div>
     </details>}
   </div>;
 }
