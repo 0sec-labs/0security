@@ -1,21 +1,23 @@
 ---
-title: Sentinels
-description: Standing jobs with a review gate, plus the prompt-based automations they run and the GitHub pull request trigger.
+title: Automations
+description: Set up a profile, schedule recurring checks and review pull requests automatically.
 ---
 
-A Sentinel is a named standing job: one endless thread plus triggers. It wakes on a schedule or a pull request, works in its thread and answers there. It has a model, skills, instructions (`AGENTS.md`), notes (`NOTES.md`) and `handoffs/` and `reports/` folders. With no engine running, nothing fires.
+Open **AppSec → Automations** to manage recurring work. A profile defines where the work runs, which model and skills it uses, and the conversation it keeps. The CLI calls this profile a Sentinel. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`. The engine must be running for triggers to fire.
 
 ## Create a Sentinel
 
-Run `0security`, click **+** next to **Sentinels**, optionally pick a preset, name it, check **Folder**, **Computer** and **Model**, then click **Create sentinel**.
+1. Run `0security` and open **AppSec → Automations**.
+2. Select **Create profile**. If you already have profiles, choose **New profile** under **Profile settings**.
+3. Name the profile, check the folder, computer and model, then select **Create profile**.
 
-Creating a Sentinel never turns on a schedule. Add a trigger under **Triggers**, or [from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal), then review and turn it on.
+Creating a profile leaves schedules off. Open the profile under **Profile settings** and add a trigger under **Triggers**, or [configure a schedule from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal). Review it before enabling it.
 
 Presets: `0security sentinels list --presets`.
 
 ## Work with a Sentinel
 
-Its page is a normal thread. **Pause** turns the triggers off; **Resume** turns them on. Changing the model or skills starts a fresh thread at the next wake-up.
+Open a profile under **Profile settings** to see its conversation. Use the conversation menu to **Pause** or **Resume** its triggers. Changing the model or skills starts a fresh thread at the next wake-up.
 
 ### Review gate
 
@@ -78,7 +80,7 @@ Because the pull request is untrusted and the run has shell access:
 
 Optional. With `0security --server-mode` behind public HTTPS ([Server mode](/server-mode/)), a webhook makes triggers react right after a push; a delivery only asks the trigger to poll now.
 
-1. Open **Sentinels**, choose **Set up webhook** and copy the secret (shown once).
+1. Open **AppSec → Automations**, choose **Set up webhook** and copy the secret (shown once).
 2. On GitHub, add a webhook with the card's payload URL, content type `application/json`, that secret and the **Pull requests** event. For release and check triggers also add **Releases**, **Pushes** and **Check runs** or **Check suites**.
 
 A delivery matches the trigger's own settings, never the payload; bodies over 1 MB are refused. Rotate the secret (the old one works 5 minutes):
@@ -186,7 +188,9 @@ A Sentinel can run a [red team config](/redteam-ui/) on a schedule and alert on 
 
 ## Automations
 
-An automation is a saved prompt plus a trigger; when it fires, the prompt enters the Sentinel's thread as a wake-up message. A patch needs your approval and is not proof of a fix ([Findings](/findings/#verified-and-not-verified)).
+To save instructions for a profile, select **New automation**, choose the **Profile** and select **Create**. Name the automation and enter its **Instructions**. Under **Runs in**, choose **A new conversation** for separate runs or **Profile conversation** to keep the history together. Select **Save**.
+
+A proposed patch still needs your approval. See [how fixes are verified](/findings/#verified-and-not-verified).
 
 ## Create a Sentinel with a schedule from the terminal
 

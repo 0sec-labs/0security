@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Find security issues in code and catch regressions in AI apps before you merge.<br>Test prompts, models and agents locally or in CI.
+  Review code for security risks. Test how a change affects AI answers and agent behavior.<br>Compare results locally or in CI before you merge.
 </p>
 
 <p align="center">
@@ -41,6 +41,8 @@
 
 ## Choose a workspace
 
+Run `0security` and use the switcher at the top left. Each workspace opens its own tools and reports.
+
 | Workspace | What you can test |
 | --- | --- |
 | **AppSec** | [Review code changes](https://docs.0.security/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
@@ -54,6 +56,8 @@ curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh
 ```
 
 The installer adds `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
+
+[Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 
 ### Use the CLI
 
