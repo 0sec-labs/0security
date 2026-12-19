@@ -71,7 +71,6 @@ export default defineConfig({
     "/adversarial-evals": "/",
     "/roadmap": "/",
     "/desktop": "/",
-    "/features": "/#the-words-0-uses",
     "/engagements": "/configuration/",
     "/methodology": "/findings/",
     "/research/fp-reduction-moat": "/findings/",
