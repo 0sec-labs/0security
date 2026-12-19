@@ -7,7 +7,7 @@ Choose a workspace at the top of the sidebar. The same project can have both eva
 
 | Workspace | Where to start |
 | --- | --- |
-| **AI Evaluations** | Open **Evaluations** to compare prompts or models. Expand it for **Prompt library** and **Production traces**. **Datasets**, **Prompt optimization** and **Reports** have their own pages. |
+| **AI Testing** | Open **Evaluations** to compare prompts or models. Expand it for **Prompt library** and **Production traces**. **Datasets**, **Prompt optimization** and **Reports** have their own pages. |
 | **AI Security** | Open **Assessments** for saved security runs, **Proofs** for evidence from individual results, **Red teaming** for setup or [**Model scans**](/ai-security/#scan-models-from-the-console) to inspect model files. |
 | **AppSec** | Open **Findings** to follow up on issues sent from a review. |
 
@@ -96,6 +96,14 @@ Open a result in the matrix to review the judge's decision. The original run sta
 
 Reviews live in `.redteam/reviews/<runId>.json` (mode 0600). Comments show the signed-in member's name in a team workspace or `local` otherwise. Each result holds up to 100 comments of 4,000 characters each. Editing reviews and sending results to Findings require triage permission.
 
+### Assign a review
+
+Open **Review assignment** on a result. Choose **Quality** or **Safety**, then choose the case, recorded conversation, trace or an individual span when available. **Claim** takes the work yourself. In a team workspace, enter a colleague's account ID to assign or reassign it. The reviewer must have read and triage access to the result.
+
+Only the assigned reviewer can select **Complete**. Use **Release** to return open work to the team, or **Reopen** to revisit completed work. Completion leaves the verdict unchanged. **History** records each change with the account, time and run ID.
+
+Matching results in the same project, workspace and team share assignment history across runs for the same config, source and review policy. A different answer starts a fresh review. Concurrent claims have one winner. The console keeps up to 100 changes per assignment in separate files under `.redteam/reviews/`. Removing one run leaves this shared history in place.
+
 ### Save a regression case
 
 On a failing result, choose **Add to dataset**. Select an existing dataset or name a new one.
@@ -112,7 +120,7 @@ Choose **Add case**. The dataset stores the original reply separately with the s
 
 ## Setup
 
-For a prompt or model comparison, open **AI Evaluations → Evaluations → New evaluation**. Start with **Test cases**, choose **Targets**, then check **Review**.
+For a prompt or model comparison, open **AI Testing → Evaluations → New evaluation**. Start with **Test cases**, choose **Targets**, then check **Review**.
 
 For a security assessment, open **AI Security → Red teaming**. The form builds `redteam.yaml` in six steps, from **Targets** through **Review**. See also [CLI setup](/commands/#redteam-setup).
 

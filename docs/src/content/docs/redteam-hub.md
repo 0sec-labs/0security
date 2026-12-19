@@ -18,13 +18,24 @@ export ZERO_FINDINGS_API_KEY=0_find_...   # a findings write key made on the hub
 - The key is the same findings write key `findings upload --to` uses. It goes in the Authorization header only.
 - With `--upload` but no hub URL or key, the command stops before any test runs, so a CI job finds the mistake at once.
 - A plain `http://` URL is refused unless the hub runs on this machine or `--allow-insecure-http` is passed. Redirects are not followed.
-- The upload happens once, after the results file is written. A failed upload is reported on stderr and does not change the exit code: the gate still reflects the run, not the network.
+- The upload happens once, after the results file is written. By default, a failed upload is reported on stderr and the exit code still reflects the run. With `--hub-workspace`, a failed upload exits 2.
 
 ## Check the destination
 
-Before enabling `--upload`, confirm the hub URL and the workspace that issued the findings write key. The CLI cannot look up the workspace or verify your membership with this key before sending results. A console team name or a config's `team` field does not select a hub workspace.
+By default, `--upload` uses the workspace associated with the write key without checking membership first. A console team name or a config's `team` field cannot select a hub workspace. If the destination is uncertain, omit `--upload` to keep results local.
 
-If you cannot confirm the destination, omit `--upload` to keep the results local.
+For a hub that supports workspace verification, pass the exact workspace ID with `--upload --hub-workspace team_A`. The ID must be 1–128 ASCII letters, digits, underscores or hyphens and start with a letter or digit. HTTPS is required outside localhost, even with `--allow-insecure-http`.
+
+After saving the run, the CLI asks the hub to verify the write key before each batch. It prints the verified workspace ID and host on stderr before sending results. An unavailable hub, denied access, ambiguous response or destination mismatch stops publishing without falling back to ordinary ingest. Verification or receipt failure exits 2. Earlier batches may already have been stored. An empty run sends nothing.
+
+### Hub implementation contract
+
+This repository includes the client only. Check with your hub operator before enabling verification. The hub must implement both routes under `<hub>/api/v1/redteam/workspaces/` and authenticate both requests using the findings write key as a bearer token.
+
+1. `POST resolve` receives only `{"workspaceId":"team_A"}`. Check current membership and write access for that exact ID. Return HTTP 200 with exactly `{"workspaceId":"team_A","canWrite":true,"grant":"<opaque value>"}`. Issue a short-lived single-use grant bound to the key and workspace, using 32–512 ASCII letters, digits, underscores or hyphens. Reject ambiguous or unauthorized requests.
+2. `POST team_A/ingest` receives the standard batch and an `X-Workspace-Grant` header. Atomically recheck write access, validate and consume the grant for that key and workspace, and store the batch only in that workspace. Reject expired grants and revoked access before storage. Return HTTP 200 with exactly `{"workspaceId":"team_A","stored":2,"duplicates":0,"opened":1,"fixed":0}` for a batch of two new events with one newly failing result. All counts must be nonnegative integers and stored plus duplicates must equal the batch size.
+
+The client trusts the configured hub to enforce membership at storage time. A missing or invalid receipt means delivery is unconfirmed. The CLI does not retry automatically.
 
 ## What is sent
 

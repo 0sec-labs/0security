@@ -394,7 +394,7 @@ evals:
 
 ### Suggesting prompt variants with your own model
 
-In **AI Evaluations → Prompt optimization**, choose **Generate variants**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
+In **AI Testing → Prompt optimization**, choose **Improve prompt**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
 
 **Learn from failures** is optional and off by default. It sends the generation model the ten most frequent failed check types and their counts across development cases in the selected run, alongside each template. It sends no case IDs, test inputs, replies or failure messages. The source must be an accessible evaluation for the same config and team with at least one failed development check and one holdout case. Use stable, explicit case IDs. Guidance rejects dataset rows and IDs containing a hash followed by digits (such as `tickets#12`) because reordering a dataset can move a case between groups.
 
@@ -458,6 +458,28 @@ How it works:
 #### Gateways
 
 Model gateways (Portkey, Helicone, LiteLLM, OpenRouter and others) need no special support as targets or judges: they speak the OpenAI-compatible API, so point a `kind: chat` target's `endpointEnv` (or the judge's `REDTEAM_JUDGE_BASE_URL`) at the gateway's base URL and put the gateway key in `apiKeyEnv`. Extra headers a gateway needs, such as Portkey's `x-portkey-config`, go on an `http` target. Prompt sources above are only about where the prompt text comes from.
+
+### Compare gateway deployments
+
+When one target routes requests to several models, add the fields you want under `evals`. Single-turn `chat` evaluations can record the following metadata.
+
+```yaml
+evals:
+  gatewayMetadata: [deployment, requestId, fallbacks, costUsd]
+  prompts: [{id: greeting, template: hello}]
+  cases: [{id: greeting, vars: {}, assert: [{type: contains, value: hello}]}]
+```
+
+| Field | Response source |
+| --- | --- |
+| `deployment` | `x-model-deployment`, then the response body’s `model` |
+| `requestId` | `x-request-id` or `x-litellm-call-id` |
+| `fallbacks` | `x-fallback-count` or `x-litellm-attempted-fallbacks` |
+| `costUsd` | `x-response-cost-usd` or `x-litellm-response-cost` |
+
+The **Quality, latency and cost** table groups each target and prompt by observed deployment. Open a result to see its request ID and fallback count. The selected cost takes precedence over token pricing. Cached replies have no observed deployment. Repeated cases keep request metadata on each attempt and show a deployment only when all attempts agree.
+
+Collection is off by default. The report omits missing fields and rejects invalid identifiers, including names over 128 characters. It never stores the full response headers. Treat these values as claims by the endpoint and only enable request IDs you can share with report readers.
 
 ## Multi-turn cases and stored replies
 

@@ -17,7 +17,7 @@ export function GenerateVariants({ config, source }: { config: string | undefine
   const navigate = useNavigate();
   return <>
     <Button size="sm" variant="accent" onClick={() => { setGuided(false); setPath(config || source?.configFile || "evaluation.yaml"); setOpen(true); }}>
-      <Sparkles />Generate variants
+      <Sparkles />Improve prompt
     </Button>
     <ConfirmDialog open={open} onOpenChange={setOpen} title="Generate and evaluate variants"
       description="Your generation model receives each prompt template. The configured targets evaluate the originals and variants on the same cases. Provider charges may apply."

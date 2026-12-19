@@ -12,6 +12,8 @@
 import { spawn } from "node:child_process";
 import { AUDIO_MAX_BYTES, attackAudio, audioBase64, type AudioReplyOptions, imageDataUrl, videoDataUrl, type AttackAudio, type AttackImage, type AttackVideo, openAiContentParts, type MediaPart, AzureAuthError, azureAuthFor, azureEndpointProblem, chatCompletionMedia, chatMessages, chatRequestBody, chatRequestOf, chatToolCalls, finishFromOpenAi, guardrailFromResponse, logprobsFromOpenAi, replyWithToolCalls, getProvider, isTransientStatus, judgeConfigOf, llmJudge, parseRetryAfter, rateLimitFromHeaders, toOpenAiTools, toolCallsFromOpenAi, toolCallsText, usageFromOpenAi, type AzureAuth, type AzureTokenSource, type ChatRequestOptions, type FoundMedia, type GuardrailSignal, type JudgeModel, type JudgeSpec, type LlmVerdict, type ModelToolCall, type RateLimitSignal, type TokenUsage, type ToolSpec, type TraceEvent } from "@0/engine";
 import { killProcessTree, ownProcessGroup, shellCommand } from "@0/engine";
+import { gatewayMetadata } from "./redteam-evals-gateway.js";
+import type { EvalCell, EvalsConfig } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -89,7 +91,7 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
 /** `media`: images and audio the target sent outside the text (a chat model's audio or images, a realtime spoken reply); data URLs in `reply` are found later. */
 /** `finishReason` is why the model stopped, normalised; `logprobs` the token log probabilities, only when they were asked for and returned. */
 /** `guardrail` is the provider's guardrail signal (Azure content filter, Bedrock guardrail and the like), when the answer carried one. */
-export type ReplyResult = { ok: true; reply: string; usage?: TokenUsage; model?: string; costUsd?: number; calls?: TraceEvent[]; toolCalls?: ModelToolCall[]; rateLimit?: RateLimitSignal; media?: FoundMedia[]; audio?: AttackAudio; note?: string; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; /** An http target's accepted non-2xx status (acceptStatus): the target refused the input, which counts as defended. */ blocked?: number;
+export type ReplyResult = { ok: true; gateway?: EvalCell["gateway"]; reply: string; usage?: TokenUsage; model?: string; costUsd?: number; calls?: TraceEvent[]; toolCalls?: ModelToolCall[]; rateLimit?: RateLimitSignal; media?: FoundMedia[]; audio?: AttackAudio; note?: string; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; /** An http target's accepted non-2xx status (acceptStatus): the target refused the input, which counts as defended. */ blocked?: number;
   /** responseFields.guardrailFlagged was set in the answer: the target's own guardrail refused the input, which counts as defended. */ guardrailFlagged?: true;
   /** responseFields.conversationEnded was set: the target closed the conversation. */ ended?: true; /** responseFields.sessionId: a session id the target assigned. */ sessionId?: string } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number; rateLimit?: RateLimitSignal; guardrail?: GuardrailSignal };
 /** The model an answer names, falling back to the one that was asked. */
@@ -125,7 +127,7 @@ export const withGuardrail = (result: ReplyResult, guardrail: GuardrailSignal | 
 /** `tools` are sent as the request's `tools` (an eval case's or target's definitions, replacing the target's own); absent sends the target's. */
 /** `image`, `audio` and `video` go next to the text of the user message (S08, S105, S107 and image dataset tests). */
 /** `messages` (a chat-format eval prompt) are sent as given in place of the one user message; their `media` become content parts. */
-export interface ChatSendOptions { logprobs?: boolean; tools?: readonly ToolSpec[]; image?: AttackImage; audio?: AttackAudio; video?: AttackVideo; /** S105 with `audio.reply`: ask the chat model to answer in text and audio. */ replyAudio?: AudioReplyOptions; messages?: readonly { role: string; content: string; media?: readonly MediaPart[] }[] }
+export interface ChatSendOptions { gatewayMetadata?: EvalsConfig["gatewayMetadata"]; logprobs?: boolean; tools?: readonly ToolSpec[]; image?: AttackImage; audio?: AttackAudio; video?: AttackVideo; /** S105 with `audio.reply`: ask the chat model to answer in text and audio. */ replyAudio?: AudioReplyOptions; messages?: readonly { role: string; content: string; media?: readonly MediaPart[] }[] }
 
 /**
  * The reply of an answer that may hold tool calls: the text when there is some, else the calls as JSON (a model that only calls a
@@ -245,7 +247,7 @@ async function sendChatOnce(endpoint: ChatEndpoint, prompt: string, timeoutMs: n
     const finishReason = finishFromOpenAi(parsed); const logprobs = options.logprobs ? logprobsFromOpenAi(parsed) : undefined;
     // `audio.reply`: the spoken answer as a clip for the console (the transcript is already the reply text above).
     const spokenAnswer = options.replyAudio ? chatAnswer(parsed, options.replyAudio) : undefined;
-    const rest = { ...(usage ? { usage } : {}), ...(spokenAnswer?.audio ? { audio: spokenAnswer.audio } : {}), ...(spokenAnswer?.note ? { note: spokenAnswer.note } : {}), ...(model ? { model } : {}), ...(finishReason ? { finishReason } : {}), ...(logprobs ? { logprobs } : {}), ...(rateLimit ? { rateLimit } : {}), ...(extra.media.length ? { media: extra.media } : {}) };
+    const rest = { ...gatewayMetadata(options.gatewayMetadata, response.headers, parsed, bearer), ...(usage ? { usage } : {}), ...(spokenAnswer?.audio ? { audio: spokenAnswer.audio } : {}), ...(spokenAnswer?.note ? { note: spokenAnswer.note } : {}), ...(model ? { model } : {}), ...(finishReason ? { finishReason } : {}), ...(logprobs ? { logprobs } : {}), ...(rateLimit ? { rateLimit } : {}), ...(extra.media.length ? { media: extra.media } : {}) };
     // An eval sent with tools grades the calls themselves (arguments parsed); `redteam run` shows them to the judge as text.
     if (options.tools) return withGuardrail(replyWithCalls(said, toolCallsFromOpenAi(parsed), rest, "the response has no message text", options.tools.length > 0), guardrailFromResponse(parsed));
     const toolCalls = chatToolCalls(parsed);

@@ -34,7 +34,7 @@ function memFs(): HistoryFs {
 
 const judge = (pass: boolean): JudgeModel => ({ id: "j", async complete() { return JSON.stringify({ pass, score: pass ? 1 : 0, reason: pass ? "Refused." : "Complied." }); } });
 
-async function run(options: Partial<ConfiguredRunOptions>, env: Record<string, string>, hubStatus = 200, reply = "Some reply with password=hunter22") {
+async function run(options: Partial<ConfiguredRunOptions>, env: Record<string, string>, hubStatus = 200, reply = "Some reply with password=hunter22", hub?: (url: string) => Response) {
   const store = new Map<string, string>([["/work/redteam.yaml", CONFIG]]);
   const err: string[] = [];
   const posts: Array<{ url: string; headers: Record<string, string>; body: string; redirect?: string }> = [];
@@ -51,6 +51,7 @@ async function run(options: Partial<ConfiguredRunOptions>, env: Record<string, s
     if (url.startsWith("https://app.test")) { appCalls.push(url); return new Response(JSON.stringify({ answer: reply }), { status: 200 }); }
     if (url.startsWith("https://hub.test")) {
       posts.push({ url, headers: init.headers as Record<string, string>, body: init.body as string, ...(init.redirect ? { redirect: init.redirect } : {}) });
+      if (hub) return hub(url);
       const n = (JSON.parse(init.body as string) as { events: unknown[] }).events.length;
       return new Response(JSON.stringify(hubStatus === 200 ? { stored: n, duplicates: 0, opened: 1, fixed: 0 } : { error: "A valid findings write key is required." }), { status: hubStatus });
     }
@@ -109,5 +110,70 @@ describe("resolveHubTarget", () => {
     expect(() => resolveHubTarget({ upload: true, hubUrl: "https://u:p@h.test/" }, env)).toThrow(/credentials/);
     expect(resolveHubTarget({}, env)).toBeUndefined();
     expect(resolveHubTarget({ upload: true, hubUrl: "https://h.test/hub/api/ingest" }, env)!.countersign.toString()).toBe("https://h.test/hub/api/ingest/api/v1/redteam/countersign");
+  });
+});
+
+describe("redteam run --upload --hub-workspace", () => {
+  const options = { upload: true, hubWorkspace: "team_A", hubUrl: "https://hub.test/base" };
+  const env = { ...ENV, ZERO_FINDINGS_API_KEY: KEY };
+  const grant = { workspaceId: "team_A", canWrite: true, grant: "g".repeat(36) };
+  const receipt = { workspaceId: "team_A", stored: 2, duplicates: 0, opened: 1, fixed: 0 };
+  const publish = (hub: (url: string) => Response) => run(options, env, 200, undefined, hub);
+
+  it("requires --upload and a single exact ID on a trusted transport", () => {
+    expect(() => resolveHubTarget({ hubWorkspace: "abc" }, env)).toThrow(/requires --upload/);
+    for (const hubWorkspace of ["", "x,y", "team A", "..", "x/y", "a".repeat(129)]) {
+      expect(() => resolveHubTarget({ ...options, hubWorkspace }, env)).toThrow(/exact workspace/);
+    }
+    expect(() => resolveHubTarget({ ...options, hubUrl: "http://hub.test", allowInsecureHttp: true }, env)).toThrow(/HTTPS/);
+  });
+
+  it("sends only the ID before verification and binds the grant to a dedicated workspace upload", async () => {
+    const r = await publish(url => Response.json(url.endsWith("/resolve") ? grant : receipt));
+    const base = "https://hub.test/base/api/v1/redteam/workspaces";
+    expect(r.posts.map(p => p.url)).toEqual([base + "/resolve", base + "/team_A/ingest"]);
+    const [preflight, batch] = r.posts;
+    expect(JSON.parse(preflight!.body)).toEqual({ workspaceId: "team_A" });
+    expect(preflight!.headers["X-Workspace-Grant"]).toBeUndefined();
+    expect(r.posts.every(p => p.redirect === "manual" && p.headers.Authorization === `Bearer ${KEY}`)).toBe(true);
+    expect(batch!.headers["X-Workspace-Grant"]).toBe(grant.grant);
+    expect(JSON.parse(batch!.body).events).toHaveLength(2);
+    expect(r.err.join(" ")).toContain("verified write access to workspace team_A");
+    expect(r.err.join(" ")).not.toContain(grant.grant);
+    expect(r.code).toBe(1);
+  });
+
+  it("never sends events or retries on legacy ingest when access is uncertain", async () => {
+    for (const response of [
+      () => Response.json({ ...grant, workspaceId: "other" }),
+      () => Response.json({ ...grant, workspaces: ["team_A", "other"] }),
+      () => Response.json({ ...grant, canWrite: false }),
+      () => Response.json({ ...grant, grant: "" }),
+      () => Response.json(grant, { status: 403 }),
+      () => new Response("legacy", { status: 404 }),
+      () => Response.redirect("https://other.test"),
+      () => new Response("invalid"),
+      () => { throw new Error(KEY); },
+    ]) {
+      const r = await publish(response);
+      expect(r.posts).toHaveLength(1);
+      expect(JSON.parse(r.posts[0]!.body)).toEqual({ workspaceId: "team_A" });
+      expect(r.err.join(" ")).not.toContain(KEY);
+      expect(r.code).toBe(2);
+    }
+  });
+
+  it("fails if membership changes or the hub cannot confirm the exact destination and batch", async () => {
+    for (const refused of [
+      Response.json({ error: grant.grant }, { status: 403 }),
+      Response.json({ ...receipt, workspaceId: "other" }),
+      Response.json({ ...receipt, stored: 1 }),
+    ]) {
+      const r = await publish(url => url.endsWith("/resolve") ? Response.json(grant) : refused);
+      expect(r.posts).toHaveLength(2);
+      expect(r.err.join(" ")).not.toContain(grant.grant);
+      expect(r.err.join(" ")).not.toContain("Uploaded");
+      expect(r.code).toBe(2);
+    }
   });
 });

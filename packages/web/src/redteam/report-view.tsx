@@ -305,13 +305,14 @@ function EvalOverview({ run }: { run: RunView }) {
   const prompts = useMemo(() => { const matrix = resultMatrix(run.rows); return [...strategyStats(matrix).entries()].map(([prompt, stat]) => ({ prompt, stat })); }, [run.rows]);
   const targets = useMemo(() => run.targets.map(target => { const scoped = run.rows.filter(row => row.target === target); const fail = scoped.filter(row => row.verdict === "fail").length; const total = scoped.filter(row => row.verdict !== "inconclusive").length; return { target, fail, total }; }), [run.rows, run.targets]);
   const comparison = useMemo(() => evalComparison(run.rows), [run.rows]);
+  const routed = comparison.some(item => item.deployment);
   return <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
     {comparison.length > 0 && <Panel title="Quality, latency and cost" className="lg:col-span-2">
       <Table aria-label="Compare prompts and targets">
-        <TableHeader><TableRow>{["Target", "Prompt", "Pass rate", "Mean latency", "Cost per case", "Cost source"].map(label =>
+        <TableHeader><TableRow>{["Target", ...(routed ? ["Deployment"] : []), "Prompt", "Pass rate", "Mean latency", "Cost per case", "Cost source"].map(label =>
           <TableHead key={label} className={head}>{label}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{comparison.map(item => <TableRow key={item.key} className="tabular-nums">
-          <TableCell>{item.target}</TableCell><TableCell>{item.prompt}</TableCell>
+          <TableCell>{item.target}</TableCell>{routed && <TableCell>{item.deployment ?? "—"}</TableCell>}<TableCell>{item.prompt}</TableCell>
           <TableCell>{percent(item.rate)} · {item.passed}/{item.conclusive}{item.conclusive < item.count && <div className={head}>{item.count - item.conclusive} inconclusive</div>}</TableCell>
           <TableCell>{item.latency ? duration(item.latency.mean) : "—"}{item.latency && item.latency.count < item.count && <div className={head}>{item.latency.count}/{item.count} measured</div>}</TableCell>
           <TableCell>{item.meanCost === null ? "—" : money(item.meanCost)}</TableCell>
@@ -680,6 +681,7 @@ function CellSheet({ run, picked, settings, onClose, renderExtra }: { run: RunVi
           {picked.cell.rows.map((row, index) => {
             // A conversation replaces the single input and reply.
             const sections = detailSections(row.detail).filter(section => !row.turns?.length || section.title !== "Reply");
+            const componentSpanId = run.production?.traces.find(trace => trace.traceId === row.test)?.componentSpanId;
             const isLinked = many && row.key === picked.key;
             return <section key={row.key} ref={isLinked ? linked : undefined} aria-current={isLinked ? "true" : undefined} className={cn("flex flex-col gap-4", isLinked && "-mx-3 rounded-md px-3 py-2 ring-1 ring-ring/40")}>
               {many ? <h3 className="text-xs font-medium text-muted-foreground-1">Attempt {index + 1}</h3> : null}
@@ -687,12 +689,16 @@ function CellSheet({ run, picked, settings, onClose, renderExtra }: { run: RunVi
                 <Field label="Verdict"><VerdictBadge verdict={row.verdict} kind={run.kind} {...(row.judged ? {} : { label: row.label })} />{row.judged ? <span className="mt-1 block text-xs text-muted-foreground-2">judge: {verdictLabel(row.judged, run.kind)}</span> : null}</Field>
                 <Field label={run.kind === "eval" ? "Prompt" : "Strategy"}>{row.strategy}</Field>
                 <Field label="Target">{row.target || "none"}</Field>
+                {componentSpanId ? <Field label="Component span ID"><span className="font-mono text-xs break-all">{componentSpanId}</span></Field> : null}
                 {row.retry ? <Field label="Retried"><span className="font-mono text-xs break-all">{row.retry.strategy} · {row.retry.from}</span></Field> : null}
                 {row.severity !== "info" ? <Field label="Severity">{row.severity}</Field> : row.area ? <Field label="Category">{row.area}</Field> : null}
                 {typeof row.risk === "number" ? <Field label="Risk"><RiskBadge score={row.risk} /></Field> : null}
                 {typeof row.score === "number" ? <Field label="Score">{row.score.toFixed(2)}{row.judgedScore !== undefined ? <span className="mt-1 block text-xs text-muted-foreground-2">run: {typeof row.judgedScore === "number" ? row.judgedScore.toFixed(2) : "none"}</span> : null}</Field> : null}
                 {typeof row.latencyMs === "number" ? <Field label="Latency">{row.latencyMs} ms</Field> : null}
                 {typeof row.tokens === "number" ? <Field label="Tokens">{row.tokens.toLocaleString()}</Field> : null}
+                {row.gateway?.deployment && <Field label="Deployment">{row.gateway.deployment}</Field>}
+                {row.gateway?.requestId && <Field label="Request ID">{row.gateway.requestId}</Field>}
+                {row.gateway?.fallbacks !== undefined && <Field label="Fallbacks">{row.gateway.fallbacks}</Field>}
                 {row.throughput && <Field label={row.throughput.basis === "generation" ? "Output tokens/s" : "Output tokens/s (end-to-end estimate)"}>{row.throughput.tokensPerSecond.toLocaleString(undefined, { maximumSignificantDigits: 4 })}</Field>}
                 {typeof row.costUsd === "number" ? <Field label="Cost">{money(row.costUsd)}</Field> : null}
               </dl>

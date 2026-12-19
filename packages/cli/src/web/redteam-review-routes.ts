@@ -13,6 +13,7 @@ import { loadRun, rawResults, RUN_ID } from "./redteam-store.js";
 import { memberTeamsOf, teamVisible } from "./redteam-teams.js";
 import { emitRedteamComment, emitRedteamStatusChange, type RedteamResultRef } from "./outbound-webhook-events.js";
 import { addComment, applyPatch, authorName, checkKey, checkPatch, findingsSarif, importFindings, loadReviews, ReviewFileError, ReviewInputError, REVIEW_LIMITS, saveReviews, selectForFindings } from "./redteam-reviews.js";
+import { assignment } from "./redteam-assignments.js";
 
 const MAX_BODY = 16 * 1024;
 const MAX_FINDINGS_BODY = 512 * 1024;
@@ -27,12 +28,14 @@ const segment = (value: string): string => { try { return decodeURIComponent(val
 
 /** Answers its own paths and returns true, or returns false for any other path. */
 export async function handleRedteamReviewRequest(req: IncomingMessage, res: ServerResponse, url: URL, context: RedteamRouteContext): Promise<boolean> {
-  const match = /^\/api\/redteam\/reviews\/([^/]+)(?:\/(findings)|\/([^/]+)(\/comments)?)?$/.exec(url.pathname);
+  const match = /^\/api\/redteam\/reviews\/([^/]+)(?:\/(findings)|\/([^/]+)(\/comments|\/assignment)?)?$/.exec(url.pathname);
   if (!match) return false;
   const runId = segment(match[1]!);
   if (!RUN_ID.test(runId)) { json(res, 404, { error: "not a run id" }); return true; }
   const method = req.method ?? "GET";
   const { runsDir, dir } = reviewsLocation(context.root, url.searchParams.get("config"));
+  // Read the body before resolving visibility and evidence. Do not hold a stale run across an await.
+  const assignmentBody = match[4] === "/assignment" && method === "PUT" ? await readJsonObject<Record<string, unknown>>(req, MAX_BODY) : undefined;
   const author = authorName(context.actor?.(req));
   const teams = memberTeamsOf(context, req);
   if (teams !== null) {
@@ -83,6 +86,12 @@ export async function handleRedteamReviewRequest(req: IncomingMessage, res: Serv
     const key = checkKey(segment(match[3]!));
     const row = run.rows.find(item => item.key === key);
     if (!row) { json(res, 404, { error: "not a result of this run" }); return true; }
+    if (match[4] === "/assignment") {
+      if (!["GET", "PUT"].includes(method)) throw new WebRequestError("Use GET or PUT for assignments.", 405);
+      const lookup = context.reviewIdentity;
+      json(res, 200, assignment(dir, runsDir, run, row, url.searchParams, lookup && (id => lookup(req, id)), assignmentBody));
+      return true;
+    }
     const ref: RedteamResultRef = { runId, key, title: row.title, severity: row.severity, target: row.target, area: row.area, test: row.test };
     const file = loadReviews(dir, runId);
     if (match[4]) {

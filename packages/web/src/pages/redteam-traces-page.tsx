@@ -13,6 +13,7 @@ import { RedteamJobsStrip } from "@/redteam/jobs";
 import { percent, withConfig } from "@/redteam/model";
 import { failingTraces, FIRST_RUN_COMMAND, MODE_LABEL, passRate, passRateChange, productionRuns, serviceRates, type FailingTrace } from "@/redteam/production";
 import { TraceSection } from "@/redteam/trace-timeline";
+import { SessionScores } from "@/redteam/session-scores";
 import type { RunMeta } from "@/redteam/types";
 
 /**
@@ -85,13 +86,14 @@ function RunTraces({ id, config }: { id: string; config: string | undefined }) {
   const failing = failingTraces(run.data);
   const services = serviceRates(run.data);
   const p = run.data.production;
-  return <section className="flex flex-col gap-3" aria-label="Failing traces">
+  return <section className="flex flex-col gap-3" aria-label="Trace results">
+    {p?.sessions ? <SessionScores sessions={p.sessions} /> : null}
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       <h2 className="text-sm font-medium">Failing traces</h2>
       <span className="text-xs text-muted-foreground-1">{services.map(s => `${s.service} ${percent(s.rate)}`).join(" · ")}</span>
       {p ? <span className="text-xs text-muted-foreground-2">{p.stats.selected} of {p.stats.seen} traces scored · {p.stats.noOutput} without a reply · {p.stats.filtered} filtered · {p.stats.sampledOut} sampled out{p.judgeRefused ? ` · judge budget used up (${p.judgeRefused} checks not sent)` : ""}</span> : null}
     </div>
-    {failing.length === 0 ? <EmptyState variant="inline" title="Every scored trace in this run passed." />
+    {failing.length === 0 ? <EmptyState variant="inline" title={p?.stats.selected === 0 ? "No traces scored in this run." : "Every scored trace in this run passed."} />
       : <ul className="flex flex-col gap-2">{failing.slice(0, 100).map(trace => <FailingRow key={trace.traceId} runId={id} trace={trace} />)}</ul>}
   </section>;
 }
@@ -108,6 +110,10 @@ function FailingRow({ runId, trace }: { runId: string; trace: FailingTrace }) {
     </div>
     <ul className="flex flex-col gap-0.5 text-xs">{trace.checks.slice(0, 6).map((check, index) => <li key={index}><span className="font-mono">{check.kind}</span>: <span className="text-muted-foreground-1">{check.reason}</span></li>)}</ul>
     {open ? <div className="flex flex-col gap-3">
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+        <div><dt>Trace ID</dt><dd className="break-all font-mono">{trace.traceId}</dd></div>
+        {t?.componentSpanId ? <div><dt>Component span ID</dt><dd className="break-all font-mono">{t.componentSpanId}</dd></div> : null}
+      </dl>
       <div><h4 className="mb-1 text-xs text-muted-foreground-2">Reply</h4><TextBlock>{trace.reply || "(empty)"}</TextBlock></div>
       {t?.hasSpans === false ? <p className="text-xs text-muted-foreground-2">The spans of this trace were not kept (the run's span budget was used up).</p> : <TraceSection runId={runId} traceId={trace.traceId} realTiming />}
     </div> : null}

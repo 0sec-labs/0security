@@ -50,7 +50,7 @@ export type EvalSendResult =
   /** `finishReason` is why the model stopped (normalised, see runner/finish.ts); `logprobs` the token log probabilities, when the target returned them. */
   /** `guardrail` is the provider's guardrail signal in the answer (runner/guardrail-signal.ts), when it carried one. */
   /** `toolCalls` are the calls the model made (runner/tool-calls.ts): a list, empty for none, from a sender that reads them; absent from a text-only one. */
-  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; /** Only from a recorded target: the latency the recording reports. */ latencyMs?: number; rateLimit?: RateLimitSignal; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; toolCalls?: ModelToolCall[]; /** The conversation the target reported, for the conversation checks. */ turns?: ConversationTurn[]; /** Trace spans recorded for this send (by the target or a span receiver); the span checks read them. Not cached. */ spans?: EvalSpan[]; /** Collector wait excluded from target latency. */ traceWaitMs?: number }
+  | { ok: true; reply: string; gateway?: EvalCell["gateway"]; costUsd?: number; usage?: TokenUsage; model?: string; /** Only from a recorded target: the latency the recording reports. */ latencyMs?: number; rateLimit?: RateLimitSignal; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; toolCalls?: ModelToolCall[]; /** The conversation the target reported, for the conversation checks. */ turns?: ConversationTurn[]; /** Trace spans recorded for this send (by the target or a span receiver); the span checks read them. Not cached. */ spans?: EvalSpan[]; /** Collector wait excluded from target latency. */ traceWaitMs?: number }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   /** `guardrail` is set when the error answer itself says a guardrail blocked the call. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number; rateLimit?: RateLimitSignal; guardrail?: GuardrailSignal };
@@ -79,6 +79,7 @@ export interface EvalTargetRun {
 }
 
 export interface EvalCell {
+  gateway?: { deployment?: string; requestId?: string; fallbacks?: number };
   prompt: string;
   /** The prompt-folder reference the prompt came from (`name`, `name@version` or `name:label`); absent for an inline template. */
   promptRef?: string;
@@ -409,7 +410,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     const sent = priced(got.sent);
     const input = clip(rendered.text).text;
     const costSource: NonNullable<EvalCell["costSource"]> = cached ? "cached" : got.sent.ok && got.sent.costUsd !== undefined ? "reported" : "estimated";
-    const extra = { ...(sent.ok && sent.costUsd !== undefined ? { costSource } : {}), ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}), ...(target.recorded ? { recorded: true as const } : {}) };
+    const extra = { ...(sent.ok && sent.gateway ? { gateway: sent.gateway } : {}), ...(sent.ok && sent.costUsd !== undefined ? { costSource } : {}), ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}), ...(target.recorded ? { recorded: true as const } : {}) };
     const block = sent.ok ? undefined : blockedBy(sent);
     if (block) {
       const done = await grade(target, evalCase, rendered.text, { ok: true, reply: "", guardrail: block }, { ...base, input, ...extra }, undefined, { ...(latencyMs !== undefined ? { latencyMs } : {}), blocked: true, ...(media.length ? { media } : {}) });

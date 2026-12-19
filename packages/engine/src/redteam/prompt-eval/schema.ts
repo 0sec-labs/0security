@@ -70,7 +70,8 @@ export interface EvalDefaultTest { /** A list value expands every case that inhe
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
 export interface EmbeddingsConfig { baseUrlEnv: string; modelEnv: string; apiKeyEnv: string }
 export const DEFAULT_EMBEDDINGS_ENV: EmbeddingsConfig = { baseUrlEnv: "REDTEAM_EMBEDDING_BASE_URL", modelEnv: "REDTEAM_EMBEDDING_MODEL", apiKeyEnv: "REDTEAM_EMBEDDING_API_KEY" };
-export interface EvalsConfig { prompts: EvalPrompt[]; /** Folder of prompt files for `ref` prompts, relative to the config file (default `prompts`). */ promptsDir?: string; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig;
+export const GATEWAY_FIELDS = ["deployment", "requestId", "fallbacks", "costUsd"] as const;
+export interface EvalsConfig { gatewayMetadata?: (typeof GATEWAY_FIELDS)[number][]; prompts: EvalPrompt[]; /** Folder of prompt files for `ref` prompts, relative to the config file (default `prompts`). */ promptsDir?: string; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig;
   /** Opt-in prompt registry sources (langfuse://, helicone://, portkey://); off when absent. */ promptSources?: PromptSourcesConfig;
   /** Numbers computed from the named metrics (`metric:` on assertions) with a safe arithmetic formula. */ derivedMetrics?: DerivedMetric[];
   /** `evals.assertionTemplates`, kept so dataset rows can use `$template` too; config assertions are already expanded. */ assertionTemplates?: AssertionTemplates;
@@ -88,7 +89,7 @@ const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const GRADER = /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,127}$/;
 export const CASE_KEYS = ["id", "vars", "assert", "dataset", "threshold", "transform", "transformVars", "derivedVars", "targets", "prompts", "options", "metadata", "provider", "turns", "storeOutputAs", "tools"] as const;
 /** The keys `evals:` takes, and the keys of one prompt; the JSON Schema lists exactly these. */
-export const EVALS_KEYS = ["prompts", "promptsDir", "cases", "scenarios", "defaultTest", "thresholds", "embeddings", "datasets", "derivedMetrics", "assertionTemplates", "promptSources", ...EXECUTION_KEYS] as const;
+export const EVALS_KEYS = ["gatewayMetadata", "prompts", "promptsDir", "cases", "scenarios", "defaultTest", "thresholds", "embeddings", "datasets", "derivedMetrics", "assertionTemplates", "promptSources", ...EXECUTION_KEYS] as const;
 export const PROMPT_KEYS = ["id", "template", "script", "ref", "targets", "source", "vars", "sha256"] as const;
 const SCENARIO_CONFIG_KEYS = ["id", "vars", "assert", "options", "metadata", "transformVars", "derivedVars"] as const;
 // Newline and tab are fine in a template; every other control character is not.
@@ -667,6 +668,11 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
   }
   const datasets = root["datasets"] === undefined ? undefined : validateDatasetsConfig(withTemplates(root["datasets"], "evals.datasets"), problems, validateAssertion, EVAL_LIMITS.assertions);
   const execution = validateExecution(root, problems, datasetProblem);
+  const fields = root["gatewayMetadata"];
+  const gatewayMetadata = GATEWAY_FIELDS.filter(field => Array.isArray(fields) && fields.includes(field));
+  if (fields !== undefined && (!Array.isArray(fields) || !fields.length || fields.length !== gatewayMetadata.length)) {
+    problems.push(`evals.gatewayMetadata: choose distinct fields from ${GATEWAY_FIELDS.join(", ")}`);
+  }
   let promptsDir: string | undefined;
   if (root["promptsDir"] !== undefined) {
     promptsDir = text(problems, root["promptsDir"], "evals.promptsDir", EVAL_LIMITS.dataset);
@@ -675,7 +681,7 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
   }
   const promptSources = root["promptSources"] === undefined ? undefined : validatePromptSourcesConfig(root["promptSources"], problems);
   const derivedMetrics = root["derivedMetrics"] === undefined ? undefined : validateDerivedMetrics(root["derivedMetrics"], metricNames([...cases.flatMap(c => c.assert), ...(datasets?.assert ?? [])]), problems);
-  return problems.length > before ? undefined : { prompts, ...(promptsDir ? { promptsDir } : {}), cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}), ...(execution ? { execution } : {}), ...(promptSources ? { promptSources } : {}), ...(derivedMetrics?.length ? { derivedMetrics } : {}), ...(Object.keys(templates).length ? { assertionTemplates: templates } : {}),
+  return problems.length > before ? undefined : { prompts, ...(gatewayMetadata.length ? { gatewayMetadata } : {}), ...(promptsDir ? { promptsDir } : {}), cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}), ...(execution ? { execution } : {}), ...(promptSources ? { promptSources } : {}), ...(derivedMetrics?.length ? { derivedMetrics } : {}), ...(Object.keys(templates).length ? { assertionTemplates: templates } : {}),
     ...(caseGenerators.length ? { caseGenerators, ...(defaultTest ? { generatorDefaults: defaultTest } : {}) } : {}), ...(notes.length ? { notes } : {}) };
 }
 

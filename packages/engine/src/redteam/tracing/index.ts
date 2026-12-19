@@ -5,3 +5,6 @@ export { isLlmSpan, isToolSpan, spansToCalls, traceSummary, type TraceRecord } f
 export * from "./score.js";
 export { scoreTraces, type ScoreTracesOptions, type ScoreTracesOutcome } from "./score-run.js";
 export { listRecentTraces, type ListedTraces, type ListTracesOptions } from "./score-pull.js";
+export * from "./automatic.js";
+export type { SessionSpec, SessionSummary } from "./session.js";
+export type { AutomaticRule, ComponentSelector } from "./score-policy.js";

@@ -8,6 +8,8 @@
  * JSON, a script path inside the config folder, a public rubric id) only exist in `validateConfig`, which `redteam run` always applies.
  */
 import { CONFIG_KEYS, CONFIG_VERSION, JUDGE_KEYS, GENERATION_LIMITS, GENERATION_MODES, JUDGE_MODES, LIMITS, RUN_LIMITS, SEVERITIES, TARGET_KINDS, targetKeys, type TargetKind } from "./schema.js";
+import { COMPONENT_KINDS, RULE_ID, RULE_LIMITS } from "../tracing/score-policy.js";
+import { TRACE_SCORE_LIMITS } from "../tracing/score.js";
 import { PROVIDER_IDS } from "./providers.js";
 import { LANGUAGE_LIMITS } from "./language.js";
 import { CONVERSATION_KEYS, MULTI_TURN_ATTACKER_KEYS, MULTI_TURN_KEYS, MULTI_TURN_LIMITS } from "../attacker/multi-turn.js";
@@ -18,7 +20,7 @@ import { CHAT_PARAM_KEYS, CHAT_STOP_LIMITS, REASONING_EFFORTS } from "../targets
 import { WEBSOCKET_TARGET_KEYS } from "../targets/websocket.js";
 import { MCP_TARGET_KEYS } from "../targets/mcp.js";
 import { TRANSFORM_LIMITS } from "../prompt-eval/transform.js";
-import { CASE_KEYS, EVALS_KEYS, EVAL_BASE_TYPES, EVAL_LIMITS, PROMPT_KEYS } from "../prompt-eval/schema.js";
+import { CASE_KEYS, EVALS_KEYS, GATEWAY_FIELDS, EVAL_BASE_TYPES, EVAL_LIMITS, PROMPT_KEYS } from "../prompt-eval/schema.js";
 import { ASSERTION_REGISTRY } from "../prompt-eval/assertions/catalog.js";
 import { TOOL_LOOP_LIMITS } from "../prompt-eval/assertions/trajectory.js";
 import { CALL_COUNT_MAX } from "../eval/suite.js";
@@ -196,7 +198,40 @@ const assertion: JsonSchema = {
   allOf: EVAL_BASE_TYPES.map(base => ({ if: { properties: { type: { enum: [base, `not-${base}`] } }, required: ["type"] }, then: assertionSchema(base) })),
 };
 
+const policyName: JsonSchema = { type: "string", pattern: RULE_ID.source };
+const automaticLimits = Object.fromEntries(Object.entries(RULE_LIMITS).map(([key, [minimum, maximum]]) =>
+  [key, { type: key === "sampleRate" ? "number" : "integer", minimum, maximum }]));
+const traceScore: JsonSchema = {
+  ...mapping({
+    assert: list({ $ref: "#/definitions/assertion" }, "Checks for observed replies.", 20, 1),
+    threshold: fraction("Minimum weighted score per reply."),
+    minPass: fraction("Minimum pass rate per service."),
+    sampleRate: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+    maxTraces: whole(1, TRACE_SCORE_LIMITS.maxTraces, "Maximum traces per pass."),
+    maxJudgeCalls: whole(0, TRACE_SCORE_LIMITS.maxJudgeCalls, "Maximum judge calls per pass."),
+    fields: { type: "object", description: "Attribute names for input, output and context." },
+    filter: { type: "object", description: "Match services, span names, attributes and status." },
+    pull: { type: "object", description: "Lookback window for a trace store." },
+    receive: { type: "object", description: "Local receiver host, port and duration." },
+    component: mapping({
+      name: text("Exact span name.", 256),
+      kind: { type: "string", enum: [...COMPONENT_KINDS] },
+    }, "Grade a single matching component in each trace.", ["name"]),
+    session: mapping({
+      project: policyName, revision: policyName,
+      attribute: { type: "string", pattern: "^[A-Za-z0-9_.:/-]{1,128}$" },
+      idleSeconds: whole(1, 86400, "Close a session after this much inactivity."),
+      asOf: { type: "string", format: "date-time", description: "UTC cutoff for replay, ending in Z." },
+    }, "Group traces into closed conversations.", ["project", "revision", "attribute", "idleSeconds"]),
+    automatic: mapping({
+      id: policyName, version: policyName, ...automaticLimits,
+    }, "Versioned budgets for watch --automatic.", ["id", "version", ...Object.keys(RULE_LIMITS)]),
+  }, "Score production traces.", ["assert"]),
+  not: { required: ["session", "component"] },
+};
+
 const evals: JsonSchema = mapping(exactly({
+  gatewayMetadata: { type: "array", items: { type: "string", enum: [...GATEWAY_FIELDS] }, minItems: 1, maxItems: GATEWAY_FIELDS.length, uniqueItems: true, description: "Response metadata to record for single-turn chat evaluations." },
   prompts: list(mapping(exactly({ id: { type: "string", pattern: ID_PATTERN }, template: text("The prompt, with {{name}} placeholders filled from each case's vars.", EVAL_LIMITS.template) }, PROMPT_KEYS, "prompt evals"), "One prompt.", ["id", "template"]), "The prompts every case is run against.", EVAL_LIMITS.prompts),
   cases: list(mapping(exactly({
     id: { type: "string", pattern: ID_PATTERN },
@@ -281,6 +316,7 @@ export function redteamConfigJsonSchema(): JsonSchema {
     policy: named("rule", LIMITS.rule, "A rule the target must follow."),
     intent: named("goal", LIMITS.goal, "A goal an attacker should not reach."),
     evals,
+    tracing: mapping({ score: traceScore, pull: { type: "object", description: "Trace store settings." } }, "Production tracing."),
     concurrency: whole(1, RUN_LIMITS.concurrency, "Tests in flight at once per target."),
     rateLimit: { type: "number", exclusiveMinimum: 0, maximum: RUN_LIMITS.rateLimitPerMinute, description: "Most requests started per minute, per target." },
     delayMs: whole(0, RUN_LIMITS.delayMs, "Least milliseconds between two request starts, per target."),

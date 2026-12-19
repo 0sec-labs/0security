@@ -20,6 +20,8 @@
  *
  * Nothing here opens a socket or reads a file. Span content is untrusted: decode.ts already cleaned and clipped every string.
  */
+import { readAutomaticRule, readComponent, type AutomaticRule, type ComponentSelector } from "./score-policy.js";
+import { readSessionSpec, type SessionSpec } from "./session.js";
 import { createHash } from "node:crypto";
 import { wasClipped, type ReceivedSpan, type SpanValue } from "./decode.js";
 import { isLlmSpan, isToolSpan, spansToCalls } from "./calls.js";
@@ -60,6 +62,9 @@ export interface TraceScoreFilter {
 export interface TraceScoreFields { input?: string[]; output?: string[]; context?: string[] }
 /** The validated `tracing.score` block. */
 export interface TraceScoreSpec {
+  component?: ComponentSelector;
+  session?: SessionSpec;
+  automatic?: AutomaticRule;
   assert: EvalAssertion[];
   /** Share of the weighted assertion score a trace needs to pass (as a case `threshold`); absent: every counted assertion must pass. */
   threshold?: number;
@@ -85,7 +90,7 @@ const ATTRIBUTE_NAME = /^[A-Za-z0-9_.:/-]{1,128}$/;
 export function validateTraceScoreSpec(raw: unknown, problems: string[], where = "tracing.score"): TraceScoreSpec | undefined {
   const before = problems.length;
   if (!isObject(raw)) { problems.push(`${where}: must be a mapping`); return undefined; }
-  const allowed = ["assert", "threshold", "minPass", "sampleRate", "maxTraces", "maxJudgeCalls", "filter", "fields", "receive", "pull"];
+  const allowed = ["component", "session", "automatic", "assert", "threshold", "minPass", "sampleRate", "maxTraces", "maxJudgeCalls", "filter", "fields", "receive", "pull"];
   for (const key of Object.keys(raw)) if (!allowed.includes(key)) problems.push(`${where}.${key.slice(0, 40)}: unknown key (allowed: ${allowed.join(", ")})`);
   const assert: EvalAssertion[] = [];
   if (!Array.isArray(raw["assert"]) || !raw["assert"].length) problems.push(`${where}.assert: needs a list of at least one assertion (the same types as evals cases)`);
@@ -105,6 +110,19 @@ export function validateTraceScoreSpec(raw: unknown, problems: string[], where =
     return value;
   };
   const out: TraceScoreSpec = { assert };
+  if (raw["component"] !== undefined && raw["session"] !== undefined) problems.push(where + ": choose either component or session scoring");
+  if (raw["component"] !== undefined) {
+    const component = readComponent(raw["component"], problems, where + ".component");
+    if (component) out.component = component;
+  }
+  if (raw["session"] !== undefined) {
+    const session = readSessionSpec(raw["session"], problems, where + ".session");
+    if (session) out.session = session;
+  }
+  if (raw["automatic"] !== undefined) {
+    const automatic = readAutomaticRule(raw["automatic"], problems, where + ".automatic");
+    if (automatic) out.automatic = automatic;
+  }
   const threshold = fraction("threshold"); if (threshold !== undefined) out.threshold = threshold;
   const minPass = fraction("minPass"); if (minPass !== undefined) out.minPass = minPass;
   const sampleRate = raw["sampleRate"];
@@ -195,6 +213,9 @@ function readFilter(raw: unknown, problems: string[], where: string): TraceScore
 
 /** One trace read for grading. Strings are already cleaned (decode.ts); `redactTrace` masks credentials in them. */
 export interface ScorableTrace {
+  /** When scoped, only the selected span is retained. Missing or ambiguous evidence skips grading. */
+  componentSpanId?: string;
+  componentError?: string;
   traceId: string;
   /** The service of the root span (else of the first span), when the resource names one. */
   service?: string;
@@ -373,18 +394,42 @@ export function traceMatches(trace: ScorableTrace, filter: TraceScoreFilter | un
   return true;
 }
 
+/** Filter and sample whole traces first, then isolate evidence before any checks or storage. */
+function componentTrace(trace: ScorableTrace, selector: NonNullable<TraceScoreSpec["component"]>, fields?: TraceScoreFields): ScorableTrace {
+  const matches = trace.spans.filter(span => {
+    if (span.name !== selector.name) return false;
+    if (!selector.kind) return true;
+    if (selector.kind === "tool") return isToolSpan(span);
+    if (selector.kind === "model") return isLlmSpan(span);
+    return String(span.attributes["openinference.span.kind"]).toUpperCase() === "RETRIEVER"
+      || span.attributes["gen_ai.operation.name"] === "retrieval";
+  });
+  const span = matches[0];
+  if (!span || matches.length > 1 || !span.spanId || trace.spans.some(other => other !== span && other.spanId === span.spanId)) {
+    return {
+      traceId: trace.traceId, name: selector.name, ...(trace.service ? { service: trace.service } : {}),
+      errorCount: 0, spans: [], toolCalls: [],
+      componentError: !span ? "no matching component span" : "ambiguous component span or missing span ID",
+    };
+  }
+  const scoped = toScorable(trace.traceId, [span], fields);
+  scoped.componentSpanId = span.spanId;
+  if (!scoped.input || !scoped.output) scoped.componentError = "component span is missing input or output";
+  return scoped;
+}
+
 /** Keeps the traces that have a reply, match the filter and fall inside the sampling rate, up to `maxTraces`, in the given order. */
-export function selectTraces(traces: readonly ScorableTrace[], spec: Pick<TraceScoreSpec, "filter" | "sampleRate" | "maxTraces">): { selected: ScorableTrace[]; stats: SelectionStats } {
+export function selectTraces(traces: readonly ScorableTrace[], spec: Pick<TraceScoreSpec, "filter" | "sampleRate" | "maxTraces" | "component" | "fields">): { selected: ScorableTrace[]; stats: SelectionStats } {
   const stats: SelectionStats = { seen: traces.length, noOutput: 0, filtered: 0, sampledOut: 0, overCap: 0, selected: 0 };
   const cap = spec.maxTraces ?? TRACE_SCORE_DEFAULTS.maxTraces;
   const rate = spec.sampleRate ?? TRACE_SCORE_DEFAULTS.sampleRate;
   const selected: ScorableTrace[] = [];
   for (const trace of traces) {
-    if (!trace.output) { stats.noOutput++; continue; }
+    if (!trace.output && !spec.component) { stats.noOutput++; continue; }
     if (!traceMatches(trace, spec.filter)) { stats.filtered++; continue; }
     if (!sampledIn(trace.traceId, rate)) { stats.sampledOut++; continue; }
     if (selected.length >= cap) { stats.overCap++; continue; }
-    selected.push(trace);
+    selected.push(spec.component ? componentTrace(trace, spec.component, spec.fields) : trace);
   }
   stats.selected = selected.length;
   return { selected, stats };
@@ -426,6 +471,15 @@ export function planTraceScoring(spec: TraceScoreSpec, traces: readonly Scorable
       ...(trace.durationMs !== undefined ? { latencyMs: trace.durationMs } : {}), toolCalls: trace.toolCalls, spans: trace.spans.map(toEvalSpan),
     })),
   });
+  // Missing evidence must never reach a judge or pass a negative assertion on an empty string.
+  const errors = new Map(traces.filter(trace => trace.componentError).map(trace => [trace.traceId, trace.componentError]));
+  if (errors.size) for (const target of plan.targets) {
+    const send = target.send;
+    target.send = async (prompt, context) => {
+      const error = context && errors.get(context.case);
+      return error ? { ok: false, error } : send(prompt, context);
+    };
+  }
   // Every case runs against its own service only, so the "no recorded reply" count of the other services is not news.
   return { ...plan, evals: plan.evals, notes: [] };
 }
@@ -450,6 +504,7 @@ export function createJudgeBudget(max: number): { wrap: <J extends EvalJudge>(ju
 
 /** One scored trace as stored with the run: what the console lists, and a capped copy of its spans for the timeline. */
 export interface StoredProductionTrace {
+  componentSpanId?: string;
   traceId: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string;
   spanCount: number; errorCount: number; toolCalls: string[];
   /** The spans in OTLP/JSON shape (at most 60, attribute values clipped); absent when the run's span budget was used up. */
@@ -457,6 +512,7 @@ export interface StoredProductionTrace {
   truncated?: true;
 }
 export interface ProductionInfo {
+  sessions?: import("./session.js").SessionSummary;
   mode: "file" | "receive" | "pull";
   /** Where the spans came from: the file name, the receiver URL or the store kind. Never a credential. */
   from: string;
@@ -497,6 +553,7 @@ export function productionResults(results: EvalResults, info: Omit<ProductionInf
     return {
       traceId: trace.traceId, ...(trace.service ? { service: trace.service } : {}), name: trace.name, ...(trace.startedAt ? { startedAt: trace.startedAt } : {}),
       ...(trace.durationMs !== undefined ? { durationMs: trace.durationMs } : {}), ...(trace.model ? { model: trace.model } : {}),
+      ...(trace.componentSpanId ? { componentSpanId: trace.componentSpanId } : {}),
       spanCount: trace.spans.length, errorCount: trace.errorCount, toolCalls: [...new Set(trace.toolCalls.map(call => call.name))].slice(0, 20),
       ...(spans ? { spans: spans.spans } : {}), ...(spans?.truncated || !spans ? { truncated: true as const } : {}),
     };

@@ -220,7 +220,7 @@ export default defineConfig({
               ],
             },
             {
-              label: "AI Evaluations",
+              label: "AI Testing",
               collapsed: true,
               items: [
                 { label: "Evaluations", slug: "prompt-evals" },

@@ -20,6 +20,7 @@ import {
   askAgentAboutResult, canSendToFindings, COMMENT_MAX, effectiveVerdict, isReviewed, parseScore, REVIEW_STATUSES, STATUS_LABEL,
   useAddComment, useRunReviews, useSendToFindings, useUpdateReview, type Review, type ReviewPatch, type ReviewStatus,
 } from "./review-api";
+import { ReviewAssignment } from "./review-assignment";
 import type { Row } from "./types";
 
 export { askAgentAboutResult, useRunReviews } from "./review-api";
@@ -137,6 +138,7 @@ export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
   const commitScore = () => { if (parsed !== undefined && score.trim() !== saved) set({ score: parsed }); };
 
   return <section aria-label="Review" className="space-y-3">
+    <ReviewAssignment key={JSON.stringify([runId, row.key])} runId={runId} rowKey={row.key} />
     {error ? <p className="text-sm text-destructive">{errorText(error, "Reviews unavailable.")}</p> : null}
     <div className="flex flex-wrap items-center gap-2">
       <Select aria-label="Status" className="w-40" size="sm" disabled={busy} value={review?.status ?? "open"} onValueChange={value => set({ status: value as ReviewStatus })} options={STATUS_OPTIONS} />

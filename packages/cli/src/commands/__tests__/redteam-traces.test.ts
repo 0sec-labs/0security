@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listRuns, type OtlpReceiver, type OtlpReceiverOptions } from "@0/engine";
+import { decodeOtlpJson, listRuns, type OtlpReceiver, type OtlpReceiverOptions } from "@0/engine";
 import type { RunDeps } from "../redteam-run.js";
 import { runTracesScore, runTracesWatch, type TracesCliOptions, type TracesExtras } from "../redteam-traces.js";
 import { UsageError } from "../output.js";
@@ -48,6 +48,11 @@ async function run(options: Partial<TracesCliOptions>, config = CONFIG(), extras
 }
 
 describe("redteam traces score", () => {
+  it("rejects session scoring across independently drained watch windows", async () => {
+    const config = CONFIG("    session: {project: support, attribute: session.id, idleSeconds: 180, revision: v1}");
+    await expect(run({ receive: true, rounds: 1 }, config, {}, true)).rejects.toThrow(/complete batch/);
+  });
+
   it("scores an OTLP/JSON export offline, saves a tagged eval run and exits by minPass", async () => {
     const r = await run({ file: "traces.otlp.json" });
     expect(r.fetches).toEqual([]);
@@ -136,5 +141,32 @@ describe("redteam traces score", () => {
     const quiet = await run({ receive: true, rounds: 2, every: 5 }, CONFIG(), { startReceiver, wait: async () => {} }, true);
     expect(quiet.runs).toHaveLength(0);
     expect(quiet.code).toBe(2);
+  });
+});
+
+describe("automatic production scoring", () => {
+  const config = CONFIG("    automatic: {id: support, version: v1, sampleRate: 1, weeklyMaxTraces: 3, weeklyMaxJudgeCalls: 0, retries: 1}");
+  it("estimates from an export without grading, fetching or writing a run", async () => {
+    const r = await run({ file: "traces.otlp.json", estimateWeekly: 60 }, config);
+    expect(JSON.parse(r.out)).toMatchObject({ matched: 3, weeklyEligible: 504, weeklyTraces: 3 });
+    expect(r.fetches).toEqual([]);
+    expect(r.runs).toEqual([]);
+    expect(r.results).toBeUndefined();
+  });
+  it("persists a rule version and skips deliveries already graded", async () => {
+    const startReceiver = async () => ({
+      url: "local", drain: () => decodeOtlpJson(JSON.parse(FIXTURE)), stats: () => ({}), close: async () => {},
+    }) as unknown as OtlpReceiver;
+    const r = await run({ receive: true, rounds: 2, automatic: true }, config, { startReceiver, wait: async () => {} }, true);
+    expect(r.code).toBe(0);
+    expect(r.fetches).toEqual([]);
+    expect(r.runs).toHaveLength(1);
+    expect(r.runs[0]?.tags).toMatchObject({ rule: "support", ruleVersion: "v1" });
+    expect(r.err).toContain("3 duplicate");
+  });
+  it("rejects incomplete policies and sample overrides before collection", async () => {
+    await expect(run({ pull: true, automatic: true }, CONFIG(), {}, true)).rejects.toThrow(/tracing.score.automatic/);
+    await expect(run({ receive: true, automatic: true, sampleRate: 0.5 }, config, {}, true)).rejects.toThrow(/--sample-rate/);
+    await expect(run({ pull: true, estimateWeekly: 10 }, config)).rejects.toThrow(/--file/);
   });
 });

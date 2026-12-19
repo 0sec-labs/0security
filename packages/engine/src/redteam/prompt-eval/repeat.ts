@@ -4,6 +4,7 @@
  * assertions of the most telling attempt (the first fail, else the first inconclusive, else the first), adds up cost, tokens, retries and
  * time, and records every attempt with the pass rate and the spread of the attempts' scores.
  */
+import type { EvalCell } from "./run.js";
 import type { AssertionStatus } from "./assertions.js";
 import type { TokenUsage } from "../runner/usage.js";
 
@@ -14,6 +15,7 @@ export interface EvalAttempt {
   /** Why the attempt did not pass: the note, or the failed assertions. */
   reason?: string;
   score?: number;
+  gateway?: EvalCell["gateway"];
   usage?: TokenUsage;
   latencyMs?: number;
   costUsd?: number;
@@ -47,6 +49,7 @@ interface AttemptCell {
   retries?: number;
   costUsd?: number;
   costSource?: "reported" | "estimated" | "cached" | "mixed";
+  gateway?: EvalCell["gateway"];
   usage?: TokenUsage;
   cached?: true;
 }
@@ -57,6 +60,7 @@ export function attemptOf(cell: AttemptCell): EvalAttempt {
   const reason = cell.status === "pass" ? undefined : cell.note ?? cell.assertions.filter(a => a.status !== "pass").map(a => `${a.type}: ${a.detail}`).join("; ");
   return {
     status: cell.status, ...(cell.reply !== undefined ? { reply: cell.reply } : {}), ...(reason ? { reason: reason.slice(0, 500) } : {}), ...(cell.score !== undefined ? { score: cell.score } : {}),
+    ...(cell.gateway ? { gateway: cell.gateway } : {}),
     ...(cell.usage ? { usage: cell.usage } : {}),
     ...(cell.latencyMs !== undefined ? { latencyMs: cell.latencyMs } : {}), ...(cell.costUsd !== undefined ? { costUsd: cell.costUsd } : {}), ...(cell.cached ? { cached: true as const } : {}),
   };
@@ -88,9 +92,11 @@ export function foldAttempts<T extends AttemptCell>(cells: readonly T[]): T & { 
   const usage = usages.length ? usages.reduce((a, b) => ({ prompt: a.prompt + b.prompt, completion: a.completion + b.completion, total: a.total + b.total })) : undefined;
   const sources = new Set(cells.map(c => c.costSource));
   const source = sources.has(undefined) ? undefined : sources.size > 1 ? "mixed" : shown.costSource;
-  const { costUsd: _c, costSource: _source, retries: _r, durationMs: _d, usage: _u, cached: _h, ...rest } = shown;
+  const { gateway: _gateway, costUsd: _c, costSource: _source, retries: _r, durationMs: _d, usage: _u, cached: _h, ...rest } = shown;
   return {
     ...(rest as T), status,
+    // Keep request-level metadata on the individual attempts. Only group a folded cell if all routes agree.
+    ...(shown.gateway?.deployment && cells.every(c => c.gateway?.deployment === shown.gateway?.deployment) ? { gateway: { deployment: shown.gateway.deployment } } : {}),
     ...(costUsd !== undefined ? { costUsd, ...(source ? { costSource: source } : {}) } : {}), ...(retries ? { retries } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(usage ? { usage } : {}),
     // A folded cell is cached only when every attempt was.
     ...(cells.every(c => c.cached) ? { cached: true as const } : {}),
