@@ -617,6 +617,190 @@ fn inside_session_call(node: tree_sitter::Node, src: &str) -> bool {
 
 pub struct NoEval;
 
+/// True when `expr` is a pure numeric/Math expression (numbers, arithmetic operators,
+/// `Math.*(...)` calls) with no external inputs.
+fn is_pure_math_expr(node: tree_sitter::Node, src: &str) -> bool {
+    match node.kind() {
+        "number" => true,
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|i| is_pure_math_expr(i, src)),
+        "unary_expression" => node
+            .child_by_field_name("argument")
+            .is_some_and(|a| is_pure_math_expr(a, src)),
+        "binary_expression" => {
+            let l = node.child_by_field_name("left");
+            let r = node.child_by_field_name("right");
+            matches!((l, r), (Some(l), Some(r)) if is_pure_math_expr(l, src) && is_pure_math_expr(r, src))
+        }
+        "call_expression" => {
+            let Some(func) = node.child_by_field_name("function") else {
+                return false;
+            };
+            let ft = &src[func.byte_range()];
+            if !ft.starts_with("Math.") {
+                return false;
+            }
+            node.child_by_field_name("arguments").is_some_and(|a| {
+                let mut c = a.walk();
+                let ok = a.named_children(&mut c)
+                    .all(|arg| is_pure_math_expr(arg, src));
+                ok
+            })
+        }
+        _ => false,
+    }
+}
+
+/// True when `node` is an array literal whose elements are all string or number literals.
+fn is_literal_array(node: tree_sitter::Node) -> bool {
+    if node.kind() != "array" {
+        return false;
+    }
+    let mut c = node.walk();
+    let mut count = 0;
+    for child in node.named_children(&mut c) {
+        if !matches!(child.kind(), "string" | "number") {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0
+}
+
+/// Look up the single local `const`/`let` initializer for `name` inside `fn_scope`
+/// (returning `None` if reassigned or not declared locally).
+fn local_single_init<'t>(
+    fn_scope: tree_sitter::Node<'t>,
+    name: &str,
+    src: &str,
+) -> Option<tree_sitter::Node<'t>> {
+    let mut inits: Vec<Option<tree_sitter::Node<'t>>> = Vec::new();
+    let mut assigned = false;
+    let mut stack = vec![fn_scope];
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "variable_declarator" => {
+                if n.child_by_field_name("name")
+                    .is_some_and(|id| &src[id.byte_range()] == name)
+                {
+                    inits.push(n.child_by_field_name("value"));
+                }
+            }
+            "assignment_expression" => {
+                if n.child_by_field_name("left")
+                    .is_some_and(|l| l.kind() == "identifier" && &src[l.byte_range()] == name)
+                {
+                    assigned = true;
+                }
+            }
+            _ => {}
+        }
+        let mut c = n.walk();
+        for child in n.children(&mut c) {
+            stack.push(child);
+        }
+    }
+    if assigned || inits.len() != 1 {
+        return None;
+    }
+    inits[0]
+}
+
+/// True when `node` is a safe component of a server-generated arithmetic string:
+/// a pure `Math.*` value (or `.toString()` on one), or an element indexed from
+/// a local array of string/number literals.
+fn is_generated_math_piece(
+    node: tree_sitter::Node,
+    fn_scope: tree_sitter::Node,
+    src: &str,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match node.kind() {
+        "number" => true,
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|i| is_generated_math_piece(i, fn_scope, src, depth + 1)),
+        "binary_expression" => {
+            let op = node
+                .child_by_field_name("operator")
+                .map(|o| &src[o.byte_range()])
+                .unwrap_or("");
+            if op != "+" {
+                return is_pure_math_expr(node, src);
+            }
+            let l = node.child_by_field_name("left");
+            let r = node.child_by_field_name("right");
+            matches!((l, r), (Some(l), Some(r))
+                if is_generated_math_piece(l, fn_scope, src, depth + 1)
+                    && is_generated_math_piece(r, fn_scope, src, depth + 1))
+        }
+        "call_expression" => {
+            let Some(func) = node.child_by_field_name("function") else {
+                return false;
+            };
+            if func.kind() == "member_expression" {
+                let prop = func
+                    .child_by_field_name("property")
+                    .map(|p| &src[p.byte_range()])
+                    .unwrap_or("");
+                if prop == "toString" {
+                    if let Some(obj) = func.child_by_field_name("object") {
+                        return is_generated_math_piece(obj, fn_scope, src, depth + 1);
+                    }
+                }
+            }
+            is_pure_math_expr(node, src)
+        }
+        "subscript_expression" => {
+            let Some(obj) = node.child_by_field_name("object") else {
+                return false;
+            };
+            if obj.kind() == "identifier" {
+                let arr_name = &src[obj.byte_range()];
+                return local_single_init(fn_scope, arr_name, src)
+                    .is_some_and(is_literal_array);
+            }
+            is_literal_array(obj)
+        }
+        "identifier" => {
+            let name = &src[node.byte_range()];
+            local_single_init(fn_scope, name, src)
+                .is_some_and(|init| is_generated_math_piece(init, fn_scope, src, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// True when `eval(arg)` evaluates a locally constructed arithmetic expression
+/// composed solely of `Math.*` numbers and elements from local literal arrays
+/// (e.g., server-generated math CAPTCHAs), with zero external/user input.
+fn eval_arg_is_generated_math(eval_call: tree_sitter::Node, src: &str) -> bool {
+    let Some(args) = eval_call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let Some(arg) = args.named_child(0) else {
+        return false;
+    };
+    let mut fn_scope = eval_call;
+    while let Some(p) = fn_scope.parent() {
+        fn_scope = p;
+        if matches!(
+            p.kind(),
+            "function_declaration"
+                | "function_expression"
+                | "arrow_function"
+                | "method_definition"
+        ) {
+            break;
+        }
+    }
+    is_generated_math_piece(arg, fn_scope, src, 0)
+}
+
 impl_rule! {
     NoEval,
     id = "js/no-eval",
@@ -632,7 +816,7 @@ impl_rule! {
             if node.kind() == "call_expression" {
                 if let Some(func) = node.child_by_field_name("function") {
                     let func_text = &src[func.byte_range()];
-                    if func_text == "eval" {
+                    if func_text == "eval" && !eval_arg_is_generated_math(node, src) {
                         findings.push(make_finding(
                             _self.id(),
                             _self.severity(),
