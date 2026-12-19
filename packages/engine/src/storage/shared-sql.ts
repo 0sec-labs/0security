@@ -60,7 +60,7 @@ export class SqliteSharedSql implements SharedSqlDatabase {
 
 /**
  * Tables for the shared Sentinel, workflow and webhook-delivery stores, in SQLite. Tests use these; the shared
- * database gets the same tables from its own migration (enterprise/src/ha/migrate.ts, version 8).
+ * database gets the same tables from its own migrations (enterprise/src/ha/migrate.ts, versions 9 and 11).
  */
 export const SHARED_STORE_SQLITE_DDL = `
 CREATE TABLE IF NOT EXISTS zero_ha_sentinels (id TEXT PRIMARY KEY, version INTEGER NOT NULL, status TEXT NOT NULL, owner TEXT NOT NULL, sentinel_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS zero_ha_sentinel_activations (id TEXT PRIMARY KEY, se
 CREATE TABLE IF NOT EXISTS zero_ha_sentinel_files (sentinel_id TEXT NOT NULL, path TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (sentinel_id, path));
 CREATE TABLE IF NOT EXISTS zero_ha_sentinel_file_revisions (sentinel_id TEXT NOT NULL, path TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL, digest TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (sentinel_id, path, revision));
 CREATE TABLE IF NOT EXISTS zero_ha_sentinel_triggers (id TEXT PRIMARY KEY, sentinel_id TEXT NOT NULL, automation_id TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL, next_fire_at TEXT, active_claim TEXT, trigger_json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS zero_ha_agent_turns (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, session_id TEXT, seq INTEGER, origin TEXT NOT NULL, origin_json TEXT NOT NULL, trigger_id TEXT, status TEXT NOT NULL, idempotency_key TEXT, cost_usd REAL, error TEXT, note TEXT, skipped_reason TEXT, owner_pid INTEGER, queued_at TEXT, started_at TEXT, finished_at TEXT, legacy_activation_id TEXT);
+CREATE TABLE IF NOT EXISTS zero_ha_agent_turns (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, session_id TEXT, seq INTEGER, origin TEXT NOT NULL, origin_json TEXT NOT NULL, trigger_id TEXT, status TEXT NOT NULL, idempotency_key TEXT, cost_usd REAL, error TEXT, note TEXT, skipped_reason TEXT, owner_pid INTEGER, queued_at TEXT, started_at TEXT, finished_at TEXT, legacy_activation_id TEXT, owner_replica TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS zero_ha_agent_turns_key ON zero_ha_agent_turns(agent_id, idempotency_key);
 CREATE TABLE IF NOT EXISTS zero_ha_workflow_definitions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, definition_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS zero_ha_workflow_definition_versions (workflow_id TEXT NOT NULL, revision INTEGER NOT NULL, definition_json TEXT NOT NULL, parent_revision INTEGER, restored_from_revision INTEGER, digest TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (workflow_id, revision));
@@ -78,4 +78,5 @@ CREATE TABLE IF NOT EXISTS zero_ha_workflow_triggers (id TEXT PRIMARY KEY, workf
 CREATE TABLE IF NOT EXISTS zero_ha_learning_events (id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS zero_ha_learning_work (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL, lease_until INTEGER, claim_token TEXT, owner TEXT, UNIQUE (event_id, kind));
 CREATE TABLE IF NOT EXISTS zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS zero_ha_replica_leases (replica_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 `;

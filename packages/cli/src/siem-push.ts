@@ -1,24 +1,35 @@
 // Starts the durable SIEM push (siem-push, ZERO_SIEM_CONFIG) for server mode, and feeds the backfill command. The
 // queue table and the audit log reads are open engine code; the push itself (workers, connectors, chain proof, health,
 // backfill, license check) is in enterprise/src/siem and is reached through the bridge only.
-import { formatAuditEvent, latestAuditId, oldestAuditId, openSiemQueue, queryAuditChainEvents, toExportEvent } from "@0/engine/storage";
-import { SIEM_CONFIG_ENV, siemBackfill, siemSinkNames, startSiemPush, type SiemEvent, type SiemPush, type SiemQueue, type SiemSource } from "./enterprise-bridge.js";
+import { formatAuditEvent, latestAuditId, oldestAuditId, openSiemQueue, queryAuditChainEvents, toExportEvent, type AuditChainEvent, type AuditLogStore } from "@0/engine/storage";
+import { SIEM_CONFIG_ENV, siemBackfill, siemSinkNames, startSiemPush, type SiemEvent, type SiemHandover, type SiemPush, type SiemQueue, type SiemSource } from "./enterprise-bridge.js";
 
 export { SIEM_CONFIG_ENV };
 
 /** Reads of the open audit log in the shape the push queues: redacted export fields, chain hashes and a CEF line. */
+function siemEvent(row: AuditChainEvent, ctx: { host: string; version?: string }): SiemEvent {
+  return {
+    ...toExportEvent(row),
+    chainHash: row.hash, chainPrevHash: row.prevHash,
+    cef: formatAuditEvent(row, "cef", { host: ctx.host, ...(ctx.version ? { version: ctx.version } : {}) }),
+  };
+}
+
 export function auditLogSource(getDbPath: () => string | undefined, ctx: { host: string; version?: string }): SiemSource {
   const target = () => ({ dbPath: getDbPath() });
   return {
-    readAfter(afterId, limit) {
-      return queryAuditChainEvents({ afterId, limit }, target()).map((row): SiemEvent => ({
-        ...toExportEvent(row),
-        chainHash: row.hash, chainPrevHash: row.prevHash,
-        cef: formatAuditEvent(row, "cef", { host: ctx.host, ...(ctx.version ? { version: ctx.version } : {}) }),
-      }));
-    },
+    readAfter: (afterId, limit) => queryAuditChainEvents({ afterId, limit }, target()).map(row => siemEvent(row, ctx)),
     latestId: () => latestAuditId(target()),
     oldestId: () => oldestAuditId(target()),
+  };
+}
+
+/** The same reads of an audit log several replicas share. */
+export function sharedAuditLogSource(store: AuditLogStore, ctx: { host: string; version?: string }): SiemSource {
+  return {
+    readAfter: async (afterId, limit) => (await store.queryChainEvents({ afterId, limit })).map(row => siemEvent(row, ctx)),
+    latestId: () => store.latestId(),
+    oldestId: () => store.oldestId(),
   };
 }
 
@@ -36,7 +47,10 @@ function followingQueue(getDbPath: () => string | undefined): SiemQueue {
 }
 
 export interface SiemPushStartOptions {
+  /** The database that holds the queue, and the audit log unless `shared` is given. */
   getDbPath: () => string | undefined;
+  /** Several replicas on one shared audit log: read it, send on the leader only and hand the place over. */
+  shared?: { store: AuditLogStore; handover: SiemHandover };
   host: string;
   version?: string;
   warn?: (line: string) => void;
@@ -50,8 +64,8 @@ export function startSiemPushFromEnv(options: SiemPushStartOptions): SiemPush | 
   const warn = options.warn ?? (line => console.error(line));
   return startSiemPush({
     queue: () => followingQueue(options.getDbPath),
-    source: auditLogSource(options.getDbPath, { host: options.host, ...(options.version ? { version: options.version } : {}) }),
-    host: options.host, ...(options.version ? { version: options.version } : {}), onStatus: warn, env,
+    source: options.shared ? sharedAuditLogSource(options.shared.store, { host: options.host, ...(options.version ? { version: options.version } : {}) }) : auditLogSource(options.getDbPath, { host: options.host, ...(options.version ? { version: options.version } : {}) }),
+    host: options.host, ...(options.version ? { version: options.version } : {}), onStatus: warn, env, ...(options.shared ? { handover: options.shared.handover } : {}),
   });
 }
 

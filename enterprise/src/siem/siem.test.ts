@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CHAIN_HEADER, SiemConfigError, createSiemPush, parseChainHeader, parseSiemConfig, requestSiemBackfill, verifyChainBatches,
-  type ChainProof, type SiemEvent, type SiemPush, type SiemQueue, type SiemSource,
+  type ChainProof, type SiemEvent, type SiemHandover, type SiemPush, type SiemQueue, type SiemSource,
 } from "./index.js";
 
 // ---------- license ----------
@@ -94,10 +94,10 @@ async function collector(reply: Collector["reply"] = () => ({ status: 200, body:
 const ok = (status: number) => status >= 200 && status < 300;
 const proofsOf = (c: Collector) => c.received.filter(r => ok(r.status) && r.headers[CHAIN_HEADER]).map(r => parseChainHeader(String(r.headers[CHAIN_HEADER]))!) as ChainProof[];
 
-function start(config: string, log: FakeLog, queue = memoryQueue(), extra: { env?: Record<string, string>; lines?: string[] } = {}): SiemPush {
+function start(config: string, log: SiemSource, queue = memoryQueue(), extra: { env?: Record<string, string>; lines?: string[]; handover?: SiemHandover } = {}): SiemPush {
   const push = createSiemPush({
     config: parseSiemConfig(config, { ...extra.env, SECRET_A: "tok-a", SECRET_B: "tok-b" }),
-    queue, source: log, context: { host: "srv1", version: "1.2.3" },
+    queue, source: log, context: { host: "srv1", version: "1.2.3" }, ...(extra.handover ? { handover: extra.handover } : {}),
     env: { ...LICENSED, ...extra.env }, keys: KEYS, now, random: () => 0, timer: false,
     onStatus: line => extra.lines?.push(line),
   });
@@ -317,6 +317,48 @@ describe("SIEM delivery guarantees", () => {
     expect(verifyChainBatches(proofsOf(c))).toBeNull();
     expect(push.health().sinks[0]).toMatchObject({ state: "ok", lagEvents: 0, lastDeliveredId: 12 });
     expect(lines.join("\n")).toMatch(/hook .* recovered; delivered through id \d+/);
+  });
+
+  it("two replicas on one shared audit log: only the leader sends, and a new leader continues where the last one stopped", async () => {
+    const c = await collector();
+    const log = new FakeLog();
+    // The shared log answers with promises, as the shared database does.
+    const shared: SiemSource = { readAfter: async (afterId, limit) => log.readAfter(afterId, limit), latestId: async () => log.latestId(), oldestId: async () => log.oldestId() };
+    let place: number | null = null;
+    let leader: "a" | "b" = "a";
+    const handover = (name: "a" | "b"): SiemHandover => ({ mayRun: () => leader === name, load: async () => place, save: async id => { place = id; } });
+    const config = sinkJson([{ name: "hook", type: "webhook", url: c.url, batchSize: 50 }]);
+    const linesB: string[] = [];
+    const a = start(config, shared, memoryQueue(), { handover: handover("a") });
+    const b = start(config, shared, memoryQueue(), { handover: handover("b"), lines: linesB });
+    const sent = () => c.received.filter(r => ok(r.status)).flatMap(r => r.body.trim().split("\n").map(line => JSON.parse(line).seq as number));
+    await a.poll(); await b.poll(); // A starts after the newest event (none yet)
+    log.add(3);
+    await a.poll(); await b.poll();
+    expect(sent()).toEqual([1, 2, 3]);
+    expect(b.health().paused).toMatch(/Another replica leads/);
+    expect(linesB.join("\n")).toMatch(/SIEM push paused\. Another replica leads/);
+    // A stops leading (it died or drained). Events written meanwhile reach the collector once, from B.
+    leader = "b";
+    log.add(2);
+    await a.poll(); await b.poll();
+    expect(sent()).toEqual([1, 2, 3, 4, 5]);
+    // Back to A: its own queue is behind, so it starts at the shared place and sends nothing twice.
+    leader = "a";
+    log.add(1);
+    await b.poll(); await a.poll();
+    expect(sent()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(verifyChainBatches(proofsOf(c))).toBeNull();
+  });
+
+  it("without a handover two replicas both send every event", async () => {
+    const c = await collector();
+    const log = new FakeLog();
+    const config = sinkJson([{ name: "hook", type: "webhook", url: c.url, batchSize: 50 }]);
+    const a = start(config, log); const b = start(config, log);
+    log.add(2);
+    await a.poll(); await b.poll();
+    expect(c.received.filter(r => ok(r.status)).flatMap(r => r.body.trim().split("\n").map(line => JSON.parse(line).seq as number)).sort()).toEqual([1, 1, 2, 2]);
   });
 
   it("backs off exponentially between failed attempts", async () => {

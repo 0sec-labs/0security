@@ -35,3 +35,5 @@ export { FINDINGS_RECORD_LOCK_KEY, PostgresFindingsRecordStore } from "./postgre
 export type { HaFamilyChange, HaFindingsRecordKit, HaPulledEntry, HaRecordEntry, HaRecordKind } from "./postgres-findings-record.js";
 export { PostgresSharedSql, SHARED_STORE_LOCK_KEYS, numberPlaceholders } from "./postgres-shared-sql.js";
 export type { HaSql, HaSqlRow } from "./postgres-shared-sql.js";
+export { PostgresReplicaLeaseStore } from "./replica-lease.js";
+export { PostgresCursorStore } from "./postgres-cursors.js";

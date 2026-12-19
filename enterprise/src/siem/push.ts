@@ -38,11 +38,26 @@ export interface SiemQueue {
   transaction<T>(fn: () => T): T;
 }
 
-/** Where events come from. The CLI passes reads of the open audit log, already redacted and with chain hashes. */
+/**
+ * Where events come from. The CLI passes reads of the open audit log, already redacted and with chain hashes. Reads of
+ * a shared audit log (several replicas on one database) answer with promises.
+ */
 export interface SiemSource {
-  readAfter(afterId: number, limit: number): SiemEvent[];
-  latestId(): number;
-  oldestId(): number;
+  readAfter(afterId: number, limit: number): SiemEvent[] | Promise<SiemEvent[]>;
+  latestId(): number | Promise<number>;
+  oldestId(): number | Promise<number>;
+}
+
+/**
+ * With several replicas on one shared audit log only the leader sends. Each replica's queue is its own, so the place
+ * every sink has delivered through is also kept in the shared database: a replica that takes over starts there.
+ */
+export interface SiemHandover {
+  /** False on a replica that does not send. It reads and sends nothing and keeps its queue as it is. */
+  mayRun(): boolean;
+  /** The audit id every sink delivered through when the last sender stopped; null when nothing was saved. */
+  load(): Promise<number | null>;
+  save(id: number): Promise<void>;
 }
 
 export type SinkHealthState = "ok" | "retrying" | "down" | "paused";
@@ -101,6 +116,8 @@ export interface SiemPushOptions {
   post?: HttpPost;
   /** Starts the interval timer. Default true; tests drive poll() themselves. */
   timer?: boolean;
+  /** Several replicas: send on the leader only and hand the place over through the shared database. */
+  handover?: SiemHandover;
 }
 
 interface SinkState {
@@ -173,19 +190,52 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
   };
   const saveState = (sink: SiemSinkConfig, state: SinkState) => queue.setMeta(sinkKey(sink.name), JSON.stringify(state));
 
-  // First start on this database: begin after the newest event.
-  if (queue.getMeta(ENQUEUED_KEY) === null) queue.setMeta(ENQUEUED_KEY, String(source.latestId()));
+  const handover = options.handover;
+  let latestSeen = 0;
+  const latestId = async (): Promise<number> => { latestSeen = await source.latestId(); return latestSeen; };
+  // First start on this database: begin after the newest event. A shared log is read on the first poll instead.
+  if (!handover && queue.getMeta(ENQUEUED_KEY) === null) {
+    const latest = source.latestId();
+    if (typeof latest === "number") { latestSeen = latest; queue.setMeta(ENQUEUED_KEY, String(latest)); }
+  }
   // A restart tries every sink at once; its failure count and place are kept.
   for (const sink of config.sinks) { const state = loadState(sink); state.nextAt = 0; saveState(sink, state); }
 
-  function applyBackfills(): void {
+  /** Delivered through, for every sink: the place handed to the next sender. */
+  const deliveredThrough = (): number => config.sinks.length ? Math.min(...config.sinks.map(sink => loadState(sink).deliveredId)) : num(ENQUEUED_KEY);
+  let leading = false;
+  let handedOver = -1;
+  /**
+   * Taking over from another replica: start after what every sink already received from it. A queue that is newer
+   * than the shared place (this replica sent last) is kept. A brand new queue starts at the shared place, or after
+   * the newest event when there is none.
+   */
+  async function takeOver(): Promise<void> {
+    const shared = await handover!.load();
+    const fresh = queue.getMeta(ENQUEUED_KEY) === null;
+    if (shared === null) {
+      if (fresh) queue.setMeta(ENQUEUED_KEY, String(await latestId()));
+      return;
+    }
+    if (!fresh && num(ENQUEUED_KEY) >= shared) {
+      queue.transaction(() => { for (const sink of config.sinks) { const state = loadState(sink); if (state.deliveredId < shared) { state.deliveredId = shared; saveState(sink, state); } } });
+      return;
+    }
+    queue.transaction(() => {
+      queue.clear(); queue.setMeta(ENQUEUED_KEY, String(shared));
+      for (const sink of config.sinks) { const state = loadState(sink); state.deliveredId = shared; state.lastDeliveredId = Math.max(state.lastDeliveredId, shared); saveState(sink, state); }
+    });
+    handedOver = shared;
+  }
+
+  async function applyBackfills(): Promise<void> {
     for (const key of queue.metaKeys(BACKFILL_PREFIX)) {
       const target = key.slice(BACKFILL_PREFIX.length);
       const sinks = target === "*" ? config.sinks : config.sinks.filter(sink => sink.name === target);
       if (!sinks.length) { queue.deleteMeta(key); report(`0: SIEM backfill skipped: no sink is named ${target}.`); continue; }
       if (sinks.some(sink => inFlight.has(sink.name))) continue; // wait until no batch is in flight, so its result cannot overwrite the new place
       const requested = num(key, 1);
-      const oldest = source.oldestId();
+      const oldest = await source.oldestId();
       const from = Math.max(requested, oldest || 1);
       queue.transaction(() => {
         queue.setMeta(ENQUEUED_KEY, String(Math.min(num(ENQUEUED_KEY), from - 1)));
@@ -196,8 +246,8 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
     }
   }
 
-  function copy(): void {
-    const latest = source.latestId();
+  async function copy(): Promise<void> {
+    const latest = await latestId();
     let cursor = num(ENQUEUED_KEY);
     if (latest < cursor) {
       // The audit log was reset (a new database file): start over with its events.
@@ -209,7 +259,7 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
       report("0: the audit log was reset; the SIEM push starts over with its new events.");
     }
     for (let copied = 0; copied < COPY_MAX_PER_POLL;) {
-      const events = source.readAfter(cursor, COPY_CHUNK);
+      const events = await source.readAfter(cursor, COPY_CHUNK);
       if (!events.length) break;
       const through = events.at(-1)!.seq;
       queue.transaction(() => {
@@ -291,14 +341,18 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
 
   let running: Promise<void> | undefined;
   async function cycle(): Promise<void> {
-    const reason = refusalNow();
+    const reason = refusalNow() ?? (handover && !handover.mayRun() ? "Another replica leads and sends the audit log." : null);
     if (reason !== paused) {
       if (reason) report(`0: SIEM push paused. ${reason}`);
       else report("0: SIEM push resumed.");
       paused = reason;
     }
-    if (reason) return;
-    try { applyBackfills(); copy(); } catch (error) { report(`0: SIEM push could not read the audit log: ${error instanceof Error ? error.message : String(error)}`); }
+    if (reason) { leading = false; return; }
+    try {
+      if (handover && !leading) { await takeOver(); leading = true; }
+      await applyBackfills(); await copy();
+    } catch (error) { report(`0: SIEM push could not read the audit log: ${error instanceof Error ? error.message : String(error)}`); }
+    if (handover && !leading) return;
     const started: Promise<void>[] = [];
     for (const sink of config.sinks) {
       if (inFlight.has(sink.name)) { started.push(inFlight.get(sink.name)!); continue; }
@@ -307,6 +361,10 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
     }
     await Promise.all(started);
     try { trimDelivered(); } catch { /* next poll */ }
+    if (handover) {
+      const through = deliveredThrough();
+      if (through !== handedOver) { try { await handover.save(through); handedOver = through; } catch { /* saved on a later poll */ } }
+    }
   }
   const poll = (): Promise<void> => {
     running ??= cycle().catch(error => { report(`0: SIEM push: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { running = undefined; });
@@ -319,7 +377,9 @@ export function createSiemPush(options: SiemPushOptions): SiemPush | null {
   return {
     poll,
     health(): SiemHealth {
-      const latest = source.latestId();
+      // A local log answers at once; a shared one answers with a promise, so the last value a poll read is shown.
+      const live = source.latestId();
+      const latest = typeof live === "number" ? live : latestSeen;
       const t = now();
       return {
         schema: "0.siem.health.v1",

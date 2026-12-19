@@ -238,6 +238,26 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE TABLE zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
+  {
+    version: 10,
+    name: "replica leases, turn owners and shared cursors",
+    // A replica renews its lease row; work it owns names it, so another replica closes the work out once the lease lapses.
+    // Cursors hold the audit sink's place, so a new leader continues where the last one stopped.
+    sql: `CREATE TABLE zero_ha_replica_leases (
+      replica_id TEXT PRIMARY KEY,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      renewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX zero_ha_replica_leases_expires ON zero_ha_replica_leases(expires_at);
+    ALTER TABLE zero_ha_agent_turns ADD COLUMN owner_replica TEXT;
+    CREATE INDEX zero_ha_agent_turns_open_owner ON zero_ha_agent_turns(owner_replica) WHERE status IN ('queued', 'running');
+    CREATE TABLE zero_ha_cursors (
+      name TEXT PRIMARY KEY,
+      value BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

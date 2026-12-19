@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recordAccessUpgrade } from "../state/access-upgrade.js";
 import { listSessions } from "../state/session-store.js";
 import { audit } from "./audit.js";
-import { SecurityWorkflowStore, SentinelStore, SentinelStoreError, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
+import { SecurityWorkflowStore, SentinelStore, SentinelStoreError, type ReplicaLiveness, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
 import { budgetCapSchema, utcDayStart, utcMonthStart, SENTINEL_FILE_FOLDERS, SENTINEL_PRESETS, SENTINEL_STATUSES, describeSentinelSchedule, getSentinelPreset, sentinelNeedsReview, type Sentinel, type SentinelActivation, type SentinelAttention, type SentinelTrigger } from "@0/engine/shared";
 import type { GithubEvent } from "./sentinel-github-events.js";
 import { SentinelRunError, SentinelRunner, type SentinelActor, type SentinelGhClient, type SentinelMissionRuntime } from "./sentinel-runner.js";
@@ -40,13 +40,13 @@ export class WebSentinelService {
    * `scheduler` starts the background tick (schedules, GitHub PR polling, run tracking). Off by default so tests and
    * tools that only need the HTTP surface do not run autonomous work; the dashboard turns it on.
    */
-  constructor(options: { mayPoll?: () => boolean; /** Shared by several replicas (ZERO_HA_DATABASE_URL); otherwise the local database at dbPath. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; metrics?: MetricSink; dbPath?: string; missions: SentinelMissionRuntime; now?: () => number; scheduler?: boolean | { pollIntervalMs?: number }; gh?: SentinelGhClient; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: ConstructorParameters<typeof SentinelRunner>[0]["bitbucket"]; redteam?: { create: (options: Pick<SentinelRedteamOptions, "sentinel" | "mayPoll">) => SentinelRedteam } }) {
+  constructor(options: { mayPoll?: () => boolean; /** Shared by several replicas (ZERO_HA_DATABASE_URL); otherwise the local database at dbPath. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; /** Replica leases for the shared stores; the leader closes out the work of replicas that stopped. */ lease?: ReplicaLiveness; metrics?: MetricSink; dbPath?: string; missions: SentinelMissionRuntime; now?: () => number; scheduler?: boolean | { pollIntervalMs?: number }; gh?: SentinelGhClient; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: ConstructorParameters<typeof SentinelRunner>[0]["bitbucket"]; redteam?: { create: (options: Pick<SentinelRedteamOptions, "sentinel" | "mayPoll">) => SentinelRedteam } }) {
     this.#ownsStores = !options.stores;
     this.#store = options.stores?.sentinels ?? new SentinelStore(options.dbPath);
     this.#workflows = options.stores?.workflows ?? new SecurityWorkflowStore(options.dbPath);
     this.#missions = options.missions;
     this.#now = options.now ?? Date.now;
-    this.#runner = new SentinelRunner({ ...(options.mayPoll ? { mayPoll: options.mayPoll } : {}), ...(options.stores ? { sharedStore: true } : {}), metrics: options.metrics, store: this.#store, workflows: this.#workflows, missions: options.missions, now: this.#now, ...(options.gh ? { gh: options.gh } : {}), ...(options.executionProfile ? { executionProfile: options.executionProfile } : {}), ...(options.checkout ? { checkout: options.checkout } : {}), ...(options.persistentThread ? { persistentThread: options.persistentThread } : {}), ...(options.bitbucket ? { bitbucket: options.bitbucket } : {}) });
+    this.#runner = new SentinelRunner({ ...(options.mayPoll ? { mayPoll: options.mayPoll } : {}), ...(options.stores ? { sharedStore: true, ...(options.lease ? { lease: options.lease } : {}) } : {}), metrics: options.metrics, store: this.#store, workflows: this.#workflows, missions: options.missions, now: this.#now, ...(options.gh ? { gh: options.gh } : {}), ...(options.executionProfile ? { executionProfile: options.executionProfile } : {}), ...(options.checkout ? { checkout: options.checkout } : {}), ...(options.persistentThread ? { persistentThread: options.persistentThread } : {}), ...(options.bitbucket ? { bitbucket: options.bitbucket } : {}) });
     if (options.scheduler) void this.#noteAccessUpgrade();
     if (options.scheduler) this.#runner.start(typeof options.scheduler === "object" ? options.scheduler.pollIntervalMs : undefined);
     if (options.redteam) {

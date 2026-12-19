@@ -1,4 +1,5 @@
 // Bridge to the key-gated enterprise package for high availability (see scripts/check-enterprise-boundary.mjs).
+import { randomUUID } from "node:crypto";
 import {
   HaConfigError,
   HaRuntime,
@@ -7,6 +8,7 @@ import {
   PostgresAuthStateStore,
   PostgresCollaborationRoomStore,
   PostgresCounterStore,
+  PostgresCursorStore,
   PostgresFindingsAccessKeyStore,
   PostgresFindingsRecordStore,
   PostgresJobQueue,
@@ -36,6 +38,7 @@ import {
   type CounterStore,
   type FindingsAccessKeyStore,
   type FindingsRecordStore,
+  type ReplicaLiveness,
   type ScimStore,
   type SentinelDataStore,
   type SessionStore,
@@ -102,6 +105,8 @@ export interface HaSessionStoreHandle {
   workflowTriggers: WorkflowTriggerDataStore;
   /** Webhook delivery ids each replica claims once, so a delivery starts work on one replica only. */
   webhookDeliveries: WebhookDeliveryStore;
+  /** Named places in the shared database (where the audit sink and the SIEM push stopped), for the leader that sends. */
+  cursors: { load(name: string): Promise<number | null>; save(name: string, value: number): Promise<void> };
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -113,8 +118,8 @@ export interface HaSessionStoreHandle {
  * caller keeps its single-node store. Throws when one is named and the license does not allow it, or when
  * the setting is refused. Nothing is read from a repository, a project file or the database.
  */
-export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } = {}): Promise<HaSessionStoreHandle | null> {
-  const opened = await openPool(env, options);
+export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, options: { schema?: string; /** This replica's lease id (the runtime's instance id), stamped on the runs and turns it starts. */ replicaId?: string } = {}): Promise<HaSessionStoreHandle | null> {
+  const opened = await openPool(env, options.schema ? { schema: options.schema } : {});
   if (!opened) return null;
   // Postgres stores have the same shape as the open-engine interfaces. These assignments are the compile-time proof.
   const store: SessionStore = new PostgresSessionStore(opened.pool, { ownsPool: true });
@@ -129,13 +134,14 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   const webhookSecrets: WebhookSecretBackend = new PostgresWebhookSecretBackend(opened.pool);
   // The engine's shared stores hold the logic; the enterprise side runs their SQL on the pool, one write lock per store.
   const sql = (lockKey: number): SharedSqlDatabase => new PostgresSharedSql(opened.pool, { lockKey });
-  const sentinels: SentinelDataStore = new SharedSentinelStore(sql(SHARED_STORE_LOCK_KEYS.sentinels));
-  const workflows: WorkflowDefinitionStore = new SharedSecurityWorkflowStore(sql(SHARED_STORE_LOCK_KEYS.workflows));
+  const owner = options.replicaId ? { ownerReplica: options.replicaId } : {};
+  const sentinels: SentinelDataStore = new SharedSentinelStore(sql(SHARED_STORE_LOCK_KEYS.sentinels), owner);
+  const workflows: WorkflowDefinitionStore = new SharedSecurityWorkflowStore(sql(SHARED_STORE_LOCK_KEYS.workflows), owner);
   const workflowTriggers: WorkflowTriggerDataStore = new SharedWorkflowTriggerStore(sql(SHARED_STORE_LOCK_KEYS.workflowTriggers));
   const webhookDeliveries: WebhookDeliveryStore = new SharedWebhookDeliveryStore(sql(SHARED_STORE_LOCK_KEYS.sentinels));
   return {
     store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, webhookSecrets,
-    sentinels, workflows, workflowTriggers, webhookDeliveries,
+    sentinels, workflows, workflowTriggers, webhookDeliveries, cursors: new PostgresCursorStore(opened.pool),
     label: opened.label, migrated: opened.migrated,
   };
 }
@@ -165,11 +171,19 @@ export async function openHaJobs(env: NodeJS.ProcessEnv = process.env, options: 
 
 export type HaRuntimeHandle = HaRuntime;
 
+/** A new replica id for this process. The runtime renews a lease under it and the shared stores stamp it on new work. */
+export function newReplicaId(): string { return `replica-${randomUUID()}`; }
+
+/** The runtime's lease as the open engine's liveness check, for the Sentinel runner. */
+export function replicaLiveness(runtime: HaRuntime): ReplicaLiveness {
+  return { replicaId: runtime.replicaId, lapsedReplicas: ids => runtime.lapsedReplicas(ids) };
+}
+
 /**
  * Open what a server replica runs against the shared database: the job queue and the scheduler election.
  * Returns null when no shared database is named. The caller calls `start()` and later `close()`.
  */
-export async function openHaRuntime(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } & Pick<HaRuntimeOptions, "instanceId" | "leaderIntervalMs" | "healthIntervalMs" | "schedulerKey" | "onLeaderChange" | "onError"> = {}): Promise<HaRuntimeHandle | null> {
+export async function openHaRuntime(env: NodeJS.ProcessEnv = process.env, options: { schema?: string } & Pick<HaRuntimeOptions, "instanceId" | "leaderIntervalMs" | "healthIntervalMs" | "schedulerKey" | "leaseTtlMs" | "leaseIntervalMs" | "onLeaderChange" | "onError"> = {}): Promise<HaRuntimeHandle | null> {
   const { schema, ...runtimeOptions } = options;
   const opened = await openPool(env, schema ? { schema } : {});
   if (!opened) return null;
