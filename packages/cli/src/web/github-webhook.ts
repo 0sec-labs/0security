@@ -12,11 +12,9 @@
 // launches anything itself: it asks the same routine the poller uses to check that trigger now, so draft, fork,
 // closed, comment and baseline rules and the per-PR head-SHA cursor stay identical and one head SHA launches once.
 // Audit events carry a reason and counts, never payload content, headers, the secret or the signature.
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
-import type { WebhookDeliveryStore } from "@0/engine/storage";
+import { AsyncWebhookSecretStore, type WebhookDeliveryStore, type WebhookSecretBackend } from "@0/engine/storage";
 import { audit } from "./audit.js";
 import { json } from "./dashboard-http.js";
 import { GITHUB_EVENT_ALLOWLIST, parseGithubWebhook, type GithubEvent } from "./sentinel-github-events.js";
@@ -39,57 +37,15 @@ const REPO_SHAPE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 export type DeliveryResult = "received" | "ignored" | "rejected";
 export interface DeliveryRecord { at: string; result: DeliveryResult; event?: string; reason?: string }
 
-interface SecretFile { version: 1; current: string; createdAt: string; previous?: { secret: string; until: number } }
+/** The per-instance secret: 32 random bytes as hex. Never returned by an API after creation. */
+export type WebhookSecretStore = AsyncWebhookSecretStore;
 
-/** The per-instance secret: 32 random bytes as hex in a 0600 file. Never returned by an API after creation. */
-export class WebhookSecretStore {
-  readonly path: string;
-  constructor(stateDir: string, private readonly now: () => number = Date.now, fileName = "github-webhook-secret.json") { this.path = join(stateDir, fileName); }
+/** The GitHub secret name in the backend, the same file name the single-node server has always used. */
+export const GITHUB_WEBHOOK_SECRET_NAME = "github-webhook-secret.json";
 
-  private read(): SecretFile | undefined {
-    if (!existsSync(this.path)) return undefined;
-    try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as Partial<SecretFile>;
-      if (parsed.version !== 1 || typeof parsed.current !== "string" || !/^[0-9a-f]{64}$/.test(parsed.current)) return undefined;
-      const previous = parsed.previous && typeof parsed.previous.secret === "string" && /^[0-9a-f]{64}$/.test(parsed.previous.secret) && typeof parsed.previous.until === "number" ? parsed.previous : undefined;
-      return { version: 1, current: parsed.current, createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : new Date(0).toISOString(), ...(previous ? { previous } : {}) };
-    } catch { return undefined; }
-  }
-  private write(file: SecretFile): void {
-    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    const temp = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(file)}\n`, { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, this.path);
-  }
-
-  get configured(): boolean { return this.read() !== undefined; }
-  status(): { configured: boolean; createdAt?: string; graceUntil?: string } {
-    const file = this.read();
-    if (!file) return { configured: false };
-    const grace = file.previous && file.previous.until > this.now() ? { graceUntil: new Date(file.previous.until).toISOString() } : {};
-    return { configured: true, createdAt: file.createdAt, ...grace };
-  }
-  /** First enable. Returns the secret for one-time display, or undefined when one already exists. */
-  create(): string | undefined {
-    if (this.read()) return undefined;
-    const secret = randomBytes(32).toString("hex");
-    this.write({ version: 1, current: secret, createdAt: new Date(this.now()).toISOString() });
-    return secret;
-  }
-  /** New secret; the old one stays valid for the grace window so GitHub can be updated without dropping deliveries. */
-  rotate(): string {
-    const existing = this.read();
-    const secret = randomBytes(32).toString("hex");
-    this.write({ version: 1, current: secret, createdAt: new Date(this.now()).toISOString(), ...(existing ? { previous: { secret: existing.current, until: this.now() + WEBHOOK_ROTATION_GRACE_MS } } : {}) });
-    return secret;
-  }
-  /** Secrets that currently verify, newest first. */
-  active(): string[] {
-    const file = this.read();
-    if (!file) return [];
-    return file.previous && file.previous.until > this.now() ? [file.current, file.previous.secret] : [file.current];
-  }
+/** The GitHub webhook secret over any backend. The name is fixed, so the file store and a shared database agree. */
+export function githubWebhookSecrets(backend: WebhookSecretBackend, now: () => number = Date.now): AsyncWebhookSecretStore {
+  return new AsyncWebhookSecretStore(backend, GITHUB_WEBHOOK_SECRET_NAME, now);
 }
 
 /** True when `header` is a well-formed `sha256=<hex>` value that matches the HMAC of the raw body under any candidate secret. Every candidate is evaluated. */
@@ -204,9 +160,9 @@ export class GitHubWebhookReceiver {
   async settled(): Promise<void> { while (this.pending.size) await Promise.allSettled([...this.pending]); }
 
   /** Metadata only: no secret, no payload, no delivery ids. */
-  status(): { configured: boolean; createdAt?: string; graceUntil?: string; lastDeliveryAt?: string; lastResult?: DeliveryResult; lastReason?: string; deliveries: DeliveryRecord[] } {
+  async status(): Promise<{ configured: boolean; createdAt?: string; graceUntil?: string; lastDeliveryAt?: string; lastResult?: DeliveryResult; lastReason?: string; deliveries: DeliveryRecord[] }> {
     const last = this.history[0];
-    return { ...this.secrets.status(), ...(last ? { lastDeliveryAt: last.at, lastResult: last.result, ...(last.reason ? { lastReason: last.reason } : {}) } : {}), deliveries: this.history.slice(0, 5).map(item => ({ ...item })) };
+    return { ...await this.secrets.status(), ...(last ? { lastDeliveryAt: last.at, lastResult: last.result, ...(last.reason ? { lastReason: last.reason } : {}) } : {}), deliveries: this.history.slice(0, 5).map(item => ({ ...item })) };
   }
 
   private record(result: DeliveryResult, client: string, event: string | undefined, reason?: string): void {
@@ -233,7 +189,7 @@ export class GitHubWebhookReceiver {
 
   /** `client` is the already-resolved peer address (rightmost untrusted forwarded hop when behind a trusted proxy). */
   async handle(req: IncomingMessage, res: ServerResponse, client: string): Promise<void> {
-    if (!this.secrets.configured) { reply(res, 404, { error: "Not found." }); return; }
+    if (!(await this.secrets.configured())) { reply(res, 404, { error: "Not found." }); return; }
     if (req.method !== "POST") { res.setHeader("Allow", "POST"); reply(res, 405, { error: "Use POST." }); return; }
     const t = this.now();
     if (!this.sourceAllowed(client, t)) {
@@ -259,7 +215,7 @@ export class GitHubWebhookReceiver {
     }
     const eventHeader = typeof req.headers["x-github-event"] === "string" ? req.headers["x-github-event"].slice(0, 40) : undefined;
     // Verification happens on the raw bytes, before the body is parsed or any header is believed.
-    if (!verifySignature(raw, signature, this.secrets.active())) { this.reject(res, 401, client, undefined, "invalid_signature"); return; }
+    if (!verifySignature(raw, signature, await this.secrets.active())) { this.reject(res, 401, client, undefined, "invalid_signature"); return; }
     if (!this.global.take(this.now())) { res.setHeader("Retry-After", "60"); this.record("rejected", client, undefined, "rate_limited_global"); reply(res, 429, {}); return; }
 
     const event = eventHeader && /^[a-z_]{1,40}$/.test(eventHeader) ? eventHeader : undefined;
@@ -357,7 +313,7 @@ export function parsePullRequestEvent(payload: unknown): ParsedEvent {
 export interface WebhookConsoleContext {
   receiver?: GitHubWebhookReceiver; payloadUrl?: string;
   /** Signed webhook triggers (server mode): per-trigger secrets and a check that the id is a webhook trigger. */
-  signed?: { secrets: { rotate(triggerId: string): string; status(triggerId: string): { configured: boolean; createdAt?: string; graceUntil?: string } }; isWebhookTrigger(triggerId: string): boolean | Promise<boolean>; baseUrl?: string };
+  signed?: { secrets: { rotate(triggerId: string): Promise<string>; status(triggerId: string): Promise<{ configured: boolean; createdAt?: string; graceUntil?: string }> }; isWebhookTrigger(triggerId: string): boolean | Promise<boolean>; baseUrl?: string };
 }
 const SIGNED_SECRET_PATH = /^github\/webhook\/triggers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/secret$/;
 
@@ -371,27 +327,27 @@ export async function handleWebhookConsoleRequest(path: string, method: string, 
     const triggerId = signedMatch[1]!;
     const signed = context.signed;
     if (!signed) return { status: 409, data: { error: "Signed webhooks need server mode." } };
-    if (method === "GET") return await signed.isWebhookTrigger(triggerId) ? { status: 200, data: { webhook: { path: `/api/webhooks/trigger/${triggerId}`, ...(signed.baseUrl ? { url: new URL(`/api/webhooks/trigger/${triggerId}`, signed.baseUrl).toString() } : {}), ...signed.secrets.status(triggerId) } } } : { status: 404, data: { error: "Not found." } };
+    if (method === "GET") return await signed.isWebhookTrigger(triggerId) ? { status: 200, data: { webhook: { path: `/api/webhooks/trigger/${triggerId}`, ...(signed.baseUrl ? { url: new URL(`/api/webhooks/trigger/${triggerId}`, signed.baseUrl).toString() } : {}), ...await signed.secrets.status(triggerId) } } } : { status: 404, data: { error: "Not found." } };
     if (method !== "POST") return { status: 405, data: { error: "Use GET or POST." } };
     if (!await signed.isWebhookTrigger(triggerId)) return { status: 404, data: { error: "Not found." } };
     // Creating the first secret and rotating are the same call: the secret is returned once and never again.
-    const secret = signed.secrets.rotate(triggerId);
-    return { status: 200, data: { secret, graceSeconds: WEBHOOK_ROTATION_GRACE_MS / 1000, webhook: { path: `/api/webhooks/trigger/${triggerId}`, ...(signed.baseUrl ? { url: new URL(`/api/webhooks/trigger/${triggerId}`, signed.baseUrl).toString() } : {}), ...signed.secrets.status(triggerId) } } };
+    const secret = await signed.secrets.rotate(triggerId);
+    return { status: 200, data: { secret, graceSeconds: WEBHOOK_ROTATION_GRACE_MS / 1000, webhook: { path: `/api/webhooks/trigger/${triggerId}`, ...(signed.baseUrl ? { url: new URL(`/api/webhooks/trigger/${triggerId}`, signed.baseUrl).toString() } : {}), ...await signed.secrets.status(triggerId) } } };
   }
   if (path !== "github/webhook" && path !== "github/webhook/secret" && path !== "github/webhook/secret/rotate") return null;
   const { receiver } = context;
   if (!receiver) return path === "github/webhook" && method === "GET" ? { status: 200, data: { webhook: { serverMode: false } } } : { status: 404, data: { error: "Not found." } };
-  const view = () => ({
-    serverMode: true, ...receiver.status(), path: GITHUB_WEBHOOK_PATH, contentType: "application/json", events: ["Pull requests", "Releases", "Pushes (tags)", "Check runs", "Check suites"],
+  const view = async () => ({
+    serverMode: true, ...await receiver.status(), path: GITHUB_WEBHOOK_PATH, contentType: "application/json", events: ["Pull requests", "Releases", "Pushes (tags)", "Check runs", "Check suites"],
     ...(context.payloadUrl ? { payloadUrl: context.payloadUrl } : {}),
   });
-  if (path === "github/webhook") return method === "GET" ? { status: 200, data: { webhook: view() } } : { status: 405, data: { error: "Use GET." } };
+  if (path === "github/webhook") return method === "GET" ? { status: 200, data: { webhook: await view() } } : { status: 405, data: { error: "Use GET." } };
   if (method !== "POST") return { status: 405, data: { error: "Use POST." } };
   if (path === "github/webhook/secret") {
-    const secret = receiver.secrets.create();
+    const secret = await receiver.secrets.create();
     if (!secret) return { status: 409, data: { error: "A webhook secret already exists. Rotate it to get a new one." } };
-    return { status: 201, data: { secret, webhook: view() } };
+    return { status: 201, data: { secret, webhook: await view() } };
   }
-  const secret = receiver.secrets.rotate();
-  return { status: 200, data: { secret, graceSeconds: WEBHOOK_ROTATION_GRACE_MS / 1000, webhook: view() } };
+  const secret = await receiver.secrets.rotate();
+  return { status: 200, data: { secret, graceSeconds: WEBHOOK_ROTATION_GRACE_MS / 1000, webhook: await view() } };
 }

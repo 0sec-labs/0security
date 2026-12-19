@@ -66,8 +66,8 @@ import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
-import { listAudit, resolveOsecDbPath, SqliteTeamUserStore, type AuditSink } from "@0/engine/storage";
-import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "../web/github-webhook.js";
+import { listAudit, resolveOsecDbPath, SqliteTeamUserStore, FileWebhookSecretBackend, type AuditSink } from "@0/engine/storage";
+import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, githubWebhookSecrets } from "../web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signedWebhookTriggerId } from "../web/signed-webhook.js";
 
 type DashboardOptions = {
@@ -220,12 +220,14 @@ export function registerDashboardCommand(program: Command): void {
         serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore, counters: haSessions.counters } : {}) });
       }
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
+      // Secrets live in the shared database when one is named, so a secret rotated on one replica verifies on every other.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
+      const webhookSecrets = haSessions ? haSessions.webhookSecrets : new FileWebhookSecretBackend(homeStateDir());
       const webhook = serverMode ? new GitHubWebhookReceiver({
-        secrets: new WebhookSecretStore(homeStateDir()), ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}),
+        secrets: githubWebhookSecrets(webhookSecrets), ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}),
         dispatcher: () => { const service = webhookSentinels(); return service ? { targets: (repo, base) => service.webhookTargets(repo, base), check: id => service.checkTrigger(id), eventTargets: event => service.webhookEventTargets(event), deliver: (id, event) => service.deliverWebhookEvent(id, event) } : undefined; },
       }) : undefined;
-      const signedWebhookSecrets = serverMode ? new SignedWebhookSecrets(homeStateDir()) : undefined;
+      const signedWebhookSecrets = serverMode ? new SignedWebhookSecrets(webhookSecrets) : undefined;
       const signedWebhook = signedWebhookSecrets ? new SignedWebhookReceiver({ secrets: signedWebhookSecrets, ...(haSessions ? { deliveries: haSessions.webhookDeliveries } : {}), dispatcher: () => { const service = webhookSentinels(); return service ? { deliver: (id, input) => service.deliverSignedWebhook(id, input) } : undefined; } }) : undefined;
       const webhookConsole = webhook ? { receiver: webhook, ...(signedWebhookSecrets ? { signed: { secrets: signedWebhookSecrets, isWebhookTrigger: async (id: string) => await webhookSentinels()?.isWebhookTrigger(id) ?? false, ...(publicUrl ? { baseUrl: publicUrl.toString() } : {}) } } : {}), ...(publicUrl ? { payloadUrl: new URL(GITHUB_WEBHOOK_PATH, publicUrl).toString() } : {}) } : undefined;
       let phase: ServerPhase = "starting";
@@ -240,7 +242,7 @@ export function registerDashboardCommand(program: Command): void {
       };
       let teamDirectory = teamAuth.enabled ? join(homeStateDir(), "teams", createHash("sha256").update(teamAuth.workspaceId!).digest("hex")) : undefined;
       if (teamDirectory) { mkdirSync(teamDirectory, { recursive: true, mode: 0o700 }); if (!explicitTeamConfig) opts.dbPath = join(teamDirectory, "data.db"); else opts.dbPath ??= join(teamDirectory, "data.db"); }
-      let collaboration = teamAuth.enabled ? new CollaborationService({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory!, "collaboration"), resolveSession: sessionId => teamAuth.resolveSessionId(sessionId) }) : undefined;
+      let collaboration = teamAuth.enabled ? new CollaborationService({ workspaceId: teamAuth.workspaceId!, ...(haSessions ? { store: haSessions.collaboration(teamAuth.workspaceId!) } : { stateDir: join(teamDirectory!, "collaboration") }), resolveSession: sessionId => teamAuth.resolveSessionId(sessionId) }) : undefined;
       // Never recover another live host's database while opening a second UI.
       assertLocalEngineAvailable(opts.dbPath);
       configureAudit(haSessions ? haSessions.audit : opts.dbPath);
@@ -396,7 +398,7 @@ export function registerDashboardCommand(program: Command): void {
         }
         runningThreads = () => consoleGateway.activeThreadCount() + (workflows.hasActiveWork() ? 1 : 0);
         startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
-        let findingsAccess = new FindingsAccessTokenStore({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, stateDir: join(teamDirectory ?? homeStateDir(), "findings-api-access") });
+        let findingsAccess = new FindingsAccessTokenStore({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, ...(haSessions ? { store: haSessions.findingsAccess(teamAuth.workspaceId ?? localHandshake.engineId) } : { stateDir: join(teamDirectory ?? homeStateDir(), "findings-api-access") }) });
         let findingsRead = new FindingsReadApi({ workspaceId: teamAuth.workspaceId ?? localHandshake.engineId, dbPath: sharedFindings()?.copyPath ?? opts.dbPath });
         // Service accounts belong to a team workspace; without team sign-in there are none.
         let serviceAccounts = teamAuth.enabled && teamDirectory ? new ServiceAccountStore({ workspaceId: teamAuth.workspaceId!, stateDir: join(teamDirectory, "service-accounts") }) : undefined;
@@ -413,10 +415,10 @@ export function registerDashboardCommand(program: Command): void {
             let nextUnregister: (() => void) | undefined;
             try {
               nextBackends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake: nextHandshake });
-              const nextAccess = new FindingsAccessTokenStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "findings-api-access") });
+              const nextAccess = new FindingsAccessTokenStore({ workspaceId: prepared.workspaceId, ...(haSessions ? { store: haSessions.findingsAccess(prepared.workspaceId) } : { stateDir: join(prepared.stateDir, "findings-api-access") }) });
               const nextRead = new FindingsReadApi({ workspaceId: prepared.workspaceId, dbPath: sharedFindings()?.copyPath ?? prepared.dbPath });
               const nextServiceAccounts = new ServiceAccountStore({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "service-accounts") });
-              const nextCollaboration = new CollaborationService({ workspaceId: prepared.workspaceId, stateDir: join(prepared.stateDir, "collaboration"), resolveSession: sessionId => prepared.auth.resolveSessionId(sessionId) });
+              const nextCollaboration = new CollaborationService({ workspaceId: prepared.workspaceId, ...(haSessions ? { store: haSessions.collaboration(prepared.workspaceId) } : { stateDir: join(prepared.stateDir, "collaboration") }), resolveSession: sessionId => prepared.auth.resolveSessionId(sessionId) });
               nextUnregister = registerLocalEngine({ url: origin, token: controlToken, engineId: nextHandshake.engineId, serverInstanceId: nextHandshake.serverInstanceId!, pid: process.pid, workspace: opts.engineWorkspace ?? process.cwd() }, prepared.dbPath);
               if (consoleGateway.hasActiveTurns() || workflows.hasActiveWork()) throw new TeamAuthError("Finish active work before creating a team workspace.", 409);
               await services.dispose();
@@ -480,7 +482,7 @@ export function registerDashboardCommand(program: Command): void {
                 const { handleRedteamRequest } = await import("../web/redteam-routes.js");
                 return handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, publicOrigin, stateDir: teamDirectory ?? homeStateDir(), actor: () => `service account ${principal.account.name}`, teams: () => principal.account.teams, teamNames: () => teamAuth.teamNames() });
               } })) return;
-              const findingsCredential = findingsAccess.authenticate(req, requestUrl);
+              const findingsCredential = await findingsAccess.authenticate(req, requestUrl);
               if (requestUrl.pathname === "/api/v1/findings" || requestUrl.pathname.startsWith("/api/v1/findings/")) {
                 if (setup.status().pending) throw new WebRequestError("Workspace setup is in progress. Try again shortly.", 503);
                 if (!findingsCredential) throw new FindingsAccessError("A findings API key is required in the Authorization header.", 401);

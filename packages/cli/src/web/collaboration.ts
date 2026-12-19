@@ -1,7 +1,14 @@
-import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Collaboration rooms: who has joined a shared conversation, report or automation, and who is looking at it now.
+//
+// Durable room membership lives in a `CollaborationRoomStore`, so one server reads a file and a shared database
+// serves every replica (see docs/design/ha-server.md). Presence is per replica by design: it is the list of tabs
+// this process is serving, and phase 5 carries it across replicas with LISTEN and NOTIFY.
+//
+// A room set is one document with a version, so a write is a compare-and-swap. When another replica wins the swap
+// this one re-reads and applies the change again, which is what keeps a member it added from being dropped.
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { CollaborationStoreError, FileCollaborationRoomStore, type CollaborationRoom, type CollaborationRoomStore } from "@0/engine/storage";
 
 class CollaborationError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "CollaborationError"; }
@@ -14,12 +21,7 @@ const memberSchema = attributionSchema.extend({ role: roleSchema, joinedAt: z.nu
 const resourceKindSchema = z.enum(["conversation", "report", "workflow"]);
 export type CollaborationResourceKind = z.infer<typeof resourceKindSchema>;
 export type CollaborationEvent = { type: "presence" } | { type: "changed"; kind: CollaborationResourceKind; id: string };
-const roomSchema = z.object({
-  kind: resourceKindSchema, id: z.string().min(1).max(160), revision: z.number().int().nonnegative(),
-  createdBy: attributionSchema, createdAt: z.number(), members: z.array(memberSchema).max(1000),
-});
-const stateSchema = z.object({ schemaVersion: z.literal(2), workspaceId: z.string(), rooms: z.array(roomSchema).max(1000) }).strict();
-type Room = z.infer<typeof roomSchema>;
+type Room = CollaborationRoom;
 interface CollaborationPresence { userId: string; displayName: string; viewing: boolean; typing: boolean; updatedAt: number }
 interface CollaborationRoomSnapshot {
   kind: CollaborationResourceKind; id: string; workspaceId: string; revision: number;
@@ -32,30 +34,32 @@ interface CollaborationOverview {
   rooms: Array<{ kind: CollaborationResourceKind; id: string; presence: CollaborationPresence[] }>;
 }
 interface CollaborationOptions {
-  workspaceId: string; stateDir: string;
+  workspaceId: string; /** The local file store. Ignored when `store` is given. */
+  stateDir?: string;
+  /** A store from elsewhere, such as the shared database. */
+  store?: CollaborationRoomStore;
   /** Trusted authentication adapter only. Never derive identity from a request body. */
   resolveSession: (serverSessionId: string) => CollaborationIdentity | null | undefined | Promise<CollaborationIdentity | null | undefined>;
   now?: () => number; presenceMs?: number;
 }
 type PresenceEntry = CollaborationPresence & { sessionId: string };
 const MAX_ROOM_PRESENCE = 512;
+/** A swap that keeps losing is contention, not a bug: give up and let the caller retry. */
+const MAX_SAVE_ATTEMPTS = 8;
 
 /** Local persisted room registry. Remote durable actor hosting is a separate adapter. */
 export class CollaborationService {
   readonly #options: CollaborationOptions;
-  readonly #path: string;
-  readonly #lock: string;
+  readonly #store: CollaborationRoomStore;
   readonly #presence = new Map<string, Map<string, PresenceEntry>>();
   readonly #listeners = new Set<(event: CollaborationEvent) => void>();
   #expiryTimer?: ReturnType<typeof setInterval>;
   #presenceNotificationPending = false;
   readonly #presenceMs: number;
   constructor(options: CollaborationOptions) {
-    if (!options.workspaceId || !options.stateDir || typeof options.resolveSession !== "function") throw new CollaborationError("Authenticated workspace collaboration is not configured.", 503);
+    if (!options.workspaceId || (!options.store && !options.stateDir) || typeof options.resolveSession !== "function") throw new CollaborationError("Authenticated workspace collaboration is not configured.", 503);
     this.#options = options;
-    mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-    this.#path = join(options.stateDir, createHash("sha256").update(options.workspaceId).digest("hex") + ".json");
-    this.#lock = this.#path + ".lock";
+    this.#store = options.store ?? new FileCollaborationRoomStore({ workspaceId: options.workspaceId, stateDir: options.stateDir! });
     this.#presenceMs = Math.max(1000, Math.min(120000, options.presenceMs ?? 20000));
   }
   #now(): number { return this.#options.now?.() ?? Date.now(); }
@@ -95,59 +99,25 @@ export class CollaborationService {
   #editor(actor: CollaborationIdentity): void {
     if (actor.role === "viewer") throw new CollaborationError("Workspace viewers cannot write to shared conversations.", 403);
   }
-  #read(): Room[] {
-    let fd: number;
-    try { fd = openSync(this.#path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw new CollaborationError("Collaboration storage could not be read.", 500); }
-    try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error("size");
-      const bytes = readFileSync(fd);
-      if (bytes.length > 32 * 1024 * 1024) throw new Error("size");
-      let source: unknown = JSON.parse(bytes.toString("utf8"));
-      const legacy = z.object({ schemaVersion: z.literal(1), workspaceId: z.string(), conversations: z.array(z.object({ id: z.string(), revision: z.number(), createdBy: attributionSchema, createdAt: z.number(), members: z.array(memberSchema) }).passthrough()).max(1000) }).strict().safeParse(source);
-      if (legacy.success) source = { schemaVersion: 2, workspaceId: legacy.data.workspaceId, rooms: legacy.data.conversations.map(({ id, revision, createdBy, createdAt, members }) => ({ kind: "conversation", id, revision, createdBy, createdAt, members })) };
-      const parsed = stateSchema.parse(source);
-      if (parsed.workspaceId !== this.#options.workspaceId || new Set(parsed.rooms.map(row => this.#roomKey(row.kind, row.id))).size !== parsed.rooms.length) throw new Error("workspace");
-      return parsed.rooms;
-    } catch { throw new CollaborationError("Invalid collaboration storage.", 500); }
-    finally { closeSync(fd); }
+  /** Read the room set, letting a store's own error keep its status code. */
+  async #load(): Promise<{ rooms: Room[]; version: number }> {
+    try { return await this.#store.load(); }
+    catch (error) { if (error instanceof CollaborationStoreError) throw new CollaborationError(error.message, error.statusCode); throw error; }
   }
-  #write(rows: Room[]): void {
-    const state = stateSchema.safeParse({ schemaVersion: 2, workspaceId: this.#options.workspaceId, rooms: rows });
-    if (!state.success) throw new CollaborationError("Collaboration record limit reached.", 409);
-    const data = JSON.stringify(state.data);
-    if (Buffer.byteLength(data) > 32 * 1024 * 1024) throw new CollaborationError("Collaboration storage limit reached.", 409);
-    const temporary = this.#path + "." + randomUUID() + ".tmp";
-    try { writeFileSync(temporary, data, { flag: "wx", mode: 0o600 }); renameSync(temporary, this.#path); }
-    finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
-  }
-  #transaction<T>(apply: (rows: Room[]) => T): T {
-    let fd: number;
-    try { fd = openSync(this.#lock, "wx", 0o600); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new CollaborationError("Collaboration storage is unavailable.", 500);
-      // Serialize crash recovery: two processes must not unlink one another's new lock.
-      const recoveryPath = this.#lock + ".recovery";
-      let recovery: number;
-      try { recovery = openSync(recoveryPath, "wx", 0o600); }
-      catch { throw new CollaborationError("Collaboration state is busy; retry.", 409); }
-      try {
-        let pid: number;
-        try { pid = Number(readFileSync(this.#lock, "utf8")); if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("pid"); }
-        catch { throw new CollaborationError("Collaboration lock needs operator recovery.", 503); }
-        try { process.kill(pid, 0); }
-        catch (cause) {
-          if ((cause as NodeJS.ErrnoException).code === "ESRCH") {
-            try { unlinkSync(this.#lock); } catch { throw new CollaborationError("Collaboration state is busy; retry.", 409); }
-            return this.#transaction(apply);
-          }
-        }
-        throw new CollaborationError("Collaboration state is busy; retry.", 409);
-      } finally { closeSync(recovery); unlinkSync(recoveryPath); }
+  /**
+   * Apply `change` to the room set and save it. A lost compare-and-swap means another replica wrote first, so the
+   * change is applied again to what that replica left. Returns whatever `change` returned.
+   */
+  async #mutate<T>(change: (rooms: Room[]) => T): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      const current = await this.#load();
+      const result = change(current.rooms);
+      let saved: boolean;
+      try { saved = await this.#store.save(current.rooms, current.version); }
+      catch (error) { if (error instanceof CollaborationStoreError) throw new CollaborationError(error.message, error.statusCode); throw error; }
+      if (saved) return result;
+      if (attempt >= MAX_SAVE_ATTEMPTS) throw new CollaborationError("Collaboration state is busy; retry.", 409);
     }
-    try { writeFileSync(fd, String(process.pid)); const rows = this.#read(); const result = apply(rows); this.#write(rows); return result; }
-    finally { closeSync(fd); unlinkSync(this.#lock); }
   }
   #roomKey(kind: CollaborationResourceKind, id: string): string { return kind + ":" + id; }
   #room(rows: Room[], kind: CollaborationResourceKind, id: string): Room {
@@ -181,7 +151,7 @@ export class CollaborationService {
     const valid = z.object({ kind: resourceKindSchema, id: z.string().min(1).max(160) }).safeParse({ kind, id });
     if (!valid.success) throw new CollaborationError("Invalid resource room.");
     let joined = false;
-    this.#transaction(rows => {
+    await this.#mutate(rows => {
       let row = rows.find(item => item.kind === kind && item.id === id);
       if (!row) { row = { kind, id, revision: 0, createdBy: this.#attribution(actor), createdAt: this.#now(), members: [] }; rows.push(row); }
       const revision = row.revision; this.#join(row, actor); joined = row.revision !== revision;
@@ -193,10 +163,10 @@ export class CollaborationService {
     await this.registerRoom("conversation", conversationId, sessionId);
     return this.snapshot(conversationId, sessionId);
   }
-  hasConversation(conversationId: string): boolean { return this.#read().some(row => row.kind === "conversation" && row.id === conversationId); }
+  async hasConversation(conversationId: string): Promise<boolean> { return (await this.#load()).rooms.some(row => row.kind === "conversation" && row.id === conversationId); }
   async roomSnapshot(kind: CollaborationResourceKind, id: string, sessionId: string): Promise<CollaborationRoomSnapshot> {
     const actor = await this.#actor(sessionId);
-    const row = this.#room(this.#read(), kind, id);
+    const row = this.#room((await this.#load()).rooms, kind, id);
     return { kind, id, workspaceId: this.#options.workspaceId, revision: row.revision, viewer: this.#viewer(actor), canWrite: actor.role !== "viewer", members: structuredClone(row.members), presence: await this.#presenceFor(kind, id) };
   }
   async snapshot(conversationId: string, sessionId: string): Promise<CollaborationSnapshot> {
@@ -206,7 +176,7 @@ export class CollaborationService {
   async overview(sessionId: string): Promise<CollaborationOverview> {
     const actor = await this.#actor(sessionId);
     const rooms: CollaborationOverview["rooms"] = [];
-    for (const room of this.#read()) {
+    for (const room of (await this.#load()).rooms) {
       const presence = await this.#presenceFor(room.kind, room.id);
       if (presence.length) rooms.push({ kind: room.kind, id: room.id, presence });
     }
@@ -218,7 +188,7 @@ export class CollaborationService {
     if (!parsed.success) throw new CollaborationError("Invalid presence update.");
     await this.#presenceFor(kind, id); // Expired or revoked tabs do not consume the room limit.
     let joined = false;
-    this.#transaction(rows => { const row = this.#room(rows, kind, id); const revision = row.revision; this.#join(row, actor); joined = row.revision !== revision; });
+    await this.#mutate(rows => { const row = this.#room(rows, kind, id); const revision = row.revision; this.#join(row, actor); joined = row.revision !== revision; });
     const key = this.#roomKey(kind, id);
     let entries = this.#presence.get(key);
     if (!entries) { entries = new Map(); this.#presence.set(key, entries); }
@@ -238,7 +208,7 @@ export class CollaborationService {
   async assertWriter(conversationId: string, sessionId: string): Promise<CollaborationIdentity> {
     const actor = await this.#actor(sessionId);
     this.#editor(actor);
-    this.#room(this.#read(), "conversation", conversationId);
+    this.#room((await this.#load()).rooms, "conversation", conversationId);
     return actor;
   }
 }

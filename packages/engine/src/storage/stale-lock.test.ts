@@ -230,7 +230,7 @@ describe("stale database lock recovery", () => {
     it("recover a lock file left by a dead process and keep one held by a live or unknown one", async () => {
       const rooms = new FileCollaborationRoomStore({ workspaceId: "w", stateDir: join(dir, "rooms") });
       const access = new FileFindingsAccessKeyStore({ workspaceId: "w", stateDir: join(dir, "access") });
-      const save = () => rooms.saveRooms([]);
+      const save = () => rooms.save([], 0);
       const revoke = () => access.revokeSync("missing", new Date().toISOString());
       for (const [lock, attempt] of [[lockFor(join(dir, "rooms")), save], [lockFor(join(dir, "access")), revoke]] as const) {
         writeFileSync(lock, String(deadPid()));

@@ -165,13 +165,13 @@ describe("SCIM with the scim license", () => {
     const id = (await call("POST", "/Users", user("leaver"))).json.id as string;
     // The person signed in through OIDC and made an API key.
     const session = await (auth as unknown as { issueSession(id: string): Promise<{ sessionId: string }> }).issueSession(id);
-    keys.create({ name: "ci key" }, id); keys.create({ name: "other" }, "owner");
+    await keys.create({ name: "ci key" }, id); await keys.create({ name: "other" }, "owner");
     expect(await auth.resolveSessionId(session.sessionId)).not.toBeNull();
     const patched = await call("PATCH", `/Users/${id}`, OKTA.deactivateUser);
     expect(patched.status).toBe(200); expect(patched.json.active).toBe(false);
     expect(await auth.resolveSessionId(session.sessionId)).toBeNull();
     expect(auth.lookupUser(id)).toBeNull();
-    expect(keys.list().filter(key => key.revokedAt).map(key => key.name)).toEqual(["ci key"]);
+    expect((await keys.list()).filter(key => key.revokedAt).map(key => key.name)).toEqual(["ci key"]);
     expect((await call("GET", `/Users/${id}`)).json.active).toBe(false);
     const events = listAudit({}, { dbPath }).events;
     expect(events.find(event => event.action === "user.deprovisioned")).toMatchObject({ actor: "scim:test idp", subject: id, detail: { id, source: "scim", reason: "inactive", count: 2 } });
@@ -554,7 +554,7 @@ describe("SCIM past the license grace period", () => {
       expect(await f.auth.resolveSessionId(person.session), person.id).toBeNull();
       expect(f.auth.lookupUser(person.id)).toBeNull();
     }
-    expect(f.keys.list().filter(key => key.revokedAt)).toHaveLength(3);
+    expect((await f.keys.list()).filter(key => key.revokedAt)).toHaveLength(3);
     expect(listAudit({ q: "user.deprovisioned" }, { dbPath }).events).toHaveLength(3);
     // Disabling again changes nothing and still answers.
     expect((await f.call("PATCH", `/Users/${a.id}`, disable)).status).toBe(200);
@@ -591,7 +591,7 @@ describe("SCIM without a license for scim", () => {
       expect((await f.call("PATCH", `/Users/${f.people[0]!.id}`, ENTRA.disableUserWithStringBoolean)).json.active).toBe(false);
       expect((await f.call("DELETE", `/Users/${f.people[1]!.id}`)).status).toBe(204);
       for (const person of f.people) { expect(await f.auth.resolveSessionId(person.session)).toBeNull(); expect(f.auth.lookupUser(person.id)).toBeNull(); }
-      expect(f.keys.list().every(key => key.revokedAt)).toBe(true);
+      expect((await f.keys.list()).every(key => key.revokedAt)).toBe(true);
       f.auth.closeStore();
     }
   });

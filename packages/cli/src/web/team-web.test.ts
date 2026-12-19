@@ -54,7 +54,7 @@ describe("shared room HTTP authorization", () => {
     await expect(authorizeTeamApi(auth, request(), "/api/dashboard")).rejects.toThrow("Sign in");
     await expect(authorizeTeamApi(auth, request("POST"), "/api/console/sessions")).rejects.toThrow("Sign in");
     expect((await route("session"))?.data).toMatchObject({ enabled: true, user: null });
-    expect(collaboration.hasConversation("chat-a")).toBe(false);
+    expect(await collaboration.hasConversation("chat-a")).toBe(false);
   });
   it("lets viewers browse and send presence without granting chat mutation permissions", async () => {
     expect((await route("conversations/chat-a/presence", "POST", "viewer", { typing: false }))?.data).toMatchObject({ viewer: { role: "viewer" }, canWrite: false });
@@ -104,7 +104,7 @@ describe("shared room HTTP authorization", () => {
   it("rejects spoofed identities, missing resources and removed control/proposal endpoints", async () => {
     await expect(route("conversations/chat-a/presence", "POST", "editor", { typing: true, userId: "owner" })).rejects.toThrow("Invalid presence update");
     await expect(route("conversations/missing", "GET", "editor")).rejects.toThrow("No such gateway");
-    expect(collaboration.hasConversation("missing")).toBe(false);
+    expect(await collaboration.hasConversation("missing")).toBe(false);
     await expect(route("conversations/chat-a/control", "POST", "editor", { action: "claim" })).rejects.toThrow("not found");
     await expect(route("conversations/chat-a/proposals", "POST", "editor", { text: "Inspect" })).rejects.toThrow("not found");
   });

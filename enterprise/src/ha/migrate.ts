@@ -238,6 +238,13 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE TABLE zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
   },
+  {
+    version: 10,
+    name: "collaboration compare-and-swap version",
+    // The room document was replaced whole. A version turns that replace into a compare-and-swap, so a write on one
+    // replica cannot drop a member another replica added between its read and its write.
+    sql: `ALTER TABLE zero_ha_collaboration ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

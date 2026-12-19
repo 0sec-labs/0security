@@ -446,11 +446,21 @@ vi.mock("@0/engine/storage", async () => {
     async sourceOfScan() { return undefined; }
     async sourceOfFinding() { return undefined; }
   }
+  const actualStorage = await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage");
   return {
     // Sessions stay real: the team sign-in code keeps them in this in-memory store.
-    MemorySessionStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemorySessionStore,
-    MemoryAuthStateStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemoryAuthStateStore,
-    MemoryCounterStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemoryCounterStore,
+    MemorySessionStore: actualStorage.MemorySessionStore,
+    MemoryAuthStateStore: actualStorage.MemoryAuthStateStore,
+    MemoryCounterStore: actualStorage.MemoryCounterStore,
+    // The findings-key, collaboration and webhook-secret stores are plain files under a temp dir; keep them real.
+    FINDINGS_KEY_SCOPES: actualStorage.FINDINGS_KEY_SCOPES,
+    FindingsAccessError: actualStorage.FindingsAccessError,
+    hashFindingsKey: actualStorage.hashFindingsKey,
+    redactFindingsKey: actualStorage.redactFindingsKey,
+    FileFindingsAccessKeyStore: actualStorage.FileFindingsAccessKeyStore,
+    FileWebhookSecretBackend: actualStorage.FileWebhookSecretBackend,
+    FileCollaborationRoomStore: actualStorage.FileCollaborationRoomStore,
+    CollaborationStoreError: actualStorage.CollaborationStoreError,
     FindingsService: FakeFindingsService,
     findingStatuses: ["discovered", "verified", "confirmed", "scored", "reported", "fixed", "false-positive"],
     osecDB: FakeOsecDB,

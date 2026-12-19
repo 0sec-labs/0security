@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSecurityWorkflowTemplate } from "@0/engine/shared";
-import { SecurityWorkflowStore } from "@0/engine/storage";
+import { FileWebhookSecretBackend, SecurityWorkflowStore } from "@0/engine/storage";
 import { configureAudit } from "./audit.js";
 import { handleWebhookConsoleRequest, verifySignature } from "./github-webhook.js";
 import { isSignedWebhookExemption } from "./privileged-routes.js";
@@ -96,8 +96,8 @@ async function fixture(options: { maxBody?: number; deliver?: SignedWebhookDispa
   const dir = mkdtempSync(join(tmpdir(), "zero-signed-webhook-"));
   dirs.push(dir);
   configureAudit(join(dir, "audit.db"));
-  const secrets = new SignedWebhookSecrets(dir, () => clock);
-  const secret = secrets.rotate(ID);
+  const secrets = new SignedWebhookSecrets(new FileWebhookSecretBackend(dir), () => clock);
+  const secret = await secrets.rotate(ID);
   const delivered: Array<{ id: string; key: string; fields: Record<string, string | number> }> = [];
   const receiver = new SignedWebhookReceiver({
     secrets, now: () => clock, ...(options.maxBody ? { maxBodyBytes: options.maxBody } : {}),
@@ -221,7 +221,7 @@ describe("secret endpoint", () => {
   it("returns a secret once, refuses unknown triggers and says when server mode is off", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zero-signed-secret-"));
     dirs.push(dir);
-    const secrets = new SignedWebhookSecrets(dir);
+    const secrets = new SignedWebhookSecrets(new FileWebhookSecretBackend(dir));
     const signed = { secrets, isWebhookTrigger: (id: string) => id === ID, baseUrl: "https://zero.example.com" };
     const path = `github/webhook/triggers/${ID}/secret`;
     const first = (await handleWebhookConsoleRequest(path, "POST", { signed }))!;
@@ -234,7 +234,7 @@ describe("secret endpoint", () => {
     expect((await handleWebhookConsoleRequest(`github/webhook/triggers/11111111-2222-4333-8444-555555555555/secret`, "POST", { signed }))!.status).toBe(404);
     expect((await handleWebhookConsoleRequest(path, "POST", {}))!.status).toBe(409);
     expect((await handleWebhookConsoleRequest(path, "DELETE", { signed }))!.status).toBe(405);
-    expect(readFileSync(secrets.status(ID).configured ? join(dir, `signed-webhook-${ID}.json`) : "/dev/null", "utf8")).toContain(body.secret);
+    expect(readFileSync((await secrets.status(ID)).configured ? join(dir, `signed-webhook-${ID}.json`) : "/dev/null", "utf8")).toContain(body.secret);
   });
 });
 

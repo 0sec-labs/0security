@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 built except the wiring of the findings keys, collaboration and webhook secret stores, phase 4 in progress (the shared findings record), phase 5 in part (leader-only Sentinel polling, shared webhook delivery dedupe), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–3 built, phase 4 in progress (the shared findings record), phase 5 in part (leader-only Sentinel polling, shared webhook delivery dedupe), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -172,7 +172,7 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 0 | This design | Page | done |
 | 1 | `SessionStore` interface, SQLite store, Postgres store, migrations, license gate, contract tests | Not wired to the server yet. Proves the approach. | 1 week, done |
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
-| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM, audit, Sentinel and workflow stores wired; findings keys, collaboration and webhook secret stores shipped on the bridge) |
+| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM, audit, Sentinel and workflow stores wired; findings keys, collaboration and webhook secret stores wired into the dashboard server) |
 | 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history; uploads, deletes, retention, finding edits, case graph and learning still open) |
 | 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue and webhook delivery dedupe built; runs on the queue, fan-out, rate tables and the engine lease open) |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks |
@@ -265,9 +265,18 @@ Tests: a fake pool for resignation and repeated calls; real PostgreSQL for a dra
 - `replicaCount` stays refused. A replica count above 1 without a shared database still corrupts SQLite.
 - Tests: `helm lint` and `helm template` cases in `scripts/helm-chart.test.mjs` and `docker compose config` in CI. Nothing was installed on a cluster, and the compose file was not run, because Docker is not available here.
 
+### Findings keys, collaboration and webhook secrets as built
+
+- The three Phase 3 stores are wired into the dashboard server. `openHaSessionStore` already returned `findingsAccess(workspaceId)`, `collaboration(workspaceId)` and `webhookSecrets`; the server now uses them when `ZERO_HA_DATABASE_URL` names a database, and keeps the file store when it does not. One server behaves exactly as before.
+- `FindingsAccessTokenStore` and `CollaborationService` hold no file logic of their own. They take a `FindingsAccessKeyStore` or a `CollaborationRoomStore`, so the file and PostgreSQL implementations are the only two, and the web layer is the HTTP-shaped part: scopes, credential checks, presence and the routes. `WebhookSecretStore` is gone; both webhook receivers use `AsyncWebhookSecretStore` over a `WebhookSecretBackend`, which is a file on one server and the shared table on several.
+- A room set is one document, so a write is a compare-and-swap on a workspace version (migration 10 adds the column). A replica that loses the swap re-reads and applies its change again, so a member added on one replica is never dropped by a write on another. A swap that keeps losing answers 409 rather than overwriting.
+- Keys and secrets are read per request, so a key revoked or a secret rotated on one replica applies at the next request on every other. Nothing is cached.
+- Tests: `ha-phase3-dashboard.test.ts` runs two real `0 web --server-mode` replicas on one PostgreSQL and drives the real routes: a findings key minted on one replica reads on the other and is refused there once revoked; a room joined by one account on one replica lists both accounts after another joins on the other; a webhook secret created on one verifies, rotates and fails on the other. `ha-collaboration-replicas.test.ts` makes the compare-and-swap interleaving exact, which a live HTTP race cannot. Both skip unless `ZERO_TEST_POSTGRES_URL` is set.
+- The Sentinel and workflow stores (built in #1507) sit alongside these on the same bridge, so a replica serves the triggers and automations another replica made. What is still open in phase 3 is nothing: the remaining phase 5 work is listed under webhook delivery dedupe.
+
 ### Docs as built
 
-The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness, sign-in, accounts, audit, Sentinels, workflows and the findings record) and what stays on each replica (scan timelines, reports, Threads, API keys, collaboration). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
+The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness, sign-in, accounts, audit, Sentinels, workflows, findings API keys, collaboration rooms, webhook secrets and the findings record) and what stays on each replica (scan timelines, reports, Threads). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
 
 ### Shared findings record as built (phase 4, first part)
 
