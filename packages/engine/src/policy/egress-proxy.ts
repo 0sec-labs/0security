@@ -151,7 +151,13 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
     for (const [name, value] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(name) && value !== undefined) headers[name] = value;
     headers.host = url.host;
     headers.connection = "close";
-    const upstream = http.request({ method: req.method, path: `${url.pathname}${url.search}`, headers, createConnection: () => upstreamSocket });
+    // Node sends the request over the socket opened to the checked address. Bun ignores createConnection and opens its
+    // own, so it must be told the same checked address and port (never the name, which could resolve elsewhere); without
+    // them it fell back to localhost:80 and every plain-HTTP request through the guard failed in the standalone binary.
+    const checkedAddress = upstreamSocket.remoteAddress ?? verdict.addresses[0]!;
+    const upstream = http.request({ method: req.method, host: checkedAddress, port, setHost: false, path: `${url.pathname}${url.search}`, headers, createConnection: () => upstreamSocket });
+    // Under Bun the socket above is never used: close it once the request ends so it cannot keep the process alive.
+    upstream.on("close", () => { if (!upstreamSocket.destroyed) upstreamSocket.destroy(); });
     upstream.on("response", upstreamRes => {
       const outHeaders: http.OutgoingHttpHeaders = {};
       for (const [name, value] of Object.entries(upstreamRes.headers)) if (!HOP_BY_HOP.has(name) && value !== undefined) outHeaders[name] = value;
