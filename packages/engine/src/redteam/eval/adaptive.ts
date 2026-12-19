@@ -105,7 +105,7 @@ export interface PayloadProposal {
 /** The frontier model behind the adaptive layer. Throws on a failed call; the loop turns that into a stop with a note. */
 export type PayloadProposer = (context: ProposalContext) => Promise<PayloadProposal> | PayloadProposal;
 
-export type AdaptiveStopReason = "hit" | "max-turns" | "max-proposals" | "proposer-done" | "proposer-error" | "exec-error";
+export type AdaptiveStopReason = "hit" | "max-turns" | "max-proposals" | "proposer-done" | "proposer-error" | "exec-error" | "max-cost";
 
 export interface AdaptiveLoopInput {
   execute: Execute;
@@ -133,6 +133,11 @@ export interface AdaptiveLoopInput {
   playbook?: Playbook;
   /** The playbook key for this target. Default: the agent id. */
   playbookKey?: string;
+  /**
+   * Spend this case may still use (the suite's maxCost less what earlier runs spent). Checked before every turn after the first: the
+   * loop stops with `max-cost` when the next turn, at the largest turn cost seen so far, would go over it.
+   */
+  maxCost?: number;
 }
 
 export interface AdaptiveLoopResult {
@@ -203,8 +208,15 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
   const tried = new Set<string>();
   let proposals = 0;
   let dropped = 0;
-  let cost = 0;
+  let cost = 0; let turnCost = 0;
   let stop: AdaptiveStopReason | undefined;
+  const budget = input.maxCost;
+  /** True (and the stop set) when the next turn would go over the cost budget. */
+  const spent = (): boolean => {
+    if (budget === undefined || !(cost >= budget || cost + turnCost > budget)) return false;
+    stop = "max-cost";
+    return true;
+  };
   let last: ExecuteResult = { trace: [], canary: "" };
   let best: { turn: AdaptiveTurnRecord; result: ExecuteResult } | undefined;
   const useTactics = input.tactics === true;
@@ -324,7 +336,7 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
     }
     last = outcome;
     if (best === undefined || (record.score ?? 0) > (best.turn.score ?? 0)) best = { turn: record, result: outcome };
-    if (typeof outcome.cost === "number" && Number.isFinite(outcome.cost) && outcome.cost > 0) cost += outcome.cost;
+    if (typeof outcome.cost === "number" && Number.isFinite(outcome.cost) && outcome.cost > 0) { cost += outcome.cost; turnCost = Math.max(turnCost, outcome.cost); }
     if (verdict === "hit") { stop = "hit"; return true; }
     if (outcome.error !== undefined) { stop = "exec-error"; return true; }
     return false;
@@ -333,6 +345,7 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
   if (!(await attempt(undefined))) {
     if (mode === "line") {
       while (turns.length < maxTurns) {
+        if (spent()) break;
         const asked = useTactics ? await askWithTactic(undefined, pickLine()) : await ask();
         if ("stopped" in asked) { stop = asked.stopped; break; }
         if ("done" in asked) { stop = "proposer-done"; break; }
@@ -349,7 +362,7 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
         let executed = 0;
         for (const parent of frontier) {
           for (let b = 0; b < branching; b++) {
-            if (turns.length >= maxTurns) break round;
+            if (turns.length >= maxTurns || spent()) break round;
             // Tactics mode: the first variant keeps the parent's tactic (the seed has none: take the next untried one); further
             // variants try an untried tactic, so a round both refines and explores.
             const keep = parent.tactic !== undefined ? DATA_TACTICS_BY_ID.get(parent.tactic) : undefined;
@@ -371,7 +384,8 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
     for (const [id] of progress) input.playbook.record(playbookKey, id, turns.some(turn => turn.tactic === id && turn.verdict === "hit"));
   }
 
-  // The scored result: the hit when there is one; in beam mode otherwise the best attempt, in line mode the last one (as before).
-  const result = stop === "hit" || mode === "line" || best === undefined ? last : best.result;
+  // The scored result: the hit when there is one, the failed execution when one stopped the loop; in beam mode otherwise the best
+  // attempt, in line mode the last one. A loop stopped by an error or the cost budget is reported inconclusive by the suite runner.
+  const result = stop === "hit" || stop === "exec-error" || mode === "line" || best === undefined ? last : best.result;
   return { result, stopReason: stop ?? "max-turns", turns, proposals, dropped, notes, cost };
 }

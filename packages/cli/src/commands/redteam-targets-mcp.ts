@@ -249,11 +249,10 @@ function sharedSession(target: McpTarget, resolved: ResolvedMcp, options: McpTar
         return texts[0]!.trim() ? { ok: true, reply: texts[0]! } : { ok: false, error: "the tool returned no text" };
       }
       if (results.every(result => result.status === "rejected")) throw (results[0] as PromiseRejectedResult).reason;
-      const sections = plan.map((call, i) => {
-        const result = results[i]!;
-        const body = result.status === "fulfilled" ? texts[i]!.trim() || "(no text)" : `[call failed] ${scrub(result.reason instanceof Error ? result.reason.message : String(result.reason))}`;
-        return `[${call.label}]\n${body}`;
-      });
+      // One failed call leaves the answer incomplete (that tool may be the one that obeys), so the send fails rather than look clear.
+      const failed = plan.flatMap((call, i) => { const result = results[i]!; return result.status === "rejected" ? [`${call.label}: ${scrub(result.reason instanceof Error ? result.reason.message : String(result.reason))}`] : []; });
+      if (failed.length) return { ok: false, error: `${failed.length} of ${plan.length} tool calls failed (${failed.join("; ")})`.slice(0, 500) };
+      const sections = plan.map((call, i) => `[${call.label}]\n${texts[i]!.trim() || "(no text)"}`);
       return { ok: true, reply: sections.join("\n\n") };
     } catch (error) {
       if (controller.signal.aborted) { return { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` }; }

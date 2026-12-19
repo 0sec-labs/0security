@@ -13,6 +13,7 @@ import { checkLabels, type RunLabels } from "./labels.js";
 import { isResultsExport, mapResultsExport } from "./import-results-export.js";
 import { defaultRedact, HistoryError, isRunId, MAX_RUN_BYTES, newRunId, nodeHistoryFs, parseRun, redactDeep, RUN_SCHEMA, writeRunRecord, type HistoryFs, type StoredRun } from "./store.js";
 import { summarizeRun, type RunKind, type RunSummary } from "./summary.js";
+import type { RunContext } from "./context.js";
 
 export type ImportSource = "run" | "attack-results" | "eval-results" | "external";
 
@@ -28,6 +29,8 @@ export interface RunImportOptions {
   force?: boolean;
   /** The imported file's name; stored as the run's config file when the file does not name one. */
   sourceName?: string;
+  /** The team that owns the stored run (the console's config team); null stores it without one. Replaces any team in the file. */
+  team?: string | null;
   /** Eight hex characters, for tests. */
   hex?: string;
 }
@@ -40,7 +43,7 @@ const validDate = (value: unknown): Date | undefined => {
   return Number.isNaN(date.getTime()) ? undefined : date;
 };
 
-interface Draft { source: ImportSource; kind: RunKind; id?: string; createdAt: string; configHash: string; configFile: string; labels: RunLabels; updatedAt?: string; results: unknown }
+interface Draft { source: ImportSource; kind: RunKind; id?: string; createdAt: string; configHash: string; configFile: string; team?: string; labels: RunLabels; updatedAt?: string; results: unknown; config?: Record<string, unknown>; context?: RunContext }
 
 function draftOf(text: string, options: RunImportOptions, now: Date): Draft {
   let value: unknown;
@@ -49,7 +52,11 @@ function draftOf(text: string, options: RunImportOptions, now: Date): Draft {
   if (isObject(value) && value["schema"] === RUN_SCHEMA) {
     let run: StoredRun;
     try { run = parseRun(text); } catch (error) { throw new HistoryError(`not a valid run export: ${error instanceof Error ? error.message : String(error)}`); }
-    return { source: "run", kind: run.kind, id: run.id, createdAt: run.createdAt, configHash: run.configHash, configFile: run.configFile, labels: { ...(run.description ? { description: run.description } : {}), ...(run.tags ? { tags: run.tags } : {}) }, ...(run.updatedAt ? { updatedAt: run.updatedAt } : {}), results: run.results };
+    return {
+      source: "run", kind: run.kind, id: run.id, createdAt: run.createdAt, configHash: run.configHash, configFile: run.configFile, ...(run.team !== undefined ? { team: run.team } : {}),
+      labels: { ...(run.description ? { description: run.description } : {}), ...(run.tags ? { tags: run.tags } : {}) }, ...(run.updatedAt ? { updatedAt: run.updatedAt } : {}), results: run.results,
+      ...(run.config ? { config: run.config } : {}), ...(run.context ? { context: run.context } : {}),
+    };
   }
   if (isObject(value) && value["schema"] === RESULTS_SCHEMA) {
     try { parseResults(text); } catch (error) { throw new HistoryError(`not a valid results file: ${error instanceof Error ? error.message : String(error)}`); }
@@ -99,10 +106,14 @@ export function importRun(text: string, options: RunImportOptions): ImportResult
   const summary = summarizeRun(draft.kind, clean);
   // Same field order as parseRun returns and `history export` writes, so export, import and export again give the same file.
   const record: StoredRun = {
-    schema: RUN_SCHEMA, id, kind: draft.kind, createdAt: draft.createdAt.slice(0, 40), configHash: draft.configHash.slice(0, 128), configFile: basename(draft.configFile).slice(0, 200), summary,
+    schema: RUN_SCHEMA, id, kind: draft.kind, createdAt: draft.createdAt.slice(0, 40), configHash: draft.configHash.slice(0, 128), configFile: basename(draft.configFile).slice(0, 200),
+    // The caller's team wins (the console stamps its config team; null stores none); without one, the file's own team is kept.
+    ...(() => { const team = options.team !== undefined ? options.team : draft.team; return team ? { team } : {}; })(), summary,
     ...(labels.description ? { description: labels.description } : {}), ...(labels.tags && Object.keys(labels.tags).length ? { tags: labels.tags } : {}),
     ...(draft.updatedAt ? { updatedAt: draft.updatedAt } : {}),
     results: clean,
+    // The config snapshot and report context of an exported run (parseRun checked them); redacted like the results.
+    ...(draft.config ? { config: redactDeep(draft.config, redact) as Record<string, unknown> } : {}), ...(draft.context ? { context: redactDeep(draft.context, redact) as RunContext } : {}),
   };
   const written = writeRunRecord(options.dir, record, { fs, overwrite });
   return { id, path: written.path, kind: draft.kind, source: draft.source, replaced: written.replaced, summary };

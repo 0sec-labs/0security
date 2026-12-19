@@ -4,7 +4,7 @@
 // Reads of stored data stay available when a license has expired; without any license the answer says what is needed.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "./dashboard-http.js";
-import { findingsServiceFor } from "./findings-service.js";
+import { findingsServiceFor, refreshSharedFindings } from "./findings-service.js";
 import { canReadFindingsServer, findingsRetentionDays, findingsServerMessage, hasFindingsServer, summarizeOrg } from "../findings-server-bridge.js";
 
 /** The retention period in days, or null when findings are kept until deleted. Startup already refused a bad value. */
@@ -26,6 +26,7 @@ export async function handleFindingsOrgRequest(req: IncomingMessage, res: Server
   if (req.method !== "GET") { json(res, 405, { error: "Method not allowed." }); return; }
   if (!canReadFindingsServer()) { json(res, 200, { available: false, canWrite: false, message: findingsServerMessage() }); return; }
   const canWrite = hasFindingsServer();
+  await refreshSharedFindings();
   const service = findingsServiceFor(dbPath);
   const shared = service.sources().sources[0]!;
   if (route.kind === "history") {

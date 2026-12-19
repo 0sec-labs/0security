@@ -2,7 +2,7 @@ export const REPORT_LIMIT_MIB = 10;
 
 type Counts = { passed: number; failed: number; inconclusive: number };
 export type EvaluationSummary = {
-  kind: "Evaluation" | "LLM red team";
+  kind: "Evaluation" | "LLM red team" | "Prompt evaluation";
   matchKey?: string;
   verdict?: boolean;
   comparison?: { regressions: number; improvements: number };
@@ -51,6 +51,26 @@ async function summarize(value: unknown): Promise<EvaluationSummary | null> {
       rows: groups.filter(row => Object.values(row.counts).some(n => n > 0)) };
   }
 
+  // `redteam evals` results (0.redteam.eval.v1), checked as `history import` checks them: cells with a prompt and case each.
+  if (value.schema === "0.redteam.eval.v1") {
+    if (!Array.isArray(value.cells) || !Array.isArray(value.targets)) return null;
+    const outcomes = counts();
+    for (const cell of value.cells) {
+      if (!record(cell) || typeof cell.prompt !== "string" || typeof cell.case !== "string") return null;
+      if (typeof cell.target === "string") cases.push(JSON.stringify([cell.prompt, cell.case, cell.target, cell.repeat ?? 0]));
+      if (cell.status === "pass") outcomes.passed++;
+      else if (cell.status === "fail") outcomes.failed++;
+      else if (cell.status === "inconclusive") outcomes.inconclusive++;
+      else return null;
+    }
+    // Every target at or above the threshold passes the run; one below it fails it; otherwise (inconclusive) there is no verdict.
+    const verdicts = value.targets.map(target => (record(target) ? target.verdict : undefined));
+    const verdict = verdicts.some(v => v === "below-threshold") ? false : verdicts.length && verdicts.every(v => v === "pass") ? true : undefined;
+    const matchKey = cases.length === value.cells.length ? await fingerprint(value.configHash, cases) : undefined;
+    return { kind: "Prompt evaluation", matchKey, verdict, completed: value.cells.length, planned: value.cells.length,
+      rows: [{ label: "Cases", counts: outcomes }] };
+  }
+
   const { planned, executed, runs } = value;
   if (value.schema !== undefined || typeof value.suite !== "string" || !Array.isArray(value.agents) ||
       !Array.isArray(value.cells) || !record(value.verdict) || typeof value.verdict.pass !== "boolean" ||
@@ -83,7 +103,7 @@ export async function readEvaluationReport(file: Pick<File, "size" | "text">): P
   if (file.size > REPORT_LIMIT_MIB * 1024 * 1024) return `Choose a report up to ${REPORT_LIMIT_MIB} MiB.`;
   try {
     const summary = await summarize(JSON.parse(await file.text()));
-    return summary ?? "Choose a valid evaluation or LLM red team JSON report from the CLI.";
+    return summary ?? "Choose a valid evaluation, eval results or LLM red team JSON report from the CLI.";
   } catch {
     return "Couldn’t read this file as JSON. Check the file and try again.";
   }

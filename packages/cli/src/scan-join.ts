@@ -51,7 +51,7 @@ type FetchLike = (url: string, init: { method: string; headers: Record<string, s
 export interface LedgerClientOptions {
   /** Coordinator console URL, for example http://127.0.0.1:4000 or https://scan.example.internal. */
   url: string;
-  /** The coordinator console's control token or engine bearer. */
+  /** The coordinator's engine token (server and team mode) or its console's control token, sent as a bearer. */
   token: string;
   scanId: string;
   fetch?: FetchLike;
@@ -102,7 +102,7 @@ export class LedgerHttpClient {
   readonly #timeout: number;
 
   constructor(options: LedgerClientOptions) {
-    if (!options.token.trim() || /[\r\n]/.test(options.token)) throw new UsageError("Set ZERO_LEDGER_TOKEN to the coordinator console's control token.");
+    if (!options.token.trim() || /[\r\n]/.test(options.token)) throw new UsageError("Set ZERO_LEDGER_TOKEN to the coordinator's engine token (its console's control token for a console on this machine).");
     if (!/^[A-Za-z0-9._:-]{1,200}$/.test(options.scanId)) throw new UsageError("--scan-id is not a scan id.");
     this.#base = coordinatorUrl(options.url, options.allowInsecureHttp).toString().replace(/\/+$/, "");
     this.#token = options.token;
@@ -115,7 +115,7 @@ export class LedgerHttpClient {
     const url = `${this.#base}/api/scans/${this.#scan}${path}`;
     let response;
     try {
-      response = await this.#fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(this.#timeout), headers: { "Content-Type": "application/json", Accept: "application/json", "X-0-Control-Token": this.#token }, body: JSON.stringify(body) });
+      response = await this.#fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(this.#timeout), headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${this.#token}` }, body: JSON.stringify(body) });
     } catch (error) {
       throw new LedgerHttpError(`Could not reach the coordinator (${(error instanceof Error ? error.message : String(error)).split(this.#token).join("***")}).`);
     }
@@ -123,7 +123,7 @@ export class LedgerHttpClient {
     let parsed: unknown = {};
     try { parsed = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
     const message = (isRecord(parsed) && typeof parsed.error === "string" ? parsed.error : text).replace(/\s+/g, " ").slice(0, 300).split(this.#token).join("***");
-    if (response.status === 403) throw new LedgerHttpError("The coordinator refused the token (403). Set ZERO_LEDGER_TOKEN to its console's control token.", 403);
+    if (response.status === 403) throw new LedgerHttpError("The coordinator refused the token (403). Set ZERO_LEDGER_TOKEN to its engine token (the value of its --engine-token-env variable) or, for a local console, its control token.", 403);
     if (response.status === 409 && /git HEAD/i.test(message)) throw new HeadMismatchError(`The coordinator refused this worker: ${message} Check out the scan's commit and join again.`);
     if (!response.ok) throw new LedgerHttpError(`The coordinator answered ${response.status}${message ? `: ${message}` : ""}`, response.status);
     if (!isRecord(parsed)) throw new LedgerHttpError("The coordinator sent an answer that is not JSON.");

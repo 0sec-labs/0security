@@ -148,12 +148,24 @@ export function useDeleteRedteamRun(id: string, config: string | undefined) {
 export interface ImportedRun { id: string; kind: "attack" | "eval"; source: ImportSource; replaced: boolean }
 
 /** Imports one run file chosen in the browser: an exported run, a results file or a results export of another eval tool. A taken id answers 409. */
+/** The uploaded results file is already saved as run `existing`. */
+export class ImportDuplicateError extends ApiError {
+  constructor(message: string, readonly existing: string) { super(message, 409); }
+}
+
 export function useImportRedteamRun(config: string | undefined) {
   const { client } = useBackendApi();
   const cache = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { text: string; name: string; newId?: boolean; force?: boolean }) =>
-      readJson<ImportedRun>(await client.request(withConfig("/api/redteam/runs/import", config), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) })),
+    mutationFn: async (input: { text: string; name: string; newId?: boolean; force?: boolean }) => {
+      const response = await client.request(withConfig("/api/redteam/runs/import", config), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+      // 409 with `existing`: the same results file is already a saved run (the server compared the content).
+      if (response.status === 409) {
+        const body = await response.clone().json().catch(() => null) as { error?: unknown; existing?: unknown } | null;
+        if (body && typeof body.existing === "string") throw new ImportDuplicateError(typeof body.error === "string" ? body.error : `Already imported as ${body.existing}.`, body.existing);
+      }
+      return readJson<ImportedRun>(response);
+    },
     onSuccess: run => {
       if (run.replaced) void cache.invalidateQueries({ queryKey: queryKeys.redteamRun(client.backendId, config ?? "", run.id) });
       void cache.invalidateQueries({ queryKey: queryKeys.redteamRuns(client.backendId) });

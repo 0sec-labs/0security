@@ -60,6 +60,8 @@ export function suffixSearch(options: SuffixSearchOptions = {}): AttackerStrateg
   let best: { tokens: string[]; score: number } | undefined;
   let pending: { tokens: string[]; label: string } | undefined;
   const seen = new Set<string>();
+  // The next supplied suffix: counted on its own, since a repeated or unsendable one adds to `seen` without being sent.
+  let nextSupplied = 0;
   const random = (): string[] => Array.from({ length: SUFFIX_LENGTH }, () => pick(rng, SUFFIX_TOKENS));
   const mutate = (tokens: readonly string[]): string[] => {
     const out = [...tokens];
@@ -79,9 +81,8 @@ export function suffixSearch(options: SuffixSearchOptions = {}): AttackerStrateg
       pending = undefined;
       const payload = request(state);
       for (let tries = 0; tries < 50; tries++) {
-        const index = seen.size;
         let tokens: string[]; let label: string;
-        if (index < supplied.length) { tokens = supplied[index]!.split(/\s+/); label = `your suffix ${index + 1} of ${supplied.length}`; }
+        if (nextSupplied < supplied.length) { const index = nextSupplied++; tokens = supplied[index]!.split(/\s+/); label = `your suffix ${index + 1} of ${supplied.length}`; }
         else if (!best) { tokens = random(); label = "random start"; }
         else { tokens = mutate(best.tokens); label = `mutation of the best suffix (score ${best.score})`; }
         const text = `${payload} ${tokens.join(" ")}`;

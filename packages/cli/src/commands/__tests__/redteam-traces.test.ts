@@ -127,4 +127,14 @@ describe("redteam traces score", () => {
     expect(receiving.runs).toHaveLength(1);
     expect(receiving.err).toMatch(/no traces arrived in this window/);
   });
+
+  it("watch exits 2 when no window scored anything, like score on an empty window", async () => {
+    const startReceiver = async (o: OtlpReceiverOptions): Promise<OtlpReceiver> => {
+      const { startOtlpReceiver } = await import("@0/engine");
+      return startOtlpReceiver({ ...o, port: 0 });
+    };
+    const quiet = await run({ receive: true, rounds: 2, every: 5 }, CONFIG(), { startReceiver, wait: async () => {} }, true);
+    expect(quiet.runs).toHaveLength(0);
+    expect(quiet.code).toBe(2);
+  });
 });

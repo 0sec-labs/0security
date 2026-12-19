@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds and smoke-tests the native binaries, publishes the GitHub Release with the notes from `docs/CHANGELOG.md`, and (when enabled) the npm wrappers. This file is the process around that tag.
+A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds and smoke-tests the native binaries, publishes the GitHub Release with the notes from `docs/CHANGELOG.md`, (when enabled) the npm wrappers, and (when enabled) the `0security` Python package on PyPI. This file is the process around that tag.
 
 ## Cadence
 
@@ -39,7 +39,7 @@ Replace `0.49.0` with the version. Run from a clean checkout of up-to-date `main
    The first command prints a grouped draft from the commits since the previous tag (git only, no network; `--from <tag>` and `--to <ref>` override the range, `--out <file>` writes it). `--check` reads `docs/CHANGELOG.md` (the `[0.49.0]` section, else `[Unreleased]`), fails on a missing section or an unmarked breaking change, and lists feat/fix PRs no entry mentions (`--strict` makes those fail too).
 
 2. On a branch, rewrite the `## [Unreleased]` entries into a `## [0.49.0] - <date>` section, using the draft to fill gaps. Leave an empty `## [Unreleased]` above it.
-3. Run the bump, then add the What's new entry. The bump rewrites the version in `package.json`, `packages/cli/package.json` and `deploy/helm/zero/Chart.yaml` (`appVersion`, not the chart `version`) and every pin in the docs and CI templates (see "The prep set"). Add the top entry (`version`, `date`, `title`, `summary`, `highlights`) to `packages/web/src/lib/releases.ts`; `packages/web/src/lib/whats-new.test.ts` requires three or four complete highlights per entry. Then run:
+3. Run the bump, then add the What's new entry. The bump rewrites the version in `package.json`, `packages/cli/package.json`, `deploy/helm/zero/Chart.yaml` (`appVersion`, not the chart `version`) and the Python package (`packages/python/pyproject.toml` and `uv.lock`) and every pin in the docs and CI templates (see "The prep set"). Add the top entry (`version`, `date`, `title`, `summary`, `highlights`) to `packages/web/src/lib/releases.ts`; `packages/web/src/lib/whats-new.test.ts` requires three or four complete highlights per entry. Then run:
 
    ```sh
    node scripts/bump-docs-pins.mjs 0.49.0
@@ -74,7 +74,7 @@ The release commit changes exactly these, and `node scripts/bump-docs-pins.mjs -
 
 | What | Changed by |
 | --- | --- |
-| `package.json` and `packages/cli/package.json` `version`; `deploy/helm/zero/Chart.yaml` `appVersion` | `bump-docs-pins.mjs <version>` |
+| `package.json` and `packages/cli/package.json` `version`; `deploy/helm/zero/Chart.yaml` `appVersion`; `packages/python/pyproject.toml` `version` and its `0security` entry in `packages/python/uv.lock` | `bump-docs-pins.mjs <version>` |
 | Image tags and `ZERO_IMAGE_TAG`; the Action `uses: ...@v<version>` and its `version:` input (with or without a `# Pin the CLI` comment); `releases/download/v<version>`; `git clone --branch v<version>`; `VERSION` in the CI templates; the Jenkins library `Jenkinsfile`; `deploy/ci/packaging/README.md`; the image tag list in `server-mode.md`; the `for example` version in `ci.md` | `bump-docs-pins.mjs <version>` |
 | Pinned SHA-256 digests of `install.sh` and the `deploy/ci/scripts` helpers in the templates and docs | `bump-docs-pins.mjs <version>` (`--check` compares them with the file at the pinned tag) |
 | `## [x.y.z] - date` in `docs/CHANGELOG.md` | by hand |
@@ -82,6 +82,16 @@ The release commit changes exactly these, and `node scripts/bump-docs-pins.mjs -
 | `ci-init-pin.ts` and the `ci init` snapshot | `bump-docs-pins.mjs --pin-action <version>`, in a second PR after the tag exists |
 
 A pin is found by shape, not by file. Historical sentences ("failed on v0.47.0") match no shape and stay. A version written in a new shape that no rule knows is not caught: when you add a new pin to a doc, add a rule to `RULES` in `scripts/bump-docs-pins.mjs` with a test in `scripts/bump-docs-pins.test.mjs`. Do not hand-edit a pin the script can move.
+
+## The Python package on PyPI
+
+`packages/python` (distribution `0security`, import `zerosecurity`) is published by two jobs of `release.yml`. `pypi-build` runs on every release run, dry runs included: it fails when `pyproject.toml` differs from `package.json` (or, for a real release, from the tag), builds the sdist and wheel with `uv build`, and installs and imports the wheel in a fresh venv. `pypi-publish` uploads those files after the GitHub Release with PyPI Trusted Publishing (OIDC, no API token) in the `pypi` environment. It stays off until the repository variable `PYPI_PUBLISH_ENABLED` is `true`; while it is off, `pypi-build` still runs and its notice says how to enable publishing. As for npm, only stable `x.y.z` releases are published: a prerelease tag builds the package and skips the upload with a notice. A rerun skips files already on PyPI. A version on PyPI can never be replaced; to pull a bad one, yank it on pypi.org and fix forward.
+
+One-time setup to turn publishing on:
+
+1. On pypi.org (Account settings, Publishing, "Add a new pending publisher", GitHub tab), add a pending trusted publisher: PyPI project name `0security`, owner `0sec-labs`, repository `0security`, workflow name `release.yml`, environment `pypi`. The first publish creates the project; then add the other maintainers on pypi.org.
+2. Set the repository variable (Settings, Secrets and variables, Actions, Variables): `PYPI_PUBLISH_ENABLED` = `true`. The next stable release publishes.
+3. Optional: GitHub creates the `pypi` environment on first use; to gate it, create it first in the repository settings, limit it to `v*` tags and add required reviewers.
 
 ## Shipping a patch from an older release (hotfix path)
 
@@ -114,8 +124,6 @@ Use this when `main` already carries something that must not ship in the patch (
    gh pr create --base release/0.48.x --title "chore(release): prepare v0.48.1"
    gh pr checks
    ```
-
-   Read the result of the `0security - PR Security` comment too; a finding is not a pass.
 
 4. Dry-run the release workflow on the merge commit. For a dry run the `tag` input accepts a commit as well as a tag:
 
@@ -194,6 +202,7 @@ Never delete or move a tag. Take the least step that stops the harm:
    - `gh release edit v0.49.0 --prerelease` removes it from "Latest" (`install.sh` then installs the newest non-prerelease). Add a line to its notes saying what is wrong and which version to use (`gh release edit v0.49.0 --notes-file <file>`).
    - Docker: `:latest` and `:X.Y` move only when a release publishes, and no workflow moves them back to an older version. Retagging in ghcr is a manual maintainer action; until the fix ships, tell users to pin `:<previous version>`.
    - npm, when `NPM_PUBLISH_ENABLED` is on: `npm deprecate 0security@0.49.0 "<reason>; use 0.48.1"`. Never reuse a version number.
+   - PyPI: yank `0security` 0.49.0 on pypi.org (Manage project, Releases) with the reason. A yanked version is still installable when pinned exactly.
 3. Fix forward with the next patch, naming the fix in its `### Fixed` section. Deleting the GitHub Release is the last resort: it removes the notes and the assets people may be downloading.
 4. If a pin moved to the bad release (`--pin-action`), move it back in a PR: `node scripts/bump-docs-pins.mjs --pin-action <good version>`.
 

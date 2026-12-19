@@ -262,7 +262,7 @@ export async function runTracesScore(options: TracesCliOptions, deps: RunDeps = 
   } finally { stop.dispose(); await collector.close(); }
 }
 
-/** `redteam traces watch`: a pass per window (`--every` seconds) until Ctrl-C or `--rounds`. Exits with the worst code of the passes. */
+/** `redteam traces watch`: a pass per window (`--every` seconds) until Ctrl-C or `--rounds`. Exits with the worst code of the passes, 2 when no window had traces. */
 export async function runTracesWatch(options: TracesCliOptions, deps: RunDeps = defaultRunDeps, extras: TracesExtras = extrasDefault): Promise<number> {
   runLabelsOf(options);
   const { config, text } = load(options, deps);
@@ -274,19 +274,21 @@ export async function runTracesWatch(options: TracesCliOptions, deps: RunDeps = 
   const collector = await openSource(source, spec, config, deps, extras, every);
   const stop = stopSignal(deps);
   const wait = extras.wait ?? defaultWait;
-  let worst = 0; let round = 0;
+  let worst = 0; let round = 0; let scored = false;
   try {
     for (;;) {
       round++;
       // A pull pass reads the store first and then waits; a receive pass waits inside next() while spans arrive.
       const got = await collector.next(stop.signal, options.rounds !== undefined && round >= options.rounds);
-      if (got.spans.length || source.kind === "pull") worst = Math.max(worst, (await scorePass({ spans: got.spans, from: collector.from, mode: source.kind, spec, config, configText: text, options, notes: got.notes }, deps, extras)).code);
+      if (got.spans.length || source.kind === "pull") { scored = true; worst = Math.max(worst, (await scorePass({ spans: got.spans, from: collector.from, mode: source.kind, spec, config, configText: text, options, notes: got.notes }, deps, extras)).code); }
       else deps.err("otlp: no traces arrived in this window; nothing was scored.");
       if (stop.signal.stopped || (options.rounds !== undefined && round >= options.rounds)) break;
       if (source.kind === "pull") await wait(every * 1000, stop.signal);
       if (stop.signal.stopped) break;
     }
   } finally { stop.dispose(); await collector.close(); }
+  // A watch that scored nothing at all is inconclusive (exit 2), as a score pass over an empty window is.
+  if (!scored) { deps.err("otlp: no window had traces; nothing was scored, so the watch is inconclusive."); return Math.max(worst, 2); }
   return worst;
 }
 

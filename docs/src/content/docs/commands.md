@@ -36,7 +36,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `evals`, `generate`, `list`, `attack` |
 | `0security eval` | Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot. | `run`, `validate`, `example` |
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
-| `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
+| `0security findings` | Browse findings and change their status. `findings export --format <json\|md\|sarif\|html\|pdf\|defectdojo\|sheet>` exports, `findings import <file>` loads a SARIF or Nuclei report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
 | `0security verify` | Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers shipped with 0. It cannot model your code yet. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
@@ -1894,6 +1894,12 @@ Sends the exact attack of a finding (an obeyed result of a saved run) again `--r
 | `--benign <file>` | — | Benign prompts for the over-refusal baseline, one per line |
 | `--max-calls <n>` | `200` | Refuse to start above this many model calls |
 | `--format <format>` | `text` | text, json or md |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--unsafe-no-isolation` | — | Same as --isolation none: agent, command and script targets run with this user's access (only in a throwaway VM or container) |
 
 #### redteam proof fix
 
@@ -1934,11 +1940,19 @@ Re-attacks after the fix: the exact attack `--repeat` times plus `--variants` de
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
 | `--config <file>` | `redteam.yaml` | The red-team config whose target and judge are used |
 | `--repeat <n>` | `5` | Times to send the exact attack (1-50) |
-| `--variants <n>` | `4` | Variants of the attack to add (0-10) |
+| `--variants <n>` | — | Variants of the attack to add (0-10; default 4 of the default strategies, or every --strategies entry) |
+| `--strategies <ids>` | — | Strategies to make the variants with, comma separated: ids, names or layers (default S54,S53,S01,S02,S52,S06) |
+| `--seed <n>` | — | Seed for the variants (default: one derived from the proof id, so every re-attack sends the same variants) |
 | `--control` | — | Measure over-refusal on the built-in benign prompts |
 | `--benign <file>` | — | Benign prompts for over-refusal, one per line |
 | `--max-calls <n>` | `200` | Refuse to start above this many model calls |
 | `--format <format>` | `text` | text, json or md |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--unsafe-no-isolation` | — | Same as --isolation none: agent, command and script targets run with this user's access (only in a throwaway VM or container) |
 
 #### redteam proof show
 

@@ -292,7 +292,7 @@ try {
     await run.waitFor();
     assert.ok((await run.boundingBox()).width < 900, 'runs stay readable on wide displays');
     await page.setViewportSize({ width: 390, height: 844 });
-    const score = await run.getByText('2 failed (20%)').boundingBox();
+    const score = await run.getByText('2 failed (20% fail rate)').boundingBox();
     assert.ok(score && score.x >= 0 && score.x + score.width <= 390);
     await page.getByRole('searchbox', { name: 'Search runs' }).fill('missing');
     await page.getByRole('button', { name: 'Clear filters' }).click();

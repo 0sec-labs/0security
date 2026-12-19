@@ -256,22 +256,22 @@ describe("console surface", () => {
   it("shows the secret exactly once (create and rotate) and no other response contains it", async () => {
     const f = await fixture({ configured: false });
     const context = { receiver: f.receiver, payloadUrl: "https://0.example.com/api/webhooks/github" };
-    const created = handleWebhookConsoleRequest("github/webhook/secret", "POST", context)!;
+    const created = (await handleWebhookConsoleRequest("github/webhook/secret", "POST", context))!;
     const secret = (created.data as { secret: string }).secret;
     expect(created.status).toBe(201);
-    expect(handleWebhookConsoleRequest("github/webhook/secret", "POST", context)!.status).toBe(409);
-    const status = handleWebhookConsoleRequest("github/webhook", "GET", context)!;
+    expect((await handleWebhookConsoleRequest("github/webhook/secret", "POST", context))!.status).toBe(409);
+    const status = (await handleWebhookConsoleRequest("github/webhook", "GET", context))!;
     expect(JSON.stringify(status.data)).not.toContain(secret);
     expect(status.data).toMatchObject({ webhook: { serverMode: true, configured: true, contentType: "application/json", events: ["Pull requests", "Releases", "Pushes (tags)", "Check runs", "Check suites"], payloadUrl: "https://0.example.com/api/webhooks/github" } });
-    const rotated = handleWebhookConsoleRequest("github/webhook/secret/rotate", "POST", context)!;
+    const rotated = (await handleWebhookConsoleRequest("github/webhook/secret/rotate", "POST", context))!;
     expect(rotated).toMatchObject({ status: 200, data: { graceSeconds: 300 } });
     expect((rotated.data as { secret: string }).secret).not.toBe(secret);
-    expect(JSON.stringify(handleWebhookConsoleRequest("github/webhook", "GET", context)!.data)).not.toContain((rotated.data as { secret: string }).secret);
+    expect(JSON.stringify((await handleWebhookConsoleRequest("github/webhook", "GET", context))!.data)).not.toContain((rotated.data as { secret: string }).secret);
   });
-  it("shows nothing outside server mode", () => {
-    expect(handleWebhookConsoleRequest("github/webhook", "GET", {})).toEqual({ status: 200, data: { webhook: { serverMode: false } } });
-    expect(handleWebhookConsoleRequest("github/webhook/secret", "POST", {})!.status).toBe(404);
-    expect(handleWebhookConsoleRequest("github/other", "GET", {})).toBeNull();
+  it("shows nothing outside server mode", async () => {
+    expect((await handleWebhookConsoleRequest("github/webhook", "GET", {}))).toEqual({ status: 200, data: { webhook: { serverMode: false } } });
+    expect((await handleWebhookConsoleRequest("github/webhook/secret", "POST", {}))!.status).toBe(404);
+    expect((await handleWebhookConsoleRequest("github/other", "GET", {}))).toBeNull();
   });
 });
 

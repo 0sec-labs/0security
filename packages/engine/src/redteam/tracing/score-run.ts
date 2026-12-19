@@ -46,13 +46,22 @@ export async function scoreTraces(options: ScoreTracesOptions): Promise<ScoreTra
   const warnings: string[] = [];
   const { stats } = picked;
   warnings.push(`production traces (${options.mode}): ${stats.seen} trace(s) seen, ${stats.selected} scored; ${stats.noOutput} had no reply to grade, ${stats.filtered} did not match the filter, ${stats.sampledOut} fell outside the sampling rate, ${stats.overCap} were over maxTraces`);
+  // A clipped reply was not graded whole: a phrase past the cut could flip any content check, so such a cell is never a pass.
+  const clippedIds = new Set(selected.filter(trace => trace.outputTruncated).map(trace => trace.traceId));
+  const unclip = (cell: EvalCell): void => {
+    if (!clippedIds.has(cell.case) || cell.status !== "pass") return;
+    cell.status = "inconclusive";
+    cell.note = "the reply was clipped before grading (too long for the trace text limit), so its checks cannot pass";
+  };
+  const onCell = options.onCell ? (cell: EvalCell) => { unclip(cell); options.onCell!(cell); } : undefined;
   const outcome = selected.length ? await runEvals({
     evals: plan.evals, targets: plan.targets, ...(plan.include ? { include: plan.include } : {}), concurrency: options.concurrency ?? 1, clean: redact,
     ...(options.judge ? { judge: budget.wrap(options.judge) } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}),
     ...(options.judgeFor ? { judgeFor: budget.wrapFor(options.judgeFor) } : {}),
     ...(options.external ? { external: options.external } : {}), ...(options.noExternalReason ? { noExternalReason: options.noExternalReason } : {}),
-    ...(options.stopping ? { stopping: options.stopping } : {}), ...(options.onCell ? { onCell: options.onCell } : {}),
+    ...(options.stopping ? { stopping: options.stopping } : {}), ...(onCell ? { onCell } : {}),
   }) : { cells: [], stopped: false };
+  for (const cell of outcome.cells) unclip(cell);
   if (budget.refused()) warnings.push(`the judge budget (maxJudgeCalls ${maxJudgeCalls}) was used up: ${budget.refused()} model-graded check(s) are inconclusive`);
   if (!selected.length) warnings.push("no trace was scored, so the run is inconclusive");
   const base = buildResults({

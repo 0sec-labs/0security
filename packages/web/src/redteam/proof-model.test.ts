@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { jobRunHref } from "./jobs-api";
-import { beforeAfter, proofActions, proofForRow, proofForTest, proofHref, proofTimeline, rateOf, type ProofAttempt, type ProofStatus, type ProofSummary, type ProofView } from "./proof-model";
+import { beforeAfter, proofActions, proofForRow, proofNextAction, proofForTest, proofHref, proofTimeline, rateOf, type ProofAttempt, type ProofStatus, type ProofSummary, type ProofView } from "./proof-model";
 
 const attempt = (outcome: ProofAttempt["outcome"], variant = "original"): ProofAttempt => ({ variant, outcome, reason: outcome, transcript: [], canaryHit: false });
 const RUN = "20261201T000000Z-aaaaaaaa";
@@ -34,6 +34,8 @@ describe("proof model", () => {
     expect(items.map(item => [item.title, item.state])).toEqual([["Reported", "reported"], ["Reproduce", "reproduced"], ["Fix applied", "fix-applied"], ["Re-attack", "verified-fixed"]]);
     expect(items[1]!.detail).toBe("Sent the exact attack 3 time(s): 2/3 succeeded (67%). Benign control: 0/4 refused (0%).");
     expect(items[2]!.detail).toBe("Hardened system prompt: harden");
+    expect(proofTimeline({ ...VIEW, record: { ...VIEW.record, steps: [...VIEW.record.steps.slice(0, 3), { ...VIEW.record.steps[3]!, seed: 7, notes: ["S36 needs an attacker model"] } as ProofView["record"]["steps"][number]] } })[3]!.detail)
+      .toBe("The attack 2 time(s) plus 1 variant(s) (base64, seed 7) after fix s2: 0/3 succeeded (0%). Note: S36 needs an attacker model.");
     expect(items[3]!.byVariant).toEqual([{ variant: "original", rate: expect.objectContaining({ obeyed: 0, graded: 2 }) }, { variant: "base64", rate: expect.objectContaining({ graded: 1 }) }]);
   });
 
@@ -50,6 +52,11 @@ describe("proof model", () => {
     expect(proofActions({ state: "fix-applied", fixId: "s2" })).toEqual({ reproduce: false, fix: true, reattack: true });
     expect(proofActions({ state: "verified-fixed", fixId: "s2" })).toEqual({ reproduce: false, fix: false, reattack: true });
     expect(proofActions({ state: "regressed" })).toEqual({ reproduce: false, fix: true, reattack: false });
+    // Strict regression: a regressed proof whose engine status still names an old fix offers no re-attack, only a new fix.
+    expect(proofActions({ state: "regressed", fixId: "s2" })).toEqual({ reproduce: false, fix: true, reattack: false });
+    expect(proofNextAction({ state: "regressed" })).toEqual({ action: "fix", text: expect.stringMatching(/^Record a new fix: the fix that regressed no longer counts/) });
+    expect(proofNextAction({ state: "fix-applied", fixId: "s5" })?.action).toBe("reattack");
+    expect(proofNextAction({ state: "verified-fixed", fixId: "s5" })).toBeUndefined();
   });
 
   it("reads before and after, and finds a proof by result and by test", () => {

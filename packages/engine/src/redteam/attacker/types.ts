@@ -126,6 +126,8 @@ export interface AttackerStrategy {
   report?(turns: readonly AttackTurn[]): AttackerLog | undefined;
   /** The `n` of the first turn the judge grades; earlier turns only set the attack up (cross-session planting, relay hops). Default: all. */
   judgeFrom?(): number;
+  /** The `n` of the first turn whose tool calls the oracle reads. Default: `judgeFrom`, else all. */
+  oracleFrom?(): number;
 }
 
 export interface RunAttackInput {

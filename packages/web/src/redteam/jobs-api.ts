@@ -24,9 +24,10 @@ export interface JobView {
   proof?: ProofJob & { id: string };
 }
 export interface JobDetail extends JobView { log: string; truncated: boolean }
-export interface JobsResponse { jobs: JobView[]; config: { path: string; exists: boolean; kind: "run" | "evals" } }
+/** `pull`: the config names a trace store (tracing.pull), so a traces job can re-score production traces. Absent from older servers. */
+export interface JobsResponse { jobs: JobView[]; config: { path: string; exists: boolean; kind: "run" | "evals"; pull?: boolean } }
 /** onlyFailed and resume are for kind run, one of them at most. */
-export interface Rerun { suggestPrompts?: number; onlyFailed?: string; resume?: string }
+export interface Rerun { suggestPrompts?: number; onlyFailed?: string; resume?: string; /** A proof job to start again (without isolation, after the CLI asked for it). */ proof?: ProofJob }
 export interface StartJob extends Rerun { config?: string; kind: JobKind; unsafeNoIsolation?: boolean; proof?: ProofJob }
 
 export const JOB_LABEL: Record<JobStatus, string> = { running: "Running", passed: "Passed", failed: "Failed", inconclusive: "Inconclusive", error: "Error", cancelled: "Cancelled" };
@@ -34,6 +35,20 @@ export const JOB_TONE: Record<JobStatus, "info" | "success" | "danger" | "warnin
 export const jobDone = (status: JobStatus): boolean => status !== "running";
 /** A finished job whose run file can be opened. */
 export const jobRunHref = (job: Pick<JobView, "runId" | "config" | "status" | "proof">): string | undefined => job.proof?.id ? withConfig(`/redteam/proofs/${job.proof.id}`, job.config) : job.runId && jobDone(job.status) ? withConfig(`/redteam/runs/${job.runId}`, job.config) : undefined;
+
+/** The job kind Re-run starts for a saved run: production trace runs re-score traces, eval runs re-run evals, attack runs re-run the attack. */
+export function rerunKind(run: { kind: "attack" | "eval"; tags?: Record<string, string> }): JobKind {
+  if (run.kind === "attack") return "run";
+  return run.tags?.["source"] === "production-traces" ? "traces" : "evals";
+}
+
+/** Why Re-run is unavailable for a job kind, or undefined when it can start. Traces need a config with tracing.pull. */
+export function rerunBlocked(kind: JobKind | undefined, config: JobsResponse["config"] | undefined): string | undefined {
+  if (!kind || !config) return "Loading the config";
+  if (!config.exists) return "The config of this run is not in the project folder.";
+  if (kind === "traces" && !config.pull) return "Re-scoring needs a tracing.pull block in the config to fetch production traces. Score a new export with redteam traces score --file.";
+  return undefined;
+}
 
 /** What a job re-ran, as a short label: `only failed of <run>` or `resume <run>`; undefined for a plain job. */
 export function rerunLabel(job: Rerun): string | undefined {

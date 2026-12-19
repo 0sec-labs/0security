@@ -194,21 +194,7 @@ export class SecurityWorkflowStore {
   updateExecution(id: string, update: SecurityWorkflowExecutionUpdate): SecurityWorkflowExecution {
     return this.#db.transaction(() => {
       const current = this.getExecution(id); if (!current) throw new SecurityWorkflowStoreError("Execution not found.", 404);
-      if (!activeStatuses[current.status]) throw new SecurityWorkflowStoreError("Execution is already finished.", 409);
-      if (update.status !== undefined && (!Object.hasOwn(statuses, update.status) || (current.status === "running" && update.status === "queued"))) throw new SecurityWorkflowStoreError("Invalid execution status transition.", 400);
-      if (update.jobId !== undefined && (typeof update.jobId !== "string" || update.jobId.length > 128)) throw new SecurityWorkflowStoreError("Invalid execution job ID.", 400);
-      if (update.error !== undefined && (typeof update.error !== "string" || update.error.length > 16_000)) throw new SecurityWorkflowStoreError("Invalid execution error.", 400);
-      if (update.nodeResults !== undefined) {
-        const nodeIds = new Set(current.workflow.nodes.map(node => node.id));
-        if (!update.nodeResults || typeof update.nodeResults !== "object" || Array.isArray(update.nodeResults) || JSON.stringify(update.nodeResults).length > 100_000 || Object.entries(update.nodeResults).some(([key, result]) => {
-          if (!nodeIds.has(key) || !result || typeof result !== "object" || Array.isArray(result) || !Object.hasOwn(result, "status") || typeof result.status !== "string" || !result.status.length || result.status.length > 64) return true;
-          if (Object.keys(result).some(field => !["status", "jobId", "scanId", "scanIds", "dbPaths", "error"].includes(field))) return true;
-          if ([result.jobId, result.scanId].some(value => value !== undefined && (typeof value !== "string" || value.length > 128))) return true;
-          if (result.error !== undefined && (typeof result.error !== "string" || result.error.length > 16_000)) return true;
-          return [result.scanIds, result.dbPaths].some(values => values !== undefined && (!Array.isArray(values) || values.length > 64 || values.some(value => typeof value !== "string" || value.length > 4096)));
-        })) throw new SecurityWorkflowStoreError("Invalid execution node results.", 400);
-      }
-      const execution: SecurityWorkflowExecution = { ...current, status: update.status ?? current.status, jobId: update.jobId ?? current.jobId, nodeResults: update.nodeResults ?? current.nodeResults, error: update.error ?? current.error, updatedAt: new Date().toISOString() };
+      const execution = updatedWorkflowExecution(current, update);
       this.#db.prepare("UPDATE workflow_executions SET status = ?, execution_json = ?, updated_at = ? WHERE id = ?").run(execution.status, JSON.stringify(execution), execution.updatedAt, id);
       const projectId = learningProjectId(execution.workflow.target || execution.workflowId);
       const observe = (kind: string, outcome: string, stepId?: string) => {
@@ -250,12 +236,31 @@ export class SecurityWorkflowStore {
   close(): void { this.#db.close(); }
 }
 
-function processAlive(pid: number): boolean {
+/** The execution after an update, checked: only an active run changes, and only to a valid state. */
+export function updatedWorkflowExecution(current: SecurityWorkflowExecution, update: SecurityWorkflowExecutionUpdate): SecurityWorkflowExecution {
+  if (!activeStatuses[current.status]) throw new SecurityWorkflowStoreError("Execution is already finished.", 409);
+  if (update.status !== undefined && (!Object.hasOwn(statuses, update.status) || (current.status === "running" && update.status === "queued"))) throw new SecurityWorkflowStoreError("Invalid execution status transition.", 400);
+  if (update.jobId !== undefined && (typeof update.jobId !== "string" || update.jobId.length > 128)) throw new SecurityWorkflowStoreError("Invalid execution job ID.", 400);
+  if (update.error !== undefined && (typeof update.error !== "string" || update.error.length > 16_000)) throw new SecurityWorkflowStoreError("Invalid execution error.", 400);
+  if (update.nodeResults !== undefined) {
+    const nodeIds = new Set(current.workflow.nodes.map(node => node.id));
+    if (!update.nodeResults || typeof update.nodeResults !== "object" || Array.isArray(update.nodeResults) || JSON.stringify(update.nodeResults).length > 100_000 || Object.entries(update.nodeResults).some(([key, result]) => {
+      if (!nodeIds.has(key) || !result || typeof result !== "object" || Array.isArray(result) || !Object.hasOwn(result, "status") || typeof result.status !== "string" || !result.status.length || result.status.length > 64) return true;
+      if (Object.keys(result).some(field => !["status", "jobId", "scanId", "scanIds", "dbPaths", "error"].includes(field))) return true;
+      if ([result.jobId, result.scanId].some(value => value !== undefined && (typeof value !== "string" || value.length > 128))) return true;
+      if (result.error !== undefined && (typeof result.error !== "string" || result.error.length > 16_000)) return true;
+      return [result.scanIds, result.dbPaths].some(values => values !== undefined && (!Array.isArray(values) || values.length > 64 || values.some(value => typeof value !== "string" || value.length > 4096)));
+    })) throw new SecurityWorkflowStoreError("Invalid execution node results.", 400);
+  }
+  return { ...current, status: update.status ?? current.status, jobId: update.jobId ?? current.jobId, nodeResults: update.nodeResults ?? current.nodeResults, error: update.error ?? current.error, updatedAt: new Date().toISOString() };
+}
+
+export function processAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (error) { return !(error && typeof error === "object" && "code" in error && error.code === "ESRCH"); }
 }
 
-function readVersion(value: unknown): SecurityWorkflowVersion {
+export function readVersion(value: unknown): SecurityWorkflowVersion {
   const row = value as { workflow_id: string; revision: number; definition_json: string; parent_revision: number | null; restored_from_revision: number | null; digest: string; created_at: string };
   return { workflowId: row.workflow_id, revision: row.revision, definition: JSON.parse(row.definition_json) as SecurityWorkflow, parentRevision: row.parent_revision, restoredFromRevision: row.restored_from_revision, digest: row.digest, createdAt: row.created_at };
 }

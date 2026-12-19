@@ -57,7 +57,7 @@ it("fails closed on concurrent writers and corrupt workspace storage rather than
   const path = join(directory, readdirSync(directory)[0]!);
   writeFileSync(path + ".lock", String(process.pid));
   expect(() => store.revoke(created.credential.id)).toThrow("busy");
-  rmSync(path + ".lock");
+  writeFileSync(path + ".lock", String(2 ** 22 + 12345)); // left by a process that no longer exists
   store.revoke(created.credential.id);
   const state = JSON.parse(readFileSync(path, "utf8"));
   writeFileSync(path, JSON.stringify({ ...state, workspaceId: "different" }));

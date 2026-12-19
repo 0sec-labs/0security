@@ -120,13 +120,13 @@ describe("release trigger", () => {
     const parsed = parseGithubWebhook("release", { action: "published", repository: { full_name: "acme/app" }, release: { tag_name: "v1.1.0", name: "n", draft: false } });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(f.service.webhookEventTargets(parsed.event)).toEqual([{ id: triggerId }]);
+    expect(await f.service.webhookEventTargets(parsed.event)).toEqual([{ id: triggerId }]);
     expect(await f.service.deliverWebhookEvent(triggerId, parsed.event)).toBe(true);
     expect(await f.activations(id)).toHaveLength(1);
     listing = releases("v1.0.0", "v1.1.0");
     await f.poll(2);
     expect(await f.activations(id)).toHaveLength(1);
-    expect(f.service.webhookEventTargets({ ...parsed.event, repo: "acme/other" })).toEqual([]);
+    expect(await f.service.webhookEventTargets({ ...parsed.event, repo: "acme/other" })).toEqual([]);
   });
 
   it("does not run for a webhook event that does not match the trigger", async () => {
@@ -134,7 +134,7 @@ describe("release trigger", () => {
     const { id, triggerId } = await f.armed("release", { tagPrefix: "release-" });
     const parsed = parseGithubWebhook("release", { action: "published", repository: { full_name: "acme/app" }, release: { tag_name: "v1.1.0", draft: false } });
     if (!parsed.ok) throw new Error("fixture");
-    expect(f.service.webhookEventTargets(parsed.event)).toEqual([]);
+    expect(await f.service.webhookEventTargets(parsed.event)).toEqual([]);
     await f.service.deliverWebhookEvent(triggerId, parsed.event);
     expect(await f.activations(id)).toHaveLength(0);
   });
@@ -170,7 +170,7 @@ describe("check-completed trigger", () => {
     const f = fixture(githubFor("diverged"), calls);
     const { id, triggerId } = await f.armed("check-completed", { branch: "main", conclusion: "failure" });
     const event = forkCheck("main");
-    expect(f.service.webhookEventTargets(event)).toEqual([{ id: triggerId }]);
+    expect(await f.service.webhookEventTargets(event)).toEqual([{ id: triggerId }]);
     await f.service.deliverWebhookEvent(triggerId, event);
     expect(await f.activations(id)).toHaveLength(0);
     expect(calls).toContainEqual(["api", `repos/acme/app/compare/main...${"e".repeat(40)}`, "--jq", ".status"]);
@@ -315,14 +315,14 @@ describe("deployment status trigger", () => {
     const matching = parseGithubWebhook("deployment_status", deploymentPayload("success", "production", 42));
     expect(matching.ok).toBe(true);
     if (!matching.ok) return;
-    expect(f.service.webhookEventTargets(matching.event).map(t => t.id)).toEqual([triggerId]);
+    expect((await f.service.webhookEventTargets(matching.event)).map(t => t.id)).toEqual([triggerId]);
     await f.service.deliverWebhookEvent(triggerId, matching.event);
     expect((await f.activations(id)).map(run => run.trigger.event.state)).toEqual(["success"]);
 
     const wrongState = parseGithubWebhook("deployment_status", deploymentPayload("failure", "production", 43));
     expect(wrongState.ok).toBe(true);
     if (!wrongState.ok) return;
-    expect(f.service.webhookEventTargets(wrongState.event)).toEqual([]);
+    expect(await f.service.webhookEventTargets(wrongState.event)).toEqual([]);
     await f.service.deliverWebhookEvent(triggerId, wrongState.event);
     expect(await f.activations(id)).toHaveLength(1);
   });
@@ -333,7 +333,7 @@ describe("deployment status trigger", () => {
     const parsed = parseGithubWebhook("deployment_status", deploymentPayload("success", "production", 44));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(f.service.webhookEventTargets(parsed.event)).toEqual([]);
+    expect(await f.service.webhookEventTargets(parsed.event)).toEqual([]);
     await f.service.deliverWebhookEvent(triggerId, parsed.event);
     expect(await f.activations(id)).toHaveLength(0);
   });

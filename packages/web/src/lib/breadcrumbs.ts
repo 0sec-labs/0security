@@ -52,8 +52,8 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "optimization": return list("Prompt optimization", "/optimization");
     case "redteam":
       if (second === "security") return [{ label: "Assessments" }];
-      if (second === "proofs" || (second === "runs" && new URLSearchParams(search).get("workspace") === "security"))
-        return list("Assessments", "/redteam/security", second === "proofs" ? "Proof" : "Run");
+      if (second === "proofs") return third ? [{ label: "Proofs", to: "/redteam/proofs" }, { label: label ?? "Proof" }] : [{ label: "Proofs" }];
+      if (second === "runs" && new URLSearchParams(search).get("workspace") === "security") return list("Assessments", "/redteam/security", "Run");
       if (second === "reports") return list("Reports", "/redteam/reports");
       if (second === "setup" && !isEvaluationSetup(new URLSearchParams(search))) return [{ label: "Red teaming" }];
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];

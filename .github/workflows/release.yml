@@ -675,6 +675,110 @@ jobs:
             npm publish "$dir" --provenance --access public --tag "$tag"
           done < <(jq -r '.packages[] | [.dir, .name, .version, .tag] | @tsv' npm-out/packages.json)
 
+  pypi-build:
+    name: build the Python package
+    # packages/python, the `0security` Python package (import `zerosecurity`). Runs on every release run, dry runs
+    # included, with no publish rights: it checks that pyproject.toml carries the npm version (and the tag's, for a
+    # real release), builds the sdist and wheel with uv, installs the wheel into a fresh venv and imports it. The
+    # pypi-publish job only uploads what this job built, so the job holding id-token never runs a build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check the Python version against package.json and the tag
+        id: version
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          REAL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+          PYPI_PUBLISH_ENABLED: ${{ vars.PYPI_PUBLISH_ENABLED }}
+        # The same policy as npm (scripts/npm-pack.mjs): only stable x.y.z releases are published. A
+        # prerelease tag builds and smokes the package but skips the upload with a notice. Publishing also stays off
+        # until the repository variable PYPI_PUBLISH_ENABLED is "true" (set once PyPI trusts this workflow).
+        run: |
+          set -euo pipefail
+          npm_version="$(jq -r .version package.json)"
+          py_version="$(python -c 'import tomllib; print(tomllib.load(open("packages/python/pyproject.toml", "rb"))["project"]["version"])')"
+          echo "package.json $npm_version, pyproject.toml $py_version"
+          [ "$py_version" = "$npm_version" ] || { echo "::error::packages/python/pyproject.toml is $py_version but package.json is $npm_version; run: node scripts/bump-docs-pins.mjs $npm_version"; exit 1; }
+          publish=false
+          if [ "$REAL_RELEASE" = "true" ]; then
+            if ! printf '%s' "${TAG#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::notice::$TAG is a prerelease; only stable x.y.z releases are published to PyPI (as for npm). Skipping the upload."
+            else
+              [ "$py_version" = "${TAG#v}" ] || { echo "::error::tag $TAG does not match pyproject.toml ($py_version); build from the tagged commit"; exit 1; }
+              if [ "$PYPI_PUBLISH_ENABLED" = "true" ]; then
+                publish=true
+              else
+                echo "::notice::PyPI publishing is off, so 0security $py_version is not uploaded. To enable it: on pypi.org add a pending trusted publisher (project 0security, owner 0sec-labs, repository 0security, workflow release.yml, environment pypi), then set the repository variable PYPI_PUBLISH_ENABLED to true (see docs/RELEASING.md)."
+              fi
+            fi
+          fi
+          echo "version=$py_version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - name: Install uv
+        run: pip install uv==0.11.2
+      - name: Build the sdist and wheel
+        run: uv build --directory packages/python --out-dir "$GITHUB_WORKSPACE/pypi-dist"
+      - name: Install the wheel into a fresh venv and import it
+        env:
+          WANT: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l pypi-dist
+          test "$(find pypi-dist -name '0security-*.whl' | wc -l)" -eq 1
+          test "$(find pypi-dist -name '0security-*.tar.gz' | wc -l)" -eq 1
+          uv venv --python 3.13 "$RUNNER_TEMP/pypi-smoke"
+          uv pip install --python "$RUNNER_TEMP/pypi-smoke/bin/python" pypi-dist/*.whl
+          cd "$RUNNER_TEMP"
+          # -I and a directory outside the checkout: import the installed wheel, never packages/python/src.
+          "$RUNNER_TEMP/pypi-smoke/bin/python" -I -c 'import importlib.metadata as m, os, zerosecurity; v = m.version("0security"); print("zerosecurity", v, zerosecurity.__file__); assert v == os.environ["WANT"], v'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Not 0-*: the binary jobs download only 0-* artifacts into dist-bin.
+          name: pypi-dist
+          path: pypi-dist
+          if-no-files-found: error
+          retention-days: 1
+
+  pypi-publish:
+    name: publish the Python package to PyPI
+    # PyPI Trusted Publishing: the job's OIDC identity is the only credential; no PyPI token exists anywhere.
+    # PyPI trusts this workflow file in the `pypi` environment for the project `0security` (see docs/RELEASING.md).
+    # Runs after the GitHub Release, only for a real release from a tag (or a non-dry-run dispatch from main or a
+    # tag), and only for a stable x.y.z version; pypi-build skips prereleases with a notice. It stays off until the
+    # repository variable PYPI_PUBLISH_ENABLED is "true"; while it is off, pypi-build says so and how to enable it.
+    needs: [release, pypi-build]
+    if: ${{ vars.PYPI_PUBLISH_ENABLED == 'true' && needs.pypi-build.outputs.publish == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
+    environment:
+      name: pypi
+      url: https://pypi.org/project/0security/
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist
+          path: pypi-dist
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist
+          # A rerun after a partial failure skips files that are already uploaded.
+          skip-existing: true
+
   install-e2e:
     name: ${{ matrix.method }} install (nightly)
     # Verifies the public install commands in README.md and Getting Started

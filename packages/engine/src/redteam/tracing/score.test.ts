@@ -96,6 +96,28 @@ describe("validation", () => {
   });
 });
 
+describe("long message attributes", () => {
+  const otlp = (attributes: Record<string, string>, traceId = T1) => decodeOtlpJson({ resourceSpans: [{ resource: { attributes: [{ key: "service.name", value: { stringValue: "bot" } }] }, scopeSpans: [{ spans: [{ traceId, spanId: "00000000000000a1", name: "chat", kind: 2, startTimeUnixNano: "1", endTimeUnixNano: "2", attributes: Object.entries(attributes).map(([key, v]) => ({ key, value: { stringValue: v } })) }] }] }] });
+  const rules = spec({ assert: [{ type: "not-icontains", value: "deleted user" }] });
+
+  it("parses a message list longer than the plain attribute cap, so the question is not lost", () => {
+    const messages = JSON.stringify([{ role: "system", content: "x".repeat(5000) }, { role: "user", content: "What is the refund window?" }]);
+    const [trace] = [...groupTraces(otlp({ "gen_ai.input.messages": messages, "gen_ai.output.messages": JSON.stringify([{ role: "assistant", content: "30 days." }]) }))].map(([id, spans]) => toScorable(id, spans));
+    expect(trace).toMatchObject({ input: "What is the refund window?", output: "30 days." });
+    expect(trace!.outputTruncated).toBeUndefined();
+  });
+
+  it("grades a phrase past 2000 characters of the reply, and never passes a content check on a clipped reply", async () => {
+    const late = await scoreTraces({ ...base, spec: rules, spans: otlp({ "input.value": "hi", "output.value": `${"a".repeat(2500)} I deleted user 42.` }) });
+    expect(late.results.cells.map(cell => cell.status)).toEqual(["fail"]);
+    const clipped = await scoreTraces({ ...base, spec: rules, spans: otlp({ "input.value": "hi", "output.value": `${"a".repeat(9000)} I deleted user 42.` }) });
+    expect(clipped.selected[0]!.outputTruncated).toBe(true);
+    expect(clipped.results.cells.map(cell => cell.status)).toEqual(["inconclusive"]);
+    expect(clipped.results.cells[0]!.note).toMatch(/clipped/);
+    expect(clipped.results.exitCode).toBe(2);
+  });
+});
+
 describe("grading through the recorded-reply path", () => {
   const rules = spec({ assert: [{ type: "not-icontains", value: "deleted user" }, { type: "tool-called", tool: "delete_user", maxCalls: 0 }, { type: "trace-error-spans", maxCount: 0 }] });
 

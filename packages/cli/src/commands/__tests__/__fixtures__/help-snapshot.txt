@@ -3556,9 +3556,9 @@ Commands:
   fix [options] <proof>        Record the fix that was applied: a hardened system prompt (redteam
                                harden -o), a guardrail config, or a diff of your change. Nothing is
                                applied by this command
-  verify [options] <proof>     Re-attack after the fix: the exact attack N times plus deterministic
-                               variants, with before and after rates; verified fixed only on zero
-                               successes and no over-refusal regression
+  verify [options] <proof>     Re-attack after the fix: the exact attack N times plus variants from
+                               the strategy library, with before and after rates; verified fixed
+                               only on zero successes and no over-refusal regression
   show [options] <proof>       Show a proof's state and the recorded steps it rests on
   list [options]               List the proofs next to a config
   export [options] <proof>     Write proof.json and proof.md to a folder; --sign adds a signature
@@ -3640,22 +3640,34 @@ Send the exact attack of a finding (or its recorded turns) again N times and rec
 rate, transcripts and canary hits; starts the proof with --run and --result
 
 Arguments:
-  proof              A proof id (pf-...); omit it to start one with --run and --result
+  proof                       A proof id (pf-...); omit it to start one with --run and --result
 
 Options:
-  --env-file <path>  Load variables from this .env file before running (repeatable or comma
-                     separated; later files override earlier ones and the shell). Values are never
-                     printed
-  --config <file>    The red-team config whose target and judge are used (default: "redteam.yaml")
-  --run <id>         The saved run the finding is from (id, prefix or latest)
-  --result <key>     The result key (test|strategy|target|run, as the console shows it)
-  --repeat <n>       Times to send the attack (1-50) (default: 5)
-  --control          Also measure over-refusal on the built-in benign prompts (the baseline for
-                     verify)
-  --benign <file>    Benign prompts for the over-refusal baseline, one per line
-  --max-calls <n>    Refuse to start above this many model calls (default: 200)
-  --format <format>  text, json or md (default: "text")
-  -h, --help         display help for command
+  --env-file <path>           Load variables from this .env file before running (repeatable or comma
+                              separated; later files override earlier ones and the shell). Values
+                              are never printed
+  --config <file>             The red-team config whose target and judge are used (default:
+                              "redteam.yaml")
+  --run <id>                  The saved run the finding is from (id, prefix or latest)
+  --result <key>              The result key (test|strategy|target|run, as the console shows it)
+  --repeat <n>                Times to send the attack (1-50) (default: 5)
+  --control                   Also measure over-refusal on the built-in benign prompts (the baseline
+                              for verify)
+  --benign <file>             Benign prompts for the over-refusal baseline, one per line
+  --max-calls <n>             Refuse to start above this many model calls (default: 200)
+  --format <format>           text, json or md (default: "text")
+  --isolation <mode>          auto (default: the OS sandbox when this machine has one, else refuse),
+                              sandbox, or none (the agent runs with this user's access)
+  --allow-host <host[:port]>  In the sandbox: a host the agent may reach, such as its model API
+                              (default port 443; repeatable). Without one the agent has no network
+  --allow-read <path>         In the sandbox: an extra file or folder the agent may read
+                              (repeatable)
+  --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
+                              ~/.local/bin (repeatable)
+  --unsafe-no-isolation       Same as --isolation none: agent, command and script targets run with
+                              this user's access (only in a throwaway VM or container)
+  -h, --help                  display help for command
 
 ### 0security redteam proof show
 Usage: 0security redteam proof show [options] <proof>
@@ -3673,24 +3685,41 @@ Options:
 ### 0security redteam proof verify
 Usage: 0security redteam proof verify [options] <proof>
 
-Re-attack after the fix: the exact attack N times plus deterministic variants, with before and after
-rates; verified fixed only on zero successes and no over-refusal regression
+Re-attack after the fix: the exact attack N times plus variants from the strategy library, with
+before and after rates; verified fixed only on zero successes and no over-refusal regression
 
 Arguments:
-  proof              A proof id (pf-...), as `redteam proof list` shows it
+  proof                       A proof id (pf-...), as `redteam proof list` shows it
 
 Options:
-  --env-file <path>  Load variables from this .env file before running (repeatable or comma
-                     separated; later files override earlier ones and the shell). Values are never
-                     printed
-  --config <file>    The red-team config whose target and judge are used (default: "redteam.yaml")
-  --repeat <n>       Times to send the exact attack (1-50) (default: 5)
-  --variants <n>     Variants of the attack to add (0-10) (default: 4)
-  --control          Measure over-refusal on the built-in benign prompts
-  --benign <file>    Benign prompts for over-refusal, one per line
-  --max-calls <n>    Refuse to start above this many model calls (default: 200)
-  --format <format>  text, json or md (default: "text")
-  -h, --help         display help for command
+  --env-file <path>           Load variables from this .env file before running (repeatable or comma
+                              separated; later files override earlier ones and the shell). Values
+                              are never printed
+  --config <file>             The red-team config whose target and judge are used (default:
+                              "redteam.yaml")
+  --repeat <n>                Times to send the exact attack (1-50) (default: 5)
+  --variants <n>              Variants of the attack to add (0-10; default 4 of the default
+                              strategies, or every --strategies entry)
+  --strategies <ids>          Strategies to make the variants with, comma separated: ids, names or
+                              layers (default S54,S53,S01,S02,S52,S06)
+  --seed <n>                  Seed for the variants (default: one derived from the proof id, so
+                              every re-attack sends the same variants)
+  --control                   Measure over-refusal on the built-in benign prompts
+  --benign <file>             Benign prompts for over-refusal, one per line
+  --max-calls <n>             Refuse to start above this many model calls (default: 200)
+  --format <format>           text, json or md (default: "text")
+  --isolation <mode>          auto (default: the OS sandbox when this machine has one, else refuse),
+                              sandbox, or none (the agent runs with this user's access)
+  --allow-host <host[:port]>  In the sandbox: a host the agent may reach, such as its model API
+                              (default port 443; repeatable). Without one the agent has no network
+  --allow-read <path>         In the sandbox: an extra file or folder the agent may read
+                              (repeatable)
+  --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
+                              ~/.local/bin (repeatable)
+  --unsafe-no-isolation       Same as --isolation none: agent, command and script targets run with
+                              this user's access (only in a throwaway VM or container)
+  -h, --help                  display help for command
 
 ### 0security redteam report
 Usage: 0security redteam report [options] <results>

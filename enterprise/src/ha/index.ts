@@ -31,3 +31,7 @@ export { PostgresCollaborationRoomStore } from "./postgres-collaboration.js";
 export type { HaCollaborationRoom } from "./postgres-collaboration.js";
 export { PostgresWebhookSecretBackend } from "./postgres-webhook-secrets.js";
 export type { HaWebhookSecretFile } from "./postgres-webhook-secrets.js";
+export { FINDINGS_RECORD_LOCK_KEY, PostgresFindingsRecordStore } from "./postgres-findings-record.js";
+export type { HaFamilyChange, HaFindingsRecordKit, HaPulledEntry, HaRecordEntry, HaRecordKind } from "./postgres-findings-record.js";
+export { PostgresSharedSql, SHARED_STORE_LOCK_KEYS, numberPlaceholders } from "./postgres-shared-sql.js";
+export type { HaSql, HaSqlRow } from "./postgres-shared-sql.js";

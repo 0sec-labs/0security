@@ -190,6 +190,54 @@ export const MIGRATIONS: readonly Migration[] = [
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`,
   },
+  {
+    version: 8,
+    name: "shared findings record",
+    sql: `CREATE SEQUENCE IF NOT EXISTS zero_ha_findings_record_seq;
+    CREATE TABLE IF NOT EXISTS zero_ha_findings_record (
+      kind TEXT NOT NULL CHECK (kind IN ('scan', 'finding', 'verdict', 'history')),
+      id TEXT NOT NULL,
+      fingerprint TEXT,
+      row TEXT NOT NULL,
+      seq BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (kind, id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS zero_ha_findings_record_by_seq ON zero_ha_findings_record(seq);
+    CREATE INDEX IF NOT EXISTS zero_ha_findings_record_family ON zero_ha_findings_record(fingerprint) WHERE kind = 'finding';`,
+  },
+  {
+    version: 9,
+    name: "sentinels, workflows, learning events and webhook deliveries",
+    // Timestamps are ISO text, compared as text like on one server, so text columns that are sorted or compared use the C collation.
+    sql: `CREATE TABLE zero_ha_sentinels (id TEXT COLLATE "C" PRIMARY KEY, version INTEGER NOT NULL, status TEXT NOT NULL, owner TEXT NOT NULL, sentinel_json TEXT NOT NULL, created_at TEXT COLLATE "C" NOT NULL, updated_at TEXT COLLATE "C" NOT NULL);
+    CREATE INDEX zero_ha_sentinels_status ON zero_ha_sentinels(status, updated_at);
+    CREATE TABLE zero_ha_sentinel_activations (id TEXT COLLATE "C" PRIMARY KEY, sentinel_id TEXT NOT NULL, status TEXT NOT NULL, mission_id TEXT, automation_id TEXT, activation_json TEXT NOT NULL, started_at TEXT COLLATE "C" NOT NULL, finished_at TEXT COLLATE "C");
+    CREATE INDEX zero_ha_sentinel_activations_sentinel ON zero_ha_sentinel_activations(sentinel_id, started_at);
+    CREATE TABLE zero_ha_sentinel_files (sentinel_id TEXT NOT NULL, path TEXT COLLATE "C" NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (sentinel_id, path));
+    CREATE TABLE zero_ha_sentinel_file_revisions (sentinel_id TEXT NOT NULL, path TEXT COLLATE "C" NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL, digest TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (sentinel_id, path, revision));
+    CREATE TABLE zero_ha_sentinel_triggers (id TEXT COLLATE "C" PRIMARY KEY, sentinel_id TEXT NOT NULL, automation_id TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL, next_fire_at TEXT COLLATE "C", active_claim TEXT, trigger_json TEXT NOT NULL);
+    CREATE INDEX zero_ha_sentinel_triggers_due ON zero_ha_sentinel_triggers(enabled, next_fire_at);
+    CREATE INDEX zero_ha_sentinel_triggers_sentinel ON zero_ha_sentinel_triggers(sentinel_id);
+    CREATE TABLE zero_ha_agent_turns (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, session_id TEXT, seq INTEGER, origin TEXT NOT NULL, origin_json TEXT NOT NULL, trigger_id TEXT, status TEXT NOT NULL, idempotency_key TEXT, cost_usd DOUBLE PRECISION, error TEXT, note TEXT, skipped_reason TEXT, owner_pid INTEGER, queued_at TEXT COLLATE "C", started_at TEXT COLLATE "C", finished_at TEXT COLLATE "C", legacy_activation_id TEXT);
+    CREATE INDEX zero_ha_agent_turns_agent ON zero_ha_agent_turns(agent_id, started_at);
+    CREATE INDEX zero_ha_agent_turns_legacy ON zero_ha_agent_turns(legacy_activation_id);
+    CREATE UNIQUE INDEX zero_ha_agent_turns_key ON zero_ha_agent_turns(agent_id, idempotency_key);
+    CREATE TABLE zero_ha_workflow_definitions (id TEXT COLLATE "C" PRIMARY KEY, revision INTEGER NOT NULL, definition_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT COLLATE "C" NOT NULL);
+    CREATE TABLE zero_ha_workflow_definition_versions (workflow_id TEXT NOT NULL, revision INTEGER NOT NULL, definition_json TEXT NOT NULL, parent_revision INTEGER, restored_from_revision INTEGER, digest TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (workflow_id, revision));
+    CREATE TABLE zero_ha_workflow_executions (id TEXT COLLATE "C" PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_revision INTEGER NOT NULL, session_id TEXT NOT NULL, status TEXT NOT NULL, execution_json TEXT NOT NULL, created_at TEXT COLLATE "C" NOT NULL, updated_at TEXT NOT NULL);
+    CREATE INDEX zero_ha_workflow_executions_workflow ON zero_ha_workflow_executions(workflow_id, created_at);
+    CREATE INDEX zero_ha_workflow_executions_session ON zero_ha_workflow_executions(session_id, created_at);
+    CREATE TABLE zero_ha_workflow_execution_results (execution_id TEXT PRIMARY KEY, result_json TEXT NOT NULL);
+    CREATE TABLE zero_ha_workflow_triggers (id TEXT COLLATE "C" PRIMARY KEY, workflow_id TEXT NOT NULL, enabled INTEGER NOT NULL, next_fire_at TEXT COLLATE "C" NOT NULL, active_claim TEXT, trigger_json TEXT NOT NULL);
+    CREATE INDEX zero_ha_workflow_triggers_due ON zero_ha_workflow_triggers(enabled, next_fire_at);
+    CREATE TABLE zero_ha_learning_events (id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT COLLATE "C" NOT NULL);
+    CREATE INDEX zero_ha_learning_events_project ON zero_ha_learning_events(project_id, updated_at);
+    CREATE TABLE zero_ha_learning_work (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, available_at BIGINT NOT NULL, lease_until BIGINT, claim_token TEXT, owner TEXT, UNIQUE (event_id, kind));
+    CREATE INDEX zero_ha_learning_work_ready ON zero_ha_learning_work(status, available_at, lease_until);
+    CREATE TABLE zero_ha_webhook_deliveries (key TEXT PRIMARY KEY, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
+    CREATE INDEX zero_ha_webhook_deliveries_expires ON zero_ha_webhook_deliveries(expires_at);`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

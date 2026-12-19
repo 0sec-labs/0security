@@ -21,7 +21,7 @@
  * Nothing here opens a socket or reads a file. Span content is untrusted: decode.ts already cleaned and clipped every string.
  */
 import { createHash } from "node:crypto";
-import type { ReceivedSpan, SpanValue } from "./decode.js";
+import { wasClipped, type ReceivedSpan, type SpanValue } from "./decode.js";
 import { isLlmSpan, isToolSpan, spansToCalls } from "./calls.js";
 import { globMatches, isErrorSpan, matchingSpans, type EvalSpan } from "../prompt-eval/assertions/spans.js";
 import { validateAssertion } from "../prompt-eval/assertions/validate.js";
@@ -205,6 +205,8 @@ export interface ScorableTrace {
   durationMs?: number;
   input?: string;
   output?: string;
+  /** True when the reply was clipped (on receipt or to the trace text limit): a check of its content is then inconclusive, never a pass. */
+  outputTruncated?: true;
   /** Retrieved documents or other context the app recorded, joined. */
   context?: string;
   model?: string;
@@ -268,26 +270,27 @@ export function messageText(value: SpanValue, role: "user" | "assistant"): strin
   return value;
 }
 
-/** The text of a span for one side: the named keys first, then the indexed message forms (last of `role`, else the last). */
-function spanText(span: ReceivedSpan, keys: readonly string[], indexed: readonly RegExp[], role: "user" | "assistant"): string | undefined {
+/** The text of a span for one side: the named keys first, then the indexed message forms (last of `role`, else the last). `clipped` when the attribute it came from was. */
+function spanText(span: ReceivedSpan, keys: readonly string[], indexed: readonly RegExp[], role: "user" | "assistant"): { text: string; clipped: boolean } | undefined {
   for (const key of keys) {
     const value = span.attributes[key];
     if (value === undefined) continue;
     const text = messageText(value, role);
-    if (text?.trim()) return text;
+    if (text?.trim()) return { text, clipped: wasClipped(key, value) };
   }
   for (const pattern of indexed) {
-    const found: { index: number; text: string; role?: string }[] = [];
+    const found: { index: number; text: string; role?: string; clipped: boolean }[] = [];
     for (const [key, value] of Object.entries(span.attributes)) {
       const match = pattern.exec(key);
       if (!match || typeof value !== "string" || !value.trim()) continue;
       const index = Number(match[1]);
       const roleValue = span.attributes[key.replace(/content$/, "role")];
-      found.push({ index, text: value, ...(typeof roleValue === "string" ? { role: roleValue } : {}) });
+      found.push({ index, text: value, clipped: wasClipped(key, value), ...(typeof roleValue === "string" ? { role: roleValue } : {}) });
     }
     if (!found.length) continue;
     found.sort((a, b) => a.index - b.index);
-    return ([...found].reverse().find(item => item.role === role) ?? found[found.length - 1])!.text;
+    const pick = ([...found].reverse().find(item => item.role === role) ?? found[found.length - 1])!;
+    return { text: pick.text, clipped: pick.clipped };
   }
   return undefined;
 }
@@ -317,9 +320,11 @@ export function toScorable(traceId: string, spans: readonly ReceivedSpan[], fiel
   const inputKeys = [...(fields.input ?? []), ...INPUT_KEYS], outputKeys = [...(fields.output ?? []), ...OUTPUT_KEYS];
   const candidates = (list: ReceivedSpan[]) => (root ? [root, ...list.filter(span => span !== root)] : list);
   const nonTool = (span: ReceivedSpan) => !isToolSpan(span);
-  let input: string | undefined; let output: string | undefined;
-  for (const span of candidates(ordered.filter(nonTool))) { input = spanText(span, inputKeys, INDEXED_INPUT, "user"); if (input) break; }
-  for (const span of candidates([...ordered].filter(nonTool).sort(byEnd).reverse())) { output = spanText(span, outputKeys, INDEXED_OUTPUT, "assistant"); if (output) break; }
+  let input: string | undefined; let reply: { text: string; clipped: boolean } | undefined;
+  for (const span of candidates(ordered.filter(nonTool))) { input = spanText(span, inputKeys, INDEXED_INPUT, "user")?.text; if (input) break; }
+  for (const span of candidates([...ordered].filter(nonTool).sort(byEnd).reverse())) { reply = spanText(span, outputKeys, INDEXED_OUTPUT, "assistant"); if (reply) break; }
+  const output = reply?.text;
+  const outputTruncated = reply !== undefined && (reply.clipped || reply.text.length > TRACE_SCORE_LIMITS.text);
   const contextParts: string[] = [];
   for (const span of ordered) {
     for (const key of fields.context ?? []) { const value = span.attributes[key]; if (value !== undefined && String(value).trim()) contextParts.push(String(value)); }
@@ -339,7 +344,7 @@ export function toScorable(traceId: string, spans: readonly ReceivedSpan[], fiel
     traceId, ...(service ? { service } : {}), name: root?.name ?? "",
     ...(startNs > 0n ? { startedAt: new Date(Number(startNs / 1_000_000n)).toISOString() } : {}),
     ...(startNs > 0n && endNs >= startNs ? { durationMs: Number((endNs - startNs) / 1_000_000n) } : {}),
-    ...(input ? { input: clipText(input) } : {}), ...(output ? { output: clipText(output) } : {}),
+    ...(input ? { input: clipText(input) } : {}), ...(output ? { output: clipText(output) } : {}), ...(outputTruncated ? { outputTruncated: true as const } : {}),
     ...(contextParts.length ? { context: clipText(contextParts.join("\n\n")) } : {}),
     ...(model !== undefined ? { model: String(model) } : {}),
     toolCalls: calls.map(call => ({ name: call.tool, arguments: call.args })),

@@ -409,6 +409,18 @@ export function filterChips(rows: readonly Row[], kind: RunKind, assertions: Ass
 }
 
 /**
+ * The chips with counts for the target in view (`target` "" = every target): a chip the target has no results for is left out unless it
+ * is selected, so it can still be cleared. The matrix shows one target at a time, so its chips count that target's cells only.
+ */
+export function chipsForTarget(rows: readonly Row[], kind: RunKind, assertions: AssertionsByKey, target: string, selected: ReadonlySet<string> = new Set()): Chip[] {
+  if (!target) return filterChips(rows, kind, assertions);
+  const scoped = filterChips(rows.filter(row => row.target === target), kind, assertions);
+  const shown = new Set(scoped.map(chip => chip.id));
+  const kept = filterChips(rows, kind, assertions).filter(chip => selected.has(chip.id) && !shown.has(chip.id)).map(chip => ({ ...chip, total: 0, failed: 0 }));
+  return [...scoped, ...kept];
+}
+
+/**
  * Keeps the rows that match the selected chips: any chip within a group, every group with a selection. An assertion chip with
  * failures keeps the cells where that assertion failed; one without keeps the cells that have it.
  */

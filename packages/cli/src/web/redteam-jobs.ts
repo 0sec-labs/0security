@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { parse as parseYaml } from "yaml";
 import { killTree, spawnOwned } from "../child-lifecycle.js";
 import { redact } from "../commands/redteam-run.js";
 import { clip, RUN_ID } from "./redteam-store.js";
@@ -226,7 +227,7 @@ export class RedteamJobs {
     this.prune();
     const launch = (this.options.launch ?? cliLaunch)();
     // Production traces run no target and no script, so they take no isolation flag.
-    const args = input.proof ? [...launch.prefix, ...proofArgs(input.proof, basename(input.configPath))]
+    const args = input.proof ? [...launch.prefix, ...proofArgs(input.proof, basename(input.configPath), input.unsafeNoIsolation)]
       : input.kind === "traces" ? [...launch.prefix, "redteam", "traces", "score", "--config", basename(input.configPath), "--pull"]
       : [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
         ...(input.suggestPrompts !== undefined ? ["--suggest-prompts", String(input.suggestPrompts)] : []),
@@ -352,9 +353,10 @@ export function checkProofJob(proof: ProofJob): void {
 }
 
 /** The argv of a proof job: fixed flags, values in `--flag=value` form so none can read as an option. */
-export function proofArgs(proof: ProofJob, configFile: string): string[] {
+export function proofArgs(proof: ProofJob, configFile: string, unsafeNoIsolation = false): string[] {
   const start = proof.run !== undefined && proof.result !== undefined;
-  return ["redteam", "proof", proof.action, ...(start ? [] : [proof.id]), `--config=${configFile}`, ...(start ? [`--run=${proof.run}`, `--result=${proof.result}`] : []), ...(proof.control ? ["--control"] : [])];
+  // Agent, command and script targets replay in the sandbox, as in a run; --unsafe-no-isolation only when the caller sent it as true.
+  return ["redteam", "proof", proof.action, ...(start ? [] : [proof.id]), `--config=${configFile}`, ...(start ? [`--run=${proof.run}`, `--result=${proof.result}`] : []), ...(proof.control ? ["--control"] : []), ...(unsafeNoIsolation ? ["--unsafe-no-isolation"] : [])];
 }
 
 /** A saved job as read back from jobs.json: every field checked, text cleaned again (the file sits in the project folder). */
@@ -406,4 +408,15 @@ export function configProblem(configPath: string): string | undefined {
 /** The kind the console offers for a config: evals when it has a top-level `evals:` block, else run. */
 export function configKind(text: string): "run" | "evals" {
   return /^evals\s*:/m.test(text) ? "evals" : "run";
+}
+
+/** Whether a config names a trace store to pull from (`tracing.pull`), which `redteam traces score --pull` needs. Unparsable text: false. */
+export function configPulls(text: string): boolean {
+  if (!/^tracing\s*:/m.test(text)) return false;
+  try {
+    const raw = parseYaml(text, { maxAliasCount: 20 }) as unknown;
+    const tracing = typeof raw === "object" && raw !== null ? (raw as { tracing?: unknown }).tracing : undefined;
+    const pull = typeof tracing === "object" && tracing !== null ? (tracing as { pull?: unknown }).pull : undefined;
+    return typeof pull === "object" && pull !== null && !Array.isArray(pull);
+  } catch { return false; }
 }

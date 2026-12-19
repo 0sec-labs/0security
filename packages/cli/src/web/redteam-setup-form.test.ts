@@ -436,6 +436,10 @@ describe("setup routes: load and test-target", () => {
     }
     expect((await get("/api/redteam/setup/load?config=missing.yaml")).status).toBe(404);
     expect((await get("/api/redteam/setup/load?config=bad.yaml")).status).toBe(422);
+    writeFileSync(join(root, "traces.yaml"), "purpose: A support bot\njudge: deterministic\ntracing:\n  score:\n    assert:\n      - {type: not-icontains, value: x}\n");
+    const empty = await get("/api/redteam/setup/load?config=traces.yaml");
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toMatchObject({ output: "traces.yaml", form: null, note: expect.stringContaining("no targets yet (it scores production traces)") });
     expect((await post("/api/redteam/setup/load?config=configs/rt.yaml", {})).status).toBe(405);
   });
 

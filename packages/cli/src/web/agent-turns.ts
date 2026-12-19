@@ -1,6 +1,7 @@
 import { cancellationRetry } from "./cancellation-retry.js";
 import { usageTokens, type MetricSink } from "../run-metrics.js";
-import { SentinelStore } from "@0/engine/storage";
+import { SentinelStore, type SentinelDataStore } from "@0/engine/storage";
+import { SerialWork, drive, type Steps } from "./serial-work.js";
 import { sentinelNeedsReview, sentinelReviewFingerprint, type AgentTurn, type AgentTurnOriginDetail, type Sentinel, type SecurityWorkflow } from "@0/engine/shared";
 import { audit } from "./audit.js";
 import type { SentinelMissionRuntime, SentinelSessionEvent, SummaryTarget } from "./sentinel-runner.js";
@@ -42,7 +43,7 @@ export type TurnResult =
 
 export interface TurnContext {
   metrics?: MetricSink;
-  store: SentinelStore;
+  store: SentinelDataStore;
   missions: SentinelMissionRuntime;
   now: () => number;
   /**
@@ -73,11 +74,15 @@ export class AgentTurnDelivery {
   readonly #seen = new Map<string, { charter?: number; notes?: number; fingerprint: string }>();
   readonly #messageIds = new Map<string, { missionId: string; messageId: string }>();
   readonly #homes = new Map<string, string>();
+  /** Thread events are handled one at a time, in order, because the store may answer with a promise. */
+  readonly #events = new SerialWork();
 
   constructor(context: TurnContext) { this.#ctx = context; }
 
   /** Turn ids this engine is tracking right now. */
   tracking(): Set<string> { return new Set([...this.#watches.values()].flatMap(watch => [...watch.queued, ...(watch.running ? [watch.running] : [])].map(item => item.turnId))); }
+  /** Resolves when the thread events handed in so far have been written. */
+  settled(): Promise<void> { return this.#events.settled(); }
   dispose(): void { for (const watch of this.#watches.values()) { watch.running?.cancellation?.dispose(); for (const turn of watch.queued) turn.cancellation?.dispose(); watch.unsubscribe?.(); } this.#watches.clear(); }
 
   /** Is this Sentinel's thread already being watched for a person's messages? */
@@ -105,17 +110,17 @@ export class AgentTurnDelivery {
   async deliver(request: TurnRequest): Promise<TurnResult> {
     const ctx = this.#ctx;
     // The caller's snapshot may be older than a pause, review, or circuit-breaker trip that landed while fetching context: gate on live records.
-    const gate = (): { sentinel: Sentinel } | { refused: Extract<TurnResult, { status: "refused" }> } => {
-      const sentinel = ctx.store.get(request.sentinel.id);
+    const gate = async (): Promise<{ sentinel: Sentinel } | { refused: Extract<TurnResult, { status: "refused" }> }> => {
+      const sentinel = await ctx.store.get(request.sentinel.id);
       if (!sentinel) return { refused: { status: "refused", kind: "failed", reason: "Sentinel not found." } };
       if (sentinel.status !== "active") return { refused: { status: "refused", kind: "inactive", reason: "Sentinel is paused." } };
       if (sentinelNeedsReview(sentinel)) return { refused: { status: "refused", kind: "review", reason: "Sentinel needs review before it can run on its own." } };
-      const trigger = ctx.store.getTrigger(request.trigger.id);
+      const trigger = await ctx.store.getTrigger(request.trigger.id);
       if (!trigger) return { refused: { status: "refused", kind: "failed", reason: "Trigger not found." } };
       if (!trigger.enabled) return { refused: { status: "refused", kind: "inactive", reason: trigger.lastError ?? "Trigger is off." } };
       return { sentinel };
     };
-    const initial = gate();
+    const initial = await gate();
     if ("refused" in initial) return initial.refused;
     let sentinel = initial.sentinel;
     request = { ...request, sentinel };
@@ -127,9 +132,9 @@ export class AgentTurnDelivery {
     };
     const base = { agentId: sentinel.id, origin: request.origin, detail, triggerId: request.trigger.id, nowIso } as const;
     // A spend limit that is reached refuses the turn before a thread is touched. It is recorded, once per cause, and offered again after the limit resets.
-    const refusal = ctx.store.budgetRefusal(sentinel.id, request.trigger.id, nowMs);
+    const refusal = await ctx.store.budgetRefusal(sentinel.id, request.trigger.id, nowMs);
     if (refusal) {
-      const turn = ctx.store.recordSkippedTurn({ ...base, reason: refusal, idempotencyKey: `${request.idempotencyKey}:budget` });
+      const turn = await ctx.store.recordSkippedTurn({ ...base, reason: refusal, idempotencyKey: `${request.idempotencyKey}:budget` });
       return { status: "skipped", turn, reason: refusal, consumed: false };
     }
     let home: Awaited<ReturnType<TurnContext["ensureHome"]>>;
@@ -139,7 +144,7 @@ export class AgentTurnDelivery {
     if (home.replaced) this.#seen.delete(sentinel.id);
     this.observe(sentinel, home.id);
     // Re-check live Sentinel and trigger state after async preparation (`ensureHome`) before reserving or sending.
-    const live = gate();
+    const live = await gate();
     if ("refused" in live) return live.refused;
     sentinel = live.sentinel;
     request = { ...request, sentinel };
@@ -147,13 +152,13 @@ export class AgentTurnDelivery {
     let pending = 0;
     try { pending = ctx.missions.pendingDecisions(home.id); } catch { /* A thread that cannot be read has nothing pending. */ }
     if (pending > 0) {
-      const turn = ctx.store.recordSkippedTurn({ ...base, sessionId: home.id, reason: "Waiting on you", idempotencyKey: `${request.idempotencyKey}:waiting` });
+      const turn = await ctx.store.recordSkippedTurn({ ...base, sessionId: home.id, reason: "Waiting on you", idempotencyKey: `${request.idempotencyKey}:waiting` });
       return { status: "skipped", turn, reason: "Waiting on you", consumed: false };
     }
-    const cap = Math.min(sentinel.runBudgetUsd ?? Infinity, ctx.store.getTrigger(request.trigger.id)?.runBudgetUsd ?? Infinity);
+    const cap = Math.min(sentinel.runBudgetUsd ?? Infinity, (await ctx.store.getTrigger(request.trigger.id))?.runBudgetUsd ?? Infinity);
     if (Number.isFinite(cap) && (!ctx.missions.cancel || !ctx.missions.subscribe || !ctx.missions.usage || typeof this.#watches.get(home.id)?.unsubscribe !== "function")) return { status: "refused", kind: "failed", reason: "This runtime cannot enforce a run budget." };
-    const interrupted = ctx.store.lastDeliveredTurn(sentinel.id)?.note === "interrupted";
-    const reserved = ctx.store.reserveTurn({
+    const interrupted = (await ctx.store.lastDeliveredTurn(sentinel.id))?.note === "interrupted";
+    const reserved = await ctx.store.reserveTurn({
       ...base, sessionId: home.id, idempotencyKey: request.idempotencyKey, ownerPid: process.pid,
       ...(request.trigger.kind === "github-pr" && typeof request.event?.["pr"] === "number" ? { coalesce: { pr: request.event["pr"] } } : {}),
     });
@@ -162,7 +167,7 @@ export class AgentTurnDelivery {
     if ("skipped" in reserved) return { status: "skipped", turn: reserved.skipped, reason: reserved.skipped.skippedReason ?? "Skipped", consumed: true };
     for (const old of reserved.superseded) this.#withdraw(old.id);
     const turn = reserved.turn;
-    const text = this.#compose(request, turn, { notices: [...(home.replaced === "lost" ? ["Your earlier conversation could not be restored, so this is a fresh thread. Your notes below are the record of earlier work."] : home.replaced === "changed" ? ["Your folder, model or skills changed, so you are on a fresh thread configured with the current ones. Your notes below are the record of earlier work."] : []), ...(interrupted ? ["Your previous turn was interrupted when the engine stopped; check what it left half done before you continue."] : [])] });
+    const text = await this.#compose(request, turn, { notices: [...(home.replaced === "lost" ? ["Your earlier conversation could not be restored, so this is a fresh thread. Your notes below are the record of earlier work."] : home.replaced === "changed" ? ["Your folder, model or skills changed, so you are on a fresh thread configured with the current ones. Your notes below are the record of earlier work."] : []), ...(interrupted ? ["Your previous turn was interrupted when the engine stopped; check what it left half done before you continue."] : [])] });
     const watch = this.#watch(home.id);
     const tracked: Tracked = { cap, turnId: turn.id, sentinel, text, triggerId: request.trigger.id, base: ctx.missions.usage?.(home.id)?.costUsd ?? 0, ...(request.comment ? { comment: request.comment } : {}) };
     watch.queued.push(tracked);
@@ -176,12 +181,12 @@ export class AgentTurnDelivery {
       this.#release(watch);
       const full = /queue is full/i.test(message(error));
       const reason = full ? "The queue is full" : message(error);
-      if (full) ctx.store.updateTurn(turn.id, { status: "skipped", skippedReason: reason, error: reason, finishedAt: isoAt(ctx.now()) });
-      else this.#end(turn.id, request.trigger.id, "failed", reason);
-      return full ? { status: "skipped", turn: ctx.store.getTurn(turn.id)!, reason, consumed: true } : { status: "refused", kind: "failed", reason };
+      if (full) await ctx.store.updateTurn(turn.id, { status: "skipped", skippedReason: reason, error: reason, finishedAt: isoAt(ctx.now()) });
+      else await drive(this.#end(turn.id, request.trigger.id, "failed", reason));
+      return full ? { status: "skipped", turn: (await ctx.store.getTurn(turn.id))!, reason, consumed: true } : { status: "refused", kind: "failed", reason };
     }
     // Re-check live state after awaiting `missions.send()`: if the trigger or Sentinel turned off while queueing, withdraw the queued message if possible.
-    const afterSend = gate();
+    const afterSend = await gate();
     if ("refused" in afterSend) {
       let withdrawn = false;
       if (messageId && watch.running !== tracked && watch.queued.includes(tracked) && ctx.missions.removeQueued) {
@@ -198,40 +203,40 @@ export class AgentTurnDelivery {
         this.#messageIds.delete(turn.id);
         this.#release(watch);
         try {
-          ctx.store.updateTurn(turn.id, { status: "skipped", skippedReason: afterSend.refused.reason, error: afterSend.refused.reason, finishedAt: isoAt(ctx.now()), releaseIdempotencyKey: true });
+          await ctx.store.updateTurn(turn.id, { status: "skipped", skippedReason: afterSend.refused.reason, error: afterSend.refused.reason, finishedAt: isoAt(ctx.now()), releaseIdempotencyKey: true });
         } catch { /* The Sentinel was deleted. */ }
       } else {
         try {
-          const currentTurn = ctx.store.getTurn(turn.id);
+          const currentTurn = await ctx.store.getTurn(turn.id);
           if (currentTurn && (currentTurn.status === "queued" || currentTurn.status === "running")) {
-            ctx.store.updateTurn(turn.id, { note: "Trigger turned off while queueing; queued message could not be withdrawn and may still run." });
+            await ctx.store.updateTurn(turn.id, { note: "Trigger turned off while queueing; queued message could not be withdrawn and may still run." });
           }
         } catch { /* The Sentinel was deleted. */ }
       }
       return afterSend.refused;
     }
     audit({ actor: `sentinel:${sentinel.id}`, action: "sentinel.run", subject: sentinel.name, detail: { sentinelId: sentinel.id, turnId: turn.id, origin: request.origin } });
-    return { status: "queued", turn: ctx.store.getTurn(turn.id) ?? turn };
+    return { status: "queued", turn: (await ctx.store.getTurn(turn.id)) ?? turn };
   }
 
   /** Engine restart: turns this process no longer tracks and whose owner is gone can never finish. */
-  reconcile(isAlive: (pid: number) => boolean): void {
+  async reconcile(isAlive: (pid: number) => boolean): Promise<void> {
     const tracked = this.tracking();
-    for (const turn of this.#ctx.store.listOpenTurns()) {
+    for (const turn of await this.#ctx.store.listOpenTurns()) {
       if (tracked.has(turn.id)) continue;
       if (turn.ownerPid !== undefined && turn.ownerPid !== process.pid && isAlive(turn.ownerPid)) continue;
-      this.#end(turn.id, turn.triggerId, "failed", "The engine stopped before this finished.", { interrupted: true });
+      await drive(this.#end(turn.id, turn.triggerId, "failed", "The engine stopped before this finished.", { interrupted: true }));
     }
   }
 
   // ---------- message ----------
 
   /** Compact on purpose: it rides with every trigger turn, so what must survive a compaction is here and not in history. */
-  #compose(request: TurnRequest, turn: AgentTurn, input: { notices: string[] }): string {
+  async #compose(request: TurnRequest, turn: AgentTurn, input: { notices: string[] }): Promise<string> {
     const { sentinel, automation, event } = request;
     const store = this.#ctx.store;
-    const charterFile = store.getFile(sentinel.id, "AGENTS.md");
-    const notesFile = store.getFile(sentinel.id, "NOTES.md");
+    const charterFile = await store.getFile(sentinel.id, "AGENTS.md");
+    const notesFile = await store.getFile(sentinel.id, "NOTES.md");
     const fingerprint = sentinelReviewFingerprint(sentinel);
     const seen = this.#seen.get(sentinel.id);
     const notices = [...input.notices];
@@ -277,12 +282,13 @@ export class AgentTurnDelivery {
   }
   #costOf(watch: ThreadWatch, turn: Tracked): number { return Math.max(0, (this.#ctx.missions.usage?.(watch.missionId)?.costUsd ?? turn.base) - turn.base); }
 
-  #onEvent(watch: ThreadWatch, event: SentinelSessionEvent): void {
+  #onEvent(watch: ThreadWatch, event: SentinelSessionEvent): void { this.#events.run(() => drive(this.#handle(watch, event))); }
+  *#handle(watch: ThreadWatch, event: SentinelSessionEvent): Steps<void> {
     if (event.type === "queued" && Array.isArray(event.messages)) { watch.inQueue = new Set(event.messages.flatMap(item => item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? [(item as { id: string }).id] : [])); return; }
     if (!watch.running) {
       if (event.type === "user") {
         const next = watch.queued.find(item => item.text === event.text);
-        if (!next) { this.#beginPersonTurn(watch, event); return; }
+        if (!next) { yield* this.#beginPersonTurn(watch, event); return; }
         watch.queued = watch.queued.filter(item => item !== next);
         next.base = this.#ctx.missions.usage?.(watch.missionId)?.costUsd ?? next.base;
         next.tokenBase = usageTokens(this.#ctx.missions.usage?.(watch.missionId));
@@ -290,16 +296,16 @@ export class AgentTurnDelivery {
         next.baseline = new Set((this.#ctx.missions.findings?.(watch.missionId) ?? []).flatMap(finding => finding.id ? [finding.id] : []));
         if (next.comment) { try { next.baseline = new Set((this.#ctx.missions.findings?.(watch.missionId) ?? []).flatMap(finding => finding.id ? [finding.id] : [])); } catch { next.baseline = new Set(); } }
         watch.running = next;
-        try { this.#ctx.store.updateTurn(next.turnId, { status: "running", startedAt: isoAt(this.#ctx.now()), sessionId: watch.missionId }); } catch { /* The Sentinel was deleted. */ }
+        try { yield this.#ctx.store.updateTurn(next.turnId, { status: "running", startedAt: isoAt(this.#ctx.now()), sessionId: watch.missionId }); } catch { /* The Sentinel was deleted. */ }
         // A turn that waited in the queue starts later than it was checked: the limits are checked again, and a turn over a limit is stopped before it spends.
         try {
-          const refusal = this.#ctx.store.budgetRefusal(next.sentinel.id, next.triggerId, this.#ctx.now());
+          const refusal = (yield this.#ctx.store.budgetRefusal(next.sentinel.id, next.triggerId, this.#ctx.now())) as string | null;
           if (refusal) {
             next.budgetStop = refusal; next.stopping = true;
             next.cancellation ??= cancellationRetry({
               cancel: async () => { if (!this.#ctx.missions.cancel) throw new Error("Cancellation unavailable"); return this.#ctx.missions.cancel(watch.missionId); },
               active: () => watch.running === next,
-              pending: note => { try { this.#ctx.store.updateTurn(next.turnId, { note }); } catch { /* deleted */ } },
+              pending: note => this.#events.run(() => this.#ctx.store.updateTurn(next.turnId, { note })),
             });
             void next.cancellation.request();
           }
@@ -308,55 +314,55 @@ export class AgentTurnDelivery {
         // A message that was taken off the queue and could not start is dropped by the gateway (scheduled work is not retried).
         // Only a message that was queued (it has an id) and has left the queue without starting can be the one that failed.
         const left = watch.queued.find(item => item.messageId && !watch.inQueue?.has(item.messageId));
-        if (left) { watch.queued = watch.queued.filter(item => item !== left); this.#end(left.turnId, left.triggerId, "failed", typeof event.message === "string" ? event.message : "The turn could not start."); this.#release(watch); }
+        if (left) { watch.queued = watch.queued.filter(item => item !== left); yield* this.#end(left.turnId, left.triggerId, "failed", typeof event.message === "string" ? event.message : "The turn could not start."); this.#release(watch); }
       }
       return;
     }
     const running = watch.running;
-    if (event.type === "usage") this.#enforce(watch, running);
+    if (event.type === "usage") yield* this.#enforce(watch, running);
     else if (event.type === "turn-complete") {
       const reason = typeof event.stopReason === "string" ? event.stopReason : "end_turn";
-      if (reason === "end_turn") this.#finish(watch, running, "completed");
-      else if (reason === "cancelled") this.#finish(watch, running, "cancelled", running.budgetStop ?? "Cancelled.");
-      else this.#finish(watch, running, "failed", reason === "error" && typeof event.error === "string" && event.error.trim() ? `Stopped: ${event.error.trim().slice(0, 500)}` : `Stopped: ${reason.replaceAll("_", " ")}.`);
-    } else if (event.type === "error") this.#finish(watch, running, "failed", typeof event.message === "string" ? event.message.slice(0, 2_000) : "The turn failed.");
+      if (reason === "end_turn") yield* this.#finish(watch, running, "completed");
+      else if (reason === "cancelled") yield* this.#finish(watch, running, "cancelled", running.budgetStop ?? "Cancelled.");
+      else yield* this.#finish(watch, running, "failed", reason === "error" && typeof event.error === "string" && event.error.trim() ? `Stopped: ${event.error.trim().slice(0, 500)}` : `Stopped: ${reason.replaceAll("_", " ")}.`);
+    } else if (event.type === "error") yield* this.#finish(watch, running, "failed", typeof event.message === "string" ? event.message.slice(0, 2_000) : "The turn failed.");
   }
 
   /** A message nobody queued as a trigger turn arrived in a watched home thread: a person typed it. Recorded. */
-  #beginPersonTurn(watch: ThreadWatch, event: SentinelSessionEvent): void {
+  *#beginPersonTurn(watch: ThreadWatch, event: SentinelSessionEvent): Steps<void> {
     if (!watch.home || !watch.agentId || typeof event.text !== "string") return;
     if (ENGINE_PROMPTS.some(pattern => pattern.test(event.text as string))) return;
     const store = this.#ctx.store;
-    const sentinel = store.get(watch.agentId);
+    const sentinel = (yield store.get(watch.agentId)) as Sentinel | null;
     if (!sentinel) return;
     const author = event.author && typeof event.author === "object" ? (event.author as { userId?: unknown }).userId : undefined;
     const nowMs = this.#ctx.now();
     try {
-      const turn = store.recordUserTurn({ agentId: sentinel.id, sessionId: watch.missionId, nowIso: isoAt(nowMs), ownerPid: process.pid, ...(typeof author === "string" ? { userId: author } : {}), });
+      const turn = (yield store.recordUserTurn({ agentId: sentinel.id, sessionId: watch.missionId, nowIso: isoAt(nowMs), ownerPid: process.pid, ...(typeof author === "string" ? { userId: author } : {}), })) as AgentTurn;
       watch.running = { turnId: turn.id, sentinel, text: event.text, base: this.#ctx.missions.usage?.(watch.missionId)?.costUsd ?? 0, person: true };
     } catch { /* The Sentinel was deleted. */ }
   }
 
   /** Keep actual per-turn spend current; automated caps are checked at each usage receipt. */
-  #enforce(watch: ThreadWatch, turn: Tracked): void {
+  *#enforce(watch: ThreadWatch, turn: Tracked): Steps<void> {
     const cost = this.#costOf(watch, turn);
     if (!turn.person && Number.isFinite(turn.cap) && (this.#ctx.missions.usage?.(watch.missionId)?.costUsd === undefined || this.#ctx.missions.usage?.(watch.missionId)?.costUnavailable || cost >= turn.cap!)) {
       turn.stopping = true;
       turn.cancellation ??= cancellationRetry({
         cancel: async () => { if (!this.#ctx.missions.cancel) throw new Error("Cancellation unavailable"); return this.#ctx.missions.cancel(watch.missionId); },
         active: () => watch.running === turn,
-        pending: note => { try { this.#ctx.store.updateTurn(turn.turnId, { note }); } catch { /* deleted */ } },
+        pending: note => this.#events.run(() => this.#ctx.store.updateTurn(turn.turnId, { note })),
       });
       void turn.cancellation.request();
     }
-    try { this.#ctx.store.updateTurn(turn.turnId, { costUsd: this.#ctx.missions.usage?.(watch.missionId)?.costUsd !== undefined && !this.#ctx.missions.usage?.(watch.missionId)?.costUnavailable ? cost : undefined }); } catch { /* The Sentinel was deleted. */ }
+    try { yield this.#ctx.store.updateTurn(turn.turnId, { costUsd: this.#ctx.missions.usage?.(watch.missionId)?.costUsd !== undefined && !this.#ctx.missions.usage?.(watch.missionId)?.costUnavailable ? cost : undefined }); } catch { /* The Sentinel was deleted. */ }
   }
 
-  #finish(watch: ThreadWatch, turn: Tracked, status: "completed" | "failed" | "cancelled", error?: string): void {
+  *#finish(watch: ThreadWatch, turn: Tracked, status: "completed" | "failed" | "cancelled", error?: string): Steps<void> {
     turn.cancellation?.dispose();
     watch.running = undefined;
     const cost = this.#costOf(watch, turn);
-    this.#end(turn.turnId, turn.triggerId, status, error, { costUsd: this.#ctx.missions.usage?.(watch.missionId)?.costUsd !== undefined && !this.#ctx.missions.usage?.(watch.missionId)?.costUnavailable ? cost : undefined });
+    yield* this.#end(turn.turnId, turn.triggerId, status, error, { costUsd: this.#ctx.missions.usage?.(watch.missionId)?.costUsd !== undefined && !this.#ctx.missions.usage?.(watch.missionId)?.costUnavailable ? cost : undefined });
     if (!turn.person && turn.startedAt) {
       const tokens = usageTokens(this.#ctx.missions.usage?.(watch.missionId));
       const produced = (this.#ctx.missions.findings?.(watch.missionId) ?? []).filter(finding => finding.id && !turn.baseline?.has(finding.id));
@@ -373,18 +379,18 @@ export class AgentTurnDelivery {
   }
 
   /** Writes the end of a turn and its effect on the trigger (status, failure streak, circuit breaker). */
-  #end(turnId: string, triggerId: string | undefined, status: "completed" | "failed" | "cancelled", error?: string, extra: { costUsd?: number; interrupted?: boolean; skipped?: boolean } = {}): void {
+  *#end(turnId: string, triggerId: string | undefined, status: "completed" | "failed" | "cancelled", error?: string, extra: { costUsd?: number; interrupted?: boolean; skipped?: boolean } = {}): Steps<void> {
     const store = this.#ctx.store;
     this.#messageIds.delete(turnId);
     try {
-      store.updateTurn(turnId, {
+      yield store.updateTurn(turnId, {
         status: extra.skipped ? "skipped" : status, finishedAt: isoAt(this.#ctx.now()), ...("costUsd" in extra ? { costUsd: extra.costUsd } : {}),
         ...(error ? { error } : {}), ...(extra.skipped && error ? { skippedReason: error } : {}), ...(extra.interrupted ? { note: "interrupted" } : {}),
       });
     } catch { return; /* The Sentinel was deleted mid-turn. */ }
     if (!triggerId || extra.skipped) return;
     try {
-      const result = store.noteTurnResult(triggerId, { status, ...(error ? { error } : {}), countsAsFailure: !extra.interrupted }, this.#ctx.now());
+      const result = (yield store.noteTurnResult(triggerId, { status, ...(error ? { error } : {}), countsAsFailure: !extra.interrupted }, this.#ctx.now())) as { disabled: boolean } | null;
       if (result?.disabled) audit({ actor: "system", action: "sentinel.trigger.failing", subject: triggerId, outcome: "denied", detail: { triggerId, failures: SentinelStore.TRIGGER_FAILURE_LIMIT } });
     } catch (noteError) {
       audit({ actor: "system", action: "sentinel.trigger.result_error", subject: triggerId, outcome: "error", detail: { triggerId, id: turnId, status, reason: message(noteError) } });

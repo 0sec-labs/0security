@@ -36,7 +36,7 @@ export function joinToken(url: string, dbPath: string | undefined, env: NodeJS.P
   if (fromEnv) return fromEnv;
   const local = discoverLocalEngine(dbPath ? { dbPath } : {});
   if (local && new URL(local.url).origin === new URL(url).origin) return local.token;
-  throw new UsageError("Set ZERO_LEDGER_TOKEN to the coordinator console's control token (a console on this machine at the --join address is found without it).");
+  throw new UsageError("Set ZERO_LEDGER_TOKEN to the coordinator's engine token (the value of its --engine-token-env variable), or its console's control token; a console on this machine at the --join address is found without it.");
 }
 
 type BatchRunner = (ctx: PassContext, batch: Batch, totalBatches: number, budgetUsd: number) => Promise<BatchOutcome>;

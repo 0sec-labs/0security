@@ -212,7 +212,8 @@ export function ConsoleNavigationRail({
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
           </> : mode === "security" ? <>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/security", config)}
-              data-active={/^\/redteam\/(runs|proofs)\//.test(currentPath) || undefined}><FileChartColumn aria-hidden="true" />Assessments</NavLink>
+              data-active={currentPath.startsWith("/redteam/runs/") || undefined}><FileChartColumn aria-hidden="true" />Assessments</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/proofs", config)}><FlaskConical aria-hidden="true" />Proofs</NavLink>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}><ShieldCheck aria-hidden="true" />Red teaming</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
           </> : <>

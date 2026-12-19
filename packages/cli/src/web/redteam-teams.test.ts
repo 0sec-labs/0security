@@ -171,6 +171,8 @@ describe("red-team team ownership", () => {
     expect((await pay("/api/redteam/runs/publish?config=search.yaml", { method: "POST", body: JSON.stringify({ run: secretRun }) })).status).toBe(404);
     expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), force: true }) })).status).toBe(404);
     expect((await pay("/api/redteam/runs/import?config=search.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify(secretRun) }) })).status).toBe(404);
+    // An import keeps the run's team, so a member of payments cannot plant a run in search's history.
+    expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), newId: true }) })).status).toBe(403);
   });
 
   it("still lets a member of payments label, delete, publish and import its own and shared runs", async () => {
@@ -188,6 +190,30 @@ describe("red-team team ownership", () => {
     expect(published.status).toBe(201);
     const imported = await pay("/api/redteam/runs/import?config=pay.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...fresh, id: "20261115T100000Z-2a3b4c5d" }) }) });
     expect(imported.status).toBe(200);
+  });
+
+  it("stamps the config's team on published and imported runs, and a forced import keeps the run's team", async () => {
+    const search = as("search"), pay = as("payments");
+    const runsDir = join(root, ".redteam", "runs");
+    const fresh = JSON.parse(readFileSync(join(runsDir, `${SHARED}.json`), "utf8")) as Record<string, unknown>;
+    const stored = (id: string) => JSON.parse(readFileSync(join(runsDir, `${id}.json`), "utf8")) as { team?: string };
+    // A published run takes the config's team; a team in the upload that does not match is dropped.
+    const publishedId = "20261116T100000Z-3a4b5c6d";
+    expect((await search("/api/redteam/runs/publish?config=search.yaml", { method: "POST", body: JSON.stringify({ run: { ...fresh, id: publishedId, team: "payments" } }) })).status).toBe(201);
+    expect(stored(publishedId).team).toBe("search");
+    expect((await pay(`/api/redteam/runs/${publishedId}`)).status).toBe(404);
+    expect((await search(`/api/redteam/runs/${publishedId}`)).status).toBe(200);
+    // An imported run takes the config's team too.
+    const importedId = "20261117T100000Z-4a5b6c7d";
+    expect((await search("/api/redteam/runs/import?config=search.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...fresh, id: importedId }) }) })).status).toBe(200);
+    expect(stored(importedId).team).toBe("search");
+    expect((await pay(`/api/redteam/runs/${importedId}`)).status).toBe(404);
+    // Replacing a payments run with an untagged copy keeps it with payments.
+    const before = stored(PAY);
+    expect(before.team).toBe("payments");
+    expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...before, team: undefined }), force: true }) })).status).toBe(200);
+    expect(stored(PAY).team).toBe("payments");
+    expect((await search(`/api/redteam/runs/${PAY}`)).status).toBe(404);
   });
 });
 

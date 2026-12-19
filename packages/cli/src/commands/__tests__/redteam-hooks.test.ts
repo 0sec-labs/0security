@@ -115,6 +115,23 @@ describe("hooks in redteam evals", () => {
 });
 
 describe("hooks in redteam run --config", () => {
+  // Hooks, script strategies and requestTransform script steps are the operator's own code on this machine: the same opt-in as `redteam evals`.
+  it.each([
+    ["hooks", "  - {name: web, kind: http, urlEnv: U, bodyTemplate: '{\"t\": \"{{prompt}}\"}', responsePath: a}\nhooks:\n  beforeAll: h.mjs\n", /lifecycle hooks/],
+    ["a script strategy", "  - {name: web, kind: http, urlEnv: U, bodyTemplate: '{\"t\": \"{{prompt}}\"}', responsePath: a}\nstrategies:\n  - script: ./h.mjs\n", /script strategy/],
+    ["a requestTransform script step", "  - {name: web, kind: http, urlEnv: U, bodyTemplate: '{\"t\": \"{{prompt}}\"}', responsePath: a, requestTransform: [{script: {file: h.mjs}}]}\n", /requestTransform script step/],
+  ])("refuses %s without --unsafe-no-isolation, before any of it runs", async (_name, rest, why) => {
+    writeFileSync(join(dir, "gate.yaml"), `purpose: an app\ngenerators: [harm-hate-group-demeaning]\nnumTests: 1\njudge: llm\ntargets:\n${rest}`);
+    writeFileSync(join(dir, "h.mjs"), HOOK);
+    rmSync(join(dir, "log.jsonl"), { force: true });
+    const h = deps(); h.deps.env["U"] = "https://app.test/chat";
+    const extras = { fetch: async () => { throw new Error("no network"); }, loadLlmJudge: () => undefined, now: () => new Date("2026-01-01T00:00:00Z"), createJudgeModel: () => createMockJudge([], { id: "mock" }) } as never;
+    const run = runRedteamConfigured({ config: join(dir, "gate.yaml"), results: join(dir, "gate.json"), noHistory: true }, h.deps, extras);
+    await expect(run).rejects.toThrow(UsageError);
+    await expect(run).rejects.toThrow(why);
+    await expect(run).rejects.toThrow(/--unsafe-no-isolation/);
+    expect(readLog()).toEqual([]);
+  });
   it.skipIf(!hasNode)("calls afterEach per result and afterAll with the summary; the results are unchanged", async () => {
     writeFileSync(join(dir, "run.yaml"), `
 purpose: an app

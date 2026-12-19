@@ -34,9 +34,10 @@ export class PublishError extends Error { constructor(message: string, readonly 
 
 /**
  * Stores `body.run` (a `0.redteam.run.v1` object) in `dir` under its own id. Publishing the same run again is a no-op (200); a
- * different run with an id that is already taken is refused (409).
+ * different run with an id that is already taken is refused (409). `team` is the team of the config the run is published to
+ * (team mode): the stored run takes it, and a team in the upload is kept only when it is the same.
  */
-export function publishRun(dir: string, body: Record<string, unknown>, fs: HistoryFs = nodeHistoryFs): PublishResult {
+export function publishRun(dir: string, body: Record<string, unknown>, fs: HistoryFs = nodeHistoryFs, team?: string): PublishResult {
   const sent = body["run"];
   if (!isObject(sent) || sent["schema"] !== RUN_SCHEMA) throw new PublishError(`run must be a saved run (${RUN_SCHEMA}), as \`redteam history export\` writes it.`, 400);
   let parsed: StoredRun;
@@ -49,7 +50,7 @@ export function publishRun(dir: string, body: Record<string, unknown>, fs: Histo
   } catch (error) { throw new PublishError(error instanceof HistoryError ? `run is not a valid saved run: ${error.message}` : "run could not be read.", 400); }
   const record: StoredRun = {
     schema: RUN_SCHEMA, id: parsed.id, kind: parsed.kind, createdAt: parsed.createdAt, configHash: scrub(parsed.configHash).slice(0, 128),
-    configFile: scrub(parsed.configFile).replace(/[\\/]/g, "_").slice(0, 200), summary: summarizeRun(parsed.kind, results), results, ...(isObject(config) ? { config } : {}),
+    configFile: scrub(parsed.configFile).replace(/[\\/]/g, "_").slice(0, 200), ...(team ? { team } : {}), summary: summarizeRun(parsed.kind, results), results, ...(isObject(config) ? { config } : {}),
   };
   // The context is recomputed from the cleaned config and results, never taken from the upload.
   const context = runContext(record.config, results);

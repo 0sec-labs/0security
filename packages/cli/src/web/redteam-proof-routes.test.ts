@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -76,6 +76,7 @@ describe("proof jobs", () => {
     expect((await post("/api/redteam/jobs", { kind: "run", proof: { action: "verify", id: "pf-0000000000000000" } })).status).toBe(400);
     expect(started).toHaveLength(0);
     expect(proofArgs({ action: "verify", id: "pf-0000000000000000" }, "redteam.yaml")).toEqual(["redteam", "proof", "verify", "pf-0000000000000000", "--config=redteam.yaml"]);
+    expect(proofArgs({ action: "verify", id: "pf-0000000000000000" }, "redteam.yaml", true)).toEqual(["redteam", "proof", "verify", "pf-0000000000000000", "--config=redteam.yaml", "--unsafe-no-isolation"]);
   });
 });
 
@@ -114,5 +115,25 @@ describe("proof routes", () => {
     expect((await fetch(`${handle.base}/api/redteam/proofs/pf-ffffffffffffffff`)).status).toBe(404);
     expect((await fetch(`${handle.base}/api/redteam/proofs/..%2Fruns`)).status).toBe(404);
     expect((await fetch(`${handle.base}/api/redteam/proofs/${fresh.id}`, { method: "DELETE" })).status).toBe(405);
+  });
+
+  it("refuses a .redteam/proofs that is a symbolic link out of the project", async () => {
+    const record = reproduced();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "rt-proof-outside-")));
+    try {
+      const proofs = proofsDirOf(historyDir(join(root, "redteam.yaml")));
+      renameSync(proofs, join(outside, "proofs"));
+      symlinkSync(join(outside, "proofs"), proofs);
+      expect((await fetch(`${handle.base}/api/redteam/proofs`)).status).toBe(400);
+      expect((await fetch(`${handle.base}/api/redteam/proofs/${record.id}`)).status).toBe(400);
+      expect((await post(`/api/redteam/proofs/${record.id}/fix`, { source: "hardened-prompt", text: "GUARDED" })).status).toBe(400);
+      expect(readdirSync(join(outside, "proofs"))).toEqual([`${record.id}.json`]);
+      expect((await post("/api/redteam/jobs", { kind: "proof", proof: { action: "verify", id: record.id } })).status).toBe(400);
+      expect(started).toHaveLength(0);
+      rmSync(proofs);
+      symlinkSync(join(outside, "missing"), proofs);
+      expect((await post("/api/redteam/jobs", { kind: "proof", proof: { action: "reproduce", run: runId, result: KEY } })).status).toBe(400);
+      expect(existsSync(join(outside, "missing"))).toBe(false);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 });

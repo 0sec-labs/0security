@@ -39,6 +39,8 @@ describe("resolveCrumbs", () => {
     ["/redteam/datasets/abc", "", "Tickets", [{ label: "Datasets", to: "/redteam/datasets" }, { label: "Tickets" }]],
     ["/redteam/prompts", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt library" }]],
     ["/redteam/models", "", undefined, [{ label: "Model scans" }]],
+    ["/redteam/proofs", "", undefined, [{ label: "Proofs" }]],
+    ["/redteam/proofs/pf-0123456789abcdef", "", "Proof S01", [{ label: "Proofs", to: "/redteam/proofs" }, { label: "Proof S01" }]],
     ["/redteam/models/20261210T100000Z-0000abcd", "", "Dec 10, 10:00 AM", [{ label: "Model scans", to: "/redteam/models" }, { label: "Dec 10, 10:00 AM" }]],
     ["/redteam/runs/20261201T100000Z-0000abcd", "", "Dec 1, 10:00 AM", [{ label: "Evaluations", to: "/redteam" }, { label: "Dec 1, 10:00 AM" }]],
     ["/prompts", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files" }]],

@@ -45,6 +45,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("write", /^\/api\/console\/run-metrics\/refresh-host$/, "settings.write"),
 
   // Findings.
+  // `scan --join` workers claim, renew and report batches of a shared scan: running a scan is work, like a thread.
+  rule("write", /^\/api\/scans\/[^/]+\/(?:claim|batches\/\d+\/(?:lease|result))$/, "threads.run"),
   rule("read", /^\/api\/(?:dashboard|scans|findings|finding-family|findings-server|events)(?:\/|$)/, "findings.read"),
   // Deleting findings from the findings server (one finding, or a repository with ?repo=) is the owner's, like its API keys.
   rule("write", /^\/api\/findings(?:\/(?!export$)[^/]+)?$/, "settings.write"),

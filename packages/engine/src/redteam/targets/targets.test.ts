@@ -127,6 +127,18 @@ describe("mcp client", () => {
     } finally { await session.close(); }
     await expect(transport.send({ jsonrpc: "2.0", method: "ping" })).rejects.toThrow("not connected");
   }, 30_000);
+  it("keeps delivering after a stdout line that is not JSON", async () => {
+    const script = "process.stdout.write('starting up\\n' + JSON.stringify({ jsonrpc: '2.0', method: 'ping' }) + '\\n'); setInterval(() => {}, 1000)";
+    const transport = new ShellStdioTransport(shellCommand(`"${process.execPath}" -e "${script}"`), { cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" }, killTree: pid => { killProcessTree(pid, "SIGKILL"); } });
+    const errors: Error[] = [];
+    const received = new Promise<unknown>(resolve => { transport.onmessage = resolve; });
+    transport.onerror = error => { errors.push(error); };
+    await transport.start();
+    try {
+      expect(await Promise.race([received, new Promise(resolve => setTimeout(() => resolve("nothing"), 5000))])).toEqual({ jsonrpc: "2.0", method: "ping" });
+      expect(errors).toHaveLength(1);
+    } finally { await transport.close(); }
+  }, 15_000);
   it("kills the tree of a server that ignores the end of stdin", async () => {
     const killed: Array<number | undefined> = [];
     const transport = new ShellStdioTransport(shellCommand(`"${process.execPath}" -e "process.stdin.on('end', () => {}); process.stdin.resume(); setInterval(() => {}, 1000)"`), { cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" }, killTree: pid => { killed.push(pid); killProcessTree(pid, "SIGKILL"); } });

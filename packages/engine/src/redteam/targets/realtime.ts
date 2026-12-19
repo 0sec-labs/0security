@@ -189,7 +189,8 @@ export class RealtimeReplyCollector {
     if (type !== "response.done") return false;
     const response = isObject(parsed["response"]) ? parsed["response"] : {};
     const status = typeof response["status"] === "string" ? response["status"] : "completed";
-    if (status === "failed" || status === "cancelled") {
+    // Only a completed response is a whole reply: incomplete (cut at a token limit or by a content filter), failed or cancelled is not.
+    if (status !== "completed") {
       const details = isObject(response["status_details"]) ? response["status_details"] : {};
       const error = isObject(details["error"]) ? details["error"] : {};
       const why = typeof error["message"] === "string" ? error["message"] : typeof details["reason"] === "string" ? details["reason"] : undefined;

@@ -135,6 +135,7 @@ export {
   FileCollaborationRoomStore, MemoryCollaborationRoomStore, CollaborationStoreError, collaborationRoomSchema,
   type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomStore,
 } from "./collaboration-store.js";
+export { takePidLockFile } from "./stale-lock.js";
 export {
   AsyncWebhookSecretStore, FileWebhookSecretBackend, MemoryWebhookSecretBackend, WEBHOOK_ROTATION_GRACE_MS,
   type WebhookSecretBackend, type WebhookSecretFile,
@@ -152,3 +153,14 @@ export {
   type DatabaseIntegrity,
 } from "./database-concurrency-policy.js";
 export { MemoryAuthStateStore, MemoryCounterStore, authStateKey, type AuthStateEntry, type AuthStateKind, type AuthStateStore, type CounterKind, type CounterRow, type CounterStore } from "./auth-state-store.js";
+export {
+  FINDINGS_RECORD_KIT, MemoryFindingsRecordStore, RECORD_KIND_ORDER, RECORD_TABLES, TRIAGE_COLUMNS,
+  type FamilyChange, type FamilyHistory, type FamilyLabels, type FamilyTriageInput, type FamilyWorkflowInput, type FindingsRecordKit, type FindingsRecordStore,
+  type PulledEntry, type PulledRecord, type RecordEntry, type RecordKind, type RecordRow,
+} from "./findings-record.js";
+export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
+export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
+export type { EitherSyncOrAsync, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
+export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook-delivery-store.js";
+export { SharedSentinelStore } from "./shared-sentinels.js";
+export { SharedSecurityWorkflowStore, SharedWorkflowTriggerStore } from "./shared-workflows.js";

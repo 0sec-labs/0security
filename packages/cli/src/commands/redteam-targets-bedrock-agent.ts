@@ -135,7 +135,8 @@ export function bedrockAgentCall(target: BedrockAgentTarget, env: NodeJS.Process
       let answer;
       try { answer = readBedrockAgentStream(sent.bytes); }
       catch (error) { return { ok: false, error: error instanceof EventStreamError ? `the agent's answer is not a valid event stream (${error.message})` : "the agent's answer could not be read" }; }
-      if (answer.error && !answer.text.trim()) return { ok: false, error: oneLine(answer.error, 200), ...(answer.transient ? { transient: true } : {}) };
+      // An error event cut the answer off: the text before it is not the whole reply, so the send failed.
+      if (answer.error) return { ok: false, error: oneLine(answer.error, 200), ...(answer.transient ? { transient: true } : {}) };
       const calls = answer.calls.length ? { calls: answer.calls } : {};
       const usage = answer.usage ? { usage: answer.usage } : {};
       if (answer.text.trim()) return { ok: true, reply: answer.text, ...usage, ...calls, sessionId: session };

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -124,5 +124,28 @@ describe("prompt routes", () => {
     expect(await (await fetch(`${base}?label=production`)).json()).toMatchObject({ version: sourceVersion });
     expect(await (await post(`${base}/labels`, { label: "production", version: candidate.version })).json()).toMatchObject({ previous: sourceVersion });
     expect(await (await post(`${base}/rollback`, { label: "production" })).json()).toMatchObject({ version: sourceVersion });
+  });
+
+  it("refuses a version log or versions folder that is a symbolic link, also a dangling one", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "prompts-outside-"));
+    const project = mkdtempSync(join(tmpdir(), "prompts-link-"));
+    const own = await serve({ root: project, actor: () => "ana", teams: () => ["support"] });
+    try {
+      mkdirSync(join(project, "prompts", ".versions"), { recursive: true });
+      writeFileSync(join(project, "prompts", "evil.yaml"), FILE.replace("greet", "evil"));
+      symlinkSync(join(outside, "planted.jsonl"), join(project, "prompts", ".versions", "evil.jsonl"));
+      for (const [path, body] of [["commit", {}], ["labels", { label: "production", version: "current" }], ["rollback", { label: "production" }]] as const) {
+        expect((await post(`${own.base}/api/prompts/evil/${path}`, body)).status).toBeGreaterThanOrEqual(400);
+      }
+      expect(existsSync(join(outside, "planted.jsonl"))).toBe(false);
+      writeFileSync(join(outside, "secret.jsonl"), "secret\n");
+      rmSync(join(project, "prompts", ".versions", "evil.jsonl"));
+      symlinkSync(join(outside, "secret.jsonl"), join(project, "prompts", ".versions", "evil.jsonl"));
+      expect((await fetch(`${own.base}/api/prompts/evil/history`)).status).toBe(400);
+      rmSync(join(project, "prompts", ".versions"), { recursive: true });
+      symlinkSync(join(outside, "gone"), join(project, "prompts", ".versions"));
+      expect((await post(`${own.base}/api/prompts/evil/commit`, {})).status).toBe(400);
+      expect(existsSync(join(outside, "gone"))).toBe(false);
+    } finally { await own.close(); rmSync(project, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
   });
 });

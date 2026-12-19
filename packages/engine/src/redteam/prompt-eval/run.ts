@@ -21,6 +21,7 @@
 import { applyTransform, type TransformStep } from "./transform.js";
 import { applyMaxScore } from "./assertions/max-score.js";
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
+import { CROSS_CELL_TYPES, splitType } from "./assertions/types.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
 import type { GraderProvider } from "./assertions/grader.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge, type EvalJudgeFor } from "./assertions.js";
@@ -264,6 +265,8 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   const missingNote = (missing: readonly string[], evalCase: EvalsConfig["cases"][number]): string =>
     `no value for {{${missing.join("}}, {{")}}}${missing.some(name => storedNames.has(name)) ? " (the earlier reply that stores it is missing: the target gave none, a transform failed, or the cell was filtered out)" : ""}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}`;
 
+  /** Folded cells: the best status their attempts allow once the cross-cell checks are in (see attemptsFloor). */
+  const floors = new WeakMap<EvalCell, AssertionStatus>();
   type Rendered = ReturnType<typeof renderTemplate> & { messages?: EvalMessage[] };
   type Done = { cell: EvalCell; graded?: string };
   const runTask = async ({ target, evalCase: written, prompt }: (typeof tasks)[number]): Promise<EvalCell | undefined> => {
@@ -315,7 +318,10 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       if (!progress.sent) break;
     }
     if (written.storeOutputAs && graded !== undefined) storedByPair.set(pairKey(target.name, prompt.id), { ...(storedByPair.get(pairKey(target.name, prompt.id)) ?? {}), [written.storeOutputAs]: keep(graded) });
-    return repeat > 1 ? foldAttempts(attempts) : attempts[0];
+    if (repeat === 1) return attempts[0];
+    const folded = foldAttempts(attempts);
+    floors.set(folded, attemptsFloor(attempts, written.threshold));
+    return folded;
   };
   /** Grades the final reply: the target's and the case's transform, then every assertion. `graded` is the text the assertions saw, for storeOutputAs. */
   const grade = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], promptText: string, sent: Extract<EvalSendResult, { ok: true }>, cell: Omit<EvalCell, "status" | "assertions">, conversation: { role: "user" | "assistant"; content: string }[] | undefined, extra: { latencyMs?: number; blocked?: boolean; media?: EvalMedia[] }): Promise<Done> => {
@@ -474,8 +480,27 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   await Promise.all(Array.from({ length: width }, () => worker()));
   const cells = results.filter((cell): cell is EvalCell => cell !== undefined);
   for (let i = emitted; i < results.length; i++) if (results[i]) options.onCell?.(results[i]!);
-  if (!halted) { await applySelectBest(cells, options.evals, options.select, options.noJudgeReason, text => clip(text).text); applyMaxScore(cells, options.evals); }
+  if (!halted) {
+    await applySelectBest(cells, options.evals, options.select, options.noJudgeReason, text => clip(text).text); applyMaxScore(cells, options.evals);
+    // The cross-cell checks grade the shown attempt only; a folded cell is never better than its worst attempt.
+    for (const cell of cells) { const floor = floors.get(cell); if (floor) cell.status = worse(cell.status, floor); }
+  }
   return { cells, stopped: halted };
+}
+
+const RANK: Record<AssertionStatus, number> = { pass: 0, inconclusive: 1, fail: 2 };
+const worse = (a: AssertionStatus, b: AssertionStatus): AssertionStatus => (RANK[a] >= RANK[b] ? a : b);
+
+/**
+ * The worst status of a repeated cell's attempts with their cross-cell checks (still pending when the attempts ran) counted as passed:
+ * those are graded afterwards on the shown attempt, and every other check of every attempt still counts.
+ */
+function attemptsFloor(attempts: readonly EvalCell[], threshold: number | undefined): AssertionStatus {
+  const crossCell = (type: string): boolean => { const base = splitType(type)?.base; return base !== undefined && CROSS_CELL_TYPES.includes(base); };
+  return attempts.map(cell => {
+    if (cell.note || !cell.assertions.some(a => crossCell(a.type))) return cell.status;
+    return combine(cell.assertions.map(a => (crossCell(a.type) ? { ...a, status: "pass" as const } : a)), threshold);
+  }).reduce(worse, "pass");
 }
 
 /** Applies a case's `transformVars`; a variable the case does not have is left out (a defaultTest entry applies where it can). */

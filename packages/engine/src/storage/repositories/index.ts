@@ -11,6 +11,7 @@ import { PipelineRepository } from "./pipeline-repository.js";
 import { WorkerRepository } from "./worker-repository.js";
 import { TrustRepository } from "./trust-repository.js";
 import { FindingsServerRepository } from "./findings-server-repository.js";
+import { RecordRepository } from "./record-repository.js";
 
 export type { OsecDrizzle };
 export { Repository };
@@ -26,6 +27,7 @@ export interface Repositories {
   workers: WorkerRepository;
   trust: TrustRepository;
   findingsServer: FindingsServerRepository;
+  record: RecordRepository;
 }
 
 /** Build every aggregate repository over one open database connection. */
@@ -42,6 +44,7 @@ export function createRepositories(sqlite: ShimmedDatabase, db: OsecDrizzle, own
     workers: new WorkerRepository(sqlite, db, repos, owner),
     trust: new TrustRepository(sqlite, db, repos, owner),
     findingsServer: new FindingsServerRepository(sqlite, db, repos, owner),
+    record: new RecordRepository(sqlite, db, repos, owner),
   });
   return repos;
 }

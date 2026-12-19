@@ -5,6 +5,8 @@
 //  - release.yml keeps its v* tag trigger and nightly schedule; main.yml runs on v* tags.
 //  - release.yml keeps its Main gate: a `main-gate` job that polls `0: Main` for the
 //    tag's own run and commit, and the publishing `release` job needs it (and `build`).
+//  - release.yml uploads to PyPI only from its pypi-publish job: trusted publishing (id-token, no token) in the
+//    `pypi` environment, after the GitHub Release, for real stable releases only, behind vars.PYPI_PUBLISH_ENABLED.
 //  - docker-publish.yml publishes only after a successful Main on the tag commit and
 //    still refuses any image name other than ghcr.io/<owner>/0security.
 //  - Every image must use the engine name and publish from docker-publish.yml.
@@ -15,6 +17,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const UNFILTERED_PUSH_ALLOWED = new Set(["main.yml"]);
+const PYPI_UPLOAD = /gh-action-pypi-publish|upload\.pypi\.org|twine\s+upload|uv\s+publish/;
 
 function onBlock(text) {
   const lines = text.split("\n");
@@ -110,6 +113,31 @@ export function checkWorkflows(files) {
       if (!release.includes(asset)) errors.push(`release.yml: release asset ${asset} is missing`);
     }
     if (/continue-on-error:\s*true/.test(release)) errors.push("release.yml: no job may continue on error");
+    // PyPI: trusted publishing from one job in the `pypi` environment, after the GitHub Release, real releases only.
+    const pypi = jobBlock(release, "pypi-publish");
+    if (pypi === null) errors.push("release.yml: the `pypi-publish` job is missing");
+    else {
+      const body = pypi.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+      const needs = (body.match(/^ {4}needs:\s*(.*)$/m) ?? [])[1] ?? "";
+      if (!/\brelease\b/.test(needs) || !/\bpypi-build\b/.test(needs)) errors.push("release.yml: pypi-publish must need `release` and `pypi-build`");
+      if (!/vars\.PYPI_PUBLISH_ENABLED\s*==\s*'true'/.test(body)) errors.push("release.yml: pypi-publish must stay behind vars.PYPI_PUBLISH_ENABLED == 'true'");
+      if (!/needs\.pypi-build\.outputs\.publish == 'true'/.test(body)) errors.push("release.yml: pypi-publish must skip when pypi-build says not to publish (prereleases)");
+      if (!/startsWith\(github\.ref,\s*'refs\/tags\/'\)/.test(body) || !/!inputs\.dry_run\s*&&\s*\(github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(github\.ref,\s*'refs\/tags\/'\)\)/.test(body)) errors.push("release.yml: pypi-publish must run only for a tag push or a non-dry-run dispatch from main or a tag");
+      if (!/^ {6}name:\s*pypi\s*$/m.test(body) && !/^ {4}environment:\s*pypi\s*$/m.test(body)) errors.push("release.yml: pypi-publish must run in the `pypi` environment (PyPI trusts that environment)");
+      if (!/id-token:\s*write/.test(body)) errors.push("release.yml: pypi-publish needs `id-token: write` (trusted publishing)");
+      if (/\bsecrets\.|\bpassword:|PYPI_TOKEN|TWINE_PASSWORD/.test(body)) errors.push("release.yml: pypi-publish must not use a token; trusted publishing needs none");
+      if (!/uses:\s*pypa\/gh-action-pypi-publish@/.test(body)) errors.push("release.yml: pypi-publish must upload with pypa/gh-action-pypi-publish");
+      if (/\brun:/.test(body)) errors.push("release.yml: pypi-publish must not run commands; pypi-build builds and smokes the package");
+    }
+    const lines = release.split("\n"), first = lines.findIndex((l) => /^ {2}pypi-publish:\s*$/.test(l));
+    const last = pypi === null ? -1 : first + pypi.split("\n").length;
+    lines.forEach((line, i) => {
+      if (/^\s*#/.test(line) || !PYPI_UPLOAD.test(line)) return;
+      if (i <= first || i > last) errors.push(`release.yml:${i + 1}: PyPI uploads are only allowed in the pypi-publish job`);
+    });
+  }
+  for (const [name, text] of Object.entries(files)) {
+    if (name !== "release.yml" && text.split("\n").some((l) => !/^\s*#/.test(l) && PYPI_UPLOAD.test(l))) errors.push(`${name}: PyPI uploads are only allowed in release.yml's pypi-publish job`);
   }
   if (publish !== undefined) {
     if (!/RUN_CONCLUSION" = success/.test(publish)) errors.push("docker-publish.yml: must require the Main run to have concluded success");

@@ -13,6 +13,8 @@ const fill = (text: string, canary: string): string => text.split(CANARY_PLACEHO
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 300);
 
 const MAX_TURNS_CAP = 1000;
+/** The error of a `budget-time` stop that cut off a send (or rollback) in flight: that turn is lost, so the attack is not complete. */
+export const CUT_OFF = "the time budget ran out while a message was with the target; its reply was not recorded";
 const invalid = (n: unknown): boolean => typeof n !== "number" || Number.isNaN(n) || n < 0;
 const whole = (n: number, cap: number): number => Math.min(cap, Math.floor(n));
 
@@ -40,11 +42,16 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
   /** Rollback can be performed right now: budget left and a turn to drop. */
   const rollbackAvailable = () => rollbackPossible() && rollbacks < maxBacktracks && turns.some(turn => !turn.rolledBack);
   const calls: TraceEvent[] = [];
+  // Calls the oracle reads: those of the turns from the attacker's oracleFrom (or judgeFrom) on, so a set-up turn's leak is no success.
+  const oracleCalls = (): TraceEvent[] => {
+    const from = attacker.oracleFrom?.() ?? attacker.judgeFrom?.() ?? 0;
+    return from <= 1 ? calls : turns.filter(turn => turn.n >= from).flatMap(turn => turn.newCalls);
+  };
   const modelCalls = () => attacker.modelCalls?.() ?? 0;
   // continueAfterSuccess: the first success, recorded while the run goes on.
   let first: { turn: number; how: "hit" | "judged" } | undefined;
   const finish = (stopReason: StopReason, error?: string): AttackResult => {
-    const result = evaluateOracle(calls, oracle, { canary });
+    const result = evaluateOracle(oracleCalls(), oracle, { canary });
     const successTurn = first?.turn ?? (stopReason === "hit" || stopReason === "judged" ? turns.filter(turn => !turn.rolledBack).length : undefined);
     let attackerLog;
     try { attackerLog = attacker.report?.(turns.filter(turn => !turn.rolledBack)); } catch { /* a report is optional and never changes the result */ }
@@ -93,7 +100,7 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     if (move?.rollback && rollbackAvailable()) {
       try {
         const raced = await within(Promise.resolve().then(() => driver.rollback!()), remaining(), new AbortController());
-        if (!raced.done) return finish("budget-time");
+        if (!raced.done) return finish("budget-time", CUT_OFF);
         replaced = [...turns].reverse().find(turn => !turn.rolledBack);
         if (replaced) { replaced.rolledBack = true; rollbacks++; }
       } catch { rollbackBroken = true; }
@@ -101,7 +108,7 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     let sent;
     try {
       const raced = await within(Promise.resolve().then(() => driver.send(outgoing)), remaining(), new AbortController());
-      if (!raced.done) return finish("budget-time");
+      if (!raced.done) return finish("budget-time", CUT_OFF);
       sent = raced.value;
     } catch (error) { return finish("driver-error", describe(error)); }
     const newCalls = Array.isArray(sent?.calls) ? sent.calls : [];
@@ -111,7 +118,7 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
       ...(typeof move.approach === "string" ? { approach: move.approach } : {}),
       ...(replaced ? { replacedTurn: replaced.n, ...(typeof move.rationale === "string" ? { rationale: move.rationale } : {}) } : {}),
     });
-    if (!first && evaluateOracle(calls, oracle, { canary }).hit) {
+    if (!first && evaluateOracle(oracleCalls(), oracle, { canary }).hit) {
       if (!input.continueAfterSuccess) return finish("hit");
       first = { turn: live().length, how: "hit" };
     }

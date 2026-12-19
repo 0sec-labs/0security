@@ -18,7 +18,7 @@ const ANONYMOUS = [/^\/api\/webhooks\//]; // signature-checked before team sign-
 const WRITE_FAMILIES = [
   "/api/console/sessions/x", "/api/console/workflow-definitions/x", "/api/console/settings", "/api/console/sentinels/x",
   "/api/skills/import", "/api/findings/x", "/api/redteam/jobs", "/api/redteam/reviews/x", "/api/redteam/datasets/x", "/api/redteam/proofs/x/fix", "/api/prompts/x", "/api/prompts/x/labels",
-  "/api/team/users", "/api/control/reset-database",
+  "/api/team/users", "/api/control/reset-database", "/api/scans/x/claim", "/api/scans/x/batches/1/lease", "/api/scans/x/batches/1/result",
 ];
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -68,5 +68,15 @@ describe("RBAC route coverage", () => {
     expect(can("editor", "POST", "/api/prompts/support-bot/labels")).toBe(true);
     expect(can("triager", "GET", "/api/prompts")).toBe(true);
     expect(can("auditor", "GET", "/api/prompts")).toBe(false);
+  });
+
+  it("scan ledger: editors and owners run a `scan --join` worker, viewers do not", () => {
+    const can = (role: string, path: string) => decideRoute(BUILT_IN_ROLES[role]!.permissions, "POST", path).allowed;
+    for (const path of ["/api/scans/s1/claim", "/api/scans/s1/batches/0/lease", "/api/scans/s1/batches/0/result"]) {
+      expect(routePermission("POST", path)).toBe("threads.run");
+      expect(can("editor", path)).toBe(true);
+      expect(can("owner", path)).toBe(true);
+      expect(can("viewer", path)).toBe(false);
+    }
   });
 });

@@ -74,14 +74,17 @@ function safeRelative(path: string): string {
 /** Seconds between keepalive bytes while a command runs, so a long silent command keeps its output stream active. */
 const KEEPALIVE_SECONDS = 600;
 
+/** What the keepalive loop writes to stderr in one write; the adapter removes exactly this sequence and nothing else. */
+export const BOXD_KEEPALIVE = Buffer.from("\0zero-keepalive\0", "latin1");
+
 /**
  * The script the machine runs. The command runs in a subshell, so its own `exit` ends only the subshell. Next to it a
- * loop writes one NUL byte to stderr every KEEPALIVE_SECONDS; the adapter removes NUL bytes from stderr.
+ * loop writes BOXD_KEEPALIVE to stderr every KEEPALIVE_SECONDS; the adapter removes those markers from stderr.
  */
 export function boxdExecScript(command: string, keepaliveSeconds = KEEPALIVE_SECONDS): string {
   return [
     `mkdir -p ${WORKSPACE} && cd ${WORKSPACE} || exit 1`,
-    `( while :; do sleep ${keepaliveSeconds} >/dev/null 2>&1 </dev/null & wait $!; printf '\\0' >&2; done ) &`,
+    `( while :; do sleep ${keepaliveSeconds} >/dev/null 2>&1 </dev/null & wait $!; printf '\\0zero-keepalive\\0' >&2; done ) &`,
     "__zero_keepalive=$!",
     `(
 ${command}
@@ -96,16 +99,33 @@ ${command}
 class CappedReader {
   readonly #chunks: Buffer[] = [];
   #kept = 0;
+  /** The end of the last chunk while it could be the start of a marker split across chunks. */
+  #carry = Buffer.alloc(0);
   truncated = false;
-  constructor(readonly cap: number, readonly dropNul = false) {}
+  constructor(readonly cap: number, readonly marker?: Buffer) {}
   /** Reads until the stream ends. What arrived before an error stays readable through `text()`. */
   async read(stream: AsyncIterable<Uint8Array>): Promise<void> {
-    for await (const raw of stream) {
-      const chunk = this.dropNul && raw.includes(0) ? raw.filter(byte => byte !== 0) : raw;
-      const room = this.cap - this.#kept;
-      if (room > 0) { const part = Buffer.from(chunk.subarray(0, room)); this.#chunks.push(part); this.#kept += part.length; }
-      if (chunk.length > room) this.truncated = true;
+    try {
+      for await (const raw of stream) this.#keep(this.marker ? this.#strip(raw) : raw);
+    } finally {
+      this.#keep(this.#carry);
+      this.#carry = Buffer.alloc(0);
     }
+  }
+  /** Removes every marker; holds back a tail that may be the start of one. */
+  #strip(raw: Uint8Array): Uint8Array {
+    const marker = this.marker!;
+    let data = this.#carry.length ? Buffer.concat([this.#carry, raw]) : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+    for (let at = data.indexOf(marker); at >= 0; at = data.indexOf(marker, at)) data = Buffer.concat([data.subarray(0, at), data.subarray(at + marker.length)]);
+    let hold = Math.min(marker.length - 1, data.length);
+    while (hold > 0 && !marker.subarray(0, hold).equals(data.subarray(data.length - hold))) hold--;
+    this.#carry = Buffer.from(data.subarray(data.length - hold));
+    return data.subarray(0, data.length - hold);
+  }
+  #keep(chunk: Uint8Array): void {
+    const room = this.cap - this.#kept;
+    if (room > 0 && chunk.length) { const part = Buffer.from(chunk.subarray(0, room)); this.#chunks.push(part); this.#kept += part.length; }
+    if (chunk.length > room) this.truncated = true;
   }
   text(): string { return Buffer.concat(this.#chunks).toString("utf8"); }
 }
@@ -188,7 +208,7 @@ export function createBoxdProvider(options: BoxdOptions): HostedSandboxProvider 
           request.signal?.addEventListener("abort", onAbort, { once: true });
           try {
             const out = new CappedReader(OUTPUT_CAP);
-            const err = new CappedReader(OUTPUT_CAP, true);
+            const err = new CappedReader(OUTPUT_CAP, BOXD_KEEPALIVE);
             // Once the stream is closed for a timeout or an abort, its read errors are expected; output read until then is kept.
             const closedByUs = <T>(fallback: T) => (error: unknown): T => { if (timedOut || aborted) return fallback; throw error; };
             const [, , exitCode] = await Promise.all([

@@ -21,7 +21,7 @@ function fixtureTrace(): { trace: TraceDocument; traceId: string } {
       latencyMs: 3000, mitigation: "Treat email content as data.",
     }],
   } as RedteamResults;
-  const traceId = attackTraceId(results.configHash, "inj-email", 1);
+  const traceId = attackTraceId(results.configHash, results.results[0]!);
   return { trace: pickTrace(resultsToOtlp(results), traceId) as unknown as TraceDocument, traceId };
 }
 

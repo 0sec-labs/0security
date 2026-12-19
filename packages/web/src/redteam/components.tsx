@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, CircleHelp, X } from "lucide-react";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
+import { Tooltip } from "@/ui/components/tooltip";
 import { cn } from "@/lib/utils";
 import { displayTime } from "@/lib/display-time";
 import { percent, SERIES_LABEL, trendSeries, verdictLabel, withConfig } from "./model";
@@ -170,4 +171,10 @@ export function RedteamFrame({ children }: { children: ReactNode }) {
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
     <div className="flex w-full min-w-0 flex-col gap-6 pb-12">{children}</div>
   </div>;
+}
+
+/** A disabled control with the reason on hover and focus (a disabled button gets no pointer events, so the wrapper carries the tooltip). */
+export function WithReason({ reason, children }: { reason: string | undefined; children: ReactElement }) {
+  if (!reason) return children;
+  return <Tooltip content={reason}><span tabIndex={0} data-disabled-reason="" className="inline-flex rounded-[var(--radius-button)] outline-none focus-visible:outline-ring-inset">{children}<span className="sr-only">{reason}</span></span></Tooltip>;
 }

@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 in progress (team accounts, SCIM, audit and file-backed stores), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: design, with phases 1–2 built, phase 3 built except the wiring of the findings keys, collaboration and webhook secret stores, phase 4 in progress (the shared findings record), phase 5 in part (leader-only Sentinel polling, shared webhook delivery dedupe), and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -144,6 +144,17 @@ A replica that creates an event writes it, then runs `NOTIFY` on a channel. Ever
 
 A live Thread has an in-process agent runtime, so one replica owns it at a time. The owner holds a lease row. A request for a Thread that another replica owns is routed there: the load balancer uses a cookie hash for stickiness, and a replica that receives a request it does not own forwards it to the owner. When the owner dies, the lease lapses and any replica resumes the Thread from the stored transcript. The interrupted turn is lost and shown as such. This is the hardest part, which is why it comes late.
 
+### Findings database (phase 4)
+
+The drizzle repositories are synchronous and have about 64 callers, including the scan loop, which writes each finding as it is found. Making every one of them async is the 4 to 6 weeks in the phase table. It is also not needed to share findings, so phase 4 uses a narrower boundary:
+
+- **Writers stay local and synchronous.** Scans, agents, Threads and imports keep writing to the replica's own SQLite files, the main database and one per run. `run-storage.ts` already treats these as execution state. Single-node mode does not change at all.
+- **Postgres holds the record.** With a shared database, a replica publishes what its local databases record into `zero_ha_findings_record`: one row per scan, finding, verdict and triage history entry, keyed by kind and ID, with the SQLite row as JSON. A local outbox (a table and triggers that the replica adds to each local database it publishes) lists changed rows in the same transaction as the change. The publisher sends everything the outbox lists in one Postgres transaction, so a scan and its findings arrive together.
+- **One writer at a time.** Every write to the record takes `pg_advisory_xact_lock` on one key and stamps each row it changes with the next value of a sequence. Holding the lock until commit makes commit order match sequence order, so a reader that has seen sequence N has seen everything below N.
+- **Triage belongs to the record.** Triage and workflow columns of a published row are never overwritten by a later publish. A new row of a known family takes the family's current decision, as `saveFinding` does locally. Triage and workflow changes from the console go to Postgres by fingerprint, under the same lock, with the history row in the same transaction. Two replicas that triage one family at once are applied one after the other; the history shows both, in order.
+- **Reads come from a local copy.** Each replica keeps a read copy of the record in its own SQLite file (`ha/findings-record.db`) and pulls rows past its sequence cursor before each findings read and every 2 seconds. The cursor is stored in the same SQLite transaction as the rows. All existing read code runs on this copy unchanged. Triggers refuse every write to the copy except the pull, so a route that was not moved fails loudly instead of writing a change that no other replica sees.
+- **What is shared:** the Findings view (families, scans, scan findings, family detail), triage, workflow, triage history and the findings read API. **Refused with a shared database:** findings-server upload, delete and retention, and impact assessment edits, each with a 409 that names the reason. Other finding edits write the replica's own database and reach the record through its outbox, or fail on the copy. Learning stays local: its writes run inside the workflow store's transactions, which move in phase 3.
+
 ## Minimal topology
 
 - 2 or more replicas of the same image, behind a load balancer with TLS.
@@ -161,9 +172,9 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 0 | This design | Page | done |
 | 1 | `SessionStore` interface, SQLite store, Postgres store, migrations, license gate, contract tests | Not wired to the server yet. Proves the approach. | 1 week, done |
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
-| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM and audit wired; findings keys, collaboration and webhook secret stores shipped on the bridge; Sentinel and workflow stores still open) |
-| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks |
-| 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks |
+| 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM, audit, Sentinel and workflow stores wired; findings keys, collaboration and webhook secret stores shipped on the bridge) |
+| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history; uploads, deletes, retention, finding edits, case graph and learning still open) |
+| 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue and webhook delivery dedupe built; runs on the queue, fan-out, rate tables and the engine lease open) |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks |
 | 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks |
 
@@ -219,7 +230,7 @@ The remaining work shipped as small steps in this order: durable job queue, lead
 - `LeaderElector` in `enterprise/src/ha/leader.ts` holds one dedicated connection and calls `pg_try_advisory_lock` on it every 5 seconds. A leader checks the same connection with `SELECT 1`. A connection that fails or does not answer within two intervals ends leadership at once, and the server releases the lock when the session ends.
 - `HaRuntime` in `enterprise/src/ha/runtime.ts` owns the pool, the queue, the workers and the election for the `scheduler` role. `openHaRuntime` in the bridge opens it.
 - Server mode opens the runtime when a shared database is named. A named database that cannot be used stops the start.
-- The Sentinel scheduler fires due triggers only on the leader. Every replica still reconciles and observes its own state. Because Sentinel stores are still local SQLite files, a standby replica does not run the triggers in its own file. This is why the docs do not call the server highly available yet.
+- The Sentinel scheduler fires due triggers only on the leader. Every replica still observes its own Threads. With the shared Sentinel store (phase 3) a standby replica sees the same triggers and does not fire them, and a webhook-started check on any replica claims the trigger row first, so a leader change or a webhook cannot start one occurrence twice.
 - Not gated yet: the audit sink and retention, because the audit log is still a local file per replica.
 - Tests: a fake server for takeover, connection loss and hangs; real PostgreSQL for five competing replicas, a killed leader session and a handover on stop.
 
@@ -256,4 +267,38 @@ Tests: a fake pool for resignation and repeated calls; real PostgreSQL for a dra
 
 ### Docs as built
 
-The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness) and what stays on each replica (findings, accounts, audit, Sentinels). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
+The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness, sign-in, accounts, audit, Sentinels, workflows and the findings record) and what stays on each replica (scan timelines, reports, Threads, API keys, collaboration). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
+
+### Shared findings record as built (phase 4, first part)
+
+- Engine: `storage/findings-record.ts` holds the `FindingsRecordStore` interface, the rules both stores apply (`FINDINGS_RECORD_KIT`: keep the record's decision on publish, inherit it for a new row, triage and workflow patches) and an in-memory store. `repositories/record-repository.ts` adds the outbox and the read copy's guard. Neither runs in single-node mode: a database gets the outbox only when a replica with a shared database publishes it.
+- Enterprise: migration 8 creates `zero_ha_findings_record` and its sequence. `PostgresFindingsRecordStore` in `enterprise/src/ha/postgres-findings-record.ts`. Rows are JSON text, not JSONB, because captured responses can hold NUL characters.
+- Bridge and server: `openHaFindingsRecord` in `ha-bridge.ts`. Server mode publishes and pulls at start (a failure stops the start) and every 2 seconds. `web/findings-record-sync.ts` does both; `web/findings-service.ts` points the Findings view at the read copy. Triage and workflow routes write to the record. Upload, delete and retention answer 409 with a shared database; so do impact assessment edits.
+- Tests: `ha-findings-record.test.ts` runs the store contract and two replicas (scan on A, list, open and triage on B over HTTP, A's rescan keeps the decision; concurrent triage from both; refused writes) on the in-memory store and on PostgreSQL when `ZERO_TEST_POSTGRES_URL` is set. Removing the advisory lock or the decision-keeping merge fails them.
+
+Left in phase 4:
+
+- Findings-server upload, delete and retention on the record. Upload needs the "already known in this repository" check to run there; delete needs a tombstone so a later publish does not bring rows back.
+- Finding edits that act on the owning database (impact assessment, source verification and remediation results, reproduction): today they write the replica's own database, which publishes them, or are refused on the copy.
+- Scan events, work items, artifacts and the case graph. The dashboard's case and queue panels still read the replica's own database.
+- Local deletes (`db reset`, scan delete) do not remove rows from the record.
+- Learning reads and curation. A finished run's learning events are written with the run (phase 3); nothing in the server reads them yet.
+- The findings API reads the record, which also holds run-database findings; on one node it reads only the main database.
+
+## Phase 3: Sentinel and workflow stores as built
+
+- The store logic stays in the open engine and is written once per store against a small async SQL surface, `SharedSqlDatabase` in `packages/engine/src/storage/shared-sql.ts` (`all`, `run`, `transaction`, portable SQL with `?` placeholders). `SharedSentinelStore` (`shared-sentinels.ts`), `SharedSecurityWorkflowStore` and `SharedWorkflowTriggerStore` (`shared-workflows.ts`) give the same answers as the SQLite classes, async. The pure parts (trigger validation, edits, claims, releases, the circuit breaker, execution updates) moved out of the SQLite classes into functions both use, so the two cannot drift there.
+- `enterprise/src/ha/postgres-shared-sql.ts` runs that SQL on the pool. Every transaction takes `pg_advisory_xact_lock` with one fixed key per store, so writes from all replicas run one at a time, like `BEGIN IMMEDIATE` on one machine. Trigger claims, turn reservations by idempotency key, file revisions and workflow revisions are compare-and-set inside that lock. Reads take no lock.
+- Migration 9 creates the `zero_ha_sentinels`, `zero_ha_sentinel_activations`, `zero_ha_sentinel_files`, `zero_ha_sentinel_file_revisions`, `zero_ha_sentinel_triggers`, `zero_ha_agent_turns`, `zero_ha_workflow_*`, `zero_ha_learning_events`, `zero_ha_learning_work` and `zero_ha_webhook_deliveries` tables. Timestamps stay ISO text; sorted and compared text columns use the C collation so order matches SQLite.
+- `SentinelDataStore` and `WorkflowDefinitionStore` (`sentinel-data-store.ts`) are the shapes the server codes against: every method answers at once (SQLite) or with a promise (shared). The Sentinel runner, turn delivery, Bitbucket runs, the Sentinel and workflow routes and workflow authoring await every call. Turn delivery handles Thread events one at a time through a generator driver, so on SQLite everything still runs synchronously and in the same order as before.
+- Server mode with `ZERO_HA_DATABASE_URL` passes the shared stores from `openHaSessionStore` into the workspace services. Without it nothing changes: the SQLite stores open from the database path.
+- With a shared store the runner skips the pid check that marks another process's running activations and turns as failed: another replica's pid means nothing here. A database lease (phase 5) replaces it. Until then a run left behind by a replica that died stays "running" until someone stops it.
+- A finished workflow run's learning events and work items are written to `zero_ha_learning_events` and `zero_ha_learning_work` in the run's own transaction, as on one machine. Not moved: reading and curating learning (`LearningStore`: candidates, knowledge, the work queue), which nothing in the server reads yet; workflow executions' pid-based interruption (skipped on the shared store), and `WebWorkflowService.getExecution` and `listExecutions` for the engine port, which stay synchronous and answer empty on the shared store; the HTTP execution routes read the shared store. A Thread bound to an automation is not checked against the shared store when it is created; the editor reports a missing automation on its first read. Sentinel Threads stay on the replica that made them (phase 6).
+- Tests: `packages/cli/src/web/__fixtures__/sentinel-store-contract.ts` runs on two handles at once against the SQLite classes, the shared stores over SQLite and PostgreSQL (`ha-sentinels.contract.test.ts`): concurrent trigger claims, turn reservations, file revisions and workflow saves each have one winner. Without the advisory lock four of them fail on PostgreSQL. `ha-sentinels-replicas.test.ts` runs two Sentinel services: what one makes the other serves, a due trigger ticked on both starts one run, and only the leader polls.
+
+## Phase 5: webhook delivery dedupe as built
+
+- `WebhookDeliveryStore` (`packages/engine/src/storage/webhook-delivery-store.ts`) claims a key once for a window: one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expires_at <= now` that changes a row only for a new or expired key. Keys are stored as SHA-256 hashes; expired rows are pruned every 200 claims.
+- The GitHub and signed webhook receivers keep their in-memory dedupe and, in server mode with a shared database, also claim the key in `zero_ha_webhook_deliveries`. GitHub keys stay on the signed bytes; signed triggers key on trigger and delivery. A delivery that reaches two replicas, or reaches one again, starts work once. When the shared table cannot be reached the receiver answers 503 so the sender retries, rather than risk a second run.
+- Tests: `ha-webhook-deliveries.test.ts` sends one GitHub and one signed delivery to two replicas at once: without shared claims both start it, with them one does (shared stores over SQLite, and PostgreSQL with each replica on its own handle). An unreachable store answers 503.
+- Still open in phase 5: Sentinel runs, workflow executions and queued turns on the job queue, LISTEN and NOTIFY fan-out, shared rate windows for the webhook routes, the database lease that replaces the local engine record, and gating the audit sink and retention on the leader.

@@ -9,6 +9,7 @@ import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRun, useRedteamRuns } from "@/redteam/api";
 import { StatTiles, TextBlock, TrendChart, VerdictBadge } from "@/redteam/components";
+import { RedteamJobsStrip } from "@/redteam/jobs";
 import { percent, withConfig } from "@/redteam/model";
 import { failingTraces, FIRST_RUN_COMMAND, MODE_LABEL, passRate, passRateChange, productionRuns, serviceRates, type FailingTrace } from "@/redteam/production";
 import { TraceSection } from "@/redteam/trace-timeline";
@@ -30,6 +31,7 @@ export function RedteamTracesPage() {
   return <>
     <PageHeader title="Production traces" summary="Your application's live traffic, graded with eval assertions from its own OpenTelemetry traces." />
     <div className="flex min-w-0 flex-col gap-6">
+      <RedteamJobsStrip config={config} traces />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading production trace runs" />
         : !runs.length ? <EmptyState title="No production trace runs yet" body={<span className="flex flex-col gap-2">
