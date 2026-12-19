@@ -23,9 +23,9 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | Use hosted attack generation | [login](#login) · [whoami](#whoami) · [logout](#logout) | [Data flow](/data-flow/#hosted-generation-on-by-default) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
 
-## The twenty-two commands
+## The twenty-three commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of twenty-two commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of twenty-three commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
 | `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
+| `0security verify` | Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers shipped with 0. It cannot model your code yet. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
 | `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |
@@ -64,7 +65,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the twenty-two commands.
+- `0security --help` lists the twenty-three commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -3726,6 +3727,40 @@ The command exits 0 when the signature and every file match, 1 when something do
 | `--pub <file>` | — | Public key (PEM) that matches the signing key (required) |
 | `--json` | — | Print the result as JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
+
+### verify
+
+Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) search for concrete counterexamples to security invariants, and the harness replays each one on the code it models. Distinct from `0security findings verify`. See the design note in `docs/design/formal-verify.md`.
+
+0 cannot model your own code yet. Pointed at a folder, `verify` checks nothing, says so and exits 2. `--demo` runs the bundled example cases, which model and replay against example handlers shipped with 0, not your code; the output is labelled as a demo, emits no findings and exits 0.
+
+```text
+0security verify [options] [target]
+```
+
+```bash
+0security verify --demo
+0security verify --demo --variant patched --json
+0security verify --check-solvers
+```
+
+Only counterexamples that replay count. A counterexample with a missing value or no replayable steps is a replay error, never filled in. UNSAT, timeout, UNKNOWN, missing solvers and spurious model mismatches never count. The Quint simulator samples random traces, so "no violation" from it is reported as `no-counterexample-found (sampled)`, not UNSAT. `quint verify` runs only when `ZERO_QUINT_VERIFY=1` is set, because Quint downloads Apalache from GitHub the first time it has no local copy. `--budget` bounds the whole run: each solver call gets at most the time left, and a solver and every process it started are stopped at its timeout.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `target` | No | Folder to verify. Not supported yet: 0 cannot model your code, so a folder is refused; use --demo |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--backend <name>` | `auto` | Solver backend: auto\|z3\|quint\|tlc\|apalache |
+| `--max-refinements <n>` | — | Max model-refinement iterations after spurious counterexamples (default 3) |
+| `--timeout <ms>` | — | Per-query solver timeout in milliseconds (default 15000) |
+| `--budget <ms>` | — | Wall-clock budget for the whole run in milliseconds (default 300000) |
+| `--demo` | — | Run the bundled example cases against example handlers shipped with 0 (not your code); no findings, exit 0 |
+| `--cases <ids>` | — | With --demo: comma-separated case ids to run |
+| `--variant <name>` | — | With --demo: vulnerable\|patched example handlers (default vulnerable) |
+| `--check-solvers` | — | Probe installed solvers (z3, quint, tlc, apalache) and exit |
+| `--json` | — | Print the full report as JSON |
 
 ### findings
 

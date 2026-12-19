@@ -262,6 +262,45 @@ export type { ExecutedPocConfig, ExecutedPocRuntime } from "./executed-poc/index
 export { reproduceFinding } from "./reproduction/index.js";
 export type { ReproduceInput } from "./reproduction/index.js";
 
+// Refutation-first formal verification (Z3 SMT + Quint/TLC/Apalache + replay gate).
+export {
+  probeAllSolvers,
+  probeSolver,
+  pickBackend,
+  resolveSolverBinary,
+  Z3Backend,
+  QuintBackend,
+  TlcBackend,
+  ApalacheBackend,
+  SolverRegistry,
+  runFormalVerify,
+  BUILTIN_FORMAL_CASES,
+  formalCasesById,
+  loadFormalTarget,
+  FormalTargetUnsupportedError,
+  FORMAL_TARGET_UNSUPPORTED_MESSAGE,
+  findingFromFormalEvidence,
+  tenantIsolationSmt,
+  jwtMiddlewareSmt,
+  billingArithmeticSmt,
+  pathTraversalSmt,
+  parseZ3Output,
+  parseStateMachineOutput,
+  DEFAULT_MAX_REFINEMENTS,
+} from "./formal-verify/index.js";
+export type {
+  SolverBackend,
+  SolverProbe,
+  SolverQuery,
+  SolverResult,
+  FormalCase,
+  FormalCaseResult,
+  FormalVerifyOptions,
+  FormalVerifyReport,
+  ReplayFn,
+  LoadedFormalTarget,
+} from "./formal-verify/index.js";
+
 // ── Interactive operator console: unified conversational front-end that drives
 // the full tool registry through the real ToolExecutor + PiAiRuntime. ──
 export { configureSubagentLimits, subagentBatchLimit, subagentConcurrency, subagentDepthLimit, SUBAGENT_LIMIT_DEFAULTS } from "./agent/subagent-limits.js";
