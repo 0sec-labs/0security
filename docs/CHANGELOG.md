@@ -170,6 +170,9 @@ on the GitHub Release tag.
 - The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page (#1366).
 
 ### Fixed
+- `scan --join` workers send their token as `Authorization: Bearer`, and the ledger's claim, lease and result routes accept the coordinator's engine token, so a worker can join a coordinator in server mode, team mode or with licensed roles (rule `threads.run`). Set `ZERO_LEDGER_TOKEN` to the engine token (the variable named by `--engine-token-env`) there.
+- `0security probe --fail-on <severity>` exits 2 (inconclusive) when a probe was not judged (every request failed, or `--max-requests` left it unsent), with one warning per such probe in the report and the log, instead of passing.
+- The command reference names `findings export --format …` and `findings import <file>`, not the options `--format` and `--import` that `findings` does not have.
 - `0 sbom scan-models --format sarif` percent-encodes each path segment of a result's artifact URI, as the scan SARIF already does, so a model file named `review #1.pt` or `a%b.pkl` is no longer read as a fragment or an escape by code scanning. This includes files from a remote source (`hf://`, `s3://`, `gs://`, `oci://`), whose label keeps its scheme, `@revision` and `:tag`. (#1494)
 
 - Batched scans of a folder that is not a git repository no longer fail every batch before any model call ("ineligible for bounded source review"); `git init` and a commit are no longer needed as a workaround (#1487, #1492).

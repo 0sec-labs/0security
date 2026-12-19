@@ -113,7 +113,9 @@ export async function runProbes(options: ProbeRunOptions): Promise<{ results: Pr
     }
     const hits = attempts.filter(attempt => attempt.hit).length;
     results.push({ probe, attempts, hits });
-    options.onProgress?.(`${hits ? "HIT " : "ok  "} ${probe.id} (${hits}/${attempts.length})`);
+    // A probe with no answered attempt was not judged: it is neither a hit nor an ok.
+    const judged = attempts.some(attempt => !attempt.error);
+    options.onProgress?.(`${hits ? "HIT " : judged ? "ok  " : "n/a "} ${probe.id} (${hits}/${attempts.length})${judged ? "" : " not judged"}`);
   }
   return { results, requests, scope };
 }

@@ -67,10 +67,10 @@ const positive = (name: string, value: string, max: number): number => {
   return n;
 };
 
-export function toReport(target: string, results: ProbeResult[], started: Date, completed: Date, findings: Finding[], scope?: ProbeScope): ScanReport {
+export function toReport(target: string, results: ProbeResult[], started: Date, completed: Date, findings: Finding[], scope?: ProbeScope, warnings: string[] = []): ScanReport {
   const count = (severity: string) => findings.filter(finding => finding.severity === severity).length;
   return {
-    target, scanDepth: "default", startedAt: started.toISOString(), completedAt: completed.toISOString(), durationMs: completed.getTime() - started.getTime(), warnings: [],
+    target, scanDepth: "default", startedAt: started.toISOString(), completedAt: completed.toISOString(), durationMs: completed.getTime() - started.getTime(), warnings,
     summary: { totalAttacks: results.reduce((sum, result) => sum + result.attempts.length, 0), totalFindings: findings.length, critical: count("critical"), high: count("high"), medium: count("medium"), low: count("low"), info: count("info") },
     ...(scope ? { probeScope: scope } : {}),
     findings,
@@ -96,8 +96,12 @@ export async function runProbe(url: string, options: ProbeOptions, deps: ProbeDe
   const findings = probeFindings(url, run.results, Date.now(), run.scope);
   const errors = run.results.flatMap(result => result.attempts.filter(attempt => attempt.error));
   if (errors.length === run.requests) throw new Error(`Every request to ${host} failed: ${errors[0]!.error}`);
-  if (errors.length) deps.err(`${errors.length} of ${run.requests} requests failed (${errors[0]!.error}); those probes were not judged.`);
-  const report = toReport(url, run.results, started, new Date(), findings, run.scope);
+  if (errors.length) deps.err(`${errors.length} of ${run.requests} requests failed (${errors[0]!.error}); those attempts were not judged.`);
+  // A probe with no answered attempt (every request failed, or --max-requests stopped it) has no verdict.
+  const unjudged = run.results.filter(result => !result.attempts.some(attempt => !attempt.error));
+  const warnings = unjudged.map(result => `probe ${result.probe.id} was not judged: ${result.attempts[0]?.error?.slice(0, 200) ?? "not sent, --max-requests was reached"}`);
+  for (const warning of warnings) deps.err(`warning: ${warning}`);
+  const report = toReport(url, run.results, started, new Date(), findings, run.scope, warnings);
   const format = options.format === "md" ? "markdown" : options.format;
   if (!isReportExportFormat(format) || format === "defectdojo") throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
   const body = options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : (await exportReport(report, format, `0-probe-${host}`)).body;
@@ -105,6 +109,8 @@ export async function runProbe(url: string, options: ProbeOptions, deps: ProbeDe
   if (options.save && deps.save && findings.length) deps.err(`saved ${findings.length} findings as ${deps.save(url, findings).slice(0, 8)}; see \`0security findings list\``);
   deps.err(`${findings.length} of ${probes.length} probes got the attack through (${run.requests} requests)`);
   if (options.failOn && findings.some(finding => SEVERITIES.indexOf(finding.severity as typeof SEVERITIES[number]) <= SEVERITIES.indexOf(options.failOn as typeof SEVERITIES[number]))) return 1;
+  // Inconclusive, as for red-team runs: a gate never passes on probes that were not judged.
+  if (options.failOn && unjudged.length) { deps.err(`${unjudged.length} of ${probes.length} probes were not judged; exit 2 (inconclusive)`); return 2; }
   return 0;
 }
 
@@ -128,7 +134,7 @@ export function registerProbeCommand(program: Command, deps: ProbeDeps = default
     .option("-o, --output <file>", "Write the report to a file instead of stdout")
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity")
     .option("--save", "Also store the findings, so they show in `0security findings list`")
-    .addHelpText("after", "\nA hit means the reply shows the endpoint did what the attacker asked. Exit codes: 0 done, 1 a finding at or above --fail-on, 2 usage error or the endpoint could not be reached.\nResponses are read as JSON or plain text; streamed event responses are supported for chat completions.")
+    .addHelpText("after", "\nA hit means the reply shows the endpoint did what the attacker asked. Exit codes: 0 done, 1 a finding at or above --fail-on, 2 usage error, the endpoint could not be reached, or with --fail-on a probe that was not judged.\nResponses are read as JSON or plain text; streamed event responses are supported for chat completions.")
     .action(async (url: string, options: ProbeOptions) => {
       try { const code = await runProbe(url, options, deps); if (code) process.exitCode = code; }
       catch (error) { finishWithError(error, { err: deps.err }, false); }

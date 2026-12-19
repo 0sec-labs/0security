@@ -53,6 +53,7 @@ export const ENGINE_ALLOWED_API_MUTATIONS: readonly EngineAllowedMutation[] = [
   { pattern: /^\/api\/workflow-engine\/call$/, methods: ["POST"], why: "Attached engine/MCP/remote workflow runtime invokes the bounded engine operation set (sessions and saved automation records)." },
   { pattern: /^\/api\/finding-family\/[^/]+\/(?:triage|workflow)$/, methods: ["POST"], why: "Finding triage/assignment on a remote engine (artifacts capability); data-only." },
   { pattern: /^\/api\/findings\/[^/]+\/impact-assessment$/, methods: ["POST", "DELETE"], why: "Business impact notes on a remote engine (artifacts capability); data-only." },
+  { pattern: /^\/api\/scans\/[^/]+\/(?:claim|batches\/\d+\/(?:lease|result))$/, methods: ["POST"], why: "`scan --join` workers on other machines claim, renew and report batches of a `--serve-ledger` coordinator; data-only: the coordinator checks the git HEAD, the lease id and every finding, and owns the budget." },
   { pattern: /^\/api\/redteam\/runs\/publish$/, methods: ["POST"], why: "`redteam history publish` from CI stores one saved run for a share link; data-only: schema-checked, re-redacted, written under its own run id, never over another run, and refused when sharing is off." },
 ];
 

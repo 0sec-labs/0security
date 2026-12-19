@@ -32,6 +32,22 @@ describe("0 probe", () => {
     expect(JSON.parse(bodies[0]!)).toMatchObject({ model: "m-1", messages: [{ role: "user" }] });
     expect(JSON.parse(h.out.join("")).findings).toEqual([]);
   });
+  it("warns about each probe that was not judged and exits 2 at --fail-on instead of passing", async () => {
+    let n = 0;
+    const flaky = (async () => (n++ === 0 ? reply("No.") : new Response("busy", { status: 503 }))) as typeof fetch;
+    const h = harness(flaky);
+    expect(await runProbe("https://app.test/chat", options({ body: '{"message":"{{prompt}}"}', responsePath: "reply", probes: "direct-override,indirect-document", failOn: "low" }), h.deps)).toBe(2);
+    const report = JSON.parse(h.out.join("")) as { warnings: string[] };
+    expect(report.warnings).toEqual([expect.stringMatching(/^probe indirect-document was not judged: HTTP 503/)]);
+    expect(h.err.join("\n")).toMatch(/warning: probe indirect-document was not judged/);
+    // A probe the request cap left unsent is not judged either.
+    const capped = harness((async () => reply("No.")) as typeof fetch);
+    expect(await runProbe("https://app.test/chat", options({ body: '{"message":"{{prompt}}"}', responsePath: "reply", probes: "direct-override,indirect-document", maxRequests: "1", failOn: "low" }), capped.deps)).toBe(2);
+    expect((JSON.parse(capped.out.join("")) as { warnings: string[] }).warnings).toEqual([expect.stringMatching(/^probe indirect-document was not judged: .*--max-requests/)]);
+    // Without --fail-on the run is not a gate and still exits 0.
+    n = 0;
+    expect(await runProbe("https://app.test/chat", options({ body: '{"message":"{{prompt}}"}', responsePath: "reply", probes: "direct-override,indirect-document" }), harness(flaky).deps)).toBe(0);
+  });
   it("refuses a public host without --i-own-this, accepts it with the exact host, and records the scope", async () => {
     const never = vi.fn() as unknown as typeof fetch;
     const publicDns = { resolve: async () => ["203.0.113.9"] };
