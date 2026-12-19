@@ -1328,6 +1328,147 @@ impl_rule! {
 
 pub struct NoPathTraversal;
 
+/// Collect the dynamic variable identifiers referenced inside a JS path expression
+/// (skipping static string literals, `__dirname`, `__filename`, and `path.basename(...)`).
+/// Returns `None` if the expression contains a non-identifier dynamic sub-expression
+/// (e.g. an unguarded function call or member access) that cannot be verified by a
+/// simple variable guard.
+fn collect_path_dynamic_idents<'a>(
+    node: tree_sitter::Node<'a>,
+    src: &'a str,
+    out: &mut Vec<&'a str>,
+) -> bool {
+    match node.kind() {
+        "string" | "number" | "template_fragment" | "string_fragment" => true,
+        "identifier" => {
+            let name = &src[node.byte_range()];
+            if name != "__dirname" && name != "__filename" {
+                out.push(name);
+            }
+            true
+        }
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|inner| collect_path_dynamic_idents(inner, src, out)),
+        "binary_expression" => {
+            let l = node.child_by_field_name("left");
+            let r = node.child_by_field_name("right");
+            matches!((l, r), (Some(l), Some(r))
+                if collect_path_dynamic_idents(l, src, out)
+                    && collect_path_dynamic_idents(r, src, out))
+        }
+        "template_string" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "template_substitution" {
+                    let Some(expr) = child.named_child(0) else {
+                        return false;
+                    };
+                    if !collect_path_dynamic_idents(expr, src, out) {
+                        return false;
+                    }
+                }
+            }
+            true
+        }
+        "call_expression" => {
+            let Some(func) = node.child_by_field_name("function") else {
+                return false;
+            };
+            let ft = &src[func.byte_range()];
+            if ft == "path.basename" || ft.ends_with(".basename") {
+                return true;
+            }
+            if ft == "path.join" || ft == "path.resolve" {
+                let Some(args) = node.child_by_field_name("arguments") else {
+                    return false;
+                };
+                let mut c = args.walk();
+                return args
+                    .named_children(&mut c)
+                    .all(|arg| collect_path_dynamic_idents(arg, src, out));
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// True when a condition expression rejects path separators (`/`, `\\`, or `..`)
+/// on the given identifier `ident` (e.g. `!file.includes('/')`,
+/// `file.indexOf('/') === -1`, `!file.includes('..')`).
+fn condition_blocks_traversal(cond: tree_sitter::Node, src: &str, ident: &str) -> bool {
+    let text = src[cond.byte_range()].trim();
+    // Unwrap parenthesized condition
+    let inner = text
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(text)
+        .trim();
+
+    // Check negated includes: `!ident.includes('/')`, `!ident.includes("/")`, `!ident.includes('..')`
+    for sep in ["'/'", "\"/\"", "'..'", "\"..\"", "'\\\\'", "\"'\\\\'\""] {
+        let neg_includes = format!("!{ident}.includes({sep})");
+        if inner.contains(&neg_includes) {
+            return true;
+        }
+        let idx_neg = format!("{ident}.indexOf({sep}) === -1");
+        let idx_neg2 = format!("{ident}.indexOf({sep}) == -1");
+        let idx_lt = format!("{ident}.indexOf({sep}) < 0");
+        if inner.contains(&idx_neg) || inner.contains(&idx_neg2) || inner.contains(&idx_lt) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `sink_node` sits inside the `consequence` branch of an enclosing
+/// `if_statement` in the same function that explicitly guards every dynamic
+/// identifier in `path_arg` against path separators.
+fn path_arg_is_guarded(
+    sink_node: tree_sitter::Node,
+    path_arg: tree_sitter::Node,
+    src: &str,
+) -> bool {
+    let mut idents = Vec::new();
+    if !collect_path_dynamic_idents(path_arg, src, &mut idents) {
+        return false;
+    }
+    if idents.is_empty() {
+        // E.g. path.join(__dirname, path.basename(x)) — no unguarded dynamic idents.
+        return true;
+    }
+    // Every dynamic identifier must be guarded by an enclosing if-consequence in the same function.
+    idents.iter().all(|ident| {
+        let mut cur = sink_node;
+        while let Some(parent) = cur.parent() {
+            if matches!(
+                parent.kind(),
+                "function_declaration"
+                    | "function_expression"
+                    | "arrow_function"
+                    | "method_definition"
+            ) {
+                break;
+            }
+            if parent.kind() == "if_statement" {
+                let in_consequence = parent
+                    .child_by_field_name("consequence")
+                    .is_some_and(|c| c.start_byte() <= sink_node.start_byte() && sink_node.end_byte() <= c.end_byte());
+                if in_consequence {
+                    if let Some(cond) = parent.child_by_field_name("condition") {
+                        if condition_blocks_traversal(cond, src, ident) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            cur = parent;
+        }
+        false
+    })
+}
+
 impl_rule! {
     NoPathTraversal,
     id = "js/no-path-traversal",
@@ -1367,7 +1508,9 @@ impl_rule! {
                             if let Some(first_arg) = args.named_child(0) {
                                 // Flag if path argument uses concatenation or template
                                 let kind = first_arg.kind();
-                                if kind == "binary_expression" || kind == "template_string" {
+                                if (kind == "binary_expression" || kind == "template_string")
+                                    && !path_arg_is_guarded(node, first_arg, src)
+                                {
                                     findings.push(make_finding(
                                         _self.id(),
                                         _self.severity(),
@@ -1384,7 +1527,11 @@ impl_rule! {
                         }
                     }
 
-                    if func_name == "sendFile" || func_name == "download" {
+                    // Express/Koa/Fastify response methods are member calls (e.g. res.sendFile, res.download),
+                    // not bare HTTP helper functions like download(url).
+                    if func.kind() == "member_expression"
+                        && (func_name == "sendFile" || func_name == "download")
+                    {
                         if let Some(args) = node.child_by_field_name("arguments") {
                             if let Some(first_arg) = args.named_child(0) {
                                 let is_dynamic = match first_arg.kind() {
@@ -1419,7 +1566,7 @@ impl_rule! {
                                     | "subscript_expression" => true,
                                     _ => false,
                                 };
-                                if is_dynamic {
+                                if is_dynamic && !path_arg_is_guarded(node, first_arg, src) {
                                     findings.push(make_finding(
                                         _self.id(),
                                         _self.severity(),
