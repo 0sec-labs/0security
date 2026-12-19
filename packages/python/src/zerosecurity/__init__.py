@@ -26,6 +26,7 @@ from .results import (
     ZeroSecurityError,
 )
 from .targets import FunctionTarget, TargetsInput
+from .verifiers import verifier
 
 __version__ = "0.49.0"
 
@@ -59,6 +60,7 @@ __all__ = [
     "judge",
     "run_evals",
     "run_redteam",
+    "verifier",
 ]
 
 _default: Client | None = None

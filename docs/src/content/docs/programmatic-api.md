@@ -9,6 +9,7 @@ description: Run prompt evals and red-team configs, and grade replies with a jud
 | --- | --- | --- |
 | `runEvals(options)` | `0 redteam evals --config` | the `0.redteam.eval.v1` results, with `exitCode` |
 | `runRedteam(options)` | `0 redteam run --config` | the `0-redteam-results/1` results, with `exitCode` |
+| `verifier(name, file, options?)` | a named script check | An assertion for a case or template |
 | `judge(reply, rubric, options)` | one model-graded check | a verdict: `pass`, `score`, `reason` |
 | `loadConfig(config)` | reading and checking a `redteam.yaml` | the parsed config |
 | `similarity(text, expected, options?)` | the `similar` assertion | `{ score, mode }` |
@@ -32,6 +33,36 @@ import { runEvals, runRedteam, judge, loadConfig } from "0security/api";
 ```
 
 Types come with the package (`api/index.d.ts`); TypeScript picks them up with `moduleResolution` set to `node16`, `nodenext` or `bundler`.
+
+## Register a verifier
+
+Use `verifier` to give a [script assertion](/custom-scripts/#a-script-assertion) a metric name. It builds plain config without importing the file. The existing worker loads the function at evaluation time under the same isolation rules as the CLI.
+
+From a checkout of this repo, use the [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) with a local build of the API.
+
+```js
+import { runEvals, verifier } from "0security/api";
+
+const labels = verifier("coverage", "labels.mjs", {
+  function: "coverage",
+  config: { required: ["shipping", "billing"] },
+});
+
+const results = await runEvals({
+  baseDir: "examples/custom-verifiers",
+  config: {
+    purpose: "Ticket labels",
+    evals: {
+      prompts: [{ id: "labels", template: "Label {{ticket}}" }],
+      cases: [{ id: "partial", vars: { ticket: "Shipping and billing" }, assert: [labels] }],
+    },
+  },
+  targets: [{ name: "fixture", send: () => "shipping" }],
+});
+console.log(results.cells[0].assertions[0]); // metric coverage, score 0.5, status pass
+```
+
+The default function is `check` and the default threshold is 0.5. Use an identifier such as `label_coverage` for the name. TypeScript authors can use `VerifierFunction<Config>` to type the implementation. Compile it to JavaScript before registering the file. For reuse across cases, put the returned assertion in [assertionTemplates](/prompt-evals/#assertion-templates).
 
 ## Run prompt evals
 

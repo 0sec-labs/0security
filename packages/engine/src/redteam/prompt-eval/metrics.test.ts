@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, validateConfig } from "../config/index.js";
-import type { AssertionResult } from "./assertions.js";
+import { normalizeScriptAssertion } from "../script-worker/host.js";
+import { caseScore, combine, type AssertionResult } from "./assertions.js";
 import { evaluateFormula, parseFormula, summarizeMetrics, validateDerivedMetrics } from "./metrics.js";
 import { buildResults, renderEvalMarkdown, renderEvalText } from "./report.js";
 import { renderEvalHtml } from "./report-html.js";
 import { runEvals, type EvalCell } from "./run.js";
 import { validateEvals } from "./schema.js";
+
+it("counts the verdict of a negated verifier instead of the original score", () => {
+  const check: AssertionResult = { type: "not-script", status: "pass", detail: "negated", score: 0.1 };
+  expect(caseScore([check])).toBe(1);
+  expect(combine([check], 0.9)).toBe("pass");
+});
 
 const base = { purpose: "A classifier", targets: [{ name: "a", kind: "chat", endpointEnv: "E", modelEnv: "M" }] };
 const problemsOf = (evals: unknown): string => { try { validateConfig({ ...base, evals }); return ""; } catch (error) { return (error as ConfigError).problems.join("\n"); } };
@@ -111,6 +118,25 @@ describe("summarizeMetrics", () => {
 });
 
 describe("metrics end to end", () => {
+  it("averages script scores separately from pass rates and counts negated verdicts as binary", async () => {
+    const problems: string[] = [];
+    const evals = validateEvals({
+      prompts: [{ id: "p", template: "Route" }],
+      cases: ["a", "b"].map(id => ({ id, assert: [
+        { type: "script", file: "check.py", metric: "quality" },
+        { type: "not-script", file: "check.py", metric: "inverse" },
+      ] })),
+    }, problems)!;
+    expect(problems).toEqual([]);
+    const { cells } = await runEvals({
+      evals, targets: [{ name: "bot", kind: "chat", send: async () => ({ ok: true, reply: "billing" }) }],
+      script: async (_spec, _reply, context) => normalizeScriptAssertion(context.case === "a" ? 0.75 : { score: 0.5, pass: false }, 0.5),
+    });
+    expect(summarizeMetrics(cells, ["bot"])!.groups[0]!.named).toMatchObject({
+      quality: { mean: 0.625, passRate: 0.5 },
+      inverse: { mean: 0.5, passRate: 0.5 },
+    });
+  });
   it("tags results from a run and shows them in JSON, text, markdown and HTML", async () => {
     const problems: string[] = [];
     const evals = validateEvals({
@@ -136,6 +162,8 @@ describe("metrics end to end", () => {
     const html = renderEvalHtml(results);
     expect(html).toContain("<h2>Metrics</h2>");
     expect(html).toContain("<td>accuracy</td>");
+    expect(html).toContain("accuracy (contains)");
+    expect(renderEvalMarkdown(results)).toContain("accuracy (contains)");
     expect(html).toContain("pct = accuracy * 100");
   });
   it("leaves results without metrics unchanged", () => {

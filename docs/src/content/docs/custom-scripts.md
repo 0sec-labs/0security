@@ -63,6 +63,12 @@ export function check(output, context) {
 
 Anything else, a function that raises, a timeout, or a crash makes the cell **inconclusive**, never a pass. Keys: `file` (`.py`, `.js`, `.mjs` or `.cjs`) or `value` (below), `function` (default `check`, files only), `language` (inline only), `config`, `threshold`, `python`, `env`, `workers`, `timeoutSeconds`.
 
+### Named verifiers
+
+Register the same check in [Python](/python/#register-a-verifier), [TypeScript](/programmatic-api/#register-a-verifier) or [YAML templates](/prompt-evals/#assertion-templates). The [offline example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) contains working Python and JavaScript files.
+
+Give the assertion a `metric` name to see both mean score and pass rate. Return scores between 0 and 1 to preserve partial credit. A check scoring 0.5 at a threshold of 0.5 passes with a score of 0.5. An explicit `pass` decides the verdict even if the score disagrees. A negated check counts its verdict as 0 or 1. Invalid results and exceptions are inconclusive.
+
 ### Inline checks
 
 For a one-liner, put the code in `value` instead of a file. `language` is `javascript` (the default) or `python`. The code sees `output` and `context`:

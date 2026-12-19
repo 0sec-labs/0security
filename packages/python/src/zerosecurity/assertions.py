@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 
 from .client import Check, Client
@@ -21,12 +22,14 @@ def format_failure(result: CheckResult) -> str:
         parts = [f"{len(failed)} failed"] + ([f"{len(unknown)} inconclusive"] if unknown else [])
         head = f"0security: the reply did not pass ({', '.join(parts)} of {total} checks)"
     lines = [head]
-    width = max((len(a.type) for a in result.assertions), default=0)
+    width = max((len(a.metric or a.type) for a in result.assertions), default=0)
     for assertion in result.assertions:
         if assertion.status == "pass":
             continue
         score = f" (score {assertion.score:.2f})" if assertion.score is not None else ""
-        lines.append(f"  {assertion.status.upper():<12} {assertion.type:<{width}}  {assertion.detail}{score}")
+        lines.append(
+            f"  {assertion.status.upper():<12} {assertion.metric or assertion.type:<{width}}  {assertion.detail}{score}"
+        )
     if result.note:
         lines.append(f"  note: {result.note}")
     if unknown or result.status == "inconclusive":
@@ -44,6 +47,7 @@ def assert_eval(
     *,
     vars: Mapping[str, str] | None = None,
     client: Client | None = None,
+    base_dir: str | os.PathLike[str] | None = None,
 ) -> CheckResult:
     """Grades ``reply`` with ``checks`` (see :meth:`Client.check`) and raises ``AssertionError`` unless every check
     passed. An inconclusive check (no judge configured, an unreachable judge) fails the assertion too. Returns the
@@ -51,7 +55,9 @@ def assert_eval(
     __tracebackhide__ = True
     from . import default_client
 
-    result = (client or default_client()).check(reply, checks, input=input, context=context, vars=vars)
+    result = (client or default_client()).check(
+        reply, checks, input=input, context=context, vars=vars, base_dir=base_dir
+    )
     if result.status != "pass":
         raise AssertionError(format_failure(result))
     return result
