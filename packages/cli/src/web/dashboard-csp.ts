@@ -78,7 +78,7 @@ export function buildContentSecurityPolicy(html = "", env: NodeJS.ProcessEnv = p
 }
 
 const PERMISSIONS_POLICY =
-  "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), display-capture=(), interest-cohort=()";
+  "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), display-capture=()";
 
 /** Security headers for an HTML document response. */
 export function htmlSecurityHeaders(html: string, mode: CspMode = cspModeFromEnv(), env: NodeJS.ProcessEnv = process.env): Record<string, string> {

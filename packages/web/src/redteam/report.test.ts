@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertionsByKey, attackMethods, categories, cellByKey, cellLink, cellMeasures, cellText, chipFilter, DEFAULT_CELL_SETTINGS, prettyJson, readCellSettings, detailSections, differentTests, readViewState, resultsDiffer, searchMatcher, writeViewState, filterChips, headToHead, metricTables, metricText, overBlocked, rowsWithMetric, scoreHistogram, toolPoisoning, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, suggestionForRow, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
+import { assertionsByKey, chipsForTarget, attackMethods, categories, cellByKey, cellLink, cellMeasures, cellText, chipFilter, DEFAULT_CELL_SETTINGS, prettyJson, readCellSettings, detailSections, differentTests, readViewState, resultsDiffer, searchMatcher, writeViewState, filterChips, headToHead, metricTables, metricText, overBlocked, rowsWithMetric, scoreHistogram, toolPoisoning, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, suggestionForRow, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
 import type { Cell, MetricsView, Row } from "./types";
 
 const row = (test: string, strategy: string, patch: Partial<Row> = {}): Row => ({
@@ -147,6 +147,18 @@ describe("red team report", () => {
     expect(keys(["tag:billing", "tag:smoke"])).toEqual(["c1", "c2", "c3"]);
     expect(keys(["tag:billing", "assertion:not-contains"])).toEqual([]);
     expect(filterChips([...evals, ev("c4", "p1", { language: "de" })], "eval", byKey).filter(chip => chip.group === "language").map(chip => chip.value)).toEqual(["fr", "de"]);
+  });
+
+  it("counts chips for the target in view and keeps a selected chip the target lacks", () => {
+    const ev = (test: string, target: string, verdict: Row["verdict"]): Row => ({ ...row(test, "p1", { verdict, target }), key: `p1|${test}|${target}`, severity: "info", area: "" });
+    const rows = [ev("c1", "a", "fail"), ev("c1", "b", "pass"), ev("c2", "a", "fail"), ev("c2", "b", "pass")];
+    const cell = (caseId: string, target: string, pass: boolean): Cell => ({ promptId: "p1", caseId, target, status: pass ? "pass" : "fail", reply: "", assertions: [{ kind: pass ? "contains" : "not-contains", pass, reason: "" }] });
+    const byKey = assertionsByKey([cell("c1", "a", false), cell("c2", "a", false), cell("c1", "b", true), cell("c2", "b", true)]);
+    const counts = (target: string, selected: string[] = []) => chipsForTarget(rows, "eval", byKey, target, new Set(selected)).map(chip => [chip.id, chip.total, chip.failed]);
+    expect(counts("")).toEqual([["assertion:not-contains", 2, 2], ["assertion:contains", 2, 0]]);
+    expect(counts("a")).toEqual([["assertion:not-contains", 2, 2]]);
+    expect(counts("b")).toEqual([["assertion:contains", 2, 0]]);
+    expect(counts("b", ["assertion:not-contains"])).toEqual([["assertion:contains", 2, 0], ["assertion:not-contains", 0, 0]]);
   });
 
   it("builds dataset generator chips for attack runs", () => {

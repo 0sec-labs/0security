@@ -10,12 +10,13 @@
  * run-id pattern, from `.redteam/runs` next to the config, and nothing is ever served by path. Run content is untrusted: the
  * store clips it, removes control characters and masks credentials, and every answer is JSON or a download.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { burpPayloads, ConfigError, labelRowsFromAttack, labelRowsFromEval, renderLabelsCsv, renderLabelsYaml, estimateRun, newCanary, samplePayload, dpoRowsFromEval, evalResultsToOtlp, evalResultsToSuites, parseConfigText, pickTrace, renderDpo, renderEvalOtlp, parseResults, planRunsStrategyOn, planTests, plannedCount, resultsToOtlp, type OtlpTraces, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults, deleteRun, HistoryError, importRun, isProductionResults, productionTrace, MAX_RUN_BYTES, LabelError, labelRun, nodeHistoryFs } from "@0/engine";
+import { burpPayloads, ConfigError, labelRowsFromAttack, labelRowsFromEval, renderLabelsCsv, renderLabelsYaml, estimateRun, newCanary, samplePayload, dpoRowsFromEval, evalResultsToOtlp, evalResultsToSuites, parseConfigText, pickTrace, renderDpo, renderEvalOtlp, parseResults, planRunsStrategyOn, planTests, plannedCount, resultsToOtlp, type OtlpTraces, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults, deleteRun, HistoryError, importRun, isProductionResults, productionTrace, MAX_RUN_BYTES, LabelError, labelRun, nodeHistoryFs, EVAL_RESULTS_SCHEMA, RESULTS_SCHEMA, redactDeep } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
-import { compareRuns, listRuns, loadRun, rawResults, RUN_ID, runLabels, type RunView } from "./redteam-store.js";
+import { compareRuns, LIMITS, listRuns, loadRun, rawResults, RUN_ID, runLabels, type RunView } from "./redteam-store.js";
 import { redact } from "../commands/redteam-run.js";
 import { MAX_PUBLISH_BYTES, publishRun, PublishError, runPagePath, SHARING_ENV, sharingEnabled } from "./redteam-publish.js";
 import { loadReviews, ReviewFileError, reviewsCsv } from "./redteam-reviews.js";
@@ -226,6 +227,42 @@ export async function setupSample(body: Record<string, unknown>, context: Pick<R
 
 const defaultWrite = (path: string, text: string, exclusive: boolean): void => writeFileSync(path, text, { mode: 0o644, flag: exclusive ? "wx" : "w" });
 
+/**
+ * The saved run an uploaded `redteam run`/`redteam evals` results file already is, newest first; undefined for anything else (a run
+ * export is matched by its own id by importRun). Files are compared by a SHA-256 of what identifies one run: the schema, config hash,
+ * start and end time and the number of results. The run store keeps some run facts apart from the results (isolation), so the whole
+ * text of a saved run's results can differ from the file the run wrote. A file without a start time is compared by its whole content
+ * after the redaction the import applies.
+ */
+export function importedCopyOf(dir: string, text: string, clean: (text: string) => string, hidden: (id: string) => boolean = () => false): string | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const schema = (value as Record<string, unknown>)["schema"];
+  if (schema !== RESULTS_SCHEMA && schema !== EVAL_RESULTS_SCHEMA) return undefined;
+  const digest = (results: unknown): string => {
+    const r = (typeof results === "object" && results !== null ? results : {}) as Record<string, unknown>;
+    const entries = Array.isArray(r["cells"]) ? r["cells"] : Array.isArray(r["results"]) ? r["results"] : [];
+    const identity = typeof r["startedAt"] === "string" && r["startedAt"]
+      ? ["run", r["schema"], r["configHash"] ?? "", r["startedAt"], r["completedAt"] ?? "", entries.length]
+      : ["content", redactDeep(results, clean)];
+    return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  };
+  const wanted = digest(value);
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return undefined; }
+  const ids = names.filter(name => name.endsWith(".json") && RUN_ID.test(name.slice(0, -5))).map(name => name.slice(0, -5)).sort().reverse().slice(0, LIMITS.runs);
+  for (const id of ids) {
+    try {
+      const file = join(dir, `${id}.json`);
+      if (statSync(file).size > LIMITS.fileBytes) continue;
+      const results = (JSON.parse(readFileSync(file, "utf8")) as { results?: unknown }).results;
+      if (results !== undefined && digest(results) === wanted && !hidden(id)) return id;
+    } catch { /* unreadable: not a match */ }
+  }
+  return undefined;
+}
+
 /** Answers /api/redteam/... and returns true, or returns false for any other path. */
 export async function handleRedteamRequest(req: IncomingMessage, res: ServerResponse, url: URL, context: RedteamRouteContext): Promise<boolean> {
   if (!url.pathname.startsWith("/api/redteam/")) return false;
@@ -298,7 +335,18 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     if (!configVisible(file, teams)) { json(res, 404, { error: "config does not exist." }); return true; }
     if (stat.size > MAX_LOAD_BYTES) throw new WebRequestError(`config is larger than ${MAX_LOAD_BYTES / 1024} KiB.`, 400);
     let config: RedteamConfig;
-    try { config = parseConfigText(readFileSync(file, "utf8"), { baseDir: dirname(file) }); } catch (error) { json(res, 422, { error: problem(error) }); return true; }
+    const text = readFileSync(file, "utf8");
+    try { config = parseConfigText(text, { baseDir: dirname(file) }); } catch (error) {
+      // A config without targets (one that only scores production traces, say) is not a broken file: there is no red team setup in it
+      // yet, so the builder opens empty with a note instead of an error. Any other problem is still refused.
+      let partial: RedteamConfig | undefined;
+      try { partial = parseConfigText(text, { baseDir: dirname(file), requireTargets: false }); } catch { /* the first problem stands */ }
+      if (!partial || partial.targets.length || partial.guardrail) { json(res, 422, { error: problem(error) }); return true; }
+      const name = basename(file);
+      json(res, 200, { path: file, output: relative(realpathSync(context.root), file), form: null,
+        note: `${name} has no targets yet${partial.tracing?.score ? " (it scores production traces)" : ""}, so the builder starts empty. Saving to ${name} asks before replacing it; pick another file name to keep it.` });
+      return true;
+    }
     // The builder has no field for generator files (`generators: [{ file }]`); saving from it would drop them, so it does not open such a config.
     if (config.customGenerators?.length) { json(res, 422, { error: `generators: this config lists generator files (${config.customGenerators.map(gen => gen.file).join(", ").slice(0, 200)}), which the builder cannot edit yet; edit redteam.yaml directly.` }); return true; }
     json(res, 200, { path: file, output: relative(realpathSync(context.root), file), form: formFromConfig(config) });
@@ -412,6 +460,11 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
       if (runHidden(dir, targetId)) { notFound(); return true; }
     }
     const name = typeof body["name"] === "string" ? basename(body["name"].slice(0, 200)) : "upload.json";
+    // The same results file imported twice would be a second copy of one run; say which run it is instead (newId keeps both).
+    if (body["newId"] !== true && body["force"] !== true) {
+      const existing = importedCopyOf(dir, body["text"], text => redact(text, ""), id => teams !== null && runHidden(dir, id));
+      if (existing) { json(res, 409, { error: `This file is already imported as ${existing}.`, existing }); return true; }
+    }
     try {
       const done = importRun(body["text"], { dir, fs: nodeHistoryFs, redact: text => redact(text, ""), sourceName: name, ...(body["newId"] === true ? { newId: true } : {}), ...(body["force"] === true ? { force: true } : {}) });
       json(res, 200, { id: done.id, kind: done.kind, source: done.source, replaced: done.replaced });

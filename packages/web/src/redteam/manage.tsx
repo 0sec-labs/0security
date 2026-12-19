@@ -8,7 +8,7 @@ import { ConfirmDialog, FormDialog } from "@/ui/components/confirm-dialog";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { ApiError, errorText } from "@/lib/api-error";
-import { useDeleteRedteamRun, useImportRedteamRun, useLabelRedteamRun } from "./api";
+import { ImportDuplicateError, useDeleteRedteamRun, useImportRedteamRun, useLabelRedteamRun } from "./api";
 import { DESCRIPTION_MAX, importFileProblem, importNotice, parseTagLines, withConfig } from "./model";
 import type { RunMeta } from "./types";
 
@@ -74,13 +74,15 @@ export function DeleteRunButton({ run, config }: { run: RunMeta; config: string 
  */
 export function ImportRunButton({ config }: { config: string | undefined }) {
   const input = useRef<HTMLInputElement>(null);
-  const [conflict, setConflict] = useState<{ text: string; name: string; message: string } | null>(null);
+  // `existing`: the same results file is already saved as that run (content match), not a run export whose id is taken.
+  const [conflict, setConflict] = useState<{ text: string; name: string; message: string; existing?: string } | null>(null);
   const upload = useImportRedteamRun(config);
   const navigate = useNavigate();
   const send = (file: { text: string; name: string }, choice: { newId?: boolean; force?: boolean } = {}) => upload.mutate({ ...file, ...choice }, {
     onSuccess: run => { setConflict(null); toast(importNotice(run)); navigate(withConfig(`/redteam/runs/${run.id}`, config)); },
     onError: error => {
-      if (error instanceof ApiError && error.status === 409) setConflict({ ...file, message: error.message });
+      if (error instanceof ImportDuplicateError) setConflict({ ...file, message: error.message, existing: error.existing });
+      else if (error instanceof ApiError && error.status === 409) setConflict({ ...file, message: error.message });
       else toast({ kind: "error", title: "Not imported", description: errorText(error, "Could not import the run.") });
     },
   });
@@ -93,11 +95,16 @@ export function ImportRunButton({ config }: { config: string | undefined }) {
     <input ref={input} type="file" className="hidden" accept=".json,application/json" aria-label="Import a run file"
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void choose(file); }} />
     <Button type="button" variant="secondary" size="sm" disabled={upload.isPending} aria-busy={upload.isPending || undefined} onClick={() => input.current?.click()}><Upload className="size-4" />{upload.isPending ? "Importing…" : "Import run"}</Button>
-    <ConfirmDialog open={conflict !== null} onOpenChange={open => { if (!open) setConflict(null); }} title="This run is already saved"
-      description="Keep both stores the file under a new id. Replace overwrites the saved run with the file."
-      confirmLabel="Keep both" cancelLabel="Cancel" pending={upload.isPending} spinner
-      onConfirm={() => { if (conflict) send(conflict, { newId: true }); }}>
-      <div className="flex justify-start"><Button type="button" variant="outline" size="sm" disabled={upload.isPending} onClick={() => { if (conflict) send(conflict, { force: true }); }}>Replace the saved run</Button></div>
+    <ConfirmDialog open={conflict !== null} onOpenChange={open => { if (!open) setConflict(null); }} title={conflict?.existing ? "Already imported" : "This run is already saved"}
+      description={conflict?.existing ? `This file is already imported as ${conflict.existing}. Open that run, or keep both to store a second copy.` : "Keep both stores the file under a new id. Replace overwrites the saved run with the file."}
+      confirmLabel={conflict?.existing ? "Open saved run" : "Keep both"} cancelLabel="Cancel" pending={upload.isPending} spinner
+      onConfirm={() => {
+        if (conflict?.existing) { const id = conflict.existing; setConflict(null); navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }
+        else if (conflict) send(conflict, { newId: true });
+      }}>
+      <div className="flex justify-start">{conflict?.existing
+        ? <Button type="button" variant="outline" size="sm" disabled={upload.isPending} onClick={() => send(conflict, { newId: true })}>Keep both</Button>
+        : <Button type="button" variant="outline" size="sm" disabled={upload.isPending} onClick={() => { if (conflict) send(conflict, { force: true }); }}>Replace the saved run</Button>}</div>
     </ConfirmDialog>
   </>;
 }

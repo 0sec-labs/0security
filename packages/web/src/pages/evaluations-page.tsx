@@ -47,7 +47,7 @@ function Breakdown({ report, title }: { report: EvaluationSummary; title: string
     </p>
     {!!completed && <table className="w-full text-right text-xs tabular-nums">
       <thead className="text-muted-foreground"><tr>
-        <th className="py-2 text-left font-normal">{report.kind === "Evaluation" ? "Category" : "Severity"}</th>
+        <th className="py-2 text-left font-normal">{report.kind === "LLM red team" ? "Severity" : "Category"}</th>
         <th className="font-normal">Passed</th><th className="font-normal">Failed</th><th className="font-normal">Inconclusive</th>
       </tr></thead>
       <tbody>{rows.map(({ label, counts }) => <tr key={label} className="border-t border-border-1">

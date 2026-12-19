@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { parse as parseYaml } from "yaml";
 import { killTree, spawnOwned } from "../child-lifecycle.js";
 import { redact } from "../commands/redteam-run.js";
 import { clip, RUN_ID } from "./redteam-store.js";
@@ -406,4 +407,15 @@ export function configProblem(configPath: string): string | undefined {
 /** The kind the console offers for a config: evals when it has a top-level `evals:` block, else run. */
 export function configKind(text: string): "run" | "evals" {
   return /^evals\s*:/m.test(text) ? "evals" : "run";
+}
+
+/** Whether a config names a trace store to pull from (`tracing.pull`), which `redteam traces score --pull` needs. Unparsable text: false. */
+export function configPulls(text: string): boolean {
+  if (!/^tracing\s*:/m.test(text)) return false;
+  try {
+    const raw = parseYaml(text, { maxAliasCount: 20 }) as unknown;
+    const tracing = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>)["tracing"] : undefined;
+    const pull = typeof tracing === "object" && tracing !== null ? (tracing as Record<string, unknown>)["pull"] : undefined;
+    return typeof pull === "object" && pull !== null && !Array.isArray(pull);
+  } catch { return false; }
 }

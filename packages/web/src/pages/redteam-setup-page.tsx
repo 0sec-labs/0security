@@ -58,7 +58,7 @@ export function RedteamSetupPage() {
   const [pendingExample, setPendingExample] = useState<ExampleOption | null>(null);
 
   useEffect(() => {
-    if (!loaded.data) return;
+    if (!loaded.data?.form) return;
     setForm(withDefaults(loaded.data.form));
     setOutput(loaded.data.output);
   }, [loaded.data]);
@@ -89,7 +89,7 @@ export function RedteamSetupPage() {
 
   if (options.isLoading || loaded.isLoading) return <LoadingState label="Loading setup" variant="form" />;
   if (options.error || !options.data) return options.error ? <ErrorState error={options.error} onRetry={() => void options.refetch()} /> : null;
-  if (evaluation && config && !loaded.data?.form.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/redteam", config)}>Back to runs</Link></p>;
+  if (evaluation && config && !loaded.data?.form?.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/redteam", config)}>Back to runs</Link></p>;
   const data = options.data;
   const index = steps.findIndex(item => item.id === step);
   const runCommand = saved ? `0security redteam ${form.evals ? "evals" : "run"} --config ${saved.output}` : "";
@@ -101,6 +101,7 @@ export function RedteamSetupPage() {
         <span className="flex flex-col"><span>{example.title}</span><span className="max-w-72 text-xs text-muted-foreground-2">{example.description}</span></span>
       </DropdownMenu.Item>)}</DropdownMenu.Content>
     </DropdownMenu> : undefined} />
+    {loaded.data?.note ? <p role="status" className="mb-4 rounded-(--radius-control) border-[0.5px] border-border-1 bg-secondary/60 p-3 text-sm text-muted-foreground-1">{loaded.data.note}</p> : null}
     {loaded.error ? <div role="alert" className="mb-4 rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(loaded.error, "Could not load the config.")}</div> : null}
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
       <Tabs value={step} onValueChange={value => go(value as StepId)}>

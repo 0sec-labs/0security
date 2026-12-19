@@ -8,15 +8,16 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
-import { errorText } from "@/lib/api-error";
+import { ApiError, errorText } from "@/lib/api-error";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { cn } from "@/lib/utils";
 import { RedteamFrame, TextBlock } from "@/redteam/components";
-import { short, useCommitPrompt, usePromptDiff, usePromptHistory, usePromptResults, usePrompts, useRollback, useSetLabel, type PromptHistory, type VersionScore } from "@/prompts/api";
+import { missingPrompt, short, useCommitPrompt, usePromptDiff, usePromptHistory, usePromptResults, usePrompts, useRollback, useSetLabel, type PromptHistory, type VersionScore } from "@/prompts/api";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { Disclosure } from "@/ui/components/disclosure";
+import { NotFound } from "@/ui/components/not-found";
 import { CapyThreadListIcon } from "@/ui/icons/capy";
 
 const LABEL = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -68,10 +69,12 @@ export function PromptPage() {
     ? <Button size="sm" disabled={commit.isPending} onClick={() => commit.mutate(undefined, { onSuccess: answer => toast({ kind: "success", title: `Recorded ${short(answer.version)}` }), onError: e => toast({ kind: "error", title: "Not recorded", description: errorText(e, "Could not record the version.") }) })}>Record working file</Button>
     : null;
   return <RedteamFrame>
-    <PageHeader title={name} summary={data?.current ? `Working file ${short(data.current)}${data.recorded ? "" : " (not recorded yet)"}` : undefined} actions={actions} />
+    <PageHeader title={name} actions={data && missingPrompt(data) ? null : actions} summary={data?.current ? `Working file ${short(data.current)}${data.recorded ? "" : " (not recorded yet)"}` : undefined} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
-      {history.error ? <ErrorState error={history.error} onRetry={() => void history.refetch()} />
+      {history.error instanceof ApiError && history.error.status === 404 ? <NotFound section="prompts">{`There is no prompt file named ${name}.`}</NotFound>
+        : history.error ? <ErrorState error={history.error} onRetry={() => void history.refetch()} />
         : loading || !data ? <LoadingState label="Loading versions" />
+        : missingPrompt(data) ? <NotFound section="prompts">{`There is no prompt file named ${name}.`}</NotFound>
         : <>
           {data.problems.length ? <Card className="gap-2 p-4"><p className="text-sm font-medium">The working file has problems</p><TextBlock>{data.problems.join("\n")}</TextBlock></Card> : null}
           <Labels name={name} history={data} />

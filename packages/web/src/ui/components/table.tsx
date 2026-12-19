@@ -5,9 +5,10 @@ import { ScrollArea } from "./scroll-area.js"
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
+    // A table wider than its box scrolls sideways; while more columns sit to the right, a fade at the right edge says so (narrow screens).
     <ScrollArea
       data-slot="table-container"
-      className="w-full"
+      className="w-full after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-10 after:w-8 after:bg-linear-to-l after:from-card after:to-transparent after:opacity-0 after:transition-opacity after:content-[''] data-[overflow-x-end]:after:opacity-100"
     >
       <table
         data-slot="table"

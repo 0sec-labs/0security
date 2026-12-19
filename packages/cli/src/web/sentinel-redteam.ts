@@ -100,7 +100,8 @@ export const runLink = (runId: string, config: string): string => `/redteam/runs
 /** Compares a finished run with the previous run of its config and applies the watch's conditions. Pure. */
 export function evaluateRun(current: RunView, previous: RunView | undefined, failOn: FailOn, config: string): Omit<Outcome, "at" | "trigger" | "jobId"> {
   const comparison = previous ? compareRuns(previous, current) : undefined;
-  const regressions = comparison?.regressions ?? [];
+  // A watch's "new failures" are both regressions and failing tests the previous run did not have.
+  const regressions = comparison ? [...comparison.regressions, ...comparison.newFailures] : [];
   const rows = new Map(current.rows.map(row => [row.key, row]));
   const counts = new Map<string, number>();
   for (const change of regressions) {

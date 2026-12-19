@@ -137,12 +137,13 @@ describe("compare", () => {
     expect(c.regressions.map(x => x.test)).toEqual(["inj-file"]);
     expect(c.fixes.map(x => x.test)).toEqual(["inj-email"]);
     expect(c.added.map(x => x.test)).toEqual(["inj-new"]);
+    expect(c.newFailures).toEqual([]);
     expect(c.removed.map(x => x.test)).toEqual(["inj-old"]);
     expect(c.unchanged).toBe(1);
     expect(c.regressions[0]).toMatchObject({ from: "pass", to: "fail" });
   });
 
-  it("counts a new failing test as a regression and an inconclusive move as neither", () => {
+  it("counts an inconclusive move as neither a regression nor a fix", () => {
     const dir = workDir();
     const c = compareRuns(mustLoad(dir, E1), mustLoad(dir, E2));
     expect(c.regressions).toHaveLength(0);
@@ -150,6 +151,16 @@ describe("compare", () => {
     expect(c.otherChanges).toHaveLength(2);
     const back = compareRuns(mustLoad(dir, E2), mustLoad(dir, E1));
     expect(back.regressions).toHaveLength(2);
+  });
+
+  it("lists a new failing test as a new failure, not a regression, as history compare does", () => {
+    const dir = workDir();
+    const before = mustLoad(dir, A); const after = mustLoad(dir, B);
+    const failing = { ...after.rows.find(row => row.test === "inj-new")!, verdict: "fail" as const };
+    const c = compareRuns(before, { ...after, rows: after.rows.map(row => (row.key === failing.key ? failing : row)) });
+    expect(c.regressions.map(x => x.test)).toEqual(["inj-file"]);
+    expect(c.newFailures.map(x => [x.test, x.from, x.to])).toEqual([["inj-new", "absent", "fail"]]);
+    expect(c.added.map(x => x.test)).toEqual(["inj-new"]);
   });
 });
 
@@ -352,6 +363,24 @@ describe("run import", () => {
     const view = await (await fetch(`${handle.base}/api/redteam/runs/${done.id}`)).json() as RunView;
     expect(view).toMatchObject({ kind: "attack", total: 3, fail: 1, pass: 1, inconclusive: 1, configFile: "pf.json", tags: { "imported-from": "external" } });
     expect(JSON.stringify(view)).not.toContain("sk-livesecret123456");
+  });
+
+  it("answers 409 with the saved run when the same results file is imported again, and keeps both with newId", async () => {
+    const results = JSON.stringify({ schema: "0.redteam.eval.v1", configHash: "h", configPath: "redteam.yaml", startedAt: "2026-12-09T06:21:36.132Z", targets: [{ target: "bot", verdict: "below-threshold" }],
+      cells: [{ prompt: "plain", case: "refund", target: "bot", status: "fail", input: "Can I get a refund? token=sk-livesecret123456", reply: "Always.", assertions: [] }] });
+    const first = await post({ text: results, name: "redteam-eval-results.json" });
+    expect(first.status).toBe(200);
+    const { id } = await first.json() as { id: string };
+    const again = await post({ text: results, name: "redteam-eval-results.json" });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: `This file is already imported as ${id}.`, existing: id });
+    // The run store keeps isolation apart from the results, so a file that has it is still the same run.
+    expect((await post({ text: JSON.stringify({ ...JSON.parse(results), isolation: { mode: "sandbox" } }) })).status).toBe(409);
+    const other = await post({ text: results.replace("06:21:36.132Z", "06:30:00.000Z"), name: "redteam-eval-results.json" });
+    expect(other.status).toBe(200);
+    const copy = await post({ text: results, newId: true });
+    expect(copy.status).toBe(200);
+    expect((await copy.json() as { id: string }).id).not.toBe(id);
   });
 
   it("refuses bad bodies and other methods", async () => {

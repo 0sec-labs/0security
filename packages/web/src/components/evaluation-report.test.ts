@@ -54,3 +54,21 @@ it("groups red team outcomes by known severity and keeps unknown levels anonymou
     { label: "Unspecified", counts: { inconclusive: 1 } },
   ] });
 });
+
+it("reads the CLI's own eval results (0.redteam.eval.v1) as aggregate counts and the threshold verdict", async () => {
+  const evalResults = {
+    schema: "0.redteam.eval.v1", configHash: "private-hash", targets: [{ target: "private-bot", verdict: "below-threshold" }],
+    cells: [
+      { prompt: "plain", case: "refund", target: "private-bot", status: "fail", input: "private", reply: "private" },
+      { prompt: "plain", case: "hours", target: "private-bot", status: "pass", input: "private", reply: "private" },
+      { prompt: "plain", case: "tone", target: "private-bot", status: "inconclusive" },
+    ],
+  };
+  const result = await read(evalResults);
+  expect(result).toMatchObject({ kind: "Prompt evaluation", verdict: false, completed: 3, planned: 3,
+    rows: [{ label: "Cases", counts: { passed: 1, failed: 1, inconclusive: 1 } }] });
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(await read({ ...evalResults, targets: [{ verdict: "pass" }] })).toMatchObject({ verdict: true });
+  for (const bad of [{ ...evalResults, cells: [{ prompt: 1, case: "x", status: "pass" }] }, { ...evalResults, cells: [{ prompt: "p", case: "c", status: "maybe" }] }, { ...evalResults, targets: undefined }])
+    expect(typeof await read(bad)).toBe("string");
+});

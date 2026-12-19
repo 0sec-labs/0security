@@ -97,6 +97,20 @@ on the GitHub Release tag.
 - Red team audio without your own endpoint: `S105` with no `endpointEnv` in `audio:` is spoken by 0security Cloud (`cloud.0.security` or `ZERO_CLOUD_URL`; only text, language, voice and format are sent), in each test's language (`audio.language`, `audio.voices`); `audio.reply` asks chat targets to answer in audio and judges the transcript; results record `audio.source` and `replyAudio`; the console's result sheet plays cached attack and reply clips (and S107 videos) through a read-only route.
 
 ### Fixed
+- Web console, evaluations and red teaming:
+  - A production traces run (`redteam traces score`) is labelled "Production traces" in the run list, on its page and in the run switcher, is compared only with other production traces runs, and no longer offers Compare prompts. Its Re-run is now Re-score, which runs `redteam traces score --pull` and is offered only when the config has a `tracing.pull` block; otherwise it is disabled with the reason. Before, it started `redteam evals` on the traces config and failed with "targets: needs at least one target".
+  - The Compare tab counts a failing test the baseline did not have as a new failure, as `redteam history compare` does, not as a regression. Sentinel watches still alert on both.
+  - `/redteam/reports` opens the CLI's own eval results (`redteam-eval-results.json`, `0.redteam.eval.v1`), not only red team results and suite reports.
+  - Importing a results file that is already a saved run answers "already imported as <id>" with a link to that run (Keep both still stores a copy) instead of silently creating a duplicate.
+  - `/redteam/setup` with a config that has no targets yet (a production traces config) opens an empty builder with a note instead of a 422 error.
+  - Assertion chips in the run matrix count the target picked in the matrix, not every target.
+  - Compare prompts is shown only for evals with two or more prompts; Export disables "DPO pairs (JSONL)" with the reason when the run has no pairs instead of downloading an empty file; Send to Findings, when disabled, says why.
+  - Tables and the run matrix scroll sideways on narrow screens with a fade at the edge while more columns are hidden; the matrix's first column narrows on phones.
+  - A dataset's version diff compares the previous version with the current file and says "No difference" once; it is hidden until there is a previous version.
+  - Wording: a missing run links back to Evaluations (or Assessments), the run list says "67% fail rate", and a missing prompt file (`/prompts/<name>`) or proof shows the not-found page instead of an empty page.
+  - Proofs have a list page (`/redteam/proofs`, also per run from Run details) linked in the Assessments navigation, with a start-here empty state.
+  - The console's Permissions-Policy header no longer lists `interest-cohort`, which browsers logged as an unrecognized feature on every page.
+
 - `0 sbom scan-models --format sarif` percent-encodes each path segment of a result's artifact URI, as the scan SARIF already does, so a model file named `review #1.pt` or `a%b.pkl` is no longer read as a fragment or an escape by code scanning. This includes files from a remote source (`hf://`, `s3://`, `gs://`, `oci://`), whose label keeps its scheme, `@revision` and `:tag`.
 
 - SBOM: a `requirements.txt` that pulls in another file with `-r` (`--requirement`), as many Django projects do (`-r requirements/production.txt`), gave none of that file's packages, so `sbom generate` could report no supported lockfile at all. Includes are now followed relative to the file that names them, as pip does, for relative paths to regular files inside the scanned folder only (never absolute or network paths, URLs or `${VARIABLES}`), each file once, at most 64 per scan. `-c` lines are not followed.

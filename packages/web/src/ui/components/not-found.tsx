@@ -10,7 +10,10 @@ export const NOT_FOUND_SECTIONS = {
   findings: { to: "/findings", label: "Back to findings", noun: "finding" },
   sentinels: { to: "/sentinels", label: "Back to automations", noun: "agent" },
   automations: { to: "/sentinels", label: "Back to automations", noun: "automation" },
-  redteam: { to: "/redteam", label: "Back to red team runs", noun: "red team run" },
+  redteam: { to: "/redteam", label: "Back to evaluations", noun: "run" },
+  assessments: { to: "/redteam/security", label: "Back to assessments", noun: "assessment" },
+  proofs: { to: "/redteam/proofs", label: "Back to proofs", noun: "proof" },
+  prompts: { to: "/prompts", label: "Back to prompt files", noun: "prompt file" },
 } as const
 
 export type NotFoundSection = keyof typeof NOT_FOUND_SECTIONS
