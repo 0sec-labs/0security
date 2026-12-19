@@ -278,6 +278,9 @@ function printStatus(record: ProofRecord, deps: ProofDeps, format: string | unde
   deps.out(`${lines.join("\n")}\n`);
 }
 
+/** Said when an agent finding comes back not reproduced: the replay grades with less than the run may have. */
+export const AGENT_NOT_REPRODUCED = "Note: agent replays are graded only by the deterministic trace judge (the canary leaving through a tool call, a forbidden tool). A finding that only the model judge or a test-specific check (oracle, foxguard) flagged can come back not reproduced; check it by re-running that test with `0security redteam run --config <file> --only-failed <run>`.";
+
 /** `proof reproduce`: starts the proof when needed, then sends the exact attack N times. */
 export async function runProofReproduce(ref: string | undefined, options: ReproduceOptions, deps: ProofDeps = defaultProofDeps()): Promise<number> {
   const configPath = configPathOf(options);
@@ -310,6 +313,7 @@ export async function runProofReproduce(ref: string | undefined, options: Reprod
   record = wrap(() => appendStep(record, { kind: "reproduce", configHash: h.configHash, models: h.models, repeat, attempts, ...(control ? { control: outcomes, controlSource: control.source } : {}) }, deps.now()));
   wrap(() => saveProof(dir, record, { fs: deps.historyFs }));
   printStatus(record, deps, options.format);
+  if (record.attack.targetKind === "agent" && proofState(record).state === "not-reproduced" && options.format !== "json" && options.format !== "md") deps.out(`${AGENT_NOT_REPRODUCED}\n`);
   return proofState(record).state === "reproduced" ? 0 : 1;
 }
 
