@@ -1,5 +1,5 @@
 ---
-// Depth 0: links and quiet group headings. Deeper groups collapse.
+// Honor collapsed groups at every depth and reveal the current page.
 import { Badge, Icon } from '@astrojs/starlight/components';
 import SidebarRestorePoint from '@astrojs/starlight/components/SidebarRestorePoint.astro';
 import { isExternal as external, type SidebarEntry } from './sections';
@@ -25,7 +25,7 @@ const hasCurrent = (entry: SidebarEntry): boolean =>
           {entry.badge && <Badge variant={entry.badge.variant} text={entry.badge.text} />}
           {external(entry.href) && <Icon name="external" class="docs-nav-external" size="0.75rem" />}
         </a>
-      ) : depth === 0 ? (
+      ) : depth === 0 && !entry.collapsed ? (
         <div class="docs-nav-group">
           <p class="docs-nav-heading">{entry.label}</p>
           <Astro.self entries={entry.entries} depth={depth + 1} />
