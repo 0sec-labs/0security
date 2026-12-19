@@ -121,7 +121,8 @@ begin
   file, name = ARGV
   load file
   fn = method(name)
-  raise "expected a method defined in the verifier file" unless fn.source_location&.first == file
+  source = fn.source_location&.first
+  raise "expected a method defined in the verifier file" unless source && File.identical?(source, file)
   emit.call(type: "ready", ok: true)
 rescue StandardError, ScriptError => error
   emit.call(type: "ready", ok: false, error: error.message[0, 500])

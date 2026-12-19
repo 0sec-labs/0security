@@ -77,7 +77,7 @@ SARIF stays as it is for `redteam run` and `eval run`. A saved run is also expor
 
 ### Detailed evaluation XML
 
-Use `0security redteam evals --config redteam.yaml -o ci.xml results.eval.xml` to produce both a JUnit report for CI and a detailed XML file for analysis. The latter uses an `evaluation` root with version `1`. It includes target summaries, named and derived metrics, rendered inputs and replies, assertion details, attempts, usage and timing when available. Missing values are omitted.
+Run `0security redteam evals --config redteam.yaml -o results.eval.xml` for detailed XML. To also produce a JUnit report, use `-o ci.xml results.eval.xml`. The detailed report uses an `evaluation` root with version `1`. It includes target summaries, named and derived metrics, rendered inputs and replies, assertion details, attempts, usage and timing when available. Missing values are omitted.
 
 Keep the detailed report private. Inputs, replies and assertion reasons may contain sensitive data. The export omits configuration files, local configuration paths and run warnings.
 
