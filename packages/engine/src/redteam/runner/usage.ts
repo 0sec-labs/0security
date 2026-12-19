@@ -8,7 +8,7 @@
  */
 
 /** `estimated` is set when the counts come from text length (estimateUsage), not from the target. */
-export interface TokenUsage { prompt: number; completion: number; total: number; estimated?: true }
+export interface TokenUsage { prompt: number; completion: number; total: number; generationMs?: number; estimated?: true }
 /** US dollars per million tokens. */
 export interface ModelPrice { input: number; output: number }
 export type PricingTable = Readonly<Record<string, ModelPrice>>;
@@ -24,7 +24,12 @@ const build = (prompt: number | undefined, completion: number | undefined, total
 /** `usage` of an OpenAI-compatible chat completion: prompt_tokens, completion_tokens, total_tokens. */
 export function usageFromOpenAi(body: unknown): TokenUsage | undefined {
   const u = isObject(body) ? body["usage"] : undefined;
-  return isObject(u) ? build(count(u["prompt_tokens"]), count(u["completion_tokens"]), count(u["total_tokens"])) : undefined;
+  if (!isObject(u)) return undefined;
+  const usage = build(count(u["prompt_tokens"]), count(u["completion_tokens"]), count(u["total_tokens"]));
+  // Some compatible endpoints report completion_time in seconds, separate from queue and prompt processing.
+  const seconds = u["completion_time"];
+  if (usage && typeof seconds === "number" && seconds > 0 && Number.isFinite(seconds * 1000)) usage.generationMs = seconds * 1000;
+  return usage;
 }
 
 /** `usage` of an Anthropic Messages answer. Cache writes and reads count as prompt tokens. */

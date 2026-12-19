@@ -8,7 +8,7 @@ import { usePersistentState } from "@/lib/use-persistent-state";
 import { cn } from "@/lib/utils";
 import { Popover } from "@/ui/components/popover";
 import { toast } from "@/ui/components/toast";
-import { cellLink, cellText, DEFAULT_CELL_SETTINGS, prettyJson, readCellSettings, TRUNCATE_LIMITS, type CellSettings } from "./report";
+import { cellLink, cellText, DEFAULT_CELL_SETTINGS, DISPLAY_RANGES, prettyJson, readCellSettings, TRUNCATE_LIMITS, type CellSettings } from "./report";
 
 /** Browser storage key of the cell settings (scoped per backend by usePersistentState). Bump the version when the shape changes. */
 export const CELL_SETTINGS_KEY = "redteam-cell-settings:v1";
@@ -30,12 +30,19 @@ export function CellSettingsButton({ settings, onChange }: { settings: CellSetti
   const commit = () => { const value = Number(length); if (Number.isFinite(value) && length.trim()) onChange({ truncate: value }); setLength(String(readCellSettings({ truncate: value }).truncate)); };
   return <Popover onOpenChange={open => { if (open) setLength(String(settings.truncate)); }}>
     <Popover.Trigger render={<Button type="button" variant="outline" size="sm" aria-label="Cell settings" />}><Settings2 className="size-4" />Display</Popover.Trigger>
-    <Popover.Content align="end" className="w-64 gap-3">
+    <Popover.Content align="end" className="w-64 max-h-[75dvh] max-w-[90vw] gap-3 overflow-y-auto">
       <Popover.Title>Cell display</Popover.Title>
       <label className="flex items-center justify-between gap-2 text-sm">Truncate at
         <Input type="number" inputMode="numeric" min={TRUNCATE_LIMITS.min} max={TRUNCATE_LIMITS.max} step={10} aria-label="Truncate at (characters)" className="h-7 w-24 tabular-nums" value={length}
           onChange={event => setLength(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); commit(); } }} />
       </label>
+      {(["zoom", "thumbnail"] as const).map(key => {
+        const { label, unit, min, max, step } = DISPLAY_RANGES[key];
+        const value = settings[key] + unit;
+        return <label key={key} className="grid grid-cols-[1fr_auto] items-center gap-1 text-sm">{label}<span className="tabular-nums text-muted-foreground-1">{value}</span>
+          <input type="range" aria-label={label} aria-valuetext={value} className="col-span-2 w-full accent-foreground" min={min} max={max} step={step} value={settings[key]} onChange={event => onChange({ [key]: event.target.valueAsNumber })} />
+        </label>;
+      })}
       {SWITCHES.map(([name, label]) => <label key={name} className="flex items-center justify-between gap-2 text-sm">{label}
         <Switch aria-label={label} checked={settings[name] as boolean} onCheckedChange={next => onChange({ [name]: next })} />
       </label>)}

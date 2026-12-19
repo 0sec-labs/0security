@@ -14,6 +14,7 @@ export interface EvalAttempt {
   /** Why the attempt did not pass: the note, or the failed assertions. */
   reason?: string;
   score?: number;
+  usage?: TokenUsage;
   latencyMs?: number;
   costUsd?: number;
   cached?: true;
@@ -56,6 +57,7 @@ export function attemptOf(cell: AttemptCell): EvalAttempt {
   const reason = cell.status === "pass" ? undefined : cell.note ?? cell.assertions.filter(a => a.status !== "pass").map(a => `${a.type}: ${a.detail}`).join("; ");
   return {
     status: cell.status, ...(cell.reply !== undefined ? { reply: cell.reply } : {}), ...(reason ? { reason: reason.slice(0, 500) } : {}), ...(cell.score !== undefined ? { score: cell.score } : {}),
+    ...(cell.usage ? { usage: cell.usage } : {}),
     ...(cell.latencyMs !== undefined ? { latencyMs: cell.latencyMs } : {}), ...(cell.costUsd !== undefined ? { costUsd: cell.costUsd } : {}), ...(cell.cached ? { cached: true as const } : {}),
   };
 }

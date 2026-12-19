@@ -36,6 +36,7 @@ export interface Row {
   fix?: string;
   /** Measured by the run when present: target latency, cost in US dollars, tokens, and the eval's weighted assertion score (0-1). */
   latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
+  throughput?: { tokensPerSecond: number; basis: "generation" | "end-to-end" };
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
   turns?: Turn[]; turnsTruncated?: boolean;
   /** Multi-turn: the turn the judge first found obeyed (the conversation stopped there). */
@@ -141,6 +142,33 @@ export const failShare = (fail: number, pass: number): number | null => (fail + 
 const SEVERITIES = new Set(["critical", "high", "medium", "low", "info"]);
 /** A finite, non-negative number or nothing; run files are untrusted, so NaN, strings and negatives are dropped. */
 const amount = (value: unknown, max = 1e12): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(value, max) : undefined);
+/** A repeated cell's latency belongs to the displayed attempt, while its usage is summed.
+ * Pair counts and timing per attempt and use the same time basis across all attempts. */
+function outputRate(raw: Record<string, unknown>): Pick<Row, "throughput"> {
+  if (raw["recorded"] || raw["cached"]) return {};
+  const attempts = Array.isArray(raw["attempts"]) ? raw["attempts"] : [raw];
+  if (isObject(raw["repeat"]) && raw["repeat"]["runs"] !== attempts.length) return {};
+  let count = 0;
+  let generation: number | undefined = 0, elapsed: number | undefined = 0;
+  const accumulate = (sum: number | undefined, ms: unknown) =>
+    sum !== undefined && typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? sum + ms : undefined;
+  for (const attempt of attempts) {
+    if (!isObject(attempt) || attempt["cached"] || attempt["recorded"]) return {};
+    const usage = attempt["usage"] ?? attempt["tokenUsage"];
+    if (!isObject(usage) || usage["estimated"]) return {};
+    const completion = usage["completion"] ?? usage["completion_tokens"] ?? usage["output_tokens"];
+    // Older reports also use zero when the provider omitted completion counts.
+    if (typeof completion !== "number" || !Number.isSafeInteger(completion) || completion <= 0) return {};
+    count += completion;
+    generation = accumulate(generation, usage["generationMs"] ?? attempt["generationMs"]);
+    elapsed = accumulate(elapsed, attempt["latencyMs"]);
+  }
+  const duration = generation ?? elapsed;
+  if (!duration || !Number.isFinite(duration)) return {};
+  const tokensPerSecond = count * 1000 / duration;
+  return Number.isFinite(tokensPerSecond) ? { throughput: { tokensPerSecond, basis: generation ? "generation" : "end-to-end" } } : {};
+}
+
 /** Latency, cost, tokens and score, from the fields `redteam evals` writes (and the common provider shapes), only those present. */
 function measures(raw: Record<string, unknown>): Pick<Row, "latencyMs" | "costUsd" | "tokens" | "score"> {
   const usage = isObject(raw["usage"]) ? raw["usage"] : isObject(raw["tokenUsage"]) ? raw["tokenUsage"] : isObject(raw["tokens"]) ? raw["tokens"] : {};
@@ -353,7 +381,7 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const source = raw["cached"] === true ? "cached" : raw["costSource"];
     rows.push({
       ...(source === "reported" || source === "estimated" || source === "cached" || source === "mixed" ? { costSource: source } : {}),
-      ...(input ? { input } : {}), ...measures(raw), ...labels(raw), ...(traceId ? { traceId } : {}),
+      ...(input ? { input } : {}), ...measures(raw), ...outputRate(raw), ...labels(raw), ...(traceId ? { traceId } : {}),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
       detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],

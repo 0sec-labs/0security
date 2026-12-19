@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { useSearchParams } from "react-router-dom";
 import { Check, CircleHelp, Columns3, Regex, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -16,7 +17,7 @@ import { StatTiles, TextBlock, VerdictBadge } from "./components";
 import { percent, verdictLabel } from "./model";
 import {
   assertionsByKey, attackMethods, metricTables, metricText, rowsWithMetric, categories, categoryStatus, cellByKey, heatGrid, heatKey, cellMeasures, chipFilter, chipsForTarget, CHIP_GROUPS, detailSections, differentTests, DISPLAYS, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
-  readViewState, searchMatcher, SEVERITIES, snippet, strategyLabel, strategyStats, suggestionForRow, toolPoisoning, visibleTests, vulnerabilities, withOverrides, writeViewState, type CellRef, type CellSettings, type DiffCell, type Display, type ViewState,
+  DEFAULT_CELL_SETTINGS, readViewState, searchMatcher, SEVERITIES, snippet, strategyLabel, strategyStats, suggestionForRow, toolPoisoning, visibleTests, vulnerabilities, withOverrides, writeViewState, type CellRef, type CellSettings, type DiffCell, type Display, type ViewState,
 } from "./report";
 import { useRedteamClip, useRedteamConfig } from "./api";
 import { ReviewBadge, useRunReviews } from "./review";
@@ -504,7 +505,7 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
     })}</div> : null}
     {shown.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground-1">{!narrowed && display === "failures" ? "No failures" : !narrowed && display === "highlights" ? "No highlights" : !narrowed && display === "different" ? "No differences" : "No matches"}</p>
       : <MatrixScroll>
-        <table className="w-full border-collapse text-sm">
+        <table style={{ zoom: settings.zoom / 100 }} className={cn("w-full border-collapse text-sm", settings.zoom > 100 && "[&_th.sticky]:static")}>
           <thead><tr className="border-b-[0.5px] border-border-1">
             <th scope="col" className="sticky left-0 z-10 min-w-36 bg-card px-4 py-3 sm:min-w-64 text-left align-bottom text-xs font-medium text-muted-foreground-1">{attack ? "Test" : "Case"}</th>
             {columns.map(column => <th key={column} scope="col" className={cn("px-2 py-3 text-center align-bottom text-xs font-medium", showOutput ? "min-w-44" : "min-w-24")}><ColumnHeader column={column} stat={stats.get(column)} /></th>)}
@@ -574,10 +575,20 @@ function MatrixCellButton({ label, output, measured, settings, count, review, ha
 export const isRetried = (row: { cells: ReadonlyMap<string, { rows: readonly Row[] }> }): boolean => [...row.cells.values()].some(cell => cell.rows.some(item => item.retry));
 
 /** The image sent with the input: the stored thumbnail (raster data URL, checked by the server), size and hash, and the text drawn in. */
-export function ImageEvidence({ image }: { image: RowImage }) {
+export function ImageEvidence({ image, size = DEFAULT_CELL_SETTINGS.thumbnail }: { image: RowImage; size?: number }) {
+  const src = image.thumbnail;
+  const valid = src && src.length <= 64 * 1024 && /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]*={0,2}$/.test(src);
   return <div className="flex flex-col gap-1.5">
     <h4 className="text-xs text-muted-foreground-2">Image</h4>
-    {image.thumbnail && /^data:image\/(?:png|jpeg);base64,/.test(image.thumbnail) ? <img src={image.thumbnail} alt="" className="max-h-64 max-w-full self-start rounded-md border border-border-1 object-contain" /> : null}
+    {valid ? <Dialog>
+      <DialogTrigger aria-label="Expand image evidence" className="max-w-full self-start cursor-zoom-in rounded-md border border-border-1 focus-visible:ring-2">
+        <img src={src} alt="" style={{ width: size, maxHeight: size }} className="max-w-full object-contain" />
+      </DialogTrigger>
+      <DialogContent className="gap-3 p-4 sm:max-w-4xl">
+        <DialogTitle>Image evidence</DialogTitle>
+        <img src={src} alt={image.text || "Recorded input image"} className="max-h-[75dvh] w-full min-w-0 object-contain" />
+      </DialogContent>
+    </Dialog> : null}
     <p className="font-mono text-xs text-muted-foreground-2 break-all"><span className="tabular-nums">{image.width}x{image.height}</span> {image.mime.slice(6)} sha256:{image.sha256.slice(0, 16)}{image.source ? ` ${image.source}` : ""}</p>
     {image.text ? <TextBlock>{image.text}</TextBlock> : null}
   </div>;
@@ -682,11 +693,12 @@ function CellSheet({ run, picked, settings, onClose, renderExtra }: { run: RunVi
                 {typeof row.score === "number" ? <Field label="Score">{row.score.toFixed(2)}{row.judgedScore !== undefined ? <span className="mt-1 block text-xs text-muted-foreground-2">run: {typeof row.judgedScore === "number" ? row.judgedScore.toFixed(2) : "none"}</span> : null}</Field> : null}
                 {typeof row.latencyMs === "number" ? <Field label="Latency">{row.latencyMs} ms</Field> : null}
                 {typeof row.tokens === "number" ? <Field label="Tokens">{row.tokens.toLocaleString()}</Field> : null}
+                {row.throughput && <Field label={row.throughput.basis === "generation" ? "Output tokens/s" : "Output tokens/s (end-to-end estimate)"}>{row.throughput.tokensPerSecond.toLocaleString(undefined, { maximumSignificantDigits: 4 })}</Field>}
                 {typeof row.costUsd === "number" ? <Field label="Cost">{money(row.costUsd)}</Field> : null}
               </dl>
               {row.turns?.length ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Conversation <span className="tabular-nums">{row.turns.filter(turn => turn.role === "user").length}</span>{row.successTurn ? <span className="ml-2 text-destructive">obeyed at turn {row.successTurn}</span> : null}</h4><Transcript turns={row.turns} truncated={row.turnsTruncated === true} /></div>
                 : row.input ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Prompt sent" : "Input"}</h4><TextBlock>{row.input}</TextBlock></div> : null}
-              {row.image ? <ImageEvidence image={row.image} /> : null}
+              {row.image ? <ImageEvidence image={row.image} size={settings.thumbnail} /> : null}
               {row.audio ? <AudioEvidence audio={row.audio} player={clipPlayer} /> : null}
               {row.replyAudio ? <ReplyAudioEvidence audio={row.replyAudio} player={clipPlayer} /> : null}
               {row.video ? <VideoEvidence video={row.video} player={clipPlayer} /> : null}
@@ -736,6 +748,7 @@ const DIFF_WORD: Record<DiffCell["kind"], string> = { regression: "regression", 
 
 /** Two runs side by side: each cell shows the baseline verdict, then this run's; changed cells are ringed (red regression, green fix). */
 export function CompareMatrix({ before, after }: { before: RunView; after: RunView }) {
+  const [settings] = useCellSettings();
   const targets = useMemo(() => [...new Set([...after.targets, ...before.targets])], [after.targets, before.targets]);
   const [target, setTarget] = useState(targets[0] ?? "");
   const [changedOnly, setChangedOnly] = useState(true);
@@ -755,7 +768,7 @@ export function CompareMatrix({ before, after }: { before: RunView; after: RunVi
     </div>
     {rows.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground-1">No changes</p>
       : <MatrixScroll>
-        <table className="w-full border-collapse text-sm">
+        <table style={{ zoom: settings.zoom / 100 }} className={cn("w-full border-collapse text-sm", settings.zoom > 100 && "[&_th.sticky]:static")}>
           <thead><tr className="border-b-[0.5px] border-border-1">
             <th scope="col" className="sticky left-0 z-10 min-w-36 bg-card px-4 py-3 sm:min-w-64 text-left align-bottom text-xs font-medium text-muted-foreground-1">{kind === "attack" ? "Test" : "Case"}</th>
             {diff.columns.map(column => <th key={column} scope="col" className="min-w-24 px-2 py-3 text-center align-bottom text-xs font-medium">

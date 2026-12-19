@@ -74,7 +74,7 @@ const stringVars = (value: unknown): Record<string, string> => {
  * by type), and the reply, run, case and target as metadata so the failing example stays with the case. Assertions that cannot be
  * recovered are left for the person to add; the answer says so.
  */
-export function regressionCase(run: RunView, row: Row): { case: DatasetCase; notes: string[] } {
+export function regressionCase(run: RunView, row: Row, expected?: string): { case: DatasetCase; notes: string[] } {
   const notes: string[] = [];
   let snapshot: Record<string, unknown> | undefined;
   if (run.configYaml) { try { const parsed = parseYaml(run.configYaml, { maxAliasCount: 20 }) as unknown; if (isObject(parsed)) snapshot = parsed; } catch { snapshot = undefined; } }
@@ -86,17 +86,24 @@ export function regressionCase(run: RunView, row: Row): { case: DatasetCase; not
     vars = row.input ? { input: clip(row.input, 4000) } : {};
     notes.push(fromRow ? "The case came from a dataset row, which the run does not keep; the sent input is stored as `input`." : "The run kept no variables for this case; the sent input is stored as `input`.");
   }
+  const correction = expected?.trim() ? expected : undefined;
+  // Wrapped datasets read vars.expected before the top-level answer. Keep a single source of truth.
+  if (correction !== undefined) delete vars["expected"];
   const failed = new Set(row.detail.map(line => FAIL_LINE.exec(line)?.[1]).filter((kind): kind is string => Boolean(kind)));
   const pool = [...(declared && Array.isArray(declared["assert"]) ? declared["assert"] : []), ...(evals && isObject(evals["datasets"]) && Array.isArray(evals["datasets"]["assert"]) ? evals["datasets"]["assert"] : [])];
   const assert: Record<string, unknown>[] = [];
-  for (const entry of pool) {
+  // An explicit correction replaces recovered checks, which may still expect the old answer.
+  if (correction !== undefined) assert.push({ type: "equals", value: "{{expected}}" });
+  else for (const entry of pool) {
     if (!isObject(entry) || typeof entry["type"] !== "string" || !failed.has(entry["type"])) continue;
     try { assert.push(...(normalizeCase({ vars: { x: "x" }, assert: [entry] }).assert ?? [])); } catch { /* a masked or invalid snapshot entry is skipped */ }
   }
   if (!assert.length) notes.push(failed.size ? `The failed assertion (${[...failed].join(", ")}) could not be read from the run's config; add one.` : "No failed assertion was recorded; add one.");
   const reply = replyOf(row);
   const metadata: Record<string, string> = { source_run: run.id, source_case: clip(row.test, 200), ...(row.target ? { source_target: clip(row.target, 200) } : {}), ...(row.strategy ? { source_prompt: clip(row.strategy, 200) } : {}), ...(reply ? { failing_reply: clip(reply, 4000) } : {}) };
-  const item: DatasetCase = { vars: Object.keys(vars).length ? vars : { input: "" }, description: clip(`Regression: ${row.title || row.test}${row.target ? ` on ${row.target}` : ""} failed in run ${run.id}`, 500), tags: ["regression"], metadata, ...(assert.length ? { assert: assert.slice(0, 20) } : {}) };
+  const trace = run.production?.traces.find(t => t.traceId === row.test)?.traceId ?? row.traceId;
+  if (trace) metadata["source_trace"] = clip(trace, 200);
+  const item: DatasetCase = { ...(correction !== undefined ? { expected: correction } : {}), vars: Object.keys(vars).length ? vars : { input: "" }, description: clip(`Regression: ${row.title || row.test}${row.target ? ` on ${row.target}` : ""} failed in run ${run.id}`, 500), tags: ["regression"], metadata, ...(assert.length ? { assert: assert.slice(0, 20) } : {}) };
   return { case: normalizeCase(item), notes };
 }
 
@@ -248,7 +255,9 @@ export async function handleRedteamDatasetRequest(req: IncomingMessage, res: Ser
     if (!("run" in loaded) || !teamVisible(loaded.run.team, teams)) { json(res, 404, { error: "Not found" }); return true; }
     const row = loaded.run.rows.find(item => item.key === key);
     if (!row) { json(res, 404, { error: "not a result of this run" }); return true; }
-    const built = regressionCase(loaded.run, row);
+    const expected = body["expected"];
+    if (expected !== undefined && typeof expected !== "string") throw new DatasetStoreError("Expected answer must be text.");
+    const built = regressionCase(loaded.run, row, expected);
     const saved = store.append(name, [built.case], { by, create: body["create"] === true, note: `regression case from run ${runId}` });
     json(res, saved.created ? 201 : 200, { name, path: datasetConfigPath(name), ...saved, case: built.case, notes: built.notes });
     return true;

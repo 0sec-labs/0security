@@ -14,6 +14,12 @@ const HTTP = `name: a, kind: http, urlEnv: U, bodyTemplate: '{"q": "{{prompt}}",
 const feedIn = (acc: StreamAccumulator, text: string, size: number) => { for (let at = 0; at < text.length && !acc.done; at += size) acc.feed(text.slice(at, at + size)); if (!acc.done) acc.end(); };
 
 describe("StreamAccumulator", () => {
+  it("preserves provider generation timing even when streamed usage arrives separately", () => {
+    const acc = new StreamAccumulator(OPENAI, 10_000);
+    feedIn(acc, 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: {"usage":{"completion_tokens":10,"completion_time":0.125}}\n\ndata: [DONE]\n\n', 3);
+    expect(acc.usage).toMatchObject({ completion: 10, generationMs: 125 });
+  });
+
   it("reassembles an OpenAI-style SSE stream however the bytes are split, with its usage", () => {
     for (const size of [1, 3, 17, 64, SSE.length]) {
       const acc = new StreamAccumulator(OPENAI, 10_000);

@@ -24,6 +24,7 @@ export interface Row {
   /** Attack runs, obeyed rows only: the catalog fix id; RunView.suggestions has its worked examples under the test id. */
   fix?: string;
   latencyMs?: number; costUsd?: number; costSource?: "reported" | "estimated" | "cached" | "mixed"; tokens?: number; score?: number;
+  throughput?: { tokensPerSecond: number; basis: "generation" | "end-to-end" };
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant`. */
   turns?: Turn[]; turnsTruncated?: boolean; successTurn?: number;
   /** Dataset tags; the ISO code of a translated test; attack runs: the generator id. */
