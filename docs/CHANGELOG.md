@@ -98,6 +98,7 @@ on the GitHub Release tag.
 
 ### Fixed
 - `0 sbom scan-models --format sarif` percent-encodes each path segment of a result's artifact URI, as the scan SARIF already does, so a model file named `review #1.pt` or `a%b.pkl` is no longer read as a fragment or an escape by code scanning. This includes files from a remote source (`hf://`, `s3://`, `gs://`, `oci://`), whose label keeps its scheme, `@revision` and `:tag`.
+- `0 sbom scan-models` no longer says only the first pickle was read when an old torch file (several pickles, then raw tensor storage) is scanned; the warning names how many pickles were read before the data it could not parse.
 
 - SBOM: a `requirements.txt` that pulls in another file with `-r` (`--requirement`), as many Django projects do (`-r requirements/production.txt`), gave none of that file's packages, so `sbom generate` could report no supported lockfile at all. Includes are now followed relative to the file that names them, as pip does, for relative paths to regular files inside the scanned folder only (never absolute or network paths, URLs or `${VARIABLES}`), each file once, at most 64 per scan. `-c` lines are not followed.
 - SBOM: a pnpm lockfile with more than one YAML document gave no components at all, so `sbom generate` reported no supported lockfile. pnpm 11 and later write one when the project pins pnpm itself (`packageManagerDependencies`, before the project's document, after `---`), as Vite's does. Every document is now read; a package listed in two documents keeps a hash only where they agree.

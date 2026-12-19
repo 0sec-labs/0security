@@ -270,7 +270,7 @@ function absorb(acc: Acc, scan: ReturnType<typeof scanPickleStream>, member?: st
   }
   acc.pickles++;
   if (scan.stop) { acc.complete = false; acc.warnings.push(`${where(member)}scan stopped at byte ${scan.stop.offset}: ${scan.stop.message}`); }
-  if (scan.trailing) acc.warnings.push(`${where(member)}data after the first pickle was not parsed: ${scan.trailing}`);
+  if (scan.trailing) acc.warnings.push(`${where(member)}data after ${scan.pickles === 1 ? "the first pickle" : `the ${scan.pickles} pickles that were read`} was not parsed: ${scan.trailing}`);
   return true;
 }
 
