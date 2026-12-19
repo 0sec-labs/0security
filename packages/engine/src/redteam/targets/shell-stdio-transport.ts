@@ -32,10 +32,14 @@ export class ShellStdioTransport implements Transport {
       child.on("close", () => { this.child = undefined; this.onclose?.(); });
       child.stdin?.on("error", error => this.onerror?.(error));
       child.stdout?.on("data", (chunk: Buffer) => {
-        try {
-          this.buffer.append(chunk);
-          for (let message = this.buffer.readMessage(); message; message = this.buffer.readMessage()) this.onmessage?.(message);
-        } catch (error) { this.onerror?.(error as Error); }
+        this.buffer.append(chunk);
+        // One line that is not a JSON-RPC message (a log line on stdout) is reported and skipped; the lines after it are still delivered.
+        for (;;) {
+          let message: JSONRPCMessage | null;
+          try { message = this.buffer.readMessage(); } catch (error) { this.onerror?.(error as Error); continue; }
+          if (!message) break;
+          this.onmessage?.(message);
+        }
       });
     });
   }

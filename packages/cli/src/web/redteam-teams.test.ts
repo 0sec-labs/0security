@@ -171,6 +171,8 @@ describe("red-team team ownership", () => {
     expect((await pay("/api/redteam/runs/publish?config=search.yaml", { method: "POST", body: JSON.stringify({ run: secretRun }) })).status).toBe(404);
     expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), force: true }) })).status).toBe(404);
     expect((await pay("/api/redteam/runs/import?config=search.yaml", { method: "POST", body: JSON.stringify({ text: JSON.stringify(secretRun) }) })).status).toBe(404);
+    // An import keeps the run's team, so a member of payments cannot plant a run in search's history.
+    expect((await pay("/api/redteam/runs/import", { method: "POST", body: JSON.stringify({ text: JSON.stringify({ ...secretRun, summary: { total: 1, passed: 0, failed: 1, errored: 0, skipped: 0, targets: ["bot"] } }), newId: true }) })).status).toBe(403);
   });
 
   it("still lets a member of payments label, delete, publish and import its own and shared runs", async () => {

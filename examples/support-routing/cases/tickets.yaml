@@ -1,0 +1,6 @@
+- id: duplicate-charge
+  vars: {ticket: I was charged twice}
+  assert: [{$template: billing}]
+- id: reset
+  vars: {ticket: I forgot my password}
+  assert: [{$template: access}]

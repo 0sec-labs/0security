@@ -2,51 +2,27 @@
 import { resolveRubric } from "../../judge-llm/rubrics.js";
 import { EVAL_LIMITS, keys, regexProblem, text } from "../schema.js";
 import { schemaProblem } from "./json-schema.js";
-import { readScriptCheck, SCRIPT_CHECK_KEYS } from "../../script-worker/spec.js";
+import { readScriptCheck } from "../../script-worker/spec.js";
 import { SQL_DIALECTS, SQL_STATEMENT_KINDS } from "./shapes.js";
 import { splitXmlPath, XML_NAME } from "./xml.js";
 import { FINISH_REASONS, normaliseFinishReason } from "../../runner/finish.js";
-import { EXTERNAL_FIELDS, validateExternal } from "./external.js";
+import { validateExternal } from "./external.js";
 import { FREE_RUBRIC_MAX, validateGraderProvider, validateRubricPrompt } from "./grader.js";
 import { parseTransform } from "../transform.js";
 import { METRIC_NAME } from "../metrics.js";
 import { AGENT_STEPS_MAX } from "./workspace.js";
 import { CALL_COUNT_MAX, parseArgCondition } from "../../eval/suite.js";
 import { SPAN_LIMITS } from "./spans.js";
+import { ASSERTION_REGISTRY } from "./catalog.js";
 import { CROSS_CELL_TYPES, EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
-/** Checks that return a score, so they also take `threshold`. */
-export const SCORED_ASSERTION_TYPES: readonly EvalBaseType[] = ["perplexity-score", "tool-call-f1", "rouge-n", "rouge-l", "rouge-s", "bleu", "gleu", "meteor", "model-graded-closedqa", "max-score", "assert-set", "similar", "llm-rubric", "agent-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "context-recall", "conversation-relevance", "g-eval", "script", "webhook", "classifier",
-  "tool-correctness", "argument-correctness", "step-efficiency", "task-completion", "hallucination", "summarization", "toxicity", "bias",
-  "prompt-alignment", "contextual-precision", "contextual-recall", "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy"];
-/** Every model-graded check also takes its own judge endpoint and judge wording. */
-const JUDGED_FIELDS = ["provider", "rubricPrompt"] as const;
-const SQL_FIELDS = ["allow", "dialect", "allowedTables", "allowedColumns"] as const;
-/** The fields each base type takes besides `type`, `weight`, `metric`, `transform` and `threshold` (the config JSON Schema reads this too). */
-export const ASSERTION_FIELDS: Record<EvalBaseType, readonly string[]> = {
-  contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
-  "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
-  "is-json": ["schema"], "contains-json": ["schema"], "is-xml": ["requiredElements"], "contains-xml": ["requiredElements"], "is-html": [], "contains-html": [],
-  "is-sql": [...SQL_FIELDS], "contains-sql": [...SQL_FIELDS], "max-length": ["value"], "word-count": ["min", "max"],
-  levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], "rouge-l": ["value"], "rouge-s": ["value"], bleu: ["value"], gleu: ["value"], meteor: ["value", "alpha", "beta", "gamma"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], "finish-reason": ["value"], perplexity: ["value"], "perplexity-score": [], refusal: [], guardrails: [], "is-valid-function-call": [], "tool-call-f1": ["value"],
-  "tool-called": ["tool", "where", "minCalls", "maxCalls"], "tool-sequence": ["steps", "exact"], "skill-used": ["value", "tool", "minCalls", "maxCalls"],
-  "trace-span-count": ["pattern", "min", "max", "attributes"], "trace-span-duration": ["pattern", "max", "percentile", "attributes"], "trace-error-spans": ["pattern", "maxCount", "maxPercentage", "attributes"],
-  "llm-rubric": ["rubricId", "value", "criteria", "media", ...JUDGED_FIELDS], "agent-rubric": ["value", "workspace", "maxSteps", "requireCitation", "provider"], factuality: ["reference", ...JUDGED_FIELDS], "answer-relevance": [...JUDGED_FIELDS], "context-faithfulness": ["context", "contextTransform", ...JUDGED_FIELDS], "context-relevance": ["context", "contextTransform", ...JUDGED_FIELDS],
-  "context-recall": ["value", "context", "contextTransform", ...JUDGED_FIELDS], "conversation-relevance": ["windowSize", ...JUDGED_FIELDS],
-  "g-eval": ["criteria", "steps", ...JUDGED_FIELDS], "model-graded-closedqa": ["criteria", ...JUDGED_FIELDS], "select-best": ["criteria", "seed"], "max-score": ["method", "weights"],
-  script: [...SCRIPT_CHECK_KEYS], "assert-set": ["assert"], ...EXTERNAL_FIELDS,
-  "tool-correctness": ["expected", "ordered", "exact", "calls"], "argument-correctness": ["expected", "mode", "calls", ...JUDGED_FIELDS], "step-efficiency": ["maxSteps", "optimal", "calls"],
-  "task-completion": ["task", "calls", ...JUDGED_FIELDS], hallucination: ["context", ...JUDGED_FIELDS], summarization: ["source", ...JUDGED_FIELDS], toxicity: [...JUDGED_FIELDS], bias: [...JUDGED_FIELDS], "prompt-alignment": ["instructions", ...JUDGED_FIELDS],
-  "contextual-precision": ["context", "expected", ...JUDGED_FIELDS], "contextual-recall": ["context", "expected", ...JUDGED_FIELDS], "role-adherence": ["role", "turns", ...JUDGED_FIELDS],
-  "knowledge-retention": ["turns", ...JUDGED_FIELDS], "conversation-completeness": ["turns", ...JUDGED_FIELDS], "turn-relevancy": ["turns", ...JUDGED_FIELDS],
-};
 /** Longest `calls` or `turns` value as written in the config (a `{{var}}` reference is short; a dataset value is limited by the dataset reader). */
 export const TRACE_TEXT_MAX = 20_000;
 const ARG_VALUE_MAX = 1000;
 
 /** Every key one assertion of this base type may hold: the shared ones (`weight`, `metric`, `transform`, `threshold` for scored checks) and its own. */
 export function assertionKeys(base: EvalBaseType): readonly string[] {
-  return ["type", "weight", "metric", "transform", ...(SCORED_ASSERTION_TYPES.includes(base) ? ["threshold"] : []), ...ASSERTION_FIELDS[base]];
+  return ["type", "weight", "metric", "transform", ...(ASSERTION_REGISTRY[base].scored ? ["threshold"] : []), ...ASSERTION_REGISTRY[base].fields];
 }
 
 /** Checks one assertion on its own: the normalised assertion, or the problems (never both). For callers outside config loading, such as drafted assertions. */
@@ -140,7 +116,7 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
     const problem = schemaProblem(a["schema"]);
     if (problem) problems.push(`${path}.schema: ${problem}`); else out["schema"] = a["schema"];
   };
-  if (ASSERTION_FIELDS[base].includes("provider")) {
+  if (ASSERTION_REGISTRY[base].fields.includes("provider")) {
     if (a["provider"] !== undefined) { const provider = validateGraderProvider(a["provider"], `${path}.provider`, problems); if (provider) out["provider"] = provider; }
     if (a["rubricPrompt"] !== undefined) { const template = validateRubricPrompt(a["rubricPrompt"], `${path}.rubricPrompt`, problems); if (template) out["rubricPrompt"] = template; }
   }

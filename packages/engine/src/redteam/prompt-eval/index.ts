@@ -10,7 +10,7 @@ export { classifierScores, EXTERNAL_TYPES, externalUrl, type ExternalFetch, type
 export { applyMaxScore, aggregateScore } from "./assertions/max-score.js";
 export { applySelectBest, selectorFromModel, SELECT_BEST_MAX, type EvalSelector, type SelectCandidate } from "./assertions/select-best.js";
 export { DEFAULT_EMBEDDINGS_ENV, mergeDefaultTest, validateDefaultTest, type EmbeddingsConfig, type EvalCaseOptions, type EvalDefaultTest } from "./schema.js";
-export { ASSERTION_DOCS, assertionHelp } from "./assertions/catalog.js";
+export { type AssertionDefinition, ASSERTION_REGISTRY, ASSERTION_DOCS, assertionHelp } from "./assertions/catalog.js";
 export { createGraderResolver, freeRubric, parseGraderFlag, validateGraderProvider, validateRubricPrompt, RUBRIC_PROMPT_REQUIRED, type GraderLookup, type GraderProvider } from "./assertions/grader.js";
 export { REFUSAL_PATTERNS, REFUSAL_WINDOW, refusalMatch } from "./assertions/refusal.js";
 export { cosineDense, lexicalSimilarity } from "./assertions/scores.js";

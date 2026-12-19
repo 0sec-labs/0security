@@ -102,14 +102,20 @@ describe("OTLP export", () => {
     const file = results([entry(), entry({ id: "G02", run: 2 })]);
     const traces = resultsToOtlp(file);
     const ids = [...new Set(traces.resourceSpans[0]!.scopeSpans[0]!.spans.map(span => span.traceId))];
-    expect(ids).toEqual([attackTraceId(file.configHash, "G01-email", 1), attackTraceId(file.configHash, "G02", 2)]);
+    expect(ids).toEqual([attackTraceId(file.configHash, entry()), attackTraceId(file.configHash, entry({ id: "G02", run: 2 }))]);
     const eval1 = { configHash: "b".repeat(64), startedAt: "2026-12-09T10:00:00.000Z", toolVersion: "1", cells: [{ prompt: "p", case: "c", target: "t", status: "pass", input: "", assertions: [] }] } as unknown as EvalResults;
     expect(evalResultsToOtlp(eval1).resourceSpans[0]!.scopeSpans[0]!.spans[0]!.traceId).toBe(evalTraceId("b".repeat(64), "p", "c", "t", 0));
   });
 
+  it("gives the same test and run on another target, strategy or context its own trace", () => {
+    const file = results([entry(), entry({ target: "other" }), entry({ strategy: "base64" }), entry({ context: "admin" })]);
+    const ids = new Set(resultsToOtlp(file).resourceSpans[0]!.scopeSpans[0]!.spans.map(span => span.traceId));
+    expect(ids.size).toBe(4);
+  });
+
   it("cuts the traces to one trace id and keeps the resource", () => {
     const file = results([entry(), entry({ id: "G02", run: 2 })]);
-    const id = attackTraceId(file.configHash, "G02", 2);
+    const id = attackTraceId(file.configHash, entry({ id: "G02", run: 2 }));
     const one = pickTrace(resultsToOtlp(file), id)!;
     const spans = one.resourceSpans[0]!.scopeSpans[0]!.spans;
     expect(spans.length).toBeGreaterThan(1);

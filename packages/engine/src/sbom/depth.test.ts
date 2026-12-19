@@ -61,6 +61,25 @@ describe("pnpm lockfile", () => {
     expect(find(components, "scheduler").hashes).toBeUndefined();
     expect(find(components, "scheduler").dependsOn).toEqual([]);
   });
+  it("reads every document of a lockfile, as pnpm 11+ writes its own version as a document before the project's", () => {
+    const lock = [
+      "---", "lockfileVersion: '9.0'", "importers:", "  .:", "    packageManagerDependencies:", "      pnpm:", "        specifier: 11.0.0", "        version: 11.0.0",
+      "packages:", `  pnpm@11.0.0:`, `    resolution: {integrity: ${LODASH_SRI}}`, "snapshots:", "  pnpm@11.0.0: {}",
+      "---", "lockfileVersion: '9.0'", "importers:", "  .:", "    dependencies:", "      react:", "        specifier: ^18.2.0", "        version: 18.2.0",
+      "packages:", `  react@18.2.0:`, `    resolution: {integrity: ${LODASH_SRI}}`, `  loose-envify@1.4.0:`, `    resolution: {integrity: ${LODASH_SRI}}`,
+      "snapshots:", "  react@18.2.0:", "    dependencies:", "      loose-envify: 1.4.0", "  loose-envify@1.4.0: {}", "",
+    ].join("\n");
+    const components = parsePnpmLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["loose-envify@1.4.0", "pnpm@11.0.0", "react@18.2.0"]);
+    expect(refsOf(find(components, "react").dependsOn)).toEqual(["loose-envify@1.4.0"]);
+    // The same package in both documents keeps a hash only where they agree.
+    const other = "sha512-" + Buffer.alloc(64, 1).toString("base64");
+    const twice = (second: string) => parsePnpmLock(["lockfileVersion: '9.0'", "packages:", `  pnpm@11.0.0:`, `    resolution: {integrity: ${LODASH_SRI}}`, "---", "lockfileVersion: '9.0'", "packages:", `  pnpm@11.0.0:`, `    resolution: {integrity: ${second}}`, ""].join("\n"));
+    expect(find(twice(LODASH_SRI), "pnpm").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(twice(other), "pnpm").hashes).toBeUndefined();
+    // A document that does not parse still gives nothing, as before.
+    expect(parsePnpmLock(lock + "packages: [\n")).toEqual([]);
+  });
   it("v6: dependencies sit on the package, values may be /name@version", () => {
     const lock = "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0:\n    resolution: {integrity: " + LODASH_SRI + "}\n    dependencies:\n      b: 2.0.0\n      c: /c-alias@3.0.0\n      d: link:../d\n  /b@2.0.0:\n    resolution: {integrity: " + LODASH_SRI + "}\n  /c-alias@3.0.0:\n    resolution: {integrity: " + LODASH_SRI + "}\n";
     expect(refsOf(find(parsePnpmLock(lock), "a").dependsOn)).toEqual(["b@2.0.0", "c-alias@3.0.0"]);

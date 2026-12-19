@@ -169,7 +169,7 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
     <Section title="Prompt evals" actions={form.evals
       ? <Button type="button" variant="ghost" size="sm" onClick={() => set("evals", null)}>Remove evals</Button>
       : <Button type="button" variant="ghost" size="sm" onClick={() => set("evals", emptyEvals())}>Add evals</Button>}>
-      {form.evals ? <EvalsEditor evals={form.evals} assertionTypes={options.assertionTypes} onChange={next => set("evals", next)} /> : null}
+      {form.evals ? <EvalsEditor evals={form.evals} options={options} onChange={next => set("evals", next)} /> : null}
     </Section>
   </div>;
 }

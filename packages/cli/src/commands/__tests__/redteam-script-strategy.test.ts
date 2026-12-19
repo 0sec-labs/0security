@@ -34,12 +34,14 @@ judge: llm
 }
 
 describe("script strategy in redteam run", () => {
-  it("needs --unsafe-no-isolation only where no sandbox works (script targets run in the sandbox otherwise)", async () => {
+  it("needs --unsafe-no-isolation even where a sandbox works: the strategy script itself runs unsandboxed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rt-script-strategy-"));
     try {
       const s = setup(dir);
       const noSandbox = { available: () => ({ ok: false as const, reason: "no backend here" }), execPath: process.execPath, findNode: () => null };
       await expect(runRedteamConfigured({ config: s.config, results: join(dir, "r.json") }, { ...s.deps, isolationEnv: noSandbox }, s.extras)).rejects.toThrow(UsageError);
+      const sandbox = { available: () => ({ ok: true as const }), execPath: process.execPath, findNode: () => process.execPath };
+      await expect(runRedteamConfigured({ config: s.config, results: join(dir, "r.json") }, { ...s.deps, isolationEnv: sandbox }, s.extras)).rejects.toThrow(/script strategy: scripts need --unsafe-no-isolation/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it("refuses a missing script file before any run", async () => {

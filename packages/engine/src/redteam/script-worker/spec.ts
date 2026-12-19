@@ -13,7 +13,7 @@ export interface ScriptSpec {
   workers: number;
   timeoutSeconds?: number;
 }
-export const SCRIPT_SPEC_KEYS = ["file", "function", "python", "env", "workers", "timeoutSeconds"] as const;
+export { SCRIPT_SPEC_KEYS, SCRIPT_CHECK_KEYS } from "./keys.js";
 export const SCRIPT_SPEC_LIMITS = { file: 200, python: 200, env: 20, workers: 8, timeoutSeconds: 600, value: 4000, configBytes: 16_000, configDepth: 8 } as const;
 
 /** An inline `value:` check: a JavaScript or Python expression or function body, written to a temporary file and run like a file. */
@@ -23,7 +23,6 @@ export interface InlineScript { language: ScriptRuntime; code: string }
  * `config` mapping the function sees as `context.config`.
  */
 export type ScriptCheckSpec = Omit<ScriptSpec, "file"> & { file?: string; inline?: InlineScript; config?: Record<string, unknown> };
-export const SCRIPT_CHECK_KEYS = [...SCRIPT_SPEC_KEYS, "value", "language", "config"] as const;
 const LANGUAGES: Record<string, ScriptRuntime> = { javascript: "node", js: "node", node: "node", python: "python", py: "python" };
 const RUNTIME_BY_EXT: Record<string, ScriptRuntime> = { ".py": "python", ".js": "node", ".mjs": "node", ".cjs": "node" };
 const FUNCTION_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;

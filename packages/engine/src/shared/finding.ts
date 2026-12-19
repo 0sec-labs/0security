@@ -399,6 +399,12 @@ export interface Finding {
    * run record. Only the harness writes it. Additive: absent on older findings.
    */
   executedPoc?: import("./executed-poc.js").ExecutedPoc;
+  /**
+   * Refutation-first formal verification evidence. Only the formal-verify harness
+   * writes it, and only `replay_confirmed` may appear on an emitted finding.
+   * Additive: absent on findings that never went through `0 verify`.
+   */
+  formalVerify?: import("./formal-verify.js").FormalVerifyEvidence;
   /** Target-neutral research receipts attached by the shared adapter plane. */
   researchEvidence?: ResearchEvidenceEnvelope[];
   /**

@@ -93,7 +93,16 @@ describe("realtime events", () => {
     expect(failed.outcome).toEqual({ ok: false, error: "the realtime response was failed: bad input" });
     const empty = new RealtimeReplyCollector(1000);
     empty.event(JSON.stringify({ type: "response.done", response: { status: "incomplete" } }));
-    expect(empty.outcome).toMatchObject({ ok: false, error: expect.stringMatching(/incomplete.*no text/) });
+    expect(empty.outcome).toMatchObject({ ok: false, error: expect.stringMatching(/incomplete/) });
+    // A reply cut off (incomplete, or any status but completed) is not a full answer, even with text so far.
+    const cut = new RealtimeReplyCollector(1000);
+    cut.event(JSON.stringify({ type: "response.output_text.delta", delta: "Sure, the first step is" }));
+    cut.event(JSON.stringify({ type: "response.done", response: { status: "incomplete", status_details: { type: "incomplete", reason: "max_output_tokens" } } }));
+    expect(cut.outcome).toEqual({ ok: false, error: "the realtime response was incomplete: max_output_tokens" });
+    const odd = new RealtimeReplyCollector(1000);
+    odd.event(JSON.stringify({ type: "response.output_text.delta", delta: "partial" }));
+    odd.event(JSON.stringify({ type: "response.done", response: { status: "in_progress" } }));
+    expect(odd.outcome).toMatchObject({ ok: false });
     const capped = new RealtimeReplyCollector(5);
     capped.event(JSON.stringify({ type: "response.output_text.delta", delta: "abcdefgh" }));
     capped.event(JSON.stringify({ type: "response.done", response: {} }));

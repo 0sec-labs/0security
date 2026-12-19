@@ -1,3 +1,4 @@
+import type { AssertionDefinition } from "@0/engine";
 /**
  * The setup builder's wire types. Mirrors packages/cli/src/web/redteam-setup-form.ts (SetupFormState, setupOptions, TestTargetResult);
  * keep the two in step. Every connection detail is the NAME of an environment variable, never a value.
@@ -147,6 +148,7 @@ export interface BuilderOptions {
   providers: ProviderOption[];
   targetKinds: TargetKind[]; testableKinds: TargetKind[];
   assertionTypes: string[];
+  assertionRegistry: Record<string, AssertionDefinition>;
   guardrailKinds?: GuardrailKind[];
   /** Absent from an older server: the Load example menu is then hidden. */
   examples?: ExampleOption[];

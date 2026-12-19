@@ -34,7 +34,7 @@ import { withConfig } from "./model";
 import { AddButton, patchAt, RemoveButton, removeAt } from "./setup/fields";
 import { assertionOf } from "./setup/model";
 import { useBuilderOptions } from "./setup/api";
-import { AssertionRow } from "./setup/evals-editor";
+import { AssertionRow, checkOptions } from "./setup/evals-editor";
 
 /**
  * Datasets edited in the console: `.redteam/datasets/<name>.jsonl` next to the config, in the row form `redteam evals` reads. The list
@@ -265,7 +265,7 @@ function Cases({ doc, config }: { doc: DatasetDocument; config: string | undefin
 function CaseEditor({ initial, saving, onSave, onCancel }: { initial: CaseForm; saving: boolean; onSave: (next: DatasetCase) => void; onCancel: () => void }) {
   const [form, setForm] = useState(initial);
   const options = useBuilderOptions();
-  const types = (options.data?.assertionTypes ?? ["contains", "not-contains", "equals", "regex", "llm-rubric", "is-json"]).map(value => ({ value, label: value }));
+  const types = options.data ? checkOptions(options.data) : [];
   const problems = caseProblems(form);
   const patch = (next: Partial<CaseForm>) => setForm(current => ({ ...current, ...next }));
   const reply = form.metadata["failing_reply"];

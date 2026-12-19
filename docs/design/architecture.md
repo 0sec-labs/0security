@@ -85,6 +85,12 @@ or `sentinels`). Command modules export a
 `packages/cli/src/index.ts` and `scripts/sync-cli-docs.mjs` both call
 `registerCommandTree`, so the CLI and its generated reference cannot drift.
 
+## Formal verification
+
+Refutation-first formal verification (`0 verify`) lives in
+`packages/engine/src/formal-verify/` and is documented in
+[formal-verify.md](formal-verify.md). It is distinct from `0 findings verify`.
+
 ## Tools
 
 The model-visible tool list is seven tools; see

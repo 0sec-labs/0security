@@ -115,7 +115,7 @@ export function RedteamSetupPage() {
           <TabsContent value="app"><AppStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="generators"><GeneratorsStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="strategies"><StrategiesStep form={form} options={data} set={set} /></TabsContent>
-          <TabsContent value="run">{evaluation && form.evals ? <EvalsEditor evals={form.evals} assertionTypes={data.assertionTypes} onChange={next => set("evals", next)} /> : <RunStep form={form} options={data} set={set} />}</TabsContent>
+          <TabsContent value="run">{evaluation && form.evals ? <EvalsEditor evals={form.evals} options={data} onChange={next => set("evals", next)} /> : <RunStep form={form} options={data} set={set} />}</TabsContent>
           <TabsContent value="review">{evaluation && form.evals ? <div className="space-y-4 text-sm">
             <h2 className="font-medium">Evaluation summary</h2>
             <p>Prompts {form.evals.prompts.length} · Case definitions {form.evals.cases.length} · Targets {form.targets.length}</p>

@@ -1,0 +1,1 @@
+Return just the queue name, billing or access. Password resets go to access. Ticket: {{ticket}}
