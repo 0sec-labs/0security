@@ -51,10 +51,10 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-function useReviewKey(runId: string) {
+function useReviewKey(runId: string, ...scope: string[]) {
   const { client } = useBackendApi();
   const config = useRedteamConfig();
-  return { client, config, key: queryKeys.redteamReviews(client.backendId, config ?? "", runId) };
+  return { client, config, key: queryKeys.redteamReviews(client.backendId, config ?? "", runId, ...scope) };
 }
 
 /** Every review of a run, with a lookup by row key. */
@@ -141,9 +141,8 @@ interface Assignment {
 
 /** Read only while the assignment controls are open. A conflicting writer gets a fresh history. */
 export function useAssignment(runId: string, rowKey: string, source: string, policy: string) {
-  const { client, config, key } = useReviewKey(runId);
+  const { client, config, key: queryKey } = useReviewKey(runId, "assignment", rowKey, source, policy);
   const url = withConfig(`/api/redteam/reviews/${encodeURIComponent(runId)}/${encodeURIComponent(rowKey)}/assignment`, config, { source, policy });
-  const queryKey = [...key, "assignment", rowKey, source, policy];
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey,
