@@ -57,6 +57,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     (await import("./evidence.js")).registerEvidenceCommand(root);
   },
 
+  async verify(root) {
+    (await import("./formal-verify.js")).registerFormalVerifyCommand(root);
+  },
+
   async findings(root) {
     const [reports, findings, exportCommand, keys, importCommand, fix, burndown, verify, variants, upload, push, issues, reviewComments, draft, evidence, metrics, exportFixes, rollup, reproduce, context] = await Promise.all([
       import("./reports.js"), import("./findings.js"), import("./findings-export.js"), import("./findings-keys.js"), import("./findings-import.js"), import("./fix.js"), import("./burndown.js"), import("./verify.js"), import("./variants.js"), import("./findings-upload.js"), import("./findings-push.js"),import("./findings-issues.js"), import("./findings-review-comments.js"), import("./findings-report-draft.js"), import("./findings-evidence.js"), import("./findings-metrics.js"), import("./findings-export-fixes.js"), import("./findings-rollup.js"), import("./findings-reproduce.js"), import("./findings-context.js"),

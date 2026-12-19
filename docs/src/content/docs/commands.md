@@ -23,9 +23,9 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | Use hosted attack generation | [login](#login) · [whoami](#whoami) · [logout](#logout) | [Data flow](/data-flow/#hosted-generation-on-by-default) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
 
-## The twenty-two commands
+## The twenty-three commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of twenty-two commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of twenty-three commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
 | `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
+| `0security verify` | Refutation-first formal verification: solvers search for counterexamples; only replay-confirmed violations become findings. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
 | `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |
@@ -64,7 +65,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the twenty-two commands.
+- `0security --help` lists the twenty-three commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -3725,6 +3726,37 @@ The command exits 0 when the signature and every file match, 1 when something do
 | `--pub <file>` | — | Public key (PEM) that matches the signing key (required) |
 | `--json` | — | Print the result as JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
+
+### verify
+
+Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) search for concrete counterexamples to security invariants; only counterexamples that replay against the real unmodified target become findings. Distinct from `0security findings verify`. See the design note in `docs/design/formal-verify.md`.
+
+```text
+0security verify [options] [target]
+```
+
+```bash
+0security verify . --variant vulnerable
+0security verify . --variant patched --json
+0security verify --check-solvers
+```
+
+Only replay-confirmed counterexamples emit findings. UNSAT, timeout, UNKNOWN, missing solvers, and spurious model mismatches never become findings. Exit 1 when at least one finding was confirmed; exit 0 when none were.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `target` | No | Directory with formal.verify.json or any path (runs built-in security cases against fixture handlers) |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--backend <name>` | `auto` | Solver backend: auto\|z3\|quint\|tlc\|apalache |
+| `--max-refinements <n>` | — | Max model-refinement iterations after spurious counterexamples (default 3) |
+| `--timeout <ms>` | — | Per-query solver timeout in milliseconds (default 15000) |
+| `--budget <ms>` | — | Wall-clock budget for the whole run in milliseconds (default 300000) |
+| `--cases <ids>` | — | Comma-separated case ids to run |
+| `--variant <name>` | — | vulnerable\|patched (default vulnerable) |
+| `--check-solvers` | — | Probe installed solvers (z3, quint, tlc, apalache) and exit |
+| `--json` | — | Print the full report as JSON |
 
 ### findings
 
