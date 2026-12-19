@@ -274,9 +274,11 @@ try {
     assert.equal(replica.child.exitCode, null, `${replica.name} exited during the database outage`);
   }
   const refused = await call(follower.port, '/_access/login', { method: 'POST', body: { userId: 'owner', password: PASSWORD } });
-  assert.ok(refused.status >= 500, `sign-in without the database must fail, got ${refused.status}`);
+  assert.equal(refused.status, 503, `sign-in without the database must answer 503, got ${refused.status}: ${refused.text}`);
+  assert.ok(!refused.text.includes(dbName), 'the 503 must not carry the database error text');
   const signedIn = await call(follower.port, '/chats', { headers: { Cookie: cookie } });
-  assert.ok(signedIn.status >= 500, `a signed-in request without the database must fail, got ${signedIn.status}`);
+  assert.equal(signedIn.status, 503, `a signed-in request without the database must answer 503, got ${signedIn.status}: ${signedIn.text}`);
+  assert.ok(!signedIn.text.includes(dbName), 'the 503 must not carry the database error text');
   step('both replicas are unready and alive while the database is down');
   await admin(`ALTER DATABASE ${dbName} ALLOW_CONNECTIONS true`);
   await until('both replicas are ready again', async () => (await Promise.all(live.map(r => call(r.port, '/readyz')))).every(r => r.status === 200), 60_000);

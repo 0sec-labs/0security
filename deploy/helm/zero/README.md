@@ -29,6 +29,6 @@ What the chart adds with `highAvailability.enabled`:
 
 Migrations: there is no Job. Every replica migrates the shared database at start under a PostgreSQL advisory lock, and the StatefulSet starts pods one at a time. A replica refuses a database that a newer build migrated, so an image rollback after a migration needs the database backup.
 
-Session affinity: sign-in sessions are in the shared database, so any replica accepts a cookie. A live Thread and its event stream stay on the replica that runs it, so use cookie affinity at the ingress (example in `values.yaml` and `ci/ha-values.yaml`).
+Session affinity: sign-in sessions are in the shared database, so any replica accepts a cookie. One replica owns each live Thread; another replica forwards requests for it to the owner at `ZERO_HA_REPLICA_URL`, which the chart sets to `http://<pod IP>:48123` (IPv4; on an IPv6 cluster set it through `extraEnv`). The network policy lets the replicas reach each other on that port. Cookie affinity at the ingress (example in `values.yaml` and `ci/ha-values.yaml`) still saves the forward.
 
 Runbooks (backup, restore, rolling upgrade, drain, database outage, troubleshooting): [docs.0.security/high-availability-runbooks](https://docs.0.security/high-availability-runbooks/).

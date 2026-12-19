@@ -86,7 +86,7 @@ What the replicas do while the shared database does not answer:
 
 - `/readyz` answers 503 on every replica within a few seconds. The first failure is printed once: `Shared database: <error>`.
 - `/healthz` stays 200, so Kubernetes does not restart the replicas.
-- Sign-in and every signed-in request answer 500, because sessions are in the database. With all replicas unready, the load balancer has no backend and answers with its own error.
+- Sign-in and every signed-in request answer 503 with `Retry-After: 5`, because sessions are in the database. The answer says a service the server depends on is unavailable and never carries the database error text. With all replicas unready, the load balancer has no backend and answers with its own error.
 - The scheduler role ends with the connection. No Sentinel trigger fires.
 - Findings that scans write locally stay in each replica's outbox and are sent after the database is back.
 

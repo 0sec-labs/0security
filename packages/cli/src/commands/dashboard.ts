@@ -55,7 +55,7 @@ import { restartCommand, spawnRestart } from "../web/self-restart.js";
 import { assertLocalEngineAvailable, discoverLocalEngine, registerLocalEngine } from "../local-engine.js";
 import { loadManagedWorker, validateWorkerOptions, type WorkerDeployResult } from "../worker-deploy.js";
 import { discoverSshHosts } from "../worker-hosts.js";
-import { WebRequestError, errorStatusCode, authorizeWebRequest, json, text, sendFile, readJson, readForm, requireControlToken, isLoopbackDashboardHost } from "../web/dashboard-http.js";
+import { WebRequestError, errorStatusCode, isServiceUnavailable, SERVICE_UNAVAILABLE_MESSAGE, authorizeWebRequest, json, text, sendFile, readJson, readForm, requireControlToken, isLoopbackDashboardHost } from "../web/dashboard-http.js";
 import { resolveDashboardAssetDir, resolveAssetPath } from "../web/dashboard-assets.js";
 import { resolveCliEntrypoint } from "../web/dashboard-daemon.js";
 import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-api.js";
@@ -834,6 +834,11 @@ export function registerDashboardCommand(program: Command): void {
             sendFile(res, join(assetDir, "index.html"), controlToken);
           } catch (err) {
             if (res.headersSent) { res.destroy(); return; }
+            if (isServiceUnavailable(err)) {
+              res.setHeader("Retry-After", "5");
+              json(res, 503, { error: SERVICE_UNAVAILABLE_MESSAGE, code: "service_unavailable" });
+              return;
+            }
             json(res, errorStatusCode(err), { error: err instanceof Error ? err.message : "Web application request failed." });
           }
         });

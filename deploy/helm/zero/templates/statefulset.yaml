@@ -114,6 +114,13 @@ spec:
               value: /etc/zero-ha/database-url
             - name: ZERO_LICENSE_FILE
               value: /etc/zero-ha/license
+            # Each replica's own address, so the others can forward requests for a Thread it owns.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: ZERO_HA_REPLICA_URL
+              value: "http://$(POD_IP):48123"
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
