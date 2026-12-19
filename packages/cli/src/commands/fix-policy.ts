@@ -7,11 +7,12 @@
  * state directory (~/.0/fix-policy.*), then, only with --repo-policy, the repository's file.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve, isAbsolute } from "node:path";
-import { parseDocument } from "yaml";
+import { join, relative, resolve, isAbsolute, sep } from "node:path";
+import { isMap, parseDocument } from "yaml";
 import { homeStateDir, type FixPolicy } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parsePullRequestConventions, type PullRequestConventions } from "./fix-conventions.js";
+import { parseManifestChecks, type ManifestCheckRule } from "./fix-manifest.js";
 
 const POLICY_BASENAMES = ["fix-policy.json", "fix-policy.yaml", "fix-policy.yml"];
 /** Directories searched inside a repository, in order. */
@@ -20,11 +21,14 @@ const REPO_POLICY_DIRS = [".zero", "."];
 export const DEFAULT_FIX_POLICY_FILES = REPO_POLICY_DIRS.flatMap(dir => POLICY_BASENAMES.map(name => (dir === "." ? name : `${dir}/${name}`)));
 export const MAX_POLICY_FILE_BYTES = 64 * 1024;
 
-export interface FixPolicyOptions { policy?: string; repoPolicy?: boolean }
-export interface LoadedFixPolicy {
+export interface FixPolicyOptions { policy?: string; repoPolicy?: boolean; retryPublication?: boolean }
+interface FixPolicyDocument {
   policy: FixPolicy;
   /** Pull request settings (`pullRequest` key). Only ever set for the operator's own policy, never for a repository's. */
   conventions?: PullRequestConventions;
+  manifestChecks?: ManifestCheckRule[];
+}
+export interface LoadedFixPolicy extends FixPolicyDocument {
   /** The file it came from, for the operator's log. */
   source: string;
   /** True when it came from the repository under fix, which is untrusted. */
@@ -32,11 +36,11 @@ export interface LoadedFixPolicy {
 }
 
 export function parseFixPolicy(content: string, filename?: string): FixPolicy {
-  return parseFixPolicyDocument(content, filename).policy;
+  return parseFixPolicyDocument(content, filename, false).policy;
 }
 
-/** The policy for the model plus the pull request conventions, which the model never sees. */
-export function parseFixPolicyDocument(content: string, filename?: string): { policy: FixPolicy; conventions?: PullRequestConventions } {
+/** Only the model policy is sent to the model. */
+export function parseFixPolicyDocument(content: string, filename?: string, readManifestChecks = true): FixPolicyDocument {
   let raw: unknown;
   try {
     raw = JSON.parse(content);
@@ -44,6 +48,7 @@ export function parseFixPolicyDocument(content: string, filename?: string): { po
     try {
       const doc = parseDocument(content, { schema: "core", merge: false });
       if (doc.errors.length) throw doc.errors[0];
+      if (!readManifestChecks && isMap(doc.contents)) doc.delete("manifestChecks");
       raw = doc.toJS();
     } catch (yamlErr) {
       throw new UsageError(`Failed to parse fix policy${filename ? ` from ${filename}` : ""}: ${(yamlErr as Error).message}`);
@@ -59,6 +64,7 @@ export function parseFixPolicyDocument(content: string, filename?: string): { po
   const notes = typeof obj.notes === "string" ? obj.notes : undefined;
   const version = typeof obj.version === "number" ? obj.version : undefined;
   const conventions = obj.pullRequest === undefined ? undefined : parsePullRequestConventions(obj.pullRequest);
+  const manifestChecks = readManifestChecks && Object.hasOwn(obj, "manifestChecks") ? parseManifestChecks(obj.manifestChecks) : undefined;
   return {
     policy: {
       ...(version !== undefined ? { version } : {}),
@@ -68,27 +74,34 @@ export function parseFixPolicyDocument(content: string, filename?: string): { po
       ...(notes ? { notes } : {}),
     },
     ...(conventions ? { conventions } : {}),
+    ...(manifestChecks ? { manifestChecks } : {}),
   };
 }
 
-function readPolicy(path: string, label: string): { policy: FixPolicy; conventions?: PullRequestConventions } {
+function readPolicy(path: string, label: string, readManifestChecks: boolean): FixPolicyDocument {
   if (statSync(path).size > MAX_POLICY_FILE_BYTES) throw new UsageError(`Fix policy ${label} is larger than ${MAX_POLICY_FILE_BYTES / 1024} KiB.`);
-  return parseFixPolicyDocument(readFileSync(path, "utf8"), label);
+  return parseFixPolicyDocument(readFileSync(path, "utf8"), label, readManifestChecks);
 }
 
 function firstExisting(dir: string, names: string[]): string | undefined {
   return names.map(name => join(dir, name)).find(path => existsSync(path));
 }
 
+function within(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+}
+
 /** `home` is the operator's home directory; only tests pass it. */
 export function loadFixPolicyFile(repoRoot: string, options: FixPolicyOptions = {}, home?: string): LoadedFixPolicy | undefined {
-  if (options.policy) {
-    const path = resolve(options.policy);
-    if (!existsSync(path)) throw new UsageError(`Fix policy file not found: ${options.policy}`);
-    return { ...readPolicy(path, options.policy), source: path, fromRepo: false };
+  const own = options.policy ? resolve(options.policy) : firstExisting(homeStateDir(home), POLICY_BASENAMES);
+  if (own) {
+    if (options.policy && !existsSync(own)) throw new UsageError(`Fix policy file not found: ${options.policy}`);
+    const path = realpathSync(own);
+    const root = realpathSync(repoRoot);
+    const readManifestChecks = !options.retryPublication && !within(repoRoot, own) && !within(root, own) && !within(root, path);
+    return { ...readPolicy(path, options.policy ?? own, readManifestChecks), source: own, fromRepo: false };
   }
-  const own = firstExisting(homeStateDir(home), POLICY_BASENAMES);
-  if (own) return { ...readPolicy(own, own), source: own, fromRepo: false };
   if (options.repoPolicy) {
     const path = firstExisting(repoRoot, DEFAULT_FIX_POLICY_FILES);
     if (path) {
@@ -96,7 +109,7 @@ export function loadFixPolicyFile(repoRoot: string, options: FixPolicyOptions = 
       const inside = relative(realpathSync(repoRoot), realpathSync(path));
       if (inside.startsWith("..") || isAbsolute(inside)) throw new UsageError(`Fix policy ${path} points outside the repository.`);
       // A repository is untrusted: its pull request settings (labels, reviewers, branch names) are not applied.
-      return { policy: readPolicy(path, path).policy, source: path, fromRepo: true };
+      return { policy: readPolicy(path, path, false).policy, source: path, fromRepo: true };
     }
   }
   return undefined;
