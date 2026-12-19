@@ -85,7 +85,7 @@ export function expandDatasets(evals: EvalsConfig, baseDir: string, load: Loader
       if (problems.length) throw new DatasetError(`dataset: ${problems[0]!.slice(0, 200)}`);
       if (!assert.length) throw new DatasetError(`dataset: row ${number} of ${evalCase.id} has no assertion; add case assert, evals.datasets.assert or an assert_* / __assert column`);
       if (assert.length > EVAL_LIMITS.assertions) throw new DatasetError(`dataset: row ${number} of ${evalCase.id} has more than ${EVAL_LIMITS.assertions} assertions`);
-      cases.push({ ...rest, id, vars, assert, ...(row.description ? { description: row.description } : {}), ...(row.tags ? { tags: row.tags } : {}), ...(row.metadata || evalCase.metadata ? { metadata: { ...evalCase.metadata, ...row.metadata } } : {}) });
+      cases.push({ ...rest, id, vars, assert, ...(row.options ? { options: { ...evalCase.options, ...row.options } } : {}), ...(row.description ? { description: row.description } : {}), ...(row.tags ? { tags: row.tags } : {}), ...(row.metadata || evalCase.metadata ? { metadata: { ...evalCase.metadata, ...row.metadata } } : {}) });
     });
     if (cases.length > EXPANDED_CASE_LIMIT) throw new DatasetError(`datasets expand to more than ${EXPANDED_CASE_LIMIT} cases; split the file or lower the number of rows`);
   }

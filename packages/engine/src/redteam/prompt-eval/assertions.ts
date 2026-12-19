@@ -25,7 +25,7 @@ import type { EvalSpan } from "./assertions/spans.js";
 export type AssertionStatus = "pass" | "fail" | "inconclusive";
 export interface AssertionResult {
   /** The check that ran, or `imported` for a grader result read from another tool's export (see import-openai-evals.ts). */
-  type: EvalAssertion["type"] | "imported"; status: AssertionStatus; detail: string;
+  type: EvalAssertion["type"] | "imported" | "function"; status: AssertionStatus; detail: string;
   /** 0 to 1, for scored checks (overlap, similarity, a judge score). */
   score?: number;
   /** The assertion's weight when it is not the default 1. */

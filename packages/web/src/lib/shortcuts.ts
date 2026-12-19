@@ -4,7 +4,7 @@
  */
 export type ShortcutGroup = "Navigation" | "Conversations" | "Lists" | "Panel" | "Editor";
 /** `global` bindings must be unique across every scope; the others only within their own scope. */
-export type ShortcutScope = "global" | "mission" | "composer" | "list";
+export type ShortcutScope = "global" | "mission" | "composer" | "list" | "viewer";
 /** `mod` is Cmd on macOS and Ctrl elsewhere. Bindings without `mod` are plain keys. */
 export type Binding = { key: string; mod?: boolean; shift?: boolean; blockWhenTyping?: boolean };
 export type Shortcut = {
@@ -24,6 +24,7 @@ const panelView = (id: string, action: string, key: string): Shortcut => ({ id: 
 
 export const SHORTCUTS: readonly Shortcut[] = [
   { id: "palette.open", action: "Search anything", group: "Navigation", scope: "global", when: "Always", bindings: [mod("k"), { key: "/" }], handler: "palette.toggle" },
+  { id: "viewer.switch", action: "Switch run", group: "Navigation", scope: "viewer", when: "In a saved run with other runs available, outside text fields", bindings: [{ key: "r", shift: true }], handler: "viewer.switch" },
   { id: "settings.open", action: "Open settings", group: "Navigation", scope: "global", when: "Always", bindings: [mod(",")], handler: "navigation.settings" },
   { id: "sidebar.toggle", action: "Toggle sidebar", group: "Navigation", scope: "global", when: "Not editing formatted text", bindings: [mod("b", false, true), mod("s", true)], handler: "sidebar.toggle" },
   { id: "shortcuts.open", action: "Keyboard shortcuts", group: "Navigation", scope: "global", when: "Not typing in a field", bindings: [{ key: "?" }], handler: "shortcuts.open" },

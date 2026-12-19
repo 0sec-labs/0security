@@ -22,16 +22,22 @@ const ARG_MAX = 240;
 const LLM_OPERATIONS = new Set(["chat", "text_completion", "generate_content", "completion"]);
 
 const str = (value: SpanValue | undefined): string | undefined => (value === undefined ? undefined : String(value));
-const kindOf = (span: ReceivedSpan): string => String(span.attributes["openinference.span.kind"] ?? "").toUpperCase();
+
+/** A single model or tool operation, irrespective of the instrumentation's attribute convention. */
+export function trajectoryStepKind(attributes: Readonly<Record<string, SpanValue>>): "tool" | "model" | undefined {
+  const kind = str(attributes["openinference.span.kind"])?.trim().toUpperCase();
+  const operation = str(attributes["gen_ai.operation.name"])?.trim().toLowerCase();
+  if (attributes["gen_ai.tool.name"] !== undefined || attributes["tool.name"] !== undefined || kind === "TOOL" || operation === "execute_tool") return "tool";
+  if (kind === "LLM" || (operation !== undefined && LLM_OPERATIONS.has(operation)) || attributes["gen_ai.request.model"] !== undefined || attributes["llm.model_name"] !== undefined) return "model";
+  return undefined;
+}
 
 export function isToolSpan(span: ReceivedSpan): boolean {
-  return span.attributes["gen_ai.tool.name"] !== undefined || span.attributes["tool.name"] !== undefined || kindOf(span) === "TOOL" || span.attributes["gen_ai.operation.name"] === "execute_tool";
+  return trajectoryStepKind(span.attributes) === "tool";
 }
 
 export function isLlmSpan(span: ReceivedSpan): boolean {
-  if (isToolSpan(span)) return false;
-  const operation = str(span.attributes["gen_ai.operation.name"]);
-  return kindOf(span) === "LLM" || (operation !== undefined && LLM_OPERATIONS.has(operation)) || span.attributes["gen_ai.request.model"] !== undefined || span.attributes["llm.model_name"] !== undefined;
+  return trajectoryStepKind(span.attributes) === "model";
 }
 
 const toolName = (span: ReceivedSpan): string => str(span.attributes["gen_ai.tool.name"]) ?? str(span.attributes["tool.name"]) ?? (span.name.replace(/^execute_tool\s+/, "") || "unknown tool");

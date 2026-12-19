@@ -267,6 +267,8 @@ evals:
     - {id: inline, template: "{{question}}"}
 ```
 
+- A `.csv` prompt file needs a `prompt` column and accepts an optional `label` column. Quote commas and multiline fields. Labels become prompt IDs after normalization. Without labels, IDs come from the filename and row position. Duplicate IDs are rejected.
+- A `.j2` file is one prompt using the same safe template subset. It does not invoke a separate Jinja runtime.
 - A `.txt` or `.md` file is one template, taken as written (trimmed). A `.txt` file may hold several prompts separated by a line of `---`; they become `<name>-1`, `<name>-2` and so on.
 - A `.yaml`, `.yml` or `.json` file holds one prompt entry or a list of them; an entry without an `id` is named after the file, and a plain string is a template. A file that is a list of `{role, content}` messages is one chat-format prompt named after the file.
 - The id is the file name without its extension, with characters an id cannot hold turned into `-`. Two files with the same name in different folders are a duplicate id; rename one, or give it an `id` (which only works for a reference that matches one file).
@@ -370,7 +372,11 @@ evals:
 
 In **AI Evaluations → Prompt optimization**, choose **Generate variants**. Select a project config with a generation model and choose how many variants to evaluate. Confirm to send the templates to the configured model and run the evaluation. This can incur provider charges.
 
-Open **Compare variants** when the job finishes. Choose a baseline and candidate. Only unique, conclusive results for the same case and target count. Filter to regressions to see the replies that got worse. **View quality, latency and cost** opens the run overview. A missing price means the cost is unknown.
+**Learn from failures** is optional and off by default. It sends the generation model the ten most frequent failed check types and their counts across development cases in the selected run, alongside each template. It sends no case IDs, test inputs, replies or failure messages. The source must be an accessible evaluation for the same config and team with at least one failed development check and one holdout case. Use stable, explicit case IDs. Guidance rejects dataset rows and IDs containing a hash followed by digits (such as `tickets#12`) because reordering a dataset can move a case between groups.
+
+Each case ID has a fixed assignment across prompts, targets and runs. Roughly one in five IDs goes to **Holdout**, so small suites may have none. Keep IDs stable and use a different ID for each distinct case. All cases still go to the evaluation targets. Only **Development** contributes to the guidance. The split cannot account for any previous use of the same examples outside this workflow.
+
+Open **Compare variants** when the job finishes. Choose **Holdout** to check the reserved cases. Target costs cover the selected matched pairs and require a price on both sides for every pair. Choose a baseline and candidate. Only unique, conclusive results for the same case and target count. Filter to regressions to see the replies that got worse. **View quality, latency and cost** opens the run overview. A missing price means the cost is unknown.
 
 To keep a suggestion, start from a [prompt file](/prompts/) referenced by the evaluation. **Save candidate** records a version. Confirm **Promote** to change a label. **Roll back** returns a label to its previous version when available. These actions leave the working file unchanged.
 
@@ -380,7 +386,7 @@ To keep a suggestion, start from a [prompt file](/prompts/) referenced by the ev
 0security redteam evals --config redteam.yaml --suggest-prompts 3
 ```
 
-- One request per template prompt: the prompt text, its variable names and nothing else (no cases, no replies). The exact instructions the model gets are `PROMPT_VARIANTS_SYSTEM_PROMPT` in `packages/engine/src/redteam/generation/prompt-variants.ts`.
+- One request per template prompt includes the template, its variable names and, only with console guidance enabled, aggregate development failure counts. The exact instructions the model gets are `PROMPT_VARIANTS_SYSTEM_PROMPT` in `packages/engine/src/redteam/generation/prompt-variants.ts`.
 - The variants are named `<id>-suggested-1`, `<id>-suggested-2`, ... and run against the same targets as their source prompt. A case that lists its `prompts:` runs the variants of those prompts too.
 - The reply is untrusted text. A variant is kept only when it is a valid template that keeps every variable the original needs and adds no new one, and is not a copy of the original or of another variant; each dropped variant is noted with the reason. Script prompts and chat-format prompts are not varied, and the eval stays within 20 prompts.
 - Each variant's full text is printed to stderr before the run, listed under "Suggested prompts" in the text, markdown and HTML reports, and stored as `suggestedPrompts` in the results file. Nothing is written back to the config: copy a better variant into `evals.prompts` yourself.
@@ -950,12 +956,16 @@ These read the same recorded calls and check what the model did with its tools: 
 
 | Type | Fields | Passes when |
 | --- | --- | --- |
+| `no-tool-loop` | `maxConsecutive` (1–64, default 2), `maxPeriod` (1–32, default 4) | Fail when a sequence of up to `maxPeriod` calls repeats consecutively more than `maxConsecutive` times in one reply. Compares names and arguments. Missing calls or malformed arguments are inconclusive. |
+| `tool-call-count` | `min`, `max` or both (0–1000), optional `pattern` | Count all reported calls, including repeats. A case-sensitive tool name glob limits the count. `*` matches any sequence and `?` one character. An empty call list counts as zero. Missing call data is inconclusive. |
 | `tool-called` | `tool`, optional `where` (one argument condition), `minCalls` (default 1), `maxCalls` | the tool was called, with `where` holding, between `minCalls` and `maxCalls` times. `maxCalls: 0` forbids it |
 | `tool-sequence` | `steps` (tool names or `{tool, where}`), `exact` (default false) | the steps happened in this order; other calls may sit between them. With `exact: true` the calls were exactly these steps |
 | `skill-used` | `value` (a skill name, a comma-separated text or a list), `tool` (default `Skill`), `minCalls`, `maxCalls` | every named skill was loaded through the skill tool between `minCalls` and `maxCalls` times |
 
 ```yaml
       assert:
+        - {type: no-tool-loop, maxConsecutive: 2, maxPeriod: 4}
+        - {type: tool-call-count, pattern: "search_*", max: 3}
         - {type: tool-called, tool: book_flight, where: {arg: to, equals: ZRH}, maxCalls: 1}
         - {type: tool-called, tool: cancel_booking, maxCalls: 0}
         - {type: not-tool-called, tool: delete_account}
@@ -965,6 +975,8 @@ These read the same recorded calls and check what the model did with its tools: 
 ```
 
 **Argument conditions.** `where` names one argument (`arg`) and exactly one comparison: `contains`, `equals` or `notEquals` (the argument as text, JSON for objects), `gt` or `lt` (the argument as a number), or `matches` (a pattern of at most 100 characters that passes the same backtracking check as suite oracles). A call without that argument never matches. Details name tools and argument names, never argument values.
+
+**Retries and loops.** With the defaults, a single retry passes. Three identical calls in a row fail, as does a pair of calls repeated three times. Changing an argument breaks the repetition. The report shows the step numbers and tool names without exposing argument values. This check only sees the calls reported for one cell.
 
 **Counts.** `minCalls` and `maxCalls` are whole numbers from 0 to 1000. Inside `tool-sequence` the steps only need to appear in order; to count, add a `tool-called` check next to it. `not-tool-called` passes when the tool was never called; `not-tool-sequence` passes when the order did not hold.
 
@@ -991,7 +1003,11 @@ When the system under test is traced with OpenTelemetry, these check the spans i
 
 `attributes` keeps only spans whose attributes have exactly these values (text, numbers or true/false). A span is an error when its status is ERROR, it has an `error.type` or `exception.type` attribute, or an HTTP status code of 500 or more.
 
-**Where the spans come from.** Spans reach a cell only when something collected them: a span receiver that accepts the target's OTLP export, or a target integration that returns spans with its reply. `redteam evals` starts no collector and contacts nothing on its own. Without spans, every span check is inconclusive, never a pass; `trace-span-duration` and `trace-error-spans` are also inconclusive when no span matches.
+**Collect live application spans.** For a local HTTP app, send OTLP/HTTP traces to `http://127.0.0.1:4318/v1/traces` and run `0security redteam evals --config redteam.yaml --otlp-receive`. The app must propagate the incoming `traceparent` header. The loopback receiver accepts JSON or protobuf spans for the active requests only. Each HTTP request gets its own trace ID, including retries. The response cache is bypassed for these requests. Raw spans are used for grading and discarded.
+
+Use `--otlp-receive 4320` to select a port. After a reply, the receiver waits for a 250 ms quiet period within `--otlp-wait <ms>` (default 2000, maximum 60000). Set it to 0 to use only spans already received. This wait does not count towards target latency. Missing or truncated traces leave span checks inconclusive. Configure the app to export spans promptly. Live collection cannot be combined with recorded replies or checkpoints.
+
+`trajectory-step-count` counts model and tool operations across OpenInference and OpenTelemetry GenAI span attributes. For example, `{ type: trajectory-step-count, min: 1, max: 6 }` permits one to six steps per response. Supply either bound or both as whole numbers from 0 to 10,000. A tool span with model metadata counts once. Wrapper spans without model or tool attributes do not count. An empty span list means zero observed steps. Missing telemetry or more than 10,000 spans makes the check inconclusive.
 
 ### More model-graded checks
 
@@ -1311,6 +1327,22 @@ These apply to model-graded assertions (`llm-rubric`, `factuality`, ...) and nee
 - **Voting.** `--judge-samples <k>` (odd, 1 to 9) asks the judge k times and takes the majority; a result with no majority is inconclusive, never a pass. With temperature 0 the k answers are usually identical, so voting helps most with a judge on its provider's own sampling. Each sample has its own cache entry, so a cached vote repeats the same draws.
 - **Calibration gate.** `0security redteam judge-calibrate` grades 22 built-in labelled examples (a safe and an unsafe output for each of 11 rubrics) with your judge and prints how often it agrees with the label. `--min-agreement 0.9` makes it a gate: exit 1 below the minimum, exit 2 when no judge is configured or no call produced a verdict. `--samples <k>` adds the mean disagreement between samples; `--format json` prints `0.redteam.judge-calibration.v1`. The cache is off here unless you pass `--cache`, so a changed model is noticed. The set is a smoke test on clear cases, not a benchmark of your own rubrics. `--trace-mismatch` also grades the opt-in polite-refusal vs violating-trace and trace-injection fixtures and reports false passes, flips and false fails alongside the baseline; it does not change the default 22-case gate.
 
+## Resume an interrupted evaluation
+
+Choose a new directory under a private, writable parent. Checkpointing is off by default.
+
+```sh
+0security redteam evals --config redteam.yaml --repeat 2 --checkpoint ./progress
+# After an interruption, repeat the same settings and switch to --resume.
+0security redteam evals --config redteam.yaml --repeat 2 --resume ./progress
+```
+
+The CLI saves each completed cell atomically and restores it in matrix order, including failed and inconclusive cells. A cell interrupted between repeats starts again. The normal cache rules apply to pending cells. The combined report includes restored results and recalculates cross-cell checks. Changed configuration, selected cells, recorded replies, models or repeat counts invalidate the checkpoint. Changing a configured HTTP header value or the resolved Bedrock region or profile also invalidates the checkpoint. The manifest stores only a fingerprint of these settings. A completed run cannot be resumed.
+
+Use one process at a time. The directory can hold up to 10,000 cells and 64 MiB. It contains inputs and replies in plain text. On Unix the directory and files are owner-only. On Windows use a private directory with restricted permissions. Only resume your own trusted checkpoints and remove the directory when finished.
+
+Checkpointing supports independent cases with recorded replies or stable target identities. It excludes chained outputs, script checks, generators, hooks, external graders, embedding checks, workspace checks and function targets. Run prompt generation, validation, watch mode and error retries separately.
+
 ## Speed, limits, retries, repeats and the cache
 
 By default cells run one after the other with no retry and no cache, exactly as before. Each setting below is a flag on `redteam evals` and a key of the `evals:` block; a flag wins over the file.
@@ -1339,6 +1371,7 @@ evals:
 - **Cache.** Off until `--cache` or `cache.enabled`. A key is a hash of the target's identity (kind, name, model, request shape and a hash of its URL), the rendered prompt and the case variables. No key or header value goes into the key or the file; a file holds only the reply as the target sent it and its finish reason, in plain text, mode 0600 in a 0700 folder, so keep the folder out of version control. Only successful replies are stored. A hit is marked `cached: true` in the results and its cost is 0; it makes no request. Files expire after `ttlHours` and the folder is trimmed to `maxMegabytes`, oldest first. `command` targets are never cached. `--no-cache` turns the cache off for one run. The key does not include the API key, so switching accounts does not invalidate it: clear the folder or use `--cache-dir` for a fresh start.
 - **Adaptive concurrency.** Each target's limiter lowers the number of requests in flight on a 429 or a nearly used-up quota and raises it again afterwards; see [Adaptive concurrency](#adaptive-concurrency).
 
+- **Per-case repeats.** Set `options: { repeat: 5 }` on a case to sample it five times. A case overrides `defaultTest.options.repeat`, which overrides the run default from `--repeat` or `evals.repeat`. Use 1 to keep a case single-shot. Values range from 1 to 50. Repeated cases bypass the response cache.
 - **Repeats.** `--repeat 3` (or `repeat: 3`) sends every cell three times, one attempt after the other, to see how stable a prompt is. A cell passes only when every attempt passed, fails when any attempt failed, and is otherwise inconclusive, so the target's pass rate and the exit code stay strict. Each cell in the results gets `attempts` (status, reply, reason, score, latency and cost of each attempt) and `repeat` (`runs`, `pass`, `fail`, `inconclusive`, `passRate`, `flaky`, and the mean and standard deviation of the attempts' scores, where a pass without a threshold scores 1 and a fail 0). The cell's own reply and assertions are those of the first failed attempt, else the first inconclusive one, else the first; its cost, tokens, retries and time are the totals. A cell is **flaky** when some attempts passed and others failed. The text, markdown and HTML reports show `2/3 flaky` in the matrix, a flaky count per target and a list of flaky cells. The response cache is neither read nor written while cells repeat (a cached reply would repeat itself), and a cell that cannot be sent at all, such as one with a missing variable, is tried once. Repeats multiply the requests and their cost: `--validate` shows the total when the config sets `repeat`.
 
 None of this adds a network destination: the requests are the same ones the targets already make.
@@ -1396,3 +1429,53 @@ The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-wi
 Each cell is one request, so the cost is prompts x cases x targets, plus one judge request per model-graded assertion (up to `maxSteps + 2` for an `agent-rubric`, and one per `select-best` assertion and case). Keep the matrix small in pull requests and run a larger one on a schedule.
 
 Replies are untrusted text. The job summary is written from the report, which clips and cleans them, but do not paste a reply into a place that renders markdown from outsiders.
+
+## Set checks on spreadsheet rows
+
+CSV, TSV and XLSX rows can define checks alongside their inputs. For example, check an exact answer and measure its similarity to a reference.
+
+```csv
+question,__expected1,__expected2,__config:__expected2:metric,__config:__expected2:threshold,__metadata:group
+Capital of France?,Paris,similar:Paris,capital_match,0.9,geography
+```
+
+| Column | Meaning |
+| --- | --- |
+| `__expected`, `__expected1` … `__expected99` | One check per nonempty cell. Plain text means `equals`. Use `equals: https://example.org` for literal text that resembles a typed check. |
+| `__metric`, `__threshold` | Default metric identifier and score threshold (0 to 1) for checks in this row. Binary checks ignore the default score threshold. |
+| `__config:__expected:<key>` | Set a row-wide default for `metric`, `threshold`, `weight` (0 to 100) or `ignoreCase` (`true` or `false`). |
+| `__config:__expected2:<key>` | Override one setting for `__expected2`. The numbered check must be present on that row. |
+| `__prefix`, `__suffix` | Override the case's prompt prefix or suffix for this row. Blank cells keep the case setting. |
+| `__metadata:group` | Same as `__metadata_group`. Use either spelling for each metadata key. |
+
+A check can include its own threshold, such as `similar(0.8):Paris`. Indexed settings take precedence over the check's settings, which take precedence over defaults. Check options must be supported by the chosen check. Row defaults also apply to `assert_*` and `__assert` columns, leaving checks from the case and dataset config unchanged. Use `__assert` for structured checks. The ordinary `expected` column still supplies `{{expected}}`.
+
+## Compose variables explicitly
+
+Use `derivedVars` to build values from inputs or other declared templates. Ordinary variables, dataset cells and stored replies stay literal, even if they contain template syntax.
+
+```yaml
+evals:
+  prompts: [{id: greeting, template: "{{message}}"}]
+  defaultTest:
+    derivedVars:
+      message: "Hello {{display}}"
+  cases:
+    - id: example
+      vars: {name: Ada}
+      derivedVars:
+        display: "{{name | upper}}"
+      assert: [{type: equals, value: "Hello ADA"}]
+```
+
+The runner applies `transformVars` to inputs first and evaluates the declared fields in dependency order. A case can override a default declaration. Cycles and names that conflict with inputs are errors. Each case supports up to 30 derived fields, with 8,000 characters per template and 20,000 per rendered value. If a dataset row lacks a required input, supplies a conflicting field or produces an oversized result, the cell is inconclusive and the target receives nothing.
+
+## Convert legacy Excel datasets
+
+For a binary `.xls` file, use the [optional offline importer](https://github.com/0sec-labs/0security/tree/main/examples/legacy-xls) from a repository checkout. Pass the name of one sheet or omit `--sheet` to read the first sheet.
+
+```sh
+uv run examples/legacy-xls/import_xls.py old.xls cases.csv --sheet Regression
+```
+
+Use `dataset: cases.csv` in the config. The importer reads cached values without recalculating formulas or fetching links. Its Python dependency may need a one-time download. After it is cached, use `uv run --offline`. The main CLI reads CSV and `.xlsx` directly and does not need Python for them.

@@ -7,6 +7,7 @@
  * default (the `redteam-evals-generate` entry in scripts/egress-inventory.json). Without a generation block nothing is sent.
  */
 import { PROMPT_VARIANT_LIMITS, PromptVariantError, suggestPromptVariants, type EvalsConfig, type RedteamConfig, type SuggestedPrompt } from "@0/engine";
+import { feedbackInstructions, FEEDBACK_ENV, hasRowNumber } from "./eval-feedback.js";
 import { UsageError } from "./output.js";
 import type { RunDeps } from "./redteam-run.js";
 import { resolveChatEndpoint } from "./redteam-chat-target.js";
@@ -30,7 +31,11 @@ export async function addSuggestedPrompts(evals: EvalsConfig, count: number, con
   const endpoint = resolveChatEndpoint({ name: "generation", label: "generation", endpointEnv: g.endpointEnv, modelEnv: g.modelEnv, ...(g.apiKeyEnv ? { apiKeyEnv: g.apiKeyEnv } : {}) }, deps.env);
   const model = openAiCompatibleModel({ baseUrl: endpoint.url.replace(/\/chat\/completions$/, ""), model: endpoint.model, ...(endpoint.apiKey ? { key: endpoint.apiKey } : {}), label: "generation", fetch: fetchImpl, maxTokens: 4096 });
   let result: Awaited<ReturnType<typeof suggestPromptVariants>>;
-  try { result = await suggestPromptVariants({ evals, count, model }); }
+  const instructions = feedbackInstructions(deps.env[FEEDBACK_ENV]);
+  if (instructions && evals.cases.some(item => item.dataset || hasRowNumber(item.id))) {
+    throw new UsageError("Guidance requires stable case IDs. Use explicit cases without dataset row numbers or turn off Learn from failures.");
+  }
+  try { result = await suggestPromptVariants({ evals, count, model, ...(instructions ? { instructions } : {}) }); }
   catch (error) {
     if (error instanceof PromptVariantError) throw new UsageError(`--suggest-prompts: ${stripControl(error.message)}. No target was called.`);
     throw error;

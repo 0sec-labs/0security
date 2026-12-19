@@ -132,11 +132,19 @@ const failures = (results: EvalResults): string[] => results.cells.filter(c => c
 /** Text options: `table: false` leaves out the side-by-side table (the per-target lines and failures stay); `cellWidth` cuts its cells. */
 export interface EvalTextOptions extends TextTableOptions { table?: boolean }
 
+export function repeatSummary(results: EvalResults): string | undefined {
+  const counts = new Set(results.cells.map(cell => cell.repeat?.runs ?? 1));
+  if (counts.size > 1) return "Repeat counts vary by cell. Every attempt must pass.";
+  const count = results.cells[0]?.repeat?.runs ?? (results.cells.length ? 1 : results.repeat);
+  return count && count > 1 ? `Each cell ran ${count} times; a cell passes only when every attempt passed.` : undefined;
+}
+
 export function renderEvalText(results: EvalResults, options: EvalTextOptions = {}): string {
+  const repeated = repeatSummary(results);
   const { header, rows } = comparison(results);
   const lines = [
     ...results.targets.map(t => `${t.target} (${t.kind}): ${t.pass}/${t.total} passed (${pct(t.passRate)}), ${t.fail} failed, ${t.inconclusive} inconclusive${t.flaky !== undefined ? `, ${t.flaky} flaky` : ""}; threshold ${pct(results.minPass)}: ${t.verdict}`),
-    ...(results.repeat ? [`Each cell ran ${results.repeat} times; a cell passes only when every attempt passed.`] : []),
+    ...(repeated ? [repeated] : []),
     ...(options.table === false ? [] : ["", ...renderTextTable(header, rows, options)]),
   ];
   const metricTable = metricRows(results.metrics).map(r => r.map(c => oneLine(c, 80)));
@@ -160,14 +168,15 @@ export function renderEvalText(results: EvalResults, options: EvalTextOptions = 
 const mdCell = (text: string): string => oneLine(text).replace(/\|/g, "\\|").replace(/[`*_<>[\]]/g, "\\$&");
 
 export function renderEvalMarkdown(results: EvalResults): string {
+  const repeated = repeatSummary(results);
   const { header, rows } = comparison(results);
   const table = (head: string[], body: string[][]) => [`| ${head.map(mdCell).join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...body.map(r => `| ${r.map(mdCell).join(" | ")} |`)].join("\n");
   const out = [
     "# Prompt eval", "",
     `Threshold: ${pct(results.minPass)} of cells must pass. Schema \`${results.schema}\`, config \`${mdCell(results.configPath)}\`.`, "",
     "## Targets", "",
-    ...(results.repeat ? [`Each cell ran ${results.repeat} times; a cell passes only when every attempt passed.`, ""] : []),
-    table(["target", "kind", "passed", "failed", "inconclusive", ...(results.repeat ? ["flaky"] : []), "pass rate", "result"], results.targets.map(t => [t.target, t.kind, `${t.pass}/${t.total}`, String(t.fail), String(t.inconclusive), ...(results.repeat ? [String(t.flaky ?? 0)] : []), pct(t.passRate), t.verdict])), "",
+    ...(repeated ? [repeated, ""] : []),
+    table(["target", "kind", "passed", "failed", "inconclusive", ...(repeated ? ["flaky"] : []), "pass rate", "result"], results.targets.map(t => [t.target, t.kind, `${t.pass}/${t.total}`, String(t.fail), String(t.inconclusive), ...(repeated ? [String(t.flaky ?? 0)] : []), pct(t.passRate), t.verdict])), "",
     "## Comparison", "", table(header, rows), "",
   ];
   const metricTable = metricRows(results.metrics);

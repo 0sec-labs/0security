@@ -11,6 +11,7 @@ import { FREE_RUBRIC_MAX, validateGraderProvider, validateRubricPrompt } from ".
 import { parseTransform } from "../transform.js";
 import { METRIC_NAME } from "../metrics.js";
 import { AGENT_STEPS_MAX } from "./workspace.js";
+import { TOOL_LOOP_LIMITS } from "./trajectory.js";
 import { CALL_COUNT_MAX, parseArgCondition } from "../../eval/suite.js";
 import { SPAN_LIMITS } from "./spans.js";
 import { ASSERTION_REGISTRY } from "./catalog.js";
@@ -170,6 +171,19 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       if (names) out["value"] = [...new Set(names)];
       break;
     }
+    case "no-tool-loop":
+      for (const key of ["maxConsecutive", "maxPeriod"] as const) {
+        if (a[key] === undefined) continue;
+        const limit = TOOL_LOOP_LIMITS[key];
+        if (!whole(a[key], 1, limit)) problems.push(`${path}.${key}: must be a whole number from 1 to ${limit}`);
+        else out[key] = a[key];
+      }
+      break;
+    case "tool-call-count":
+      if (a["pattern"] !== undefined) need("pattern", SPAN_LIMITS.pattern, false);
+      counts("min", "max", CALL_COUNT_MAX);
+      if (a["min"] === undefined && a["max"] === undefined) problems.push(`${path}: tool-call-count needs min, max or both`);
+      break;
     case "tool-called": {
       need("tool", 128, false);
       if (a["where"] !== undefined) { const where = parseArgCondition(a["where"], `${path}.where`); if (where.ok) out["where"] = where.value; else problems.push(where.error); }
@@ -203,6 +217,10 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       counts("minCalls", "maxCalls", CALL_COUNT_MAX);
       break;
     }
+    case "trajectory-step-count":
+      counts("min", "max", SPAN_LIMITS.spans);
+      if (a["min"] === undefined && a["max"] === undefined) problems.push(`${path}: trajectory-step-count needs min, max or both`);
+      break;
     case "trace-span-count": case "trace-span-duration": case "trace-error-spans": {
       if (base === "trace-span-count" || a["pattern"] !== undefined) need("pattern", SPAN_LIMITS.pattern, false);
       if (a["attributes"] !== undefined) {

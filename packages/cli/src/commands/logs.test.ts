@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { exportLogs, followLog, pickLog, runLogs, selectLines } from "./logs.js";
+import { Command } from "commander";
+import { openDebugLog } from "@0/engine";
+import { registerLogsCommand, exportLogs, followLog, pickLog, runLogs, selectLines } from "./logs.js";
 
 let dir: string;
 let cwd: string;
@@ -48,6 +50,47 @@ describe("0 logs", () => {
     await runLogs(undefined, { grep: "TIMEOUT" }, { dir, out: (text) => lines.push(text) });
     expect(lines).toEqual(["a WARN request timeout"]);
     expect(selectLines("1\n2\n3\n", { lines: 2 })).toEqual(["2", "3"]);
+  });
+
+  it("counts the first matching entries after filtering actual log levels and redacted text", async () => {
+    const log = openDebugLog({ command: "eval", dir, env: {} })!;
+    log.write("info", "ERROR timeout");
+    log.write("warn", "different message");
+    log.write("warn", "timeout one");
+    log.write("error", "timeout two");
+    log.write("warn", "timeout three");
+    log.close();
+    const output: string[] = [];
+    const program = new Command();
+    registerLogsCommand(program, { dir, out: text => output.push(text) });
+    await program.parseAsync(["logs", "--head", "2", "--level", "Warn, ERROR", "--grep", "TIMEOUT"], { from: "user" });
+    expect(output[0]!.split("\n")).toEqual([expect.stringContaining("timeout one"), expect.stringContaining("timeout two")]);
+  });
+
+  it("filters and redacts both the initial tail and newly followed lines", async () => {
+    const secret = "private-placeholder-value";
+    const path = join(dir, NEW);
+    writeFileSync(path, `a WARN timeout old\na WARN timeout initial ${secret}\na INFO timeout\n`);
+    const output: string[] = [];
+    const controller = new AbortController();
+    const done = runLogs(NEW, { lines: "1", level: "warn,error", grep: "timeout", follow: true }, {
+      signal: controller.signal, dir, env: { TEST_TOKEN: secret }, out: text => output.push(text),
+    });
+    appendFileSync(path, `a INFO timeout\na ERROR retry\na ERROR timeout new ${secret}\n`);
+    controller.abort();
+    await done;
+    expect(output).toEqual([expect.stringContaining("timeout initial"), expect.stringContaining("timeout new")]);
+    expect(output.join("")).not.toContain(secret);
+    await runLogs(NEW, { grep: secret, head: "1" }, { dir, env: { TEST_TOKEN: secret }, out: text => output.push(text) });
+    expect(output).toHaveLength(2);
+  });
+
+  it("rejects invalid filters and conflicting selectors before reading", async () => {
+    for (const head of ["0", "10001", "5.5", "1e3", ""]) await expect(runLogs(NEW, { head }, { dir })).rejects.toThrow(/--head/);
+    for (const level of ["trace", "warn,", "warn|error", ""]) await expect(runLogs(NEW, { level }, { dir })).rejects.toThrow(/--level/);
+    for (const options of [{ lines: "1" }, { follow: true }, { list: true }]) {
+      await expect(runLogs(NEW, { head: "1", ...options }, { dir })).rejects.toThrow(/--head/);
+    }
   });
 
   it("only accepts log names, never paths", () => {

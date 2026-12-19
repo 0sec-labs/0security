@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { errorText } from "@/lib/api-error";
 import { displayTime } from "@/lib/display-time";
 import { short, useOptimizationRun, usePromptHistory, useRecordCandidate, useRollback, useSetLabel } from "@/prompts/api";
-import { compareVariants, versionOf, type OptimizationRun } from "@/prompts/optimization";
+import { compareVariants, splitCases, versionOf, type OptimizationRun } from "@/prompts/optimization";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { withConfig } from "@/redteam/model";
 import { GenerateVariants } from "@/prompts/generate-variants";
@@ -25,7 +25,7 @@ export function OptimizationPage() {
   const selected = search.has("run") ? runs.find(run => run.id === search.get("run")) : runs[0];
   return <>
     <PageHeader title="Prompt optimization" summary="Compare answers on the same cases before promoting a prompt."
-      actions={<><Button size="sm" variant="outline" render={<Link to="/prompts" />}>Prompt files</Button><GenerateVariants config={config} /></>} />
+      actions={<><Button size="sm" variant="outline" render={<Link to="/prompts" />}>Prompt files</Button><GenerateVariants key={JSON.stringify([client.backendId, config, selected?.id])} config={config} source={selected} /></>} />
     <RedteamJobsStrip config={config} security={false} sameConfig runningOnly={search.has("run")} />
     {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : !query.data ? <LoadingState label="Evaluations" />
@@ -67,7 +67,10 @@ function Variants({ run, prompts, id }: { run: OptimizationRun; prompts: string[
   const [candidate, setCandidate] = useState(first?.id ?? prompts[1]!);
   const [filter, setFilter] = useState("All");
   const [limit, setLimit] = useState(50);
-  const result = useMemo(() => compareVariants(run.cells, baseline, candidate), [run.cells, baseline, candidate]);
+  const [scope, setScope] = useState("all");
+  const split = useMemo(() => splitCases(run.cells), [run.cells]);
+  const selectedCells = scope === "holdout" ? split.holdout : scope === "development" ? split.development : run.cells;
+  const result = useMemo(() => compareVariants(selectedCells, baseline, candidate), [selectedCells, baseline, candidate]);
   const rows = result.rows.filter(row => filter === "All" || row.change === filter);
   const options = prompts.map(value => ({ value, label: value }));
   const reset = () => { setLimit(50); setFilter("All"); };
@@ -86,12 +89,20 @@ function Variants({ run, prompts, id }: { run: OptimizationRun; prompts: string[
       <h2 className="font-medium break-all">Suggested from {suggestion.from}</h2>
       <pre className="max-h-56 overflow-auto text-xs break-words whitespace-pre-wrap">{suggestion.template}</pre>
     </Card>}
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground-1">
+      <Select aria-label="Case set" size="sm" className="w-44" value={scope} onValueChange={value => { setScope(value); reset(); }}
+        options={[{ value: "all", label: "All cases" }, { value: "development", label: "Development" }, { value: "holdout", label: "Holdout" }]} />
+      <span>Case IDs determine a fixed split. About 20% are reserved from failure guidance.</span>
+    </div>
     {result.excluded > 0 && <p className="text-sm text-muted-foreground">Excluded {result.excluded} case and target pairs with missing, duplicate or inconclusive results.</p>}
-    {!result.rows.length ? <p>No comparable results for these prompts.</p> : <>
+    {!result.rows.length ? <p>{scope === "holdout" && !selectedCells.length ? "No case IDs in this run fall in the holdout set." : "No comparable results for these prompts."}</p> : <>
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <strong>{result.beforePass} → {result.afterPass} of {result.rows.length} passed</strong>
         <span className="text-success">{result.improvements} improved</span>
         <span className={result.regressions ? "text-danger" : "text-muted-foreground"}>{result.regressions} regressed</span>
+        <span title="Total target costs for comparable pairs. Missing prices are excluded from comparison.">
+          Target cost {result.beforeCost === null || result.afterCost === null ? "unavailable" : `$${result.beforeCost.toFixed(5)} → $${result.afterCost.toFixed(5)}`}
+        </span>
         <Select aria-label="Filter results" className="w-40" size="sm" value={filter} onValueChange={value => { setFilter(value); setLimit(50); }}
           options={["All", "Regression", "Improved", "Unchanged"].map(value => ({ value, label: value }))} />
       </div>
@@ -109,7 +120,7 @@ function Variants({ run, prompts, id }: { run: OptimizationRun; prompts: string[
         </div>)}
         {rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 50)}>Show more</Button>}
       </section>
-      {source ? <Promotion key={JSON.stringify([baseline, candidate, source.name, source.version, suggestion?.template])} runId={id} source={source} candidate={candidate} template={suggestion?.template} />
+      {source ? <Promotion key={JSON.stringify([scope, baseline, candidate, source.name, source.version, suggestion?.template])} runId={id} source={source} candidate={candidate} template={suggestion?.template} />
         : <p className="text-sm text-muted-foreground">To promote this candidate, evaluate a version from a prompt file.</p>}
     </>}
   </>;

@@ -107,6 +107,48 @@ describe("receiver", () => {
     expect(receiver.stats()).toMatchObject({ accepted: 4, unmatched: 2 });
   });
 
+  it("correlates JSON logs by both IDs and filters fields before storing spans or events", async () => {
+    receiver = await startOtlpReceiver({ port: 0, logs: true, excludeAttributes: ["SERVICE.NAME", "user.email", "gen_ai.request.model"] });
+    receiver.expect(TRACE);
+    const json = { "content-type": "application/json" };
+    const event = {
+      traceId: TRACE, spanId: "00f067aa0ba902b7", timeUnixNano: "1001", severityText: "INFO",
+      body: { stringValue: "Bearer abcdefghijklmnop" }, attributes: [str("USER.EMAIL", "private"), str("region", "west")],
+    };
+    const send = (logRecords: unknown[]) => post(JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords }] }] }), json, "/v1/logs");
+    expect((await send([event, { ...event, traceId: OTHER }, { ...event, spanId: "00f067aa0ba902b9" }])).status).toBe(200);
+    await post(encodeOtlpProtobuf(appTraces(TRACE)), { "content-type": "application/x-protobuf" });
+    await send([{ ...event, spanId: "00f067aa0ba902b8", body: { stringValue: "x".repeat(700) } }]);
+    const spans = receiver.spans(TRACE);
+    expect(spans[0]?.logs).toEqual([{ timeUnixNano: "1001", severity: "INFO", body: "Bearer ***", attributes: { region: "west" } }]);
+    expect(spans[1]?.logs?.[0]?.body).toHaveLength(513);
+    expect(JSON.stringify(spans)).not.toMatch(/private|fixture-app|abcdefghijklmnop/);
+    expect(spans[0]?.attributes).not.toHaveProperty("gen_ai.request.model");
+    expect(receiver.drain(0)).toEqual(spans);
+    receiver.expect(TRACE);
+    await post(JSON.stringify(appTraces(TRACE)), json);
+    expect(receiver.spans(TRACE)[0]?.logs).toBeUndefined();
+    expect(receiver.spans(TRACE)[0]?.attributes).not.toHaveProperty("gen_ai.request.model");
+  });
+
+  it("disables logs by default and bounds opt-in event retention", async () => {
+    const json = { "content-type": "application/json" };
+    receiver = await startOtlpReceiver({ port: 0 });
+    expect((await post("{}", json, "/v1/logs")).status).toBe(404);
+    await receiver.close();
+    receiver = await startOtlpReceiver({ port: 0, logs: true });
+    receiver.expect(TRACE);
+    await post(JSON.stringify(appTraces(TRACE)), json);
+    expect((await post("{}", json, "/v1/logs")).status).toBe(400);
+    expect((await post("", { "content-type": "application/x-protobuf" }, "/v1/logs")).status).toBe(415);
+    const logRecords = Array(10).fill({ traceId: TRACE, spanId: "00f067aa0ba902b7", attributes: Array.from({ length: 12 }, (_, i) => str("a" + i, "v")) });
+    await post(JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords }] }] }), json, "/v1/logs");
+    const logs = receiver.spans(TRACE)[0]?.logs;
+    expect(logs).toHaveLength(8);
+    expect(Object.keys(logs![0]!.attributes)).toHaveLength(8);
+    expect(receiver.truncated(TRACE)).toBe(true);
+  });
+
   it("rejects wrong paths, methods, types, bodies and sizes", async () => {
     receiver = await startOtlpReceiver({ port: 0, bodyBytes: 1024 });
     expect((await post("{}", { "content-type": "application/json" }, "/v1/metrics")).status).toBe(404);

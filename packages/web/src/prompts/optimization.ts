@@ -1,3 +1,4 @@
+import { isHoldoutCase } from "@0/engine/shared/eval-holdout";
 import type { Verdict } from "@/redteam/types";
 
 export interface VariantCell {
@@ -8,6 +9,7 @@ export interface VariantCell {
   target: string;
   status: Verdict;
   reply?: string;
+  costUsd?: number;
 }
 
 export interface OptimizationRun {
@@ -24,6 +26,12 @@ export function versionOf(cells: VariantCell[], prompt: string) {
   return { name, version: first.promptVersion };
 }
 
+export function splitCases(cells: VariantCell[]) {
+  const development: VariantCell[] = [], holdout: VariantCell[] = [];
+  for (const cell of cells) (isHoldoutCase(cell.case) ? holdout : development).push(cell);
+  return { development, holdout };
+}
+
 /** Only score complete, conclusive pairs from the same run. Never guess which duplicate to compare. */
 export function compareVariants(cells: VariantCell[], baseline: string, candidate: string) {
   const pairs = new Map<string, { before?: VariantCell; after?: VariantCell; duplicate?: boolean }>();
@@ -36,7 +44,7 @@ export function compareVariants(cells: VariantCell[], baseline: string, candidat
     pair[side] = cell;
     pairs.set(key, pair);
   }
-  const rows = [];
+  const rows: { key: string; before: VariantCell; after: VariantCell; change: string }[] = [];
   let beforePass = 0, afterPass = 0, regressions = 0, improvements = 0;
   for (const [key, { before, after, duplicate }] of pairs) {
     if (duplicate || !before || !after || before.status === "inconclusive" || after.status === "inconclusive") continue;
@@ -47,7 +55,17 @@ export function compareVariants(cells: VariantCell[], baseline: string, candidat
     if (change === "Improved") improvements++;
     rows.push({ key, before, after, change });
   }
-  return { rows, beforePass, afterPass, regressions, improvements, excluded: pairs.size - rows.length };
+  const total = (side: "before" | "after") => {
+    if (!rows.length) return null;
+    let cost = 0;
+    for (const pair of rows) {
+      const value = pair[side].costUsd;
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+      cost += value;
+    }
+    return cost;
+  };
+  return { rows, beforeCost: total("before"), afterCost: total("after"), beforePass, afterPass, regressions, improvements, excluded: pairs.size - rows.length };
 }
 
 export function optimizationRun(raw: unknown): OptimizationRun {

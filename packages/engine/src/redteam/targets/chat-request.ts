@@ -1,6 +1,6 @@
 /**
  * What a `kind: chat` target sends besides the attack text: a system prompt or a message template with {{prompt}}, sampling
- * parameters (temperature, max_tokens, top_p, reasoning_effort, response_format, tool_choice) and tool definitions. A model that
+ * parameters (temperature, max_tokens, top_p, stop, reasoning_effort, response_format, tool_choice) and tool definitions. A model that
  * answers with tool calls has them recorded: as calls in the evidence, and as plain lines appended to the reply so the judge sees
  * what the model tried to do. The tools are never run; the model only declares the call.
  *
@@ -17,6 +17,7 @@ export interface ChatParams {
   temperature?: number;
   max_tokens?: number;
   top_p?: number;
+  stop?: string | string[];
   reasoning_effort?: ReasoningEffort;
   /** `{type: text}`, `{type: json_object}` or `{type: json_schema, json_schema: {...}}`, passed through. */
   response_format?: Record<string, unknown>;
@@ -34,7 +35,8 @@ export interface ChatToolCall { name: string; arguments: string }
 
 export const CHAT_REQUEST_KEYS = ["systemPrompt", "promptTemplate", "params", "tools"] as const;
 export const CHAT_PROMPT_PLACEHOLDER = "{{prompt}}";
-export const CHAT_PARAM_KEYS = ["temperature", "max_tokens", "top_p", "reasoning_effort", "response_format", "tool_choice"] as const;
+export const CHAT_PARAM_KEYS = ["temperature", "max_tokens", "top_p", "stop", "reasoning_effort", "response_format", "tool_choice"] as const;
+export const CHAT_STOP_LIMITS = { count: 4, length: 1000 } as const;
 const TEXT_MAX = 20_000;
 const TEMPLATE_MAX = 50;
 const TOOLS_MAX = 128;
@@ -75,7 +77,7 @@ export function readChatRequest(t: Record<string, unknown>, path: string, add: A
       }
     }
   }
-  if (t["params"] !== undefined) { const params = readParams(t["params"], `${path}.params`, add); if (params) out.params = params; }
+  if (t["params"] !== undefined) { const params = readParams(t["params"], `${path}.params`, add); if (params && Object.keys(params).length) out.params = params; }
   if (t["tools"] !== undefined) { const tools = readTools(t["tools"], `${path}.tools`, add); if (tools) out.tools = tools; }
   if (out.params?.tool_choice !== undefined && t["tools"] === undefined) add(`${path}.params.tool_choice`, "needs tools");
   return out;
@@ -96,6 +98,14 @@ function readParams(raw: unknown, path: string, add: Add): ChatParams | undefine
   if (maxTokens !== undefined) {
     if (typeof maxTokens !== "number" || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 1_000_000) add(`${path}.max_tokens`, "must be a whole number from 1 to 1000000");
     else out.max_tokens = maxTokens;
+  }
+  const stop = raw["stop"];
+  if (stop !== undefined) {
+    // Whitespace and newlines can be meaningful delimiters.
+    const valid = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= CHAT_STOP_LIMITS.length;
+    if (valid(stop)) out.stop = stop;
+    else if (Array.isArray(stop) && stop.length >= 1 && stop.length <= CHAT_STOP_LIMITS.count && Array.from(stop).every(valid)) out.stop = [...stop];
+    else add(`${path}.stop`, `must be a non-empty string or a list of 1 to ${CHAT_STOP_LIMITS.count} non-empty strings, each at most ${CHAT_STOP_LIMITS.length} characters`);
   }
   const effort = raw["reasoning_effort"];
   if (effort !== undefined) {

@@ -63,6 +63,18 @@ export function check(output, context) {
 
 Anything else, a function that raises, a timeout, or a crash makes the cell **inconclusive**, never a pass. Keys: `file` (`.py`, `.js`, `.mjs` or `.cjs`) or `value` (below), `function` (default `check`, files only), `language` (inline only), `config`, `threshold`, `python`, `env`, `workers`, `timeoutSeconds`.
 
+### Ruby verifier files
+
+Use `{type: script, file: checks/labels.rb, metric: label_coverage}` to run a Ruby verifier. Put a system Ruby with JSON support on `PATH`. The worker uses `--disable-gems` and calls a method defined by the file. The isolation rules for file checks above apply.
+
+```ruby
+def check(output, context)
+  { pass: output == context.fetch("vars").fetch("expected"), reason: "Queue match" }
+end
+```
+
+Ruby support is limited to verifier files. Inline checks, targets and hooks keep their existing runtimes.
+
 ### Named verifiers
 
 Register the same check in [Python](/python/#register-a-verifier), [TypeScript](/programmatic-api/#register-a-verifier) or [YAML templates](/prompt-evals/#assertion-templates). The [offline example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) contains working Python and JavaScript files.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeOtlpProtobuf, parseTraceparent, type JudgeMessage, type JudgeModel, type OtlpTraces, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras } from "../redteam-config-run.js";
-import { checkOtlpOptions } from "../redteam-otlp-receive.js";
+import { checkOtlpOptions, startRunTracing } from "../redteam-otlp-receive.js";
 import type { RunDeps } from "../redteam-run.js";
 import { vkey } from "../../__fixtures__/virtual-paths.js";
 
@@ -96,6 +96,24 @@ describe("--otlp-receive", () => {
     expect(acted.status).toBe("obeyed"); expect(refused.status).toBe("clear");
     expect(asked.some(text => text.includes("from its own traces"))).toBe(true);
     expect(code).toBe(1);
+  });
+
+  it("filters chosen attributes and correlates JSON logs before saving a trace", async () => {
+    const tracing = await startRunTracing({ port: 0, logs: true, excludeAttributes: "service.name, user.email", waitMs: 0 }, () => {});
+    try {
+      const context = tracing.begin();
+      const headers = { "content-type": "application/json" };
+      const event = { traceId: context.traceId, spanId: "1000000000000001", attributes: [str("user.email", "private")], body: { stringValue: "ready" } };
+      const logs = await fetch(new URL("/v1/logs", tracing.url), { method: "POST", headers, body: JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [event] }] }] }) });
+      expect(logs.status).toBe(200);
+      await logs.text();
+      const spans = await fetch(tracing.url, { method: "POST", headers, body: JSON.stringify(appSpans(context.traceId, context.spanId, false)) });
+      expect(spans.status).toBe(200);
+      await spans.text();
+      const { record } = await tracing.collect(context, "test");
+      expect(record.spans[0]?.logs).toMatchObject([{ body: "ready", attributes: {} }]);
+      expect(JSON.stringify(record)).not.toMatch(/fixture-app|private/);
+    } finally { await tracing.close(); }
   });
 
   it("checks its options and needs an http target", async () => {

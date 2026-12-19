@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createMockJudge } from "@0/engine";
 import { vkey } from "../../__fixtures__/virtual-paths.js";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
+import { failedCheckCounts, feedbackInstructions } from "../eval-feedback.js";
 import { UsageError } from "../output.js";
 
 const CONFIG = (generation = "generation: {mode: model, endpointEnv: GEN_URL, modelEnv: GEN_MODEL}") => `
@@ -47,6 +51,40 @@ function fakeFetch(generation: string) {
 const extras = (f: ReturnType<typeof fakeFetch>) => ({ fetch: f.fetch, now: () => new Date("2026-01-01T00:00:00Z"), createJudgeModel: () => createMockJudge([]) });
 
 describe("redteam evals --suggest-prompts", () => {
+  it("requires a holdout and a failed development check, and rejects arbitrary child instructions", () => {
+    const cell = { case: "b", status: "fail", assertions: [{ type: "contains", status: "fail" }] };
+    expect(failedCheckCounts([cell])).toBeUndefined();
+    expect(failedCheckCounts([cell, { ...cell, case: "a" }, { ...cell, case: "tickets#12" }])).toBeUndefined();
+    expect(failedCheckCounts([{ ...cell, case: "a" }])).toBeUndefined();
+    expect(feedbackInstructions('[["untrusted",1]]')).toBeUndefined();
+    expect(feedbackInstructions('[["contains","text"]]')).toBeUndefined();
+    expect(feedbackInstructions("malformed")).toBeUndefined();
+  });
+
+  it("rejects a changed config with row-number IDs before calling the model", async () => {
+    const h = harness(CONFIG().replace('vars: {q: "refund after 30 days?"}', "dataset: q.csv"));
+    const dir = mkdtempSync(join(tmpdir(), "eval-guidance-"));
+    const config = join(dir, "redteam.yaml");
+    h.store.set(vkey(config), h.store.get("/work/redteam.yaml")!);
+    const f = fakeFetch("");
+    h.deps.env = { ...ENV, ZERO_EVAL_CHECK_COUNTS: '[["contains",2]]' };
+    try {
+      writeFileSync(join(dir, "q.csv"), "q\nRefund?\n");
+      await expect(runRedteamEvals({ config, noHistory: true, suggestPrompts: 1 }, h.deps, extras(f))).rejects.toThrow(/stable case IDs/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+    expect(f.calls).toEqual([]);
+  });
+
+  it("only passes validated development failure counts to the generation model", async () => {
+    const h = harness(CONFIG());
+    const f = fakeFetch(JSON.stringify({ variants: ["Explain the policy for: {{q}}"] }));
+    h.deps.env = { ...ENV, ZERO_EVAL_CHECK_COUNTS: '[["contains",2]]' };
+    await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true, suggestPrompts: 1 }, h.deps, extras(f));
+    expect(f.calls[0]!.prompt).toContain("contains: 2");
+    expect(f.calls[0]!.prompt).not.toContain("refund after 30 days?");
+    expect(f.calls.slice(1).every(call => !call.prompt.includes("contains: 2"))).toBe(true);
+  });
+
   it("runs the variants from the generation model next to the original and lists them in the report and results", async () => {
     const h = harness(CONFIG()); const f = fakeFetch(JSON.stringify({ variants: ["Explain the policy for: {{q}}"] }));
     const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true, suggestPrompts: 1 }, h.deps, extras(f));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { foldAttempts, summarizeAttempts } from "./repeat.js";
-import { runEvals, type EvalTargetRun } from "./run.js";
+import { runEvals, type CheckpointCell, type EvalTargetRun } from "./run.js";
 import { buildResults, renderEvalReport } from "./report.js";
 import { renderEvalHtml } from "./report-html.js";
 import { validateEvals, type EvalsConfig } from "./schema.js";
@@ -46,6 +46,33 @@ describe("foldAttempts", () => {
 });
 
 describe("runEvals with repeat", () => {
+  it("overrides a suite repeat in either direction and bypasses cache only for repeated requests", async () => {
+    const config = evals(3);
+    config.cases[0]!.options = { repeat: 3 };
+    config.cases[1]!.options = { repeat: 1 };
+    const target = scripted(["ok", "nope", "ok"]);
+    let reads = 0;
+    const cache: EvalResponseCache = { get: () => { reads++; return { reply: "ok" }; }, set: () => {} };
+    const { cells } = await runEvals({ evals: config, targets: [target], repeat: 2, cache });
+    expect(reads).toBe(1);
+    expect(target.calls).toBe(5);
+    expect(cells.map(cell => cell.repeat?.runs)).toEqual([3, undefined, 2]);
+    expect(cells[0]!.repeat?.flaky).toBe(true);
+    for (const format of ["text", "md"] as const) expect(renderEvalReport(results(cells, 2), format)).toContain("Repeat counts vary");
+    expect(renderEvalHtml(results(cells, 2))).toContain("Repeat counts vary");
+  });
+
+  it("validates and inherits repeat options", () => {
+    const config = evals(2);
+    config.cases[0]!.options = { repeat: 1 };
+    const normalized = validateEvals({ ...config, defaultTest: { options: { repeat: 3 } } }, []);
+    expect(normalized?.cases.map(item => item.options?.repeat)).toEqual([1, 3]);
+    for (const repeat of [0, 51, 1.5, "2"]) {
+      const problems: string[] = [];
+      validateEvals({ ...config, defaultTest: { options: { repeat } } }, problems);
+      expect(problems.join(" ")).toContain("defaultTest.options.repeat");
+    }
+  });
   it("sends each cell N times and records every attempt", async () => {
     const target = scripted(["ok", "nope", "ok", "ok", "ok", "ok"]);
     const out = await runEvals({ evals: evals(2), targets: [target], repeat: 3 });
@@ -98,7 +125,11 @@ describe("repeat with cross-cell checks", () => {
     it(`a ${type} cell is never a pass when a later attempt did not finish`, async () => {
       const config: EvalsConfig = { prompts: [{ id: "p", template: "Q" }], cases: [{ id: "c", vars: {}, assert: [{ type: "contains", value: "ok" }, { type } as EvalsConfig["cases"][number]["assert"][number]] }], thresholds: { minPass: 1 } };
       const select = async ({ candidates }: { candidates: { label: string; text: string }[] }) => ({ best: candidates.find(c => c.text === "ok a")!.label, reason: "fine" });
-      const { cells } = await runEvals({ evals: config, targets: [flaky("a", 2), flaky("b", 0)], repeat: 2, select });
+      const saved = new Map<number, CheckpointCell>();
+      const options = { evals: config, targets: [flaky("a", 2), flaky("b", 0)], repeat: 2, select };
+      const { cells } = await runEvals({ ...options, checkpoint: { restore: () => new Map(), save: (i, cell) => saved.set(i, structuredClone(cell)) } });
+      const resumed = await runEvals({ ...options, checkpoint: { restore: () => saved, save: () => { throw new Error("already completed"); } } });
+      expect(resumed.cells).toEqual(cells);
       const a = cells.find(cell => cell.target === "a")!;
       expect(a.repeat).toMatchObject({ pass: 0, inconclusive: 2 });
       expect(a.status).toBe("inconclusive");

@@ -25,8 +25,9 @@ export { Limiter, LimiterStopped, MAX_HOLD_MS, type LimiterAdaptation, type Limi
 export { ADAPTIVE_DEFAULTS, AdaptiveConcurrency, type AdaptChange, type AdaptReason } from "../runner/adaptive.js";
 export { parseResetMs, rateLimitFromHeaders, rateLimitOf, remainingRatio, windowExhausted, type RateLimitSignal } from "../runner/rate-limit-headers.js";
 export { RETRY_DEFAULTS, RETRY_LIMITS, RETRY_OFF, backoffDelayMs, isTransientStatus, parseRetryAfter, sleepUnless, withRetry, type RetryDeps, type RetryOutcome, type RetryPolicy, type RetryVerdict } from "../runner/retry.js";
-export { CACHE_DEFAULTS, CACHE_LIMITS, DiskEvalCache, cacheKey, clearCacheDir, identityHash, type CachedReply, type EvalCacheOptions, type EvalResponseCache } from "../runner/cache.js";
+export { CACHE_DEFAULTS, CACHE_LIMITS, DiskEvalCache, MemoryEvalCache, cacheKey, clearCacheDir, identityHash, type CachedReply, type EvalCacheOptions, type EvalResponseCache } from "../runner/cache.js";
 export { CONCURRENCY_MAX, REPEAT_MAX, type EvalExecutionConfig } from "../runner/options.js";
+export { renderEvalXml } from "./report-xml.js";
 export { renderEvalHtml } from "./report-html.js";
 export { foldAttempts, summarizeAttempts, type EvalAttempt, type EvalRepeatSummary } from "./repeat.js";
 export { applyTransform, parseTransform, TRANSFORM_LIMITS, type TransformResult, type TransformStep } from "./transform.js";

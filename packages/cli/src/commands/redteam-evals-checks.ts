@@ -121,6 +121,7 @@ function applySelection(evals: EvalsConfig, options: EvalFilterOptions, notes: s
 }
 
 export interface DoctorInput {
+  repeat?: number;
   config: RedteamConfig;
   evals: EvalsConfig;
   /** The non-agent targets that would run. */
@@ -226,7 +227,10 @@ export async function doctorEvals(input: DoctorInput): Promise<DoctorReport> {
   const cells = evals.cases.length * evals.prompts.length * input.targets.length;
   if (cells > DOCTOR_CELL_WARNING) report.warnings.push(`the matrix is ${cells} cells (cases x prompts x targets); above ${DOCTOR_CELL_WARNING} a run is slow and costly, so consider --sample, --first or --target`);
   report.ok.push(`matrix: ${evals.cases.length} case${evals.cases.length === 1 ? "" : "s"} x ${evals.prompts.length} prompt${evals.prompts.length === 1 ? "" : "s"} x ${input.targets.length} target${input.targets.length === 1 ? "" : "s"} = ${cells} cells`);
-  const repeat = evals.execution?.repeat ?? 1;
-  if (repeat > 1) report.ok.push(`evals.repeat: each cell runs ${repeat} times, so up to ${cells * repeat} requests to the targets`);
+  const repeat = input.repeat ?? evals.execution?.repeat ?? 1;
+  if (evals.cases.some(c => c.options?.repeat !== undefined)) {
+    const attempts = evals.cases.reduce((sum, item) => sum + (item.options?.repeat ?? repeat), 0);
+    report.ok.push(`case repeats: up to ${attempts * evals.prompts.length * input.targets.length} cell attempts before retries`);
+  } else if (repeat > 1) report.ok.push(`evals.repeat: each cell runs ${repeat} times, so up to ${cells * repeat} requests to the targets`);
   return report;
 }

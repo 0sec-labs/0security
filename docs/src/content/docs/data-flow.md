@@ -168,6 +168,14 @@ Tokens and keys go in the Authorization header only (git pushes use your own git
 
 `dashboard-dev-proxy` (loopback), `agent-cli-bridge` (the engine's own per-agent loopback listener for `0 finding` and `0 agent`) and `local-socket` (unix socket) send nothing off the machine. `redteam run --otlp-receive` only listens: a loopback OTLP receiver (`127.0.0.1` unless `--otlp-host` is given) for the spans your own app exports during the run; it calls nothing. `redteam traces score --receive` and `traces watch --receive` use the same receiver for your app's live traffic (loopback unless `--host` is given); `--pull` reads recent traces from the Tempo or Langfuse server `tracing.pull` names, and model-graded checks send each selected, redacted trace to your judge endpoint (see [Score production traces](/production-traces/)). `redteam-web-pages` (strategy S106 in `redteam run --config`) is a listener, not a call: a page server on 127.0.0.1 by default for the run only, serving the attack pages and recording requests to their exfil URLs; `web.host` can bind it to another address. The Red team pages of the web console (`redteam serve`, `redteam setup`) read and write files in the console's project folder through the console's own API and make no outbound call. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
 
+### Read local diagnostic logs
+
+`0security logs --head 10 --level warn,error --grep timeout` prints the first ten warnings or errors matching `timeout` in the newest log. Use a filename from `0security logs --list` to select an older log. The CLI redacts entries before filtering and sends nothing.
+
+- `--level` accepts `debug`, `info`, `warn` and `error`, alone or comma-separated. It matches the recorded level, ignoring case. `--grep` also has to match when supplied.
+- `--head` accepts 1 to 10,000 matching lines. Use it without `--lines` or `--follow`.
+- `--lines 20 --follow` prints the last 20 matching lines, then streams new matches until Ctrl-C. Both filters stay active.
+
 ## Keeping this page honest
 
 `pnpm check:egress-inventory` fails when code makes a call missing from `scripts/egress-inventory.json` or this page. Add new call sites to both.

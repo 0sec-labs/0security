@@ -75,6 +75,12 @@ Exit `2` fails the job, and the templates say why instead of leaving a bare exit
 
 SARIF stays as it is for `redteam run` and `eval run`. A saved run is also exportable as JUnit or CSV from [`redteam serve`](/redteam-ui/).
 
+### Detailed evaluation XML
+
+Run `0security redteam evals --config redteam.yaml -o results.eval.xml` for detailed XML. To also produce a JUnit report, use `-o ci.xml results.eval.xml`. The detailed report uses an `evaluation` root with version `1`. It includes target summaries, named and derived metrics, rendered inputs and replies, assertion details, attempts, usage and timing when available. Missing values are omitted.
+
+Keep the detailed report private. Inputs, replies and assertion reasons may contain sensitive data. The export omits configuration files, local configuration paths and run warnings.
+
 ### Several files at once, streaming and quiet logs
 
 `redteam run` and `redteam evals` take several files after `-o`, each written in the format its extension names:
@@ -92,6 +98,7 @@ SARIF stays as it is for `redteam run` and `eval run`. A saved run is also expor
 | `.html` | Self-contained HTML (`redteam run --config` and `redteam evals`) |
 | `.csv` | CSV |
 | `.xml` | JUnit XML |
+| `.eval.xml` | Detailed XML for `redteam evals` only |
 | `.md` | Markdown |
 | `.sarif` | SARIF (`redteam run`) |
 | `.txt` | The text report |

@@ -24,7 +24,7 @@ export interface InlineScript { language: ScriptRuntime; code: string }
  */
 export type ScriptCheckSpec = Omit<ScriptSpec, "file"> & { file?: string; inline?: InlineScript; config?: Record<string, unknown> };
 const LANGUAGES: Record<string, ScriptRuntime> = { javascript: "node", js: "node", node: "node", python: "python", py: "python" };
-const RUNTIME_BY_EXT: Record<string, ScriptRuntime> = { ".py": "python", ".js": "node", ".mjs": "node", ".cjs": "node" };
+const RUNTIME_BY_EXT: Record<string, ScriptRuntime> = { ".rb": "ruby", ".py": "python", ".js": "node", ".mjs": "node", ".cjs": "node" };
 const FUNCTION_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 // eslint-disable-next-line no-control-regex
@@ -32,13 +32,13 @@ const CONTROL = /[\u0000-\u001F\u007F-\u009F]/;
 
 export function scriptRuntimeFor(file: string): ScriptRuntime | undefined { return RUNTIME_BY_EXT[extname(file).toLowerCase()]; }
 
-/** A script path must stay inside the config folder: relative, no `..`, no drive, no backslash, a known extension (.py, .js, .mjs, .cjs). */
+/** A script path must stay inside the config folder: relative, no `..`, no drive, no backslash, a known extension (.py, .js, .mjs, .cjs, .rb). */
 export function scriptFileProblem(file: string): string | undefined {
   if (file.length > SCRIPT_SPEC_LIMITS.file) return `is longer than ${SCRIPT_SPEC_LIMITS.file} characters`;
   if (CONTROL.test(file)) return "contains a control character";
   if (file.startsWith("/") || file.startsWith("~") || /^[A-Za-z]:/.test(file) || file.includes("\\")) return "must be a relative path inside the config folder";
   if (file.split("/").some(part => part === "..")) return "must not contain '..'";
-  if (!scriptRuntimeFor(file)) return "must end in .py, .js, .mjs or .cjs";
+  if (!scriptRuntimeFor(file)) return "must end in .py, .js, .mjs, .cjs or .rb";
   return undefined;
 }
 
@@ -47,13 +47,14 @@ export function readScriptSpec(raw: Record<string, unknown>, defaultFunction: st
   const problems: [string, string][] = [];
   const file = raw["file"];
   readFile(problems, file);
+  if (typeof file === "string" && scriptRuntimeFor(file) === "ruby") problems.push(["file", "Ruby files are supported only for verifier assertions"]);
   const options = readOptions(problems, raw, defaultFunction);
   if (problems.length || !options) return { problems };
   return { problems, spec: { file: file as string, ...options } };
 }
 
 function readFile(problems: [string, string][], file: unknown): void {
-  if (typeof file !== "string" || !file.trim()) problems.push(["file", "must be a non-empty relative path to a .py, .js, .mjs or .cjs file"]);
+  if (typeof file !== "string" || !file.trim()) problems.push(["file", "must be a non-empty relative path to a script file"]);
   else { const problem = scriptFileProblem(file); if (problem) problems.push(["file", problem]); }
 }
 
@@ -78,6 +79,7 @@ export function readScriptCheck(raw: Record<string, unknown>, defaultFunction: s
     readFile(problems, file);
     if (raw["language"] !== undefined) problems.push(["language", "is only used with an inline value; a file's extension sets its language"]);
   }
+  if (typeof file === "string" && scriptRuntimeFor(file) === "ruby" && raw["python"] !== undefined) problems.push(["python", "is only used with Python"]);
   if (inline?.language === "node" && raw["python"] !== undefined) problems.push(["python", "is only used with Python"]);
   let config: Record<string, unknown> | undefined;
   if (raw["config"] !== undefined) {

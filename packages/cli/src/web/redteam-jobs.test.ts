@@ -297,6 +297,30 @@ describe("jobs routes", () => {
   afterEach(async () => { await handle.close(); });
   const post = (path: string, body?: unknown) => fetch(`${handle.base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
+  it("opts into development counts from an authorized eval without sending holdout data", async () => {
+    const id = "20261202T000000Z-0000000b";
+    const dir = join(root, "evals", ".redteam", "runs");
+    mkdirSync(dir, { recursive: true });
+    const body = { kind: "evals", config: "evals/redteam.yaml", suggestFromRun: id, suggestPrompts: 1 };
+    expect((await post("/api/redteam/jobs", body)).status).toBe(404);
+    const source = {
+      schema: "0.redteam.run.v1", id, kind: "eval", createdAt: new Date().toISOString(), configFile: "redteam.yaml",
+      results: { schema: "0.redteam.eval.v1", cells: ["a", "b"].map((name, i) => ({
+        case: name, target: "bot", prompt: "p", status: "fail", reply: "private",
+        assertions: [{ type: i ? "equals" : "contains", status: "fail", detail: "secret" }, { type: "untrusted", status: "fail" }],
+      })) },
+    };
+    const file = join(dir, id + ".json");
+    writeFileSync(file, JSON.stringify({ ...source, team: "another" }));
+    expect((await post("/api/redteam/jobs", body)).status).toBe(404);
+    writeFileSync(file, JSON.stringify(source));
+    expect((await post("/api/redteam/jobs", { ...body, suggestPrompts: undefined })).status).toBe(400);
+    expect((await post("/api/redteam/jobs", body)).status).toBe(202);
+    expect(fake.started[0]!.env.ZERO_EVAL_CHECK_COUNTS).toBe('[["equals",1]]');
+    expect(fake.started[0]!.args.join(" ")).not.toContain("private");
+    await fake.started[0]!.process.close(0);
+  });
+
   it("accepts only bounded integer suggestions on evals jobs", async () => {
     const config = "evals/redteam.yaml";
     for (const suggestPrompts of [null, 0, -1, 1.5, 11, "2", true, [1], {}]) {

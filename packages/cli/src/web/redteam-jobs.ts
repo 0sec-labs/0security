@@ -8,6 +8,7 @@
  * The table is saved to `.redteam/jobs.json` in the project folder (0600, written atomically, the last 20 jobs with a shorter
  * output tail), so a restarted console still lists them. A job saved as running lost its process: it loads as an error.
  */
+import { FEEDBACK_ENV } from "../commands/eval-feedback.js";
 import { PROMPT_VARIANT_LIMITS } from "@0/engine";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -201,7 +202,7 @@ export class RedteamJobs {
    * Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it.
    * `onlyFailed` ("previous" or a run id) and `resume` (a run id) are for kind run only; anything else throws.
    */
-  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string; suggestPrompts?: number; team?: string; proof?: ProofJob }): JobView {
+  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string; suggestPrompts?: number; checkCounts?: string; team?: string; proof?: ProofJob }): JobView {
     if ((input.kind === "proof") !== (input.proof !== undefined)) throw new Error("A proof job needs proof, and only a proof job takes it.");
     if (input.proof) checkProofJob(input.proof);
     if (input.suggestPrompts !== undefined && !validSuggestionCount(input.kind, input.suggestPrompts)) throw new Error("Invalid suggestPrompts for this job.");
@@ -232,7 +233,9 @@ export class RedteamJobs {
       : [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
         ...(input.suggestPrompts !== undefined ? ["--suggest-prompts", String(input.suggestPrompts)] : []),
         ...(input.onlyFailed !== undefined ? ["--only-failed", input.onlyFailed] : []), ...(input.resume !== undefined ? ["--resume", input.resume] : [])];
-    const env = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
+    const env: NodeJS.ProcessEnv = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
+    delete env[FEEDBACK_ENV];
+    if (input.suggestPrompts && input.checkCounts) env[FEEDBACK_ENV] = input.checkCounts;
     if (!this.options.spawn) this.hookShutdown();
     try {
       job.process = (this.options.spawn ?? defaultSpawner)(launch.command, args, { cwd: dirname(input.configPath), env });

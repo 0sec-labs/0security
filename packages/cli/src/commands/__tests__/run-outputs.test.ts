@@ -20,6 +20,13 @@ describe("planOutputs", () => {
     expect(plan.files.map(f => f.format)).toEqual(["json", "html", "csv", "yaml", "jsonl", "yaml", "md", "sarif", "junit", "text"]);
     expect(plan.files[0]!.path).toBe(resolve("a.json"));
   });
+  it("recognizes the detailed XML suffix only for evals and respects explicit formats", () => {
+    const evals = [...ALL, "eval-xml"];
+    expect(planOutputs("r.EVAL.XML", undefined, evals).files[0]!.format).toBe("eval-xml");
+    expect(planOutputs("r.eval.xml", "junit", evals).files[0]!.format).toBe("junit");
+    expect(planOutputs("r.eval.xml", undefined, ALL).files[0]!.format).toBe("junit");
+    expect(() => planOutputs(undefined, "eval-xml", evals)).toThrow(/ending in .eval.xml/);
+  });
   it("keeps the old single-file rule: an explicit --format wins, an unknown extension falls back to text", () => {
     expect(planOutputs("report.json", "sarif", ALL).files[0]!.format).toBe("sarif");
     expect(planOutputs(["out.log"], undefined, ALL).files[0]!.format).toBe("text");

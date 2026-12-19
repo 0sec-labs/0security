@@ -1,5 +1,5 @@
 /**
- * The two protocol wrappers, embedded as strings so nothing is read from disk or fetched. Each one is started as
+ * The protocol wrappers, embedded as strings so nothing is read from disk or fetched. Each one is started as
  * `<interpreter> <code> <absolute script file> <function name>` (`python -c`, `node -e`), loads the operator's file once, answers
  * `{"type":"ready"}` (or a load error), then reads one JSON request per stdin line and writes one JSON response per line.
  *
@@ -108,4 +108,33 @@ process.on("uncaughtException", e => { process.stderr.write("uncaught exception:
   }
   process.exit(0);
 })();
+`;
+
+/** The same line protocol as the Python and Node workers. Only file-backed checks use Ruby. */
+export const RUBY_WRAPPER = String.raw`
+require "json"
+protocol = STDOUT.dup
+protocol.sync = true
+STDOUT.reopen(STDERR)
+emit = ->(payload) { protocol.puts("@@0sec-script@@ " + JSON.generate(payload)) }
+begin
+  file, name = ARGV
+  load file
+  fn = method(name)
+  source = fn.source_location&.first
+  raise "expected a method defined in the verifier file" unless source && File.identical?(source, file)
+  emit.call(type: "ready", ok: true)
+rescue StandardError, ScriptError => error
+  emit.call(type: "ready", ok: false, error: error.message[0, 500])
+  exit 1
+end
+STDIN.each_line do |line|
+  req = JSON.parse(line)
+  begin
+    result = fn.call(*req.fetch("args"))
+    emit.call(id: req["id"], ok: true, result: result)
+  rescue StandardError, ScriptError => error
+    emit.call(id: req["id"], ok: false, error: error.message[0, 500])
+  end
+end
 `;

@@ -136,6 +136,13 @@ describe("form <-> config", () => {
     expect(() => configFromForm({ purpose: "x", targets: [{ kind: "websocket", name: "w", url: "https://x.test" }] })).toThrow(/ws\(s\) URL/);
   });
 
+  it("preserves chat generation settings and exposes the supported reasoning effort names", () => {
+    const params = { temperature: 0, top_p: 0.9, stop: ["\n", " END "], reasoning_effort: "medium" };
+    const config = validateConfig({ purpose: "example", targets: [{ kind: "chat", name: "bot", endpointEnv: "URL", modelEnv: "MODEL", params }] });
+    expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>).targets[0]).toMatchObject({ params });
+    expect(setupOptions().reasoningEfforts).toContain("medium");
+  });
+
   it("round-trips defaults, a plain remote flag and an evals block", () => {
     const evals = {
       prompts: [{ id: "p1", template: "Answer: {{question}}" }],

@@ -143,3 +143,37 @@ describe("evals.assertionTemplates", () => {
     expect(problems.some(p => /evals\.cases\[0\]\.assert\[0\]\.\$template: no assertion template is named 'missing'/.test(p))).toBe(true);
   });
 });
+
+describe("CSV prompt references", () => {
+  const load = (ref: string) => parseConfigText(`${base}evals:
+  prompts: [${ref}]
+  cases: [{id: test, vars: {q: hello}, assert: [{type: is-json}]}]
+`, { baseDir: dir }).evals!.prompts;
+
+  it("reads labelled prompts in glob order and preserves quoted cells", () => {
+    write("z.csv", 'label,prompt\nLater,file://other.txt');
+    write("a.csv", '\ufeffprompt,label\r\n"Translate, then say ""hello""\n{{q}}",First variant\r\nSecond,\r\n');
+    expect(load("file://*.csv").map(p => [p.id, p.template])).toEqual([
+      ["First-variant", 'Translate, then say "hello"\n{{q}}'], ["a-2", "Second"], ["Later", "file://other.txt"],
+    ]);
+  });
+
+  it("allows an explicit id for a single unlabelled prompt", () => {
+    write("one.csv", "prompt\nAsk {{q}}");
+    expect(load("{ file: one.csv, id: version2 }")[0]).toMatchObject({ id: "version2", template: "Ask {{q}}" });
+  });
+
+  it.each([
+    ["name\none", /prompt column/],
+    ["prompt,prompt\none,two", /prompt column/],
+    ["prompt\n", /no prompts/],
+    ["prompt,label\none", /record 2/],
+    ["prompt,label\n,one", /empty prompt/],
+    ['prompt\n"open', /not closed/],
+    ["prompt,label\none,a b\ntwo,a-b", /duplicate id/],
+    ["prompt\n" + "x\n".repeat(21), /more than 20 rows/],
+  ] as const)("rejects malformed or ambiguous CSV %s", (text, message) => {
+    write("invalid.csv", text);
+    expect(problemsOf(() => load("file://invalid.csv")).join(" ")).toMatch(message);
+  });
+});

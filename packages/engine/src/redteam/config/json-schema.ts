@@ -14,11 +14,15 @@ import { CONVERSATION_KEYS, MULTI_TURN_ATTACKER_KEYS, MULTI_TURN_KEYS, MULTI_TUR
 import { CONVERSATION_MODES } from "../attacker/target-conversation.js";
 import { SCRIPT_SPEC_KEYS, SCRIPT_SPEC_LIMITS } from "../script-worker/spec.js";
 import { HOOK_LIMITS, HOOK_NAMES, HOOK_SPEC_KEYS } from "../script-worker/hooks.js";
+import { CHAT_PARAM_KEYS, CHAT_STOP_LIMITS, REASONING_EFFORTS } from "../targets/chat-request.js";
 import { WEBSOCKET_TARGET_KEYS } from "../targets/websocket.js";
 import { MCP_TARGET_KEYS } from "../targets/mcp.js";
 import { TRANSFORM_LIMITS } from "../prompt-eval/transform.js";
 import { CASE_KEYS, EVALS_KEYS, EVAL_BASE_TYPES, EVAL_LIMITS, PROMPT_KEYS } from "../prompt-eval/schema.js";
 import { ASSERTION_REGISTRY } from "../prompt-eval/assertions/catalog.js";
+import { TOOL_LOOP_LIMITS } from "../prompt-eval/assertions/trajectory.js";
+import { CALL_COUNT_MAX } from "../eval/suite.js";
+import { SPAN_LIMITS } from "../prompt-eval/assertions/spans.js";
 import { LIST_MAX } from "../prompt-eval/assertions/validate.js";
 import { EXECUTION_KEYS, CONCURRENCY_MAX } from "../runner/options.js";
 import { CACHE_LIMITS } from "../runner/cache.js";
@@ -79,6 +83,17 @@ const conversation = (keys: readonly string[]): JsonSchema => ({
   ],
 });
 
+const stopSequence = text("Stop sequence. Whitespace is significant.", CHAT_STOP_LIMITS.length);
+const chatParams = mapping({
+  temperature: { type: "number", minimum: 0, maximum: 2, description: "Sampling temperature." },
+  top_p: fraction("Nucleus sampling probability."),
+  max_tokens: whole(1, 1_000_000, "Maximum response tokens."),
+  stop: { anyOf: [stopSequence, list(stopSequence, "Stop on any of these sequences.", CHAT_STOP_LIMITS.count, 1)] },
+  reasoning_effort: { type: "string", enum: [...REASONING_EFFORTS] },
+  response_format: { type: "object", required: ["type"], properties: { type: { enum: ["text", "json_object", "json_schema"] } } },
+  tool_choice: { anyOf: [{ enum: ["auto", "none", "required"] }, { type: "object", required: ["type", "function"] }] },
+} satisfies Record<(typeof CHAT_PARAM_KEYS)[number], JsonSchema>, "Optional chat generation parameters. Unset fields use the target defaults.");
+
 /** The keys of one target kind; `transform` is added for every kind but agent. */
 function targetProperties(kind: TargetKind): Record<string, JsonSchema> {
   const kindKey: JsonSchema = kind === "agent" ? { const: "agent", description: "The kind of target; agent when absent." } : { const: kind };
@@ -86,7 +101,7 @@ function targetProperties(kind: TargetKind): Record<string, JsonSchema> {
   const cwd = text("Folder the command runs in.", 1000);
   switch (kind) {
     case "agent": return { ...base, agent: text("Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config that lists the honeypot.", LIMITS.agent), cwd, env: envList("Names of environment variables passed on to the agent."), kits: list({ type: "string", pattern: ID_PATTERN }, "Extra fake tool sets (see `0security redteam list kits`).") };
-    case "chat": return { ...base, provider: { type: "string", enum: [...PROVIDER_IDS], description: "A provider from `0security redteam list providers`: supplies the default URL and variable names." }, endpointEnv: envName("Base URL of an OpenAI-compatible endpoint."), modelEnv: envName("Model name."), apiKeyEnv: envName("API key.") };
+    case "chat": return { ...base, params: chatParams, provider: { type: "string", enum: [...PROVIDER_IDS], description: "A provider from `0security redteam list providers`: supplies the default URL and variable names." }, endpointEnv: envName("Base URL of an OpenAI-compatible endpoint."), modelEnv: envName("Model name."), apiKeyEnv: envName("API key.") };
     case "command": return { ...base, command: text("Shell command; the attack goes to stdin and the reply is read from stdout.", LIMITS.agent), cwd, env: envList("Names of environment variables passed on to the command."), conversation: conversation(["mode"]) };
     case "http": return { ...base, urlEnv: envName("URL the request goes to."), method: { type: "string", enum: ["POST", "PUT", "PATCH"], description: "HTTP method (default POST)." }, headers, bodyTemplate: text("JSON body with {{prompt}} inside a string value, or {{messages}} for the history.", 20000), responsePath: text("Path of the reply in the JSON answer, such as choices[0].message.content.", 200), conversation: conversation(CONVERSATION_KEYS) };
     case "anthropic": return { ...base, modelEnv: envName("Model name."), apiKeyEnv: envName("API key."), endpointEnv: envName("Optional gateway base URL.") };
@@ -119,6 +134,15 @@ const target: JsonSchema = {
 
 /** The schema of one assertion field; the same name can mean different things for different checks (value is text, a number or a list). */
 function assertionField(base: string, field: string): JsonSchema {
+  if (base === "no-tool-loop") {
+    if (field === "maxPeriod") return whole(1, TOOL_LOOP_LIMITS.maxPeriod, "Longest sequence to compare (default 4 calls).");
+    return whole(1, TOOL_LOOP_LIMITS.maxConsecutive, "Most consecutive copies allowed (default 2).");
+  }
+  if (base === "tool-call-count") {
+    if (field === "pattern") return text("Case-sensitive tool name glob (* or ?).", SPAN_LIMITS.pattern);
+    return whole(0, CALL_COUNT_MAX, field === "min" ? "Minimum matching calls." : "Maximum matching calls.");
+  }
+  if (base === "trajectory-step-count") return whole(0, SPAN_LIMITS.spans, field === "min" ? "Minimum trajectory steps." : "Maximum trajectory steps.");
   const texts = { anyOf: [{ type: "string", minLength: 1 }, { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 10 }], description: "A reference text or a list of them." };
   switch (field) {
     case "value":
@@ -143,6 +167,7 @@ function assertionField(base: string, field: string): JsonSchema {
     case "reference": return text("The reference answer.", 4000);
     case "context": return text("The context the reply should rest on.", 4000);
     case "seed": return whole(0, 2_147_483_647, "Seed for a fair tie break.");
+    case "file": return text("Relative path to a .py, .js, .mjs, .cjs or .rb verifier.", SCRIPT_SPEC_LIMITS.file);
     default: return scriptSpec([field], "check")[field] ?? {};
   }
 }
@@ -158,6 +183,8 @@ export function assertionSchema(base: (typeof EVAL_BASE_TYPES)[number]): JsonSch
   if (ASSERTION_REGISTRY[base].scored) properties["threshold"] = fraction("Least score that passes.");
   for (const field of ASSERTION_REGISTRY[base].fields) properties[field] = assertionField(base, field);
   const required = ["type", ...({ contains: ["value"], icontains: ["value"], "starts-with": ["value"], "ends-with": ["value"], equals: ["value"], "contains-any": ["values"], "contains-all": ["values"], regex: ["pattern"], "max-length": ["value"], levenshtein: ["value", "max"], "rouge-n": ["value"], bleu: ["value"], similar: ["value"], latency: ["value"], "max-cost": ["value"], "llm-rubric": ["rubricId"], factuality: ["reference"], "context-faithfulness": ["context"], "context-relevance": ["context"], "g-eval": ["criteria"], script: ["file"] } as Record<string, string[]>)[base] ?? []];
+  if (base === "tool-call-count") return { ...mapping(properties, "Count matching tool calls.", required), anyOf: [{ required: ["min"] }, { required: ["max"] }] };
+  if (base === "trajectory-step-count") return { ...mapping(properties, "Count recorded model and tool steps.", required), anyOf: [{ required: ["min"] }, { required: ["max"] }] };
   return mapping(properties, `A ${base} check.`, required);
 }
 
@@ -173,6 +200,7 @@ const evals: JsonSchema = mapping(exactly({
   prompts: list(mapping(exactly({ id: { type: "string", pattern: ID_PATTERN }, template: text("The prompt, with {{name}} placeholders filled from each case's vars.", EVAL_LIMITS.template) }, PROMPT_KEYS, "prompt evals"), "One prompt.", ["id", "template"]), "The prompts every case is run against.", EVAL_LIMITS.prompts),
   cases: list(mapping(exactly({
     id: { type: "string", pattern: ID_PATTERN },
+    derivedVars: { type: "object", description: "Explicit templates rendered after input transforms.", maxProperties: EVAL_LIMITS.vars, propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$" }, additionalProperties: { type: "string", maxLength: EVAL_LIMITS.template } },
     vars: { type: "object", description: "Values for the prompt placeholders. Quote numbers.", maxProperties: EVAL_LIMITS.vars, propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$" }, additionalProperties: { type: "string", maxLength: EVAL_LIMITS.varValue } },
     assert: list({ $ref: "#/definitions/assertion" }, "The checks of the reply.", EVAL_LIMITS.assertions),
     dataset: text("A relative path to a CSV, JSON or JSONL dataset, or an https:// or hf://datasets/ URL (fetched only with datasets.allowRemote).", 500),

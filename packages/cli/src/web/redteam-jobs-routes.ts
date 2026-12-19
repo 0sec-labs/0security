@@ -23,11 +23,12 @@ import { basename, join } from "node:path";
 import { proofIdOf, proofsDirOf } from "@0/engine";
 import { validSuggestionCount, checkProofJob, configKind, configProblem, configPulls, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent, type ProofJob } from "./redteam-jobs.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
-import { RUN_ID } from "./redteam-store.js";
+import { failedCheckCounts } from "../commands/eval-feedback.js";
+import { RUN_ID, checkFile, parseRun } from "./redteam-store.js";
 import { configTeam, configVisible, memberTeamsOf, teamVisible } from "./redteam-teams.js";
 
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume", "proof", "suggestPrompts"]);
+const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume", "proof", "suggestPrompts", "suggestFromRun"]);
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
@@ -150,10 +151,25 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     if (!configVisible(configPath, teams)) throw new WebRequestError(`${basename(configPath)} does not exist.`, 400);
     // Kind traces re-scores production traces from the store the config pulls from; a config without tracing.pull has nothing to pull.
     if (body["kind"] === "traces" && !offered(context.root, (body["config"] as string | undefined) || null).pull) throw new WebRequestError(`${basename(configPath)} has no tracing.pull block, so there are no production traces to pull; score an export with redteam traces score --file.`, 400);
+    let checkCounts: string | undefined;
+    if (body["suggestFromRun"] !== undefined) {
+      const id = body["suggestFromRun"];
+      if (!suggestPrompts || typeof id !== "string" || !RUN_ID.test(id)) throw new WebRequestError("Failure guidance requires an evaluation run ID and a variant count.", 400);
+      const unavailable = new WebRequestError("Evaluation unavailable for this config.", 404);
+      const file = checkFile(dir, id);
+      if (!file.ok) throw unavailable;
+      // Check ownership and count from the very same snapshot. No second file read after authorization.
+      let text: string, source: ReturnType<typeof parseRun>;
+      try { text = readFileSync(file.path, "utf8"); source = parseRun(text, id); } catch { throw unavailable; }
+      if (source.kind !== "eval" || !teamVisible(source.team, teams) || !("team" in owner)
+        || owner.team !== source.team || source.configFile !== basename(configPath)) throw unavailable;
+      checkCounts = failedCheckCounts(JSON.parse(text).results.cells);
+      if (!checkCounts) throw new WebRequestError("Guidance needs stable case IDs without dataset row numbers, at least one holdout case and a failed development check.", 400);
+    }
     const rerun = rerunOf(body, body["kind"], dir);
     const proof = proofOf(body, body["kind"], dir, context.root);
     try {
-      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(suggestPrompts !== undefined ? { suggestPrompts } : {}), ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
+      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(checkCounts ? { checkCounts } : {}), ...(suggestPrompts !== undefined ? { suggestPrompts } : {}), ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
       json(res, 202, job);
     } catch (error) {
       if (!(error instanceof JobBusyError)) throw error;

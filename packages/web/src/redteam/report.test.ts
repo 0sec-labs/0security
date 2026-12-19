@@ -175,7 +175,7 @@ describe("red team report", () => {
     expect(histogram.n).toBe(5);
     expect(histogram.bins.map(bin => bin.count)).toEqual([1, 0, 0, 0, 0, 2, 0, 0, 0, 2]);
     expect(histogram.bins[9]!.failed).toBe(1);
-    expect(headToHead(scored)).toEqual({ axis: "prompt", a: "p1", b: "p2", points: [{ key: "a|bot", label: "a", x: 0.05, y: 1 }, { key: "b|bot", label: "b", x: 0.55, y: 0.5 }] });
+    expect(headToHead(scored)).toEqual({ axis: "prompt", a: "p1", b: "p2", points: [{ key: JSON.stringify(["a","bot"]), label: "a", x: 0.05, y: 1 }, { key: JSON.stringify(["b","bot"]), label: "b", x: 0.55, y: 0.5 }] });
     const targets = [row("a", "p", { target: "t1", score: 0.2 }), row("a", "p", { target: "t2", score: 0.4 })];
     expect(headToHead(targets)).toMatchObject({ axis: "target", a: "t1", b: "t2", points: [{ x: 0.2, y: 0.4 }] });
     expect(headToHead([row("a", "p", { score: 1 })])).toBeNull();

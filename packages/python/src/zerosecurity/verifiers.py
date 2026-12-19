@@ -40,9 +40,9 @@ def verifier(
         or len(file.encode("utf-16-le")) > 400
         or re.search(r"^(/|~|[a-zA-Z]:)|[\\\x00-\x1f\x7f-\x9f]", file)
         or ".." in file.split("/")
-        or PurePosixPath(file).suffix.lower() not in {".py", ".js", ".mjs", ".cjs"}
+        or PurePosixPath(file).suffix.lower() not in {".py", ".js", ".mjs", ".cjs", ".rb"}
     ):
-        raise ValueError("file must be a relative .py, .js, .mjs or .cjs path inside the config folder")
+        raise ValueError("file must be a relative .py, .js, .mjs, .cjs or .rb path inside the config folder")
     if isinstance(threshold, bool) or not isinstance(threshold, (float, int)) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be a finite number from 0 to 1")
     check: dict[str, Any] = {

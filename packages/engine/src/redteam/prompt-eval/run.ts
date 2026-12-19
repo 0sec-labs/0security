@@ -25,7 +25,8 @@ import { CROSS_CELL_TYPES, splitType } from "./assertions/types.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
 import type { GraderProvider } from "./assertions/grader.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge, type EvalJudgeFor } from "./assertions.js";
-import { renderTemplate, usesOutputChaining, type EvalsConfig } from "./schema.js";
+import { deriveVars } from "./derived-vars.js";
+import { EVAL_LIMITS, renderTemplate, usesOutputChaining, type EvalsConfig } from "./schema.js";
 import { flattenMessages, renderMessages, wrapLastUser, type EvalMessage } from "./messages.js";
 import { foldAttempts, type EvalAttempt, type EvalRepeatSummary } from "./repeat.js";
 import { mediaStandIn, splitMediaVars, type EvalMedia, type EvalMediaKind } from "./media.js";
@@ -49,7 +50,7 @@ export type EvalSendResult =
   /** `finishReason` is why the model stopped (normalised, see runner/finish.ts); `logprobs` the token log probabilities, when the target returned them. */
   /** `guardrail` is the provider's guardrail signal in the answer (runner/guardrail-signal.ts), when it carried one. */
   /** `toolCalls` are the calls the model made (runner/tool-calls.ts): a list, empty for none, from a sender that reads them; absent from a text-only one. */
-  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; /** Only from a recorded target: the latency the recording reports. */ latencyMs?: number; rateLimit?: RateLimitSignal; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; toolCalls?: ModelToolCall[]; /** The conversation the target reported, for the conversation checks. */ turns?: ConversationTurn[]; /** Trace spans recorded for this send (by the target or a span receiver); the span checks read them. Not cached. */ spans?: EvalSpan[] }
+  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; /** Only from a recorded target: the latency the recording reports. */ latencyMs?: number; rateLimit?: RateLimitSignal; finishReason?: string; logprobs?: number[]; guardrail?: GuardrailSignal; toolCalls?: ModelToolCall[]; /** The conversation the target reported, for the conversation checks. */ turns?: ConversationTurn[]; /** Trace spans recorded for this send (by the target or a span receiver); the span checks read them. Not cached. */ spans?: EvalSpan[]; /** Collector wait excluded from target latency. */ traceWaitMs?: number }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   /** `guardrail` is set when the error answer itself says a guardrail blocked the call. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number; rateLimit?: RateLimitSignal; guardrail?: GuardrailSignal };
@@ -129,7 +130,16 @@ export interface EvalCell {
   error?: true;
 }
 
+type CallbackContext = { prompt: string; case: string; target: string; vars: Record<string, string> };
+
+export type CheckpointCell = EvalCell & { attemptFloor?: AssertionStatus };
+
 export interface RunEvalOptions {
+  /** Only supplied from a trusted host. Never read from the eval configuration. */
+  callbacks?: {
+    transform?: (output: string, context: CallbackContext) => Promise<string>;
+    verify?: (output: string, context: CallbackContext) => Promise<AssertionResult[]>;
+  };
   evals: EvalsConfig;
   /** Runs only the cells this returns true for (a filtered re-run); every cell when absent. */
   include?: (cell: { prompt: string; case: string; target: string }) => boolean;
@@ -160,6 +170,11 @@ export interface RunEvalOptions {
   stopping?: () => boolean;
   /** Called once per cell, always in matrix order whatever the concurrency. */
   onCell?: (cell: EvalCell) => void;
+  /** Local progress for independent cells. Save before cross-cell grading, as soon as a full cell finishes. */
+  checkpoint?: {
+    restore(plan: readonly Pick<EvalCell, "case" | "prompt" | "target">[]): ReadonlyMap<number, CheckpointCell>;
+    save(index: number, cell: CheckpointCell): void;
+  };
   /** Cells in flight at once. Default 1: strictly one after the other. Results come out in matrix order either way. */
   concurrency?: number;
   /** Applied separately to each target. */
@@ -204,8 +219,8 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     return cleaned.length > EVAL_TEXT_CLIP ? { text: `${cleaned.slice(0, EVAL_TEXT_CLIP)}...`, truncated: true } : { text: cleaned, truncated: false };
   };
   const retry = options.retry ?? RETRY_OFF;
-  const repeat = Math.max(1, Math.floor(options.repeat ?? 1) || 1);
-  const cache = repeat > 1 ? undefined : options.cache;
+  const defaultRepeat = Math.max(1, Math.floor(options.repeat ?? 1) || 1);
+  const repeats = (item: EvalsConfig["cases"][number]) => item.options?.repeat ?? defaultRepeat;
   /**
    * The judge of a case: its own `provider:` when it names one, else its `options.grader` model on the run's judge endpoint, else the
    * run's judge (--grader or the config's).
@@ -235,7 +250,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     let latencyMs: number | undefined;
     try {
       const outcome = await withRetry(
-        () => limiter.run(async () => { const started = performance.now(); const result = await call(); latencyMs = target.recorded ? (result.ok ? result.latencyMs : undefined) : Math.round(performance.now() - started); return result; }, options.stopping),
+        () => limiter.run(async () => { const started = performance.now(); const result = await call(); latencyMs = target.recorded ? (result.ok ? result.latencyMs : undefined) : Math.max(0, Math.round(performance.now() - started - (result.ok ? result.traceWaitMs ?? 0 : 0))); return result; }, options.stopping),
         result => (!result.ok && result.transient ? { retry: true, ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}) } : { retry: false }),
         retry, { ...(options.clock?.sleep ? { sleep: options.clock.sleep } : {}), ...(options.clock?.random ? { random: options.clock.random } : {}), ...(options.stopping ? { stopping: options.stopping } : {}) },
       );
@@ -243,7 +258,9 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     } catch (error) { if (error instanceof LimiterStopped) return undefined; throw error; }
   };
   /** Sends one cell: cache, then rate limit, then retries. Returns undefined when the run was stopped before the request went out. */
-  const obtain = async (target: EvalTargetRun, rendered: string, vars: Readonly<Record<string, string>>, context: EvalSendContext): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
+  const obtain = async (target: EvalTargetRun, rendered: string, evalCase: EvalsConfig["cases"][number], context: EvalSendContext): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
+    const cache = repeats(evalCase) > 1 ? undefined : options.cache;
+    const vars = evalCase.vars;
     const key = cache && target.cacheIdentity ? cacheKey({ identity: target.cacheIdentity, prompt: context.messages ? JSON.stringify(context.messages) : rendered, vars, ...(context.tools ? { tools: context.tools } : {}) }) : undefined;
     if (key) { const hit = cache!.get(key); if (hit) return { sent: { ok: true, reply: hit.reply, costUsd: 0, ...(hit.finishReason ? { finishReason: hit.finishReason } : {}), ...(hit.guardrail ? { guardrail: hit.guardrail } : {}), ...(hit.toolCalls ? { toolCalls: hit.toolCalls } : {}) }, retries: 0, cached: true }; }
     const got = await attempt(target, () => send(target, rendered, context));
@@ -303,6 +320,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     if (!prompt.messages && !prompt.script && split.media.size) { const media = used(rendered.text); if (media.length) rendered.messages = [{ role: "user", content: rendered.text, media }]; }
     const attempts: EvalCell[] = [];
     let graded: string | undefined;
+    const repeat = repeats(evalCase);
     for (let attempt = 0; attempt < repeat; attempt++) {
       // A stop between attempts drops the whole cell, as a stop before its send would: a partial cell would overstate the pass rate.
       if (attempt > 0 && options.stopping?.()) return undefined;
@@ -337,17 +355,28 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       if (!changed.ok) return { cell: { ...cell, status: "inconclusive", reply: clip(sent.reply).text, assertions: [], ...(latencyMs !== undefined ? { latencyMs } : {}), note: changed.error } };
       replyText = changed.text;
     }
+    const callbackContext = () => ({ prompt: promptText, target: target.name, case: evalCase.id, vars: { ...evalCase.vars } });
+    const transform = extra.blocked ? undefined : options.callbacks?.transform;
+    if (transform) {
+      try {
+        replyText = await transform(replyText, callbackContext());
+        if (typeof replyText !== "string") throw new TypeError();
+      } catch {
+        return { cell: { ...cell, status: "inconclusive", assertions: [], note: "The reply transform failed or returned a non-string value." } };
+      }
+    }
     const assertions: AssertionResult[] = [];
     const graded = caseJudge(evalCase);
     const tools = toolsFor(target, evalCase);
     // The conversation the checks see: the turns so far with the graded reply last (a single-turn cell is one exchange).
     const talk = [...(conversation ?? [{ role: "user" as const, content: promptText }]), { role: "assistant" as const, content: replyText }];
-    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: promptText, conversation: talk, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(steps.length ? { rawReply: sent.reply } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.workspace ? { workspace: options.workspace } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.external ? { external: options.external } : {}), ...(options.noExternalReason ? { noExternalReason: options.noExternalReason } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(finish ? { finishReason: finish } : {}), ...(sent.logprobs?.length ? { logprobs: sent.logprobs } : {}), ...(guardrail ? { guardrail } : {}), ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(sent.spans ? { spans: sent.spans } : {}), ...(tools ? { tools } : {}), ...(extra.media?.length ? { media: extra.media } : {}), ...(graded.judge ? { judge: graded.judge } : {}), ...(graded.reason ? { noJudgeReason: graded.reason } : {}), ...(options.judgeFor ? { judgeFor: options.judgeFor } : {}) }));
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: promptText, conversation: talk, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(steps.length || transform ? { rawReply: sent.reply } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.workspace ? { workspace: options.workspace } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.external ? { external: options.external } : {}), ...(options.noExternalReason ? { noExternalReason: options.noExternalReason } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(finish ? { finishReason: finish } : {}), ...(sent.logprobs?.length ? { logprobs: sent.logprobs } : {}), ...(guardrail ? { guardrail } : {}), ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(sent.spans ? { spans: sent.spans } : {}), ...(tools ? { tools } : {}), ...(extra.media?.length ? { media: extra.media } : {}), ...(graded.judge ? { judge: graded.judge } : {}), ...(graded.reason ? { noJudgeReason: graded.reason } : {}), ...(options.judgeFor ? { judgeFor: options.judgeFor } : {}) }));
+    if (options.callbacks?.verify) assertions.push(...await options.callbacks.verify(replyText, callbackContext()));
     const reply = clip(replyText);
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;
     const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
-    return { graded: replyText, cell: { ...cell, status: combine(assertions, evalCase.threshold), reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}), ...(finish ? { finishReason: finish } : {}), ...(guardrail ? { guardrail } : {}), ...(sent.toolCalls ? { toolCalls: shownCalls(sent.toolCalls) } : {}) } };
+    return { graded: replyText, cell: { ...cell, status: combine(assertions, evalCase.threshold), reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length || transform ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}), ...(finish ? { finishReason: finish } : {}), ...(guardrail ? { guardrail } : {}), ...(sent.toolCalls ? { toolCalls: shownCalls(sent.toolCalls) } : {}) } };
   };
   /** The calls as stored on a cell: at most 20, each argument text cleaned and clipped like a reply. */
   const shownCalls = (calls: readonly ModelToolCall[]): { name: string; arguments: string }[] => calls.slice(0, 20).map(c => ({ name: clip(c.name).text.slice(0, 128), arguments: clip(c.invalidArguments !== undefined ? `(${c.invalidArguments})` : JSON.stringify(c.arguments ?? {})).text }));
@@ -374,7 +403,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     progress.sent = true;
     const media = mediaOf(rendered);
     const tools = toolsFor(target, evalCase);
-    const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id, ...(tools ? { tools } : {}), ...(rendered.messages ? { messages: rendered.messages } : {}) });
+    const got = await obtain(target, rendered.text, evalCase, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id, ...(tools ? { tools } : {}), ...(rendered.messages ? { messages: rendered.messages } : {}) });
     if (!got) return undefined;
     const { retries, cached, latencyMs } = got;
     const sent = priced(got.sent);
@@ -461,6 +490,14 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
 
   // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.
   const results: (EvalCell | undefined)[] = new Array(tasks.length).fill(undefined);
+  if (options.checkpoint) {
+    if (usesOutputChaining(options.evals)) throw new Error("Cannot checkpoint chained cases.");
+    const saved = options.checkpoint.restore(tasks.map(({ target, evalCase, prompt }) => ({ target: target.name, case: evalCase.id, prompt: prompt.id })));
+    for (const [index, { attemptFloor, ...cell }] of saved) {
+      if (attemptFloor) floors.set(cell, attemptFloor);
+      results[index] = cell;
+    }
+  }
   let nextTask = 0; let emitted = 0; let halted = false;
   const flush = (): void => { while (emitted < tasks.length && results[emitted]) { const cell = results[emitted++]!; options.onCell?.(cell); } };
   const worker = async (): Promise<void> => {
@@ -469,8 +506,14 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       if (index >= tasks.length) return;
       if (halted || options.stopping?.()) { halted = true; return; }
       nextTask++;
+      if (results[index]) { flush(); continue; }
       const cell = await runTask(tasks[index]!);
       if (!cell) { halted = true; return; }
+      try {
+        const attemptFloor = floors.get(cell);
+        options.checkpoint?.save(index, attemptFloor ? { ...cell, attemptFloor } : cell);
+      }
+      catch (error) { halted = true; throw error; }
       results[index] = cell;
       flush();
     }
@@ -505,13 +548,17 @@ function attemptsFloor(attempts: readonly EvalCell[], threshold: number | undefi
 
 /** Applies a case's `transformVars`; a variable the case does not have is left out (a defaultTest entry applies where it can). */
 export function transformVars(evalCase: EvalsConfig["cases"][number]): { ok: true; evalCase: EvalsConfig["cases"][number] } | { ok: false; error: string } {
-  if (!evalCase.transformVars) return { ok: true, evalCase };
+  if (!evalCase.transformVars && !evalCase.derivedVars) return { ok: true, evalCase };
   const vars = { ...evalCase.vars };
-  for (const [name, steps] of Object.entries(evalCase.transformVars)) {
+  for (const [name, steps] of Object.entries(evalCase.transformVars ?? {})) {
     if (!Object.prototype.hasOwnProperty.call(vars, name)) continue;
     const changed = applyTransform(steps, vars[name]!);
     if (!changed.ok) return { ok: false, error: `transformVars.${name}: ${changed.error}` };
     vars[name] = changed.text;
+  }
+  if (evalCase.derivedVars) {
+    const error = deriveVars(vars, evalCase.derivedVars, EVAL_LIMITS.varValue);
+    if (error) return { ok: false, error };
   }
   return { ok: true, evalCase: { ...evalCase, vars } };
 }

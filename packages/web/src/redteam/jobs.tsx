@@ -17,6 +17,7 @@ export function useStartJob() {
   const run = (config: string | undefined, kind: JobKind, unsafeNoIsolation = false, rerun: Rerun = {}): Promise<JobView | undefined> =>
     start.mutateAsync({
       ...(config ? { config } : {}), kind, ...(unsafeNoIsolation ? { unsafeNoIsolation: true } : {}),
+      ...(rerun.suggestFromRun ? { suggestFromRun: rerun.suggestFromRun } : {}),
       ...(rerun.suggestPrompts ? { suggestPrompts: rerun.suggestPrompts } : {}),
       ...(rerun.onlyFailed ? { onlyFailed: rerun.onlyFailed } : {}), ...(rerun.resume ? { resume: rerun.resume } : {}), ...(rerun.proof ? { proof: rerun.proof } : {}),
     }).catch((error: unknown) => {

@@ -10,7 +10,7 @@ import { MIN_CELL_WIDTH } from "@0/engine";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
 
-export type OutputFormat = "text" | "json" | "jsonl" | "yaml" | "md" | "sarif" | "html" | "junit" | "csv";
+export type OutputFormat = "text" | "json" | "jsonl" | "yaml" | "md" | "sarif" | "html" | "junit" | "eval-xml" | "csv";
 
 /** The format each known file extension stands for. */
 export const EXTENSION_FORMATS: Readonly<Record<string, OutputFormat>> = {
@@ -26,21 +26,25 @@ export interface OutputPlan {
   files: OutputTarget[];
 }
 
-const formatOfPath = (path: string): OutputFormat | undefined => EXTENSION_FORMATS[extname(path).toLowerCase()];
-
 /**
  * Decides the format of stdout and each -o file. One file keeps the old rule (an explicit --format wins), and otherwise takes its
  * format from the extension, falling back to text. Several files each take theirs from the extension, so --format is refused then.
  * `allowed` lists the formats the command can write; `streamable` adds jsonl.
  */
 export function planOutputs(output: string | readonly string[] | undefined, format: string | undefined, allowed: readonly string[]): OutputPlan {
+  const formatOfPath = (path: string): OutputFormat | undefined =>
+    allowed.includes("eval-xml") && path.toLowerCase().endsWith(".eval.xml") ? "eval-xml" : EXTENSION_FORMATS[extname(path).toLowerCase()];
   const paths = (typeof output === "string" ? [output] : [...(output ?? [])]).filter(path => path.trim() !== "");
   const check = (chosen: string, where: string): OutputFormat => {
     if (!allowed.includes(chosen)) throw new UsageError(`${where}: the format ${chosen} is not available here; use one of: ${allowed.join(", ")}.`);
     return chosen as OutputFormat;
   };
-  if (format !== undefined && !allowed.includes(format)) throw new UsageError(`--format must be one of: ${allowed.filter(f => f !== "jsonl" && f !== "yaml").join(", ")}.`);
-  if (format === "jsonl" || format === "yaml") throw new UsageError(`--format must be one of: ${allowed.filter(f => f !== "jsonl" && f !== "yaml").join(", ")}. For ${format}, name an -o file ending in .${format}.`);
+  const flags = allowed.filter(f => f !== "jsonl" && f !== "yaml" && f !== "eval-xml");
+  if (format !== undefined && !flags.includes(format)) {
+    const suffix = format === "eval-xml" ? "eval.xml" : format;
+    const hint = allowed.includes(format) ? ` For ${format}, name an -o file ending in .${suffix}.` : "";
+    throw new UsageError(`--format must be one of: ${flags.join(", ")}.${hint}`);
+  }
   if (!paths.length) return { stdout: (format ?? "text") as OutputFormat, files: [] };
   const seen = new Set<string>();
   for (const path of paths) {

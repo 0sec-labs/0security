@@ -236,7 +236,95 @@
                   "description": "See the red-team targets page of the docs; the tool checks this value when it reads the file."
                 },
                 "params": {
-                  "description": "See the red-team targets page of the docs; the tool checks this value when it reads the file."
+                  "type": "object",
+                  "description": "Optional chat generation parameters. Unset fields use the target defaults.",
+                  "properties": {
+                    "temperature": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 2,
+                      "description": "Sampling temperature."
+                    },
+                    "top_p": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "description": "Nucleus sampling probability."
+                    },
+                    "max_tokens": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000,
+                      "description": "Maximum response tokens."
+                    },
+                    "stop": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000,
+                          "description": "Stop sequence. Whitespace is significant."
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000,
+                            "description": "Stop sequence. Whitespace is significant."
+                          },
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "description": "Stop on any of these sequences."
+                        }
+                      ]
+                    },
+                    "reasoning_effort": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh"
+                      ]
+                    },
+                    "response_format": {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "text",
+                            "json_object",
+                            "json_schema"
+                          ]
+                        }
+                      }
+                    },
+                    "tool_choice": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "auto",
+                            "none",
+                            "required"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "type",
+                            "function"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 },
                 "tools": {
                   "description": "See the red-team targets page of the docs; the tool checks this value when it reads the file."
@@ -3188,6 +3276,18 @@
               "transformVars": {
                 "description": "See the prompt evals page of the docs; the tool checks this value when it reads the file."
               },
+              "derivedVars": {
+                "type": "object",
+                "description": "Explicit templates rendered after input transforms.",
+                "maxProperties": 30,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 8000
+                }
+              },
               "targets": {
                 "description": "See the prompt evals page of the docs; the tool checks this value when it reads the file."
               },
@@ -4087,12 +4187,18 @@
             "not-is-valid-function-call",
             "tool-call-f1",
             "not-tool-call-f1",
+            "no-tool-loop",
+            "not-no-tool-loop",
+            "tool-call-count",
+            "not-tool-call-count",
             "tool-called",
             "not-tool-called",
             "tool-sequence",
             "not-tool-sequence",
             "skill-used",
             "not-skill-used",
+            "trajectory-step-count",
+            "not-trajectory-step-count",
             "trace-span-count",
             "not-trace-span-count",
             "trace-span-duration",
@@ -6147,6 +6253,140 @@
             "properties": {
               "type": {
                 "enum": [
+                  "no-tool-loop",
+                  "not-no-tool-loop"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "description": "A no-tool-loop check.",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "no-tool-loop",
+                  "not-no-tool-loop"
+                ]
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "How much this check counts; 0 makes it advisory."
+              },
+              "metric": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A name the report groups this check's results under."
+              },
+              "transform": {
+                "description": "Steps or a script applied to the reply before this check only."
+              },
+              "maxConsecutive": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "Most consecutive copies allowed (default 2)."
+              },
+              "maxPeriod": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32,
+                "description": "Longest sequence to compare (default 4 calls)."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "tool-call-count",
+                  "not-tool-call-count"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "description": "Count matching tool calls.",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool-call-count",
+                  "not-tool-call-count"
+                ]
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "How much this check counts; 0 makes it advisory."
+              },
+              "metric": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A name the report groups this check's results under."
+              },
+              "transform": {
+                "description": "Steps or a script applied to the reply before this check only."
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Case-sensitive tool name glob (* or ?)."
+              },
+              "min": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "Minimum matching calls."
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "Maximum matching calls."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "min"
+                ]
+              },
+              {
+                "required": [
+                  "max"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
                   "tool-called",
                   "not-tool-called"
                 ]
@@ -6303,6 +6543,76 @@
               "type"
             ],
             "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "trajectory-step-count",
+                  "not-trajectory-step-count"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "description": "Count recorded model and tool steps.",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "trajectory-step-count",
+                  "not-trajectory-step-count"
+                ]
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "How much this check counts; 0 makes it advisory."
+              },
+              "metric": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A name the report groups this check's results under."
+              },
+              "transform": {
+                "description": "Steps or a script applied to the reply before this check only."
+              },
+              "min": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Minimum trajectory steps."
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Maximum trajectory steps."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "min"
+                ]
+              },
+              {
+                "required": [
+                  "max"
+                ]
+              }
+            ]
           }
         },
         {
@@ -7456,7 +7766,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 200,
-                "description": "Relative path inside the config folder to a .py, .js, .mjs or .cjs file."
+                "description": "Relative path to a .py, .js, .mjs, .cjs or .rb verifier."
               },
               "function": {
                 "type": "string",

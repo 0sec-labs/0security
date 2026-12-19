@@ -199,21 +199,24 @@ const exprNames = (expr: Expr): string[] => expr.head.kind === "name" ? [expr.he
  * outside any if or for block that have no `default` filter (a name tested by an if or looped over may be absent). Names bound by
  * a for loop, and `loop`, are left out of the required list.
  */
-export function templateNames(template: string, requiredOnly = false): string[] {
+export function templateNames(template: string, requiredOnly = false, freeOnly = false): string[] {
   let nodes: Node[];
   try { nodes = parseTemplate(template); } catch { return []; }
   const out: string[] = [];
   const walk = (list: readonly Node[], nested: boolean, bound: ReadonlySet<string>): void => {
+    const collect = (expr: Expr) => {
+      for (const name of exprNames(expr)) if (!(requiredOnly || freeOnly) || !bound.has(name.split(".")[0]!)) out.push(name);
+    };
     for (const node of list) {
       if (node.kind === "output") {
         if (requiredOnly && (nested || node.expr.filters.some(f => f.name === "default"))) continue;
-        for (const name of exprNames(node.expr)) if (!requiredOnly || !bound.has(name.split(".")[0]!)) out.push(name);
+        collect(node.expr);
       } else if (node.kind === "if") {
-        if (!requiredOnly) for (const b of node.branches) out.push(...exprNames(b.cond.left), ...(b.cond.right ? exprNames(b.cond.right) : []));
+        if (!requiredOnly) for (const b of node.branches) { collect(b.cond.left); if (b.cond.right) collect(b.cond.right); }
         for (const b of node.branches) walk(b.body, true, bound);
         if (node.otherwise) walk(node.otherwise, true, bound);
       } else if (node.kind === "for") {
-        if (!requiredOnly) out.push(...exprNames(node.source));
+        if (!requiredOnly) collect(node.source);
         walk(node.body, true, new Set([...bound, node.item, "loop"]));
       }
     }

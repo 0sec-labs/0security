@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
-import { selectionFrom } from "../redteam-evals-datasets.js";
+import { selectionFrom, validationProblems } from "../redteam-evals-datasets.js";
 import { UsageError } from "../output.js";
 
 const yaml = (cases: string, extra = "") => `
@@ -80,4 +80,15 @@ describe("redteam evals dataset flags", () => {
     expect(() => selectionFrom({ seed: "1" })).toThrow(/--seed/);
     expect(selectionFrom({})).toEqual({});
   });
+});
+
+it("checks derived variable inputs on expanded dataset rows", () => {
+  const validate = (vars: Record<string, string>) => validationProblems({
+    prompts: [{ id: "p", template: "{{greeting}}" }],
+    cases: [{ id: "c#1", vars, assert: [], derivedVars: { greeting: "Hi {{name}}" } }],
+    thresholds: { minPass: 1 },
+  });
+  expect(validate({ name: "Ada" })).toEqual([]);
+  expect(validate({})).toEqual([expect.stringContaining("derivedVars.greeting uses {{name}}")]);
+  expect(validate({ name: "Ada", greeting: "duplicate" })).toEqual([expect.stringContaining("conflicts")]);
 });

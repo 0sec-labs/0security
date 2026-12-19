@@ -376,3 +376,25 @@ describe("script paths that look like Windows paths", () => {
     expect(() => resolveScriptFile(dir, "sub/missing.py")).toThrow(ScriptPathError);
   });
 });
+
+const hasRuby = await available("ruby");
+describe("Ruby file verifiers", () => {
+  it("keeps Ruby out of generic script targets", () => {
+    expect(readScriptSpec({ file: "check.rb" }, "call_api").problems).toEqual([["file", expect.stringContaining("verifier")]]);
+  });
+
+  it("reports an unavailable interpreter", async () => {
+    await expect(resolveInterpreter("ruby", { env: { PATH: outside } })).rejects.toThrow(/Ruby/);
+  });
+
+  it.skipIf(!hasRuby)("grades repeatedly and recovers from a check exception", async () => {
+    const file = put("labels.rb", 'def labels(output, context)\n  puts "grading"\n  raise "empty" if output.empty?\n  {score: output == context["label"] ? 1 : 0.5, reason: "label"}\nend\n');
+    const worker = new ScriptWorker({ runtime: "ruby", file, function: "labels", cwd: dir, timeoutMs: 5000 });
+    try {
+      expect(await worker.call(["billing", { label: "billing" }])).toEqual({ score: 1, reason: "label" });
+      await expect(worker.call(["", {}])).rejects.toThrow(/empty/);
+      expect(await worker.call(["partial", {}])).toMatchObject({ score: 0.5 });
+      expect(worker.starts).toBe(1);
+    } finally { await worker.close(); }
+  });
+});
