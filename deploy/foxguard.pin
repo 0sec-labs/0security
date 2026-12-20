@@ -5,12 +5,10 @@
 # scripts/fetch-foxguard.sh downloads the assets of the release named here and refuses any file whose
 # SHA-256 differs from the lines below, so a changed or re-uploaded release asset cannot reach a build.
 #
-# MAINTAINER, TO FILL IN: nothing is pinned yet (`tag none`), so every job that needs foxguard fails with
-# "no Foxguard release is pinned". Once the first foxguard release is published, replace `tag none` with
-# `tag foxguard-vX.Y.Z` and add these four lines with the hashes from that release's checksums.txt
-# (verify it first: cosign verify-blob or gh attestation verify --repo 0sec-labs/foxguard):
-#   sha256 <hex> foxguard-darwin-arm64
-#   sha256 <hex> foxguard-linux-x64
-#   sha256 <hex> foxguard-linux-arm64
-#   sha256 <hex> foxguard-windows-x64.exe
-tag none
+# To move to a newer foxguard release, replace the tag and the four sha256 lines with that release's
+# checksums.txt values (verify it first: cosign verify-blob or gh attestation verify --repo 0sec-labs/foxguard).
+tag foxguard-v0.15.0
+sha256 81a640c794fbb1a7e7a1e8e9e6137fc7ff6b6b7e544d67b5b41f83d522fa910b foxguard-darwin-arm64
+sha256 7f29ce90bcf3d7f058b09f591ad709657325c556638fcd8e3deed4bfab2f5635 foxguard-linux-x64
+sha256 2f82a3594248e4be79734169a885e38835b740842af3770d79b38f5338f9a140 foxguard-linux-arm64
+sha256 c2266c2bffef463bdd436db825db9efedb8c07b79307089ffdc1b7921cb8b2dc foxguard-windows-x64.exe
