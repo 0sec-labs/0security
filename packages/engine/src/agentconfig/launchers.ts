@@ -77,6 +77,7 @@ function dockerImage(rest: string[]): string | undefined {
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]!;
     if (word === "|" || word === ";" || word === "&") return undefined;
+    if (word === "--") return rest[i + 1]; // docker run -- image
     if (word.startsWith("-")) { if (!word.includes("=") && !flat.has(word) && !/^-[a-zA-Z]*[itd]+$/.test(word)) i++; continue; }
     return word;
   }
@@ -107,7 +108,7 @@ const DLX_VALUE = ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter", "--pa
 
 // Docker and Podman global options that take a value (docker --context x run ...).
 const DOCKER_GLOBAL_VALUE = ["-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--root", "--runroot",
-  "--storage-driver", "--storage-opt", "--cgroup-manager", "--runtime", "--events-backend", "--tmpdir", "--identity", "--network-config-dir", "--module"];
+  "--storage-driver", "--storage-opt", "--cgroup-manager", "--runtime", "--events-backend", "--tmpdir", "--identity", "--network-config-dir", "--module", "--imagestore"];
 
 // .NET tool exec options that take a value; NuGet versions are exact when they have no range brackets or wildcards.
 const DNX_VALUE = ["--add-source", "--configfile", "-a", "--arch", "--framework", "--source", "--version", "-v", "--verbosity"];
@@ -127,8 +128,10 @@ function dnxPinned(rest: string[]): { spec: string; why?: string } | undefined {
   if (!spec) return undefined;
   const at = spec.indexOf("@");
   const wanted = at > 0 ? spec.slice(at + 1) : version;
-  const single = wanted ? /^\[([^,\]]+)\]$/.exec(wanted) : null; // [1.2.3] is the exact version 1.2.3
-  if (wanted && EXACT_NUGET.test(single ? single[1]!.trim() : wanted)) return { spec };
+  // [1.2.3] and [1.2.3,1.2.3] are the exact version 1.2.3.
+  const range = wanted ? /^\[\s*([^,\]\s]+)\s*(?:,\s*([^\]\s]+)\s*)?\]$/.exec(wanted) : null;
+  const exact = range ? (range[2] === undefined || range[2] === range[1] ? range[1]! : "") : wanted;
+  if (exact && EXACT_NUGET.test(exact)) return { spec };
   return { spec, why: wanted ? "a version range, so a later release can run" : "no exact version, so a later release from the feed can run (use Package@1.2.3)" };
 }
 
@@ -142,7 +145,7 @@ function goRunSpec(rest: string[]): string | undefined {
     if (word === "|" || word === ";" || word === "&" || word === "(" || word === ")") return undefined;
     const flag = word.startsWith("--") ? word.slice(1) : word; // Go accepts -flag and --flag
     if (GO_VALUE.includes(flag)) { i++; continue; }
-    if (word.startsWith("-")) continue;
+    if (word.startsWith("-") || word.includes("=")) continue; // a module path has no "=", unlike -X name=value in -ldflags
     return word;
   }
   return undefined;
@@ -165,9 +168,15 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
     } else if ((word === "pnpm" || word === "yarn") && afterFlags(rest, ["dlx"], DLX_VALUE) >= 0) {
       // pnpm --package=x dlx cmd: the package named before dlx is the one fetched.
       const dlx = afterFlags(rest, ["dlx"], DLX_VALUE);
-      const before = npmSpec(rest.slice(0, dlx).filter((item, k, all) => item.startsWith("--package") || all[k - 1] === "--package" || item === "-p" || all[k - 1] === "-p"), []);
-      const spec = before ?? npmSpec(rest.slice(dlx + 1), []); const why = spec ? npmPinned(spec) : undefined;
-      if (spec && why) issue(`${word} dlx`, spec, why);
+      const packages: string[] = [];
+      for (let k = 0; k < dlx; k++) {
+        const item = rest[k]!;
+        if ((item === "--package" || item === "-p") && rest[k + 1]) packages.push(rest[++k]!);
+        else if (item.startsWith("--package=")) packages.push(item.slice(10));
+      }
+      const specs = packages.length ? packages : [npmSpec(rest.slice(dlx + 1), [])].filter((item): item is string => !!item);
+      const bad = specs.map(spec => ({ spec, why: npmPinned(spec) })).find(item => item.why);
+      if (bad?.why) issue(`${word} dlx`, bad.spec, bad.why);
     } else if (word === "npm" && (rest[0] === "exec" || rest[0] === "x")) {
       const spec = npmSpec(rest.slice(1), ["--registry"]); const why = spec ? npmPinned(spec) : undefined;
       if (spec && why) issue("npm exec", spec, why);
@@ -191,10 +200,11 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
     } else if ((word === "dnx" && base(ws[i - 1] ?? "").toLowerCase() !== "dotnet") || (word === "dotnet" && ((rest[0] === "tool" && rest[1] === "exec") || rest[0] === "dnx"))) {
       const found2 = dnxPinned(word === "dnx" ? rest : rest.slice(rest[0] === "dnx" ? 1 : 2));
       if (found2?.why) issue(word === "dnx" ? "dnx" : rest[0] === "dnx" ? "dotnet dnx" : "dotnet tool exec", found2.spec, found2.why);
-    } else if (word === "go" && rest[0] === "run") {
+    } else if (word === "go" && afterFlags(rest, ["run"], ["-C"]) >= 0) {
       // A remote package with a version suffix is fetched by that query. A semantic version (or a pseudo-version, which names a
-      // commit) is checked against the checksum database and cannot change; latest, a branch or a bare hash prefix can.
-      const spec = goRunSpec(rest.slice(1)); const at = spec ? spec.lastIndexOf("@") : -1;
+      // commit) is checked against the checksum database unless GOSUMDB, GONOSUMDB or GOPRIVATE turn that off; latest, a branch
+      // or a bare hash prefix can change what runs.
+      const spec = goRunSpec(rest.slice(afterFlags(rest, ["run"], ["-C"]) + 1)); const at = spec ? spec.lastIndexOf("@") : -1;
       if (spec && at > 0 && !/^(?:\.{1,2}\/|\/)/.test(spec) && !/\.go$/i.test(spec)) {
         const version = spec.slice(at + 1);
         if (!/^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(version))
