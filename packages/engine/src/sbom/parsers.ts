@@ -144,6 +144,8 @@ export function parseNpmLock(source: string): Component[] {
 function bunJson(source: string): string {
   let out = "";
   let pendingComma = false;
+  // The last character written that is not whitespace: a comma straight after `{`, `[` or another comma is not JSON.
+  let last = "";
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index]!;
     if (char === '"') {
@@ -152,15 +154,17 @@ function bunJson(source: string): string {
       string.lastIndex = index;
       if (!string.exec(source)) return "";
       out += source.slice(index, string.lastIndex);
+      last = '"';
       index = string.lastIndex - 1;
       continue;
     }
-    if (char === "/" && source[index + 1] === "/") { const end = source.indexOf("\n", index); index = end < 0 ? source.length : end - 1; continue; }
+    if (char === "/" && source[index + 1] === "/") { const line = /[^\r\n]*/y; line.lastIndex = index; line.exec(source); index = line.lastIndex - 1; continue; }
     if (char === "/" && source[index + 1] === "*") { const end = source.indexOf("*/", index + 2); if (end < 0) return ""; index = end + 1; continue; }
     if (/\s/.test(char)) { out += char; continue; }
-    if (pendingComma) { if (char !== "}" && char !== "]") out += ","; pendingComma = false; }
-    if (char === ",") { pendingComma = true; continue; }
+    if (pendingComma) { if (char === ",") return ""; if (char !== "}" && char !== "]") { out += ","; last = ","; } pendingComma = false; }
+    if (char === ",") { if (last === "{" || last === "[" || last === "" || last === ",") return ""; pendingComma = true; continue; }
     out += char;
+    last = char;
   }
   return pendingComma ? `${out},` : out;
 }
@@ -172,14 +176,14 @@ function bunKeyNames(key: string): string[] {
   return names;
 }
 /** A registry entry's `name@version`: an npm package name and a semver version. Workspace, git, file, link and tarball specs are not. */
-const BUN_REGISTRY_SPEC = /^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/i;
+const BUN_REGISTRY_SPEC = /^((?:@[^\s/@:]+\/)?[^\s/@:]+)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/i;
 /** Deeper nesting than this is not walked for dependency edges, so a hostile key cannot make the walk quadratic. */
 const BUN_MAX_DEPTH = 64;
 /**
  * bun.lock (Bun 1.2 and later, text): `packages` maps a key to `[ "name@version", url, { dependencies }, integrity ]`
  * for a package from a registry. A key names the package's place in the install tree (`parent/child` for a copy
- * nested under `parent`), so a dependency (or a peer dependency Bun installed) is looked up from the package's own
- * place outwards, as Node resolves it. An alias key installs the package its entry names. Workspace, git, file, link
+ * nested under `parent`), so a dependency is looked up from the package's own place outwards, as Node resolves it.
+ * A peer dependency is an edge only when one version of it is locked, since Bun may bind it to a copy elsewhere. An alias key installs the package its entry names. Workspace, git, file, link
  * and tarball entries are skipped; a tarball URL that is not npm's registry marks the package `private-registry`.
  * The binary `bun.lockb` is not read.
  */
@@ -201,7 +205,10 @@ export function parseBunLock(source: string): Component[] {
     }
     return undefined;
   };
-  const found = new Map<string, Component & { edges: Set<string> }>();
+  // A peer dependency is bound by Bun's resolver, not by place in the tree, so it is an edge only when one version of the peer is locked.
+  const versions = new Map<string, Set<string>>();
+  for (const key of Object.keys(packages)) { const identity = identityOf(key); if (identity) versions.set(identity.name, (versions.get(identity.name) ?? new Set()).add(identity.version)); }
+  const found = new Map<string, Component & { edges: Set<string>; disputed: Set<string> }>();
   for (const [key, entry] of Object.entries(packages)) {
     const identity = identityOf(key);
     if (!identity || !Array.isArray(entry)) continue;
@@ -212,7 +219,10 @@ export function parseBunLock(source: string): Component[] {
     if (names.length <= BUN_MAX_DEPTH) {
       for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
         if (!isObject(info[field])) continue;
-        for (const dep of Object.keys(info[field] as object)) { const target = resolve(names, dep); if (target) targets.push(target); }
+        for (const dep of Object.keys(info[field] as object)) {
+          const target = resolve(names, dep);
+          if (target && (field !== "peerDependencies" || versions.get(target.name)?.size === 1)) targets.push(target);
+        }
       }
     }
     const url = text(entry[1]);
@@ -220,12 +230,17 @@ export function parseBunLock(source: string): Component[] {
     const hashes = sriToHashes(entry[3]);
     let component = found.get(id);
     if (!component) {
-      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set() };
+      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
       found.set(id, component);
     } else {
       // The same version installed at a second place in the tree: a hash is kept only where the copies agree, as across lockfiles.
+      // Once two copies disagree on an algorithm, no later copy brings it back.
       const kept = [...(component.hashes ?? [])];
-      for (const hash of hashes) { const same = kept.findIndex(other => other.alg === hash.alg); if (same < 0) kept.push(hash); else if (kept[same]!.content !== hash.content) kept.splice(same, 1); }
+      for (const hash of hashes) {
+        if (component.disputed.has(hash.alg)) continue;
+        const same = kept.findIndex(other => other.alg === hash.alg);
+        if (same < 0) kept.push(hash); else if (kept[same]!.content !== hash.content) { kept.splice(same, 1); component.disputed.add(hash.alg); }
+      }
       if (kept.length) component.hashes = kept; else delete component.hashes;
       if (!component.local && local) component.local = local;
     }
@@ -234,7 +249,7 @@ export function parseBunLock(source: string): Component[] {
       if (ref !== id && !component.edges.has(ref)) { component.edges.add(ref); component.dependsOn!.push(target); }
     }
   }
-  return [...found.values()].map(({ edges: _edges, ...component }) => component);
+  return [...found.values()].map(({ edges: _edges, disputed: _disputed, ...component }) => component);
 }
 
 /** `name@1.2.3`, `@scope/name@1.2.3(peer@2)`, `/name@1.2.3`, or the older `/name/1.2.3`. */

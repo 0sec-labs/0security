@@ -202,6 +202,24 @@ describe("bun.lock", () => {
     expect(find(components, "dup").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
     expect(find(components, "dup").local).toBe("private-registry");
   });
+  it("keeps a hyphen-led scope, never restores a disputed hash, and binds a peer only when one version is locked", () => {
+    const other = Buffer.from("c".repeat(128), "hex").toString("base64");
+    const tricky = `{\r  "lockfileVersion": 1, // a comment ended by a bare carriage return\r  "packages": {
+    "@-xun/project": ["@-xun/project@2.0.12", "", {}, ""],
+    "a/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "b/dup": ["dup@1.0.0", "", {}, "sha512-${other}"],
+    "c/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "^18" } }, ""],
+    "react": ["react@18.2.0", "", {}, ""],
+    "b/react": ["react@18.3.1", "", {}, ""],
+  },
+}`;
+    const components = parseBunLock(tricky);
+    expect(find(components, "@-xun/project").version).toBe("2.0.12");
+    expect(find(components, "dup").hashes).toBeUndefined();
+    expect(find(components, "ui").dependsOn).toEqual([]);   // two versions of react are locked
+    expect(parseBunLock('{ "packages": { "x": ["x@1.0.0", "", {,}, ""] } }')).toEqual([]);   // not JSON, even with trailing commas allowed
+  });
   it("is found by name in a folder", () => {
     const dir = mkdtempSync(join(tmpdir(), "0-bun-"));
     try {
