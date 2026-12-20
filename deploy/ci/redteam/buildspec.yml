@@ -5,6 +5,7 @@
 # requests compare against. Builds of forks would run the fork's agent with these secrets: add an ACTOR_ACCOUNT_ID filter for your team.
 # The history is kept with the project's cache. Use an Amazon S3 cache: a local cache stays on one host and is often gone.
 # Both gates run, and the build fails with the first failing gate's code. The agent runs on the build host with no sandbox: use a test key.
+# The installer adds 0security with npm: the build image needs Node.js 24 or newer (pick an image that has it, or install it in the install phase first).
 version: 0.2
 
 env:

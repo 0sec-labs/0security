@@ -23,6 +23,9 @@ jobs:
     steps:
       - checkout: self
         persistCredentials: false
+      - task: UseNode@1 # The 0 installer needs Node.js 24 or newer.
+        inputs:
+          version: 24.x
       - task: Cache@2
         displayName: Restore the run history
         inputs:
@@ -72,6 +75,9 @@ jobs:
     steps:
       - checkout: self
         persistCredentials: false
+      - task: UseNode@1 # The 0 installer needs Node.js 24 or newer.
+        inputs:
+          version: 24.x
       - task: Cache@2
         displayName: Restore the run history
         inputs:

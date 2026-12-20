@@ -1,6 +1,6 @@
 // Guards the build-time handling of ZERO_RELEASE_POSTHOG_KEY: unset/empty is fine,
 // a malformed value fails loudly without echoing it. The script under test is the
-// validator that scripts/bundle-cli.mjs and scripts/bun-compile.sh both call, so
+// validator that scripts/bundle-cli.mjs calls, so
 // the real bundle is not rebuilt here. Mirrors bundle-built-in-sentry-dsn.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -47,14 +47,12 @@ test("a malformed key fails loudly without echoing the value", () => {
   assert.throws(() => resolveBuildPostHogKey({ ZERO_RELEASE_POSTHOG_KEY: "garbage" }), /not a valid/);
 });
 
-test("bundle-cli and bun-compile validate before bundling and embed via define", () => {
+test("bundle-cli validates before bundling, embeds via define, and never combines the key with the e2e test license", () => {
   const source = readFileSync(join(ROOT, "scripts/bundle-cli.mjs"), "utf8");
   assert.match(source, /resolveBuildPostHogKey\(\)/);
   assert.match(source, /__ZERO_BUILT_IN_POSTHOG_KEY__: JSON\.stringify\(BUILT_IN_POSTHOG_KEY\)/);
   assert.ok(source.indexOf("resolveBuildPostHogKey()") < source.indexOf("await build("));
-  const compile = readFileSync(join(ROOT, "scripts/bun-compile.sh"), "utf8");
-  assert.match(compile, /built-in-posthog-key\.mjs/);
-  assert.match(compile, /--define "__ZERO_BUILT_IN_POSTHOG_KEY__=/);
+  assert.match(source, /if \(BUILT_IN_SENTRY_DSN \|\| BUILT_IN_POSTHOG_KEY\) \{\n\s*throw new Error\("bundle-cli: ZERO_E2E_TEST_LICENSE=1/);
 });
 
 test("only the release compile step receives the secret", () => {

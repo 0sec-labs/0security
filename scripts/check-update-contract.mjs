@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Guard: how installed copies of 0 learn about and apply updates must not drift
-// from what release.yml publishes. Old binaries in the field depend on these
-// URLs and asset names, so a rename here silently strands them.
+// from what release.yml publishes. Installed copies (and old standalone binaries
+// in the field) update by running install.sh from main against a release, so a
+// renamed asset or URL here silently strands them.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,28 +17,28 @@ export function checkUpdateContract(root) {
   const updater = read("packages/cli/src/utils/update-check.ts");
   const redirects = read("docs/public/_redirects");
 
-  const assets = [...release.matchAll(/^\s*asset:\s*(\S+)/gm)].map((m) => m[1]);
-  if (assets.length < 4) errors.push(`release.yml lists ${assets.length} binary assets, expected 4`);
-  // Every build is also published as 0security-<platform>; the staging script
-  // copies it, lists both names in checksums.txt, and fails on a missing binary.
+  // Every release publishes the npm package as 0security.tgz and the pinned foxguard assets; the staging script
+  // fails on a missing one and lists exactly these in checksums.txt, which install.sh verifies everything against.
   const stage = read("scripts/stage-release-assets.sh");
   const platforms = /^PLATFORMS="([^"]+)"/m.exec(stage)?.[1].split(/\s+/) ?? [];
+  const assets = ["0security.tgz", ...platforms.map((p) => `foxguard-${p}`)];
+  if (platforms.length < 4) errors.push(`stage-release-assets.sh stages ${platforms.length} foxguard platforms, expected 4`);
   if (!release.includes("scripts/stage-release-assets.sh")) errors.push("release.yml must stage assets with scripts/stage-release-assets.sh");
-  if (!/sum "\$\{old\[@\]\}" "\$\{new\[@\]\}" "\$\{fox\[@\]\}" > checksums\.txt/.test(stage)) errors.push("stage-release-assets.sh must write checksums.txt for both name sets and the foxguard binaries");
-  for (const a of assets) {
-    if (!platforms.includes(a.replace(/^0-/, ""))) errors.push(`release.yml builds ${a} but stage-release-assets.sh does not stage it`);
-    for (const name of [a, a.replace(/^0-/, "0security-")]) {
-      if (!release.includes(`dist-bin/${name}\n`)) errors.push(`release.yml does not attest and upload ${name}`);
-    }
+  if (!/sum 0security\.tgz "\$\{fox\[@\]\}" > checksums\.txt/.test(stage)) errors.push("stage-release-assets.sh must write checksums.txt for 0security.tgz and the foxguard assets");
+  for (const name of assets) {
+    if (!release.includes(`dist-release/${name}\n`)) errors.push(`release.yml does not attest and upload ${name}`);
   }
-  if (!installer.includes('NEW_ASSET="0security-${ASSET#0-}"')) errors.push("install.sh must prefer the 0security-<platform> asset");
-  // install.sh handles every non-Windows asset by exact name.
-  for (const a of assets.filter((x) => !x.endsWith(".exe"))) {
-    if (!installer.includes(`ASSET="${a}"`)) errors.push(`install.sh has no mapping to release asset ${a}`);
-  }
-  for (const m of installer.matchAll(/(?<!\w)ASSET="([^"$]+)"/g)) {
+  if (!installer.includes('ASSET="0security.tgz"')) errors.push("install.sh must install the 0security.tgz release asset");
+  // install.sh maps each host to a foxguard asset by exact name; every name it downloads must be published.
+  for (const m of installer.matchAll(/(?<!\w)FG_ASSET="([^"$]+)"/g)) {
     if (!assets.includes(m[1])) errors.push(`install.sh downloads ${m[1]}, which release.yml does not publish`);
   }
+  for (const name of assets.filter((a) => a.startsWith("foxguard-") && !a.endsWith(".exe"))) {
+    if (!installer.includes(`FG_ASSET="${name}"`)) errors.push(`install.sh has no mapping to release asset ${name}`);
+  }
+  // Pinned older versions (CI templates, the Action, `upgrade --version`) still install: install.sh runs the
+  // installer published with a release that has no npm package, after checking it against checksums.txt.
+  if (!installer.includes('fetch_or_fail "${RELEASE_BASE_URL}/install.sh"')) errors.push("install.sh must hand a release without 0security.tgz to that release's own install.sh");
   if (!installer.includes(`REPO="${CANONICAL}"`)) errors.push(`install.sh REPO must be ${CANONICAL}`);
   if (!installer.includes("${REPO}/releases/latest/download")) errors.push("install.sh must default to the releases/latest/download URL");
   if (!installer.includes("checksums.txt")) errors.push("install.sh must verify against checksums.txt");

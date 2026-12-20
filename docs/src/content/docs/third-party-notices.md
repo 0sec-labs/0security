@@ -1,6 +1,6 @@
 ---
 title: Third-party notices
-description: Attribution and licenses for the color palettes, brand logos and skill owner avatars bundled in the browser app, and for the grammars and Rust crates built into the foxguard binary.
+description: Attribution and licenses for the color palettes, brand logos and skill owner avatars bundled in the browser app, and where to find the notices for the foxguard binary.
 ---
 
 The browser app has ten color themes under Settings, Appearance. Zero is our own. The other nine use palette color values (a few hex codes each) from the projects below. Each is MIT licensed, and its copyright line is reproduced here as the license requires. The full text is in the `LICENSE` file at each source.
@@ -50,15 +50,4 @@ Logos and avatars are bundled with the app and served from the same origin. The 
 
 ## Foxguard
 
-The foxguard binary, built from `packages/foxguard`, is available under Apache-2.0. It bundles tree-sitter grammars and Rust crates.
-
-The grammars are vendored in `packages/foxguard/vendor`. Each keeps its own MIT `LICENSE` file.
-
-| Grammar | Copyright | License |
-|---|---|---|
-| tree-sitter-bash | Copyright (c) 2017 Max Brunsfeld | MIT |
-| tree-sitter-c | Copyright (c) 2014 Max Brunsfeld | MIT |
-| tree-sitter-javascript | Copyright (c) 2014 Max Brunsfeld | MIT |
-| tree-sitter-typescript (typescript and tsx) | Copyright (c) 2017 Max Brunsfeld | MIT |
-
-`packages/foxguard/THIRD-PARTY-LICENSES.md` lists every Rust crate built into the binary with its version, license and source. Regenerate it with `node scripts/generate-rust-notices.mjs` after a dependency change.
+The foxguard binary that ships with 0security (in the release, the `@0security/foxguard-<platform>` npm packages and the container image) is an unmodified copy of a [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) release, pinned in `deploy/foxguard.pin`. It is available under Apache-2.0. It bundles tree-sitter grammars and Rust crates; their copyright notices and licenses (`THIRD-PARTY-LICENSES.md` and the vendored grammars' `LICENSE` files) are kept in that repository at the pinned release tag.

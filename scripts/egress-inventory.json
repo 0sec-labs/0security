@@ -100,19 +100,6 @@
       "disable": "Do not run the check."
     },
     {
-      "id": "foxguard-sca-osv",
-      "class": "feature",
-      "destinations": [
-        "api.osv.dev"
-      ],
-      "files": [
-        "packages/foxguard/src/deps.rs"
-      ],
-      "when": "Foxguard runs with --sca, or reads scan.sca from a .foxguard.yml (only with --repo-ignores). 0 never passes --sca.",
-      "sent": "Package names, versions and ecosystems from the lockfiles in the scanned folder.",
-      "disable": "Do not pass --sca; --sca-offline or --sca-db keep it local."
-    },
-    {
       "id": "extension-git-source",
       "class": "feature",
       "destinations": [

@@ -55,7 +55,7 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-The installer adds `0security` and its short alias `0`. [Windows, Docker and source installs](https://docs.0.security/)
+The installer needs Node.js 24 or newer. It installs the `0security` npm package (verified against the release checksums) with its short alias `0`, plus the foxguard scanner. [Windows, npm, Docker and source installs](https://docs.0.security/)
 
 [Auto-improve a prompt](#auto-improve-a-prompt) · [Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 
@@ -157,7 +157,7 @@ Run `0security` and select **AI Testing → Evaluations → View example**. Edit
 ## Before you ship
 
 - [Audit dependencies](https://docs.0.security/dependency-audit/) for advisories and license issues. Generate a CycloneDX software inventory without a model key.
-- Check [post-quantum readiness](packages/foxguard/README.md#security-modes) with the separate Foxguard CLI and review the inventory in the console.
+- Check [post-quantum readiness](https://github.com/0sec-labs/foxguard#security-modes) with the separate Foxguard CLI and review the inventory in the console.
 
 - Add [code review](https://docs.0.security/ci/) and [AI regression checks](https://docs.0.security/redteam-ci/) to pull requests.
 - Run evaluations from [Python and pytest](https://docs.0.security/python/) or [TypeScript and Node.js](https://docs.0.security/programmatic-api/). Use [Vitest, Jest or Chai](https://docs.0.security/test-matchers/) in existing test suites. Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.

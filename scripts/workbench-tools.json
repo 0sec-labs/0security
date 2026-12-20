@@ -21,7 +21,7 @@
     "gemini": "0.62.0"
   },
   "foxguardSource": {
-    "source": "packages/foxguard"
+    "source": "0sec-labs/foxguard"
   },
   "tools": [
     "0",

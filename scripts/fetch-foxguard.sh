@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fetch the pinned Foxguard release assets and verify each against the SHA-256 in deploy/foxguard.pin.
+# Foxguard is built and released in its own repository (0sec-labs/foxguard); this repository never compiles it.
 #
 # Usage:
 #   scripts/fetch-foxguard.sh --status                    prints "unpinned" or "pinned <tag>"; fails on a malformed pin
@@ -10,13 +11,14 @@
 #
 # Environment (all optional):
 #   FOXGUARD_PIN_FILE     pin file (default deploy/foxguard.pin)
+#   FOXGUARD_REPO         the GitHub repository that publishes the releases (default 0sec-labs/foxguard)
 #   FOXGUARD_BASE_URL     where the assets live (default the GitHub release of the pinned tag); file:// works
 #   FOXGUARD_CACHE_DIR    offline cache: <dir>/<tag>/<asset> is used when its checksum matches, and filled after a download
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pin_file="${FOXGUARD_PIN_FILE:-$root/deploy/foxguard.pin}"
-repo="${FOXGUARD_REPO:-0sec-labs/0security}"
+repo="${FOXGUARD_REPO:-0sec-labs/foxguard}"
 
 fail() { echo "fetch-foxguard: $*" >&2; exit "${2:-1}"; }
 
@@ -56,7 +58,7 @@ fi
 
 dest="${1:?usage: fetch-foxguard.sh <dest-dir> <asset>...}"; shift
 [ $# -gt 0 ] || fail "name at least one asset" 2
-[ "$tag" != none ] || fail "no Foxguard release is pinned in $pin_file" 3
+[ "$tag" != none ] || fail "no Foxguard release is pinned in $pin_file. Fill in the tag and sha256 lines of a published https://github.com/$repo release (see the comment in that file)." 3
 
 base="${FOXGUARD_BASE_URL:-https://github.com/$repo/releases/download/$tag}"
 mkdir -p "$dest"

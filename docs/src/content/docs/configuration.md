@@ -68,7 +68,7 @@ Set the database file with `--db-path` or `ZERO_DB_PATH`; `--db-path` wins.
 
 A console owns its database; a second `0security --headless` on it stops with `A local engine already owns this database`. For parallel runs or benchmarks, give each process its own `HOME` or `--db-path`. A busy database fails after 5 seconds with `database is locked`.
 
-The standalone binary and the npm package both keep `0.db` in SQLite's rollback journal, so you can switch between them on one database.
+The npm package and the standalone binaries of v0.49.0 and earlier both keep `0.db` in SQLite's rollback journal, so you can switch between them on one database.
 
 Do not copy `0.db` or a `HOME` while a console or scan runs, delete `0.db-journal` after a crash (remove only the `0.db.lock` directory, with no 0 process running), or open the file from two builds at once or from another SQLite program. If it is damaged, 0 stops and changes nothing; to start empty, move `0.db`, `0.db-journal` and `0.db.lock` aside together (scan history is lost).
 
@@ -106,7 +106,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | --- | --- |
 | `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
 | `ZERO_DB_PATH` | Database file. |
-| `ZERO_DB_JOURNAL_MODE=wal` | Standalone binary only: keep the database in SQLite WAL mode instead of the default rollback journal. Faster with several busy writers, but the npm package cannot open WAL and converts the file back when it next opens it. Use it only when every process uses the standalone binary. |
+| `ZERO_DB_JOURNAL_MODE=wal` | Standalone binaries (v0.49.0 and earlier) only: keep the database in SQLite WAL mode instead of the default rollback journal. Faster with several busy writers, but the npm package cannot open WAL and converts the file back when it next opens it. Use it only when every process uses the standalone binary. |
 | `ZERO_SHELL` | Windows only: the shell red-team `command`, `agent` and stdio `mcp` targets run through (`bash`, `pwsh`, `cmd`). Default `cmd.exe`. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
 | `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
@@ -217,13 +217,13 @@ The check runs only in an interactive terminal, and not when `CI` or `DO_NOT_TRA
 0security config doctor upgrade --version v0.10.0  # pin a release
 ```
 
-Upgrade runs `install.sh`, replacing the binary's folder when writable, else installing to `~/.0/bin` (override: `--install-dir` or `ZERO_INSTALL_DIR`). Windows has no automatic installation: download a release. For a mirror, set `ZERO_UPDATE_ORIGIN`; it must serve `/latest`, `/install.sh` and `/releases/download/<tag>/<asset>`.
+Upgrade runs `install.sh` for the new release, replacing the install folder when writable (an older standalone binary's folder moves to the Node.js install; Node.js 24 is needed), else installing to `~/.0/bin` (override: `--install-dir` or `ZERO_INSTALL_DIR`). Windows has no install script: use npm or Docker. For a mirror, set `ZERO_UPDATE_ORIGIN`; it must serve `/latest`, `/install.sh` and `/releases/download/<tag>/<asset>`.
 
 ### Update a running console
 
-For a standalone binary in a writable folder, the console checks every six hours. With **Automatic** it installs in the background only while no thread runs, then shows **Restart to finish updating**. **Update and restart** on the update card runs the installer and restarts with the same port, `--db-path` and `--asset-dir`, asking first if threads run. In [server mode](/server-mode/) it never restarts itself. Under launchd, systemd or pm2 it exits 0 after installing; set `ZERO_SUPERVISED=1` or `0` to override detection.
+For an install from the install script (or an older standalone binary) in a writable folder, the console checks every six hours. With **Automatic** it installs in the background only while no thread runs, then shows **Restart to finish updating**. **Update and restart** on the update card runs the installer and restarts with the same port, `--db-path` and `--asset-dir`, asking first if threads run. In [server mode](/server-mode/) it never restarts itself. Under launchd, systemd or pm2 it exits 0 after installing; set `ZERO_SUPERVISED=1` or `0` to override detection.
 
-Docker: `docker pull ghcr.io/0sec-labs/0security:latest` and recreate. Source checkout: `git pull` and rebuild. npm install: move to the standalone binary. Read-only folder or Windows: `0security config doctor upgrade`.
+Docker: `docker pull ghcr.io/0sec-labs/0security:latest` and recreate. Source checkout: `git pull` and rebuild. npm install: `npm install -g 0security@latest`. Read-only folder: `0security config doctor upgrade`.
 
 ## Execution boundary
 

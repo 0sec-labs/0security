@@ -63,6 +63,15 @@ test("every input reaches the shell only through env", () => {
   for (const name of Object.keys(action.inputs)) assert.ok(used.has(name), `input ${name} is never used`);
 });
 
+test("Node.js 24 is in place before the install step", () => {
+  const names = action.runs.steps.map(s => s.name);
+  const setup = action.runs.steps.find(s => s.name === "Set up Node.js 24");
+  assert.match(setup.uses, /^actions\/setup-node@[0-9a-f]{40}/);
+  assert.equal(String(setup.with["node-version"]), "24");
+  assert.equal(setup.if, "steps.node.outputs.setup == 'true'");
+  assert.ok(names.indexOf("Check Node.js") < names.indexOf("Set up Node.js 24") && names.indexOf("Set up Node.js 24") < names.indexOf("Install 0"));
+});
+
 test("third-party actions are pinned by commit", () => {
   for (const step of action.runs.steps) if (step.uses) assert.match(step.uses, /^[\w.-]+\/[\w.-]+(\/[\w.-]+)?@[0-9a-f]{40}( |$)/, step.uses);
 });

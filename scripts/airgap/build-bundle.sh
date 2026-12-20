@@ -4,9 +4,11 @@
 #
 #   scripts/airgap/build-bundle.sh --version 0.44.0 --out ./bundle [--platform linux-x64] [--image] [--chart]
 #
-# The bundle holds the release binary, its checksums and signature bundles, optionally the
-# container image and the Helm chart, a MANIFEST.sha256 over every file, and install-bundle.sh.
-# The release signature is verified here, on the connected side, before anything is packed.
+# The bundle holds the release's npm package (0security.tgz), the Foxguard binary for --platform, an npm
+# cache with every runtime dependency (npm-cache.tgz, so the isolated side installs with no registry), the
+# checksums and signature bundles, optionally the container image and the Helm chart, a MANIFEST.sha256 over
+# every file, and install-bundle.sh. The release signature is verified here, on the connected side, before
+# anything is packed. Needs Node.js 24 and npm here; the isolated machine needs Node.js 24 and npm too.
 set -eu
 
 REPO="0sec-labs/0security"
@@ -49,20 +51,27 @@ else fail "sha256sum or shasum is required"; fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-NAME="0security-${PLATFORM}"
+command -v npm >/dev/null 2>&1 || fail "npm is required to collect the dependencies (it comes with Node.js 24)"
+NAME="0security.tgz"
+FOXGUARD="foxguard-${PLATFORM}"
 mkdir -p "$OUT"
 [ -z "$(ls -A "$OUT")" ] || fail "$OUT is not empty; choose a new folder"
 
 fetch() { curl --fail --location --silent --show-error --retry 3 "${RELEASE_BASE_URL}/$1" -o "$OUT/$1"; }
 
-printf '%s\n' "Downloading ${NAME} and checksums..." >&2
-fetch "$NAME"
+printf '%s\n' "Downloading ${NAME}, ${FOXGUARD} and checksums..." >&2
 fetch checksums.txt
-
-expected="$(awk -v asset="$NAME" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$OUT/checksums.txt")"
-[ -n "$expected" ] || fail "checksums.txt has no entry for ${NAME}"
-[ "$expected" = "$(sha256_file "$OUT/$NAME")" ] || fail "checksum mismatch for ${NAME}"
-printf '%s\n' "Checksum verified." >&2
+listed() { awk -v asset="$1" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$OUT/checksums.txt"; }
+[ -n "$(listed "$NAME")" ] || fail "checksums.txt has no entry for ${NAME}; this release predates the npm package; bundle a later release"
+fetch "$NAME"
+[ "$(listed "$NAME")" = "$(sha256_file "$OUT/$NAME")" ] || fail "checksum mismatch for ${NAME}"
+if [ -n "$(listed "$FOXGUARD")" ]; then
+  fetch "$FOXGUARD"
+  [ "$(listed "$FOXGUARD")" = "$(sha256_file "$OUT/$FOXGUARD")" ] || fail "checksum mismatch for ${FOXGUARD}"
+else
+  printf '%s\n' "This release lists no ${FOXGUARD}; the bundle installs 0security without Foxguard." >&2
+fi
+printf '%s\n' "Checksums verified." >&2
 
 IDENTITY="^https://github\\.com/${REPO}/\\.github/workflows/release\\.yml@refs/(tags/v[0-9].*|heads/main)\$"
 ISSUER="https://token.actions.githubusercontent.com"
@@ -76,6 +85,16 @@ else
     || fail "the checksums.txt signature did not verify"
   printf '%s\n' "Signature verified." >&2
 fi
+
+# Fill a private npm cache with the package's runtime dependencies. install-bundle.sh installs from it with
+# --offline. --ignore-scripts: nothing from the dependencies runs here. The cache is keyed by registry URL, so
+# both sides name the public registry explicitly.
+printf '%s\n' "Collecting the npm dependencies..." >&2
+deps="$(mktemp -d "${TMPDIR:-/tmp}/0-airgap.XXXXXX")"
+trap 'rm -rf "$deps"' EXIT HUP INT TERM
+npm install --global --prefix "$deps/prefix" --cache "$deps/npm-cache" --registry https://registry.npmjs.org/ --omit=optional --omit=dev --ignore-scripts \
+  --no-audit --no-fund --loglevel=error "$OUT/$NAME" >&2 || fail "npm could not install ${NAME} to collect its dependencies"
+tar czf "$OUT/npm-cache.tgz" -C "$deps" npm-cache
 
 if [ "$WITH_IMAGE" = 1 ]; then
   command -v docker >/dev/null 2>&1 || fail "docker is required for --image"
@@ -98,7 +117,6 @@ fi
 
 cp "$HERE/install-bundle.sh" "$OUT/install-bundle.sh"
 printf '%s\n' "$VERSION" > "$OUT/VERSION"
-printf '%s\n' "$NAME" > "$OUT/BINARY"
 
 # One manifest over every file except itself. install-bundle.sh checks it before it installs.
 # shellcheck disable=SC2094  # MANIFEST.sha256 is skipped inside the loop

@@ -105,11 +105,25 @@ describe("install origin", () => {
 });
 
 const installer = join(import.meta.dirname, "../../../../install.sh");
-const asset = process.platform === "darwin" && process.arch === "arm64" ? "0-darwin-arm64"
-  : process.platform === "linux" && process.arch === "x64" ? "0-linux-x64"
-  : process.platform === "linux" && process.arch === "arm64" ? "0-linux-arm64" : undefined;
+/** install.sh needs a host it supports (it runs the npm package on this Node.js) and the real npm. */
+const supported = (process.platform === "darwin" || process.platform === "linux") && existsSync(installer);
 
-describe.skipIf(!asset || !existsSync(installer))("install.sh swap against a fake release server", () => {
+/** A real `0security` npm tarball whose bin/0.js prints `<label> <args>`. */
+function npmTarball(work: string, label: string): Buffer {
+  const src = mkdtempSync(join(work, "tarball-"));
+  mkdirSync(join(src, "package", "bin"), { recursive: true });
+  writeFileSync(join(src, "package", "package.json"), JSON.stringify({ name: "0security", version: "9.9.9", type: "module", bin: { "0security": "bin/0.js" } }));
+  writeFileSync(join(src, "package", "bin", "0.js"), `console.log(["${label}", ...process.argv.slice(2)].join(" "));\n`);
+  execFileSync("tar", ["-czf", join(src, "0security.tgz"), "-C", src, "package"]);
+  return readFileSync(join(src, "0security.tgz"));
+}
+/** The environment install.sh runs in: real node and npm, no network needed for a package without dependencies. */
+const installEnv = (dir: string): NodeJS.ProcessEnv => ({
+  PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, SHELL: "/bin/sh", TMPDIR: dir, INSTALL_FOXGUARD: "0",
+  npm_config_cache: join(dir, ".npm-cache"), npm_config_update_notifier: "false", npm_config_offline: "true",
+});
+
+describe.skipIf(!supported)("install.sh swap against a fake release server", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "0-install-contract-")); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -118,60 +132,48 @@ describe.skipIf(!asset || !existsSync(installer))("install.sh swap against a fak
   function install(): Promise<{ status: number; stderr: string }> {
     return new Promise(resolve => execFile("sh", [installer], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, SHELL: "/bin/sh", INSTALL_DIR: join(dir, "bin"),
-        RELEASE_BASE_URL: `${base}/releases/download/v9.9.9`, INSTALL_FOXGUARD: "0", TMPDIR: dir },
+      env: { ...installEnv(dir), INSTALL_DIR: join(dir, "bin"), RELEASE_BASE_URL: `${base}/releases/download/v9.9.9` },
     }, (error, _stdout, stderr) => resolve({ status: error ? (typeof error.code === "number" ? error.code : 1) : 0, stderr })));
   }
-  function publish(body: string, checksum = createHash("sha256").update(body).digest("hex")) {
-    routes["/releases/download/v9.9.9/checksums.txt"] = [200, {}, `${checksum}  ${asset}\n`];
-    routes[`/releases/download/v9.9.9/${asset}`] = [200, {}, body];
+  function publish(body: Buffer, checksum = createHash("sha256").update(body).digest("hex")) {
+    routes["/releases/download/v9.9.9/checksums.txt"] = [200, {}, `${checksum}  0security.tgz\n`];
+    routes["/releases/download/v9.9.9/0security.tgz"] = [200, {}, body];
   }
 
-  it("replaces an existing binary atomically, executable, after verifying the checksum", async () => {
-    const target = join(dir, "bin", "0");
-    execFileSync("mkdir", ["-p", join(dir, "bin")]);
-    writeFileSync(target, "#!/bin/sh\necho old\n");
-    chmodSync(target, 0o700);
-    publish("#!/bin/sh\necho new\n");
-    const result = await install();
-    expect(result.status, result.stderr).toBe(0);
-    expect(execFileSync(target, { encoding: "utf8" })).toBe("new\n");
-    expect(statSync(target).mode & 0o777).toBe(0o755);
-  });
-
-  it("keeps 0 a symlink to the real 0security through an update, and adds 0security next to an old plain 0", async () => {
+  it("installs the verified package, writes an executable 0security wrapper and keeps 0 a symlink to it through an update", async () => {
     const bin = join(dir, "bin");
-    execFileSync("mkdir", ["-p", bin]);
-    // Old layout: only a plain 0.
+    mkdirSync(bin, { recursive: true });
+    // An older standalone install: a plain 0.
     writeFileSync(join(bin, "0"), "#!/bin/sh\necho old\n", { mode: 0o755 });
-    publish("#!/bin/sh\necho v1\n");
-    expect((await install()).status).toBe(0);
+    publish(npmTarball(dir, "v1"));
+    const first = await install();
+    expect(first.status, first.stderr).toBe(0);
     expect(lstatSync(join(bin, "0")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(bin, "0"))).toBe("0security");
-    expect(execFileSync(join(bin, "0"), { encoding: "utf8" })).toBe("v1\n");
-    // New layout: updating replaces the real file; the symlink stays a symlink and follows it.
-    publish("#!/bin/sh\necho v2\n");
-    expect((await install()).status).toBe(0);
+    expect(statSync(join(bin, "0security")).mode & 0o777).toBe(0o755);
+    expect(execFileSync(join(bin, "0"), ["a"], { encoding: "utf8" })).toBe("v1 a\n");
+    publish(npmTarball(dir, "v2"));
+    const second = await install();
+    expect(second.status, second.stderr).toBe(0);
     expect(lstatSync(join(bin, "0")).isSymbolicLink()).toBe(true);
     expect(lstatSync(join(bin, "0security")).isFile()).toBe(true);
     expect(execFileSync(join(bin, "0"), { encoding: "utf8" })).toBe("v2\n");
     expect(execFileSync(join(bin, "0security"), { encoding: "utf8" })).toBe("v2\n");
   });
 
-  it("refuses a checksum mismatch and leaves the old binary untouched", async () => {
+  it("refuses a checksum mismatch and leaves the old install untouched", async () => {
     const target = join(dir, "bin", "0");
-    execFileSync("mkdir", ["-p", join(dir, "bin")]);
+    mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(target, "old");
-    publish("tampered", "0".repeat(64));
+    publish(Buffer.from("tampered"), "0".repeat(64));
     const result = await install();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("checksum mismatch");
     expect(readFileSync(target, "utf8")).toBe("old");
   });
 
-  it("fails clearly when the release has no asset for this host", async () => {
+  it("fails clearly when the release has neither the npm package nor an installer", async () => {
     routes["/releases/download/v9.9.9/checksums.txt"] = [200, {}, `${"a".repeat(64)}  other-asset\n`];
-    routes[`/releases/download/v9.9.9/${asset}`] = [200, {}, "x"];
     const result = await install();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("no entry");
@@ -181,12 +183,22 @@ describe.skipIf(!asset || !existsSync(installer))("install.sh swap against a fak
 describe("install kind", () => {
   const no = () => false;
   const yes = () => true;
+  it("treats an install-script install as managed in its folder, wherever its package lives", () => {
+    const env = { ZERO_INSTALL_METHOD: "script", ZERO_INSTALL_DIR: "/home/a/.0/bin" };
+    const argv1 = "/home/a/.0/bin/.0security/lib/node_modules/0security/bin/0.js";
+    expect(isNpmStyleInstall({ argv1, execPath: "/usr/bin/node", env })).toBe(false);
+    expect(defaultInstallDir({ argv1, execPath: "/usr/bin/node", env }, yes)).toBe("/home/a/.0/bin");
+    expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env, inContainer: no, writable: yes, platform: "linux" })).toEqual({ kind: "binary", managed: true, dir: "/home/a/.0/bin" });
+    expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env, inContainer: no, writable: no, platform: "linux" })).toMatchObject({ kind: "binary", managed: false, instruction: "0security config doctor upgrade" });
+    // Without the wrapper's variables the same path is an npm install.
+    expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env: {}, inContainer: no, writable: yes, platform: "linux" })).toMatchObject({ kind: "npm", managed: false });
+  });
   it("treats only a standalone binary in a writable folder as managed", () => {
     expect(detectInstallKind({ execPath: "/usr/local/bin/0", argv1: "/$bunfs/root/0", inContainer: no, writable: yes, platform: "darwin" }))
       .toEqual({ kind: "binary", managed: true, dir: "/usr/local/bin" });
     expect(detectInstallKind({ execPath: "/usr/local/bin/0", argv1: "/$bunfs/root/0", inContainer: no, writable: no, platform: "linux" }))
       .toMatchObject({ kind: "binary", managed: false, instruction: "0security config doctor upgrade" });
-    expect(detectInstallKind({ execPath: "/c/0/0.exe", argv1: "B:/~BUN/root/0", inContainer: no, writable: yes, platform: "win32" })).toMatchObject({ kind: "binary", managed: false });
+    expect(detectInstallKind({ execPath: "/c/0/0.exe", argv1: "B:/~BUN/root/0", inContainer: no, writable: yes, platform: "win32" })).toMatchObject({ kind: "binary", managed: false, instruction: expect.stringContaining("npm install -g https://github.com/0sec-labs/0security/releases/latest/download/0security.tgz") });
   });
   it("never self-updates Docker, npm or a source checkout, and says what to run instead", () => {
     expect(detectInstallKind({ execPath: "/usr/local/bin/0", argv1: "/$bunfs/root/0", inContainer: yes, writable: yes })).toEqual({ kind: "docker", managed: false, instruction: "docker pull ghcr.io/0sec-labs/0security:latest" });
@@ -216,15 +228,14 @@ describe("update policy default", () => {
   });
 });
 
-describe.skipIf(!asset || !existsSync(installer))("self-update through the web update manager (fake release server, no network)", () => {
+describe.skipIf(!supported)("self-update through the web update manager (fake release server, no network)", () => {
   let dir: string;
   const saved: Record<string, string | undefined> = {};
+  const keys = ["HOME", "SHELL", "PATH", "ZERO_UPDATE_ORIGIN", "INSTALL_FOXGUARD", "TMPDIR", "npm_config_cache", "npm_config_update_notifier", "npm_config_offline"];
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "0-self-update-"));
-    for (const key of ["HOME", "ZERO_UPDATE_ORIGIN", "INSTALL_FOXGUARD"]) saved[key] = process.env[key];
-    process.env["HOME"] = join(dir, "home");
-    process.env["INSTALL_FOXGUARD"] = "0";
-    process.env["ZERO_UPDATE_ORIGIN"] = base;
+    for (const key of keys) saved[key] = process.env[key];
+    Object.assign(process.env, installEnv(dir), { HOME: join(dir, "home"), ZERO_UPDATE_ORIGIN: base });
     mkdirSync(join(dir, "home", ".0"), { recursive: true });
   });
   afterEach(() => {
@@ -232,24 +243,24 @@ describe.skipIf(!asset || !existsSync(installer))("self-update through the web u
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function publish(body: string, checksum = createHash("sha256").update(body).digest("hex")) {
+  function publish(body: Buffer, checksum = createHash("sha256").update(body).digest("hex")) {
     routes["/latest"] = [200, { "content-type": "application/json" }, JSON.stringify({ tag_name: "v9.9.9" })];
     routes["/install.sh"] = [200, {}, readFileSync(installer)];
-    routes["/releases/download/v9.9.9/checksums.txt"] = [200, {}, `${checksum}  ${asset}\n`];
-    routes[`/releases/download/v9.9.9/${asset}`] = [200, {}, body];
+    routes["/releases/download/v9.9.9/checksums.txt"] = [200, {}, `${checksum}  0security.tgz\n`];
+    routes["/releases/download/v9.9.9/0security.tgz"] = [200, {}, body];
   }
   function installedBinary(): string {
     const bin = join(dir, "bin");
     mkdirSync(bin, { recursive: true });
-    const target = join(bin, "0");
+    const target = join(bin, "0security");
     writeFileSync(target, "#!/bin/sh\necho old\n");
     chmodSync(target, 0o755);
     return target;
   }
 
-  it("downloads, verifies and swaps in the folder of the running binary, then the restart command runs the new program", async () => {
+  it("downloads, verifies and swaps in the install's folder, then the restart command runs the new program", async () => {
     const target = installedBinary();
-    publish('#!/bin/sh\necho "new $*"\n');
+    publish(npmTarball(dir, "new"));
     const restarts: Array<{ version: string; supervised: boolean }> = [];
     const manager = new UpdateManager({
       current: "0.0.1", serverMode: false, install: { kind: "binary", managed: true, dir: join(dir, "bin") }, supervised: false, env: {}, restartDelayMs: 0,
@@ -258,18 +269,20 @@ describe.skipIf(!asset || !existsSync(installer))("self-update through the web u
     });
     await manager.tick();                                   // background: finds 9.9.9 and installs it, nothing restarts yet
     expect(manager.status()).toMatchObject({ phase: "staged", latest: "9.9.9" });
-    expect(readFileSync(target, "utf8")).toContain("new");
+    expect(execFileSync(target, { encoding: "utf8" })).toBe("new\n");
     const result = await manager.apply();
     expect(result).toEqual({ restarting: true, version: "9.9.9", supervised: false });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(restarts).toEqual([{ version: "9.9.9", supervised: false }]);
-    const command = restartCommand({ execPath: target, argv: [target, "/$bunfs/root/0", "web", "--port", "0", "--db-path", "/d/x.db"], compiled: true, port: 48123 });
+    // The running program is Node.js with the package's bin/0.js; after the swap the same path is the new package.
+    const entry = join(dir, "bin", ".0security", "lib", "node_modules", "0security", "bin", "0.js");
+    const command = restartCommand({ execPath: process.execPath, argv: [process.execPath, entry, "web", "--port", "0", "--db-path", "/d/x.db"], compiled: false, port: 48123 });
     expect(execFileSync(command.command, command.args, { encoding: "utf8" })).toBe("new web --db-path /d/x.db --port 48123 --no-open\n");
   });
 
   it("leaves the old program untouched when the checksum does not match", async () => {
     const target = installedBinary();
-    publish("tampered", "0".repeat(64));
+    publish(Buffer.from("tampered"), "0".repeat(64));
     const result = await performAutoUpdate({ version: "v9.9.9", installDir: join(dir, "bin"), quiet: true });
     expect(result.success).toBe(false);
     expect(readFileSync(target, "utf8")).toContain("old");

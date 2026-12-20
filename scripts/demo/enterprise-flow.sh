@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enterprise evaluation flow with no model: scan a pinned public Java project with the in-repo Foxguard scanner,
+# Enterprise evaluation flow with no model: scan a pinned public Java project with the Foxguard scanner,
 # validate the SARIF, import it, triage findings, compare two commits, export reports and build the Bitbucket
 # Code Insights payload to a file. It never calls a model and never contacts Bitbucket, AWS or an identity provider.
 # The only network use is fetching the pinned checkout and the pinned SARIF schema.
@@ -10,7 +10,8 @@
 #   bash scripts/demo/enterprise-flow.sh [--released [--version X.Y.Z]] [--keep] [--workdir DIR]
 #
 # Two ways to get the binaries, no key or account in either:
-#   source build (default)  build the CLI (pnpm) and the scanner (cargo) from this checkout
+#   source build (default)  build the CLI (pnpm) from this checkout and fetch the Foxguard release pinned in
+#                           deploy/foxguard.pin (scripts/fetch-foxguard.sh checks its SHA-256)
 #   --released              install a published release into the work folder with install.sh, which checks the
 #                           release's SHA-256 checksums (and the signature or attestation when cosign or gh is
 #                           available); needs only git, node, python3, curl. --version pins a release, default latest.
@@ -18,7 +19,7 @@
 #
 # Environment:
 #   ZEROSEC_BIN      a CLI to run instead of building this checkout (needs `findings rollup --since` and `findings upload`; v0.48.1 has both)
-#   FOXGUARD_BIN     a built scanner (default: build packages/foxguard with scripts/build-foxguard.sh)
+#   FOXGUARD_BIN     a scanner binary (default: the release pinned in deploy/foxguard.pin, via scripts/fetch-foxguard.sh)
 #   PYTHON           python3 with the jsonschema package, for the SARIF schema check (default: python3)
 #   DEMO_REPO_URL, DEMO_BASE_SHA, DEMO_HEAD_SHA   override the pinned project and the two commits
 set -euo pipefail
@@ -76,7 +77,7 @@ need git; need node; need "$python"
 if [ "$released" -eq 1 ]; then
   step "Install or locate the released CLI and scanner" "the binaries are a published release (checksum-verified by install.sh), not a source build"
 else
-  step "Build the in-repo CLI and scanner" "both come from this checkout: the CLI from packages/cli and the scanner Foxguard from packages/foxguard"
+  step "Build the in-repo CLI and fetch the pinned scanner" "the CLI comes from packages/cli and Foxguard is the release pinned (SHA-256) in deploy/foxguard.pin"
 fi
 if [ "$released" -eq 1 ] && { [ -z "${ZEROSEC_BIN:-}" ] || [ -z "${FOXGUARD_BIN:-}" ]; }; then
   need curl
@@ -92,7 +93,14 @@ if [ -n "${ZEROSEC_BIN:-}" ]; then cli=("$ZEROSEC_BIN"); else
 fi
 "${cli[@]}" findings --help 2>&1 | grep -q "rollup" || die "this CLI has no 'findings rollup'; use a current release or a build of this checkout"
 if [ -n "${FOXGUARD_BIN:-}" ]; then fox="$FOXGUARD_BIN"; else
-  INSTALL_DIR="$work/bin" bash "$root/scripts/build-foxguard.sh" >"$out/build-foxguard.log" 2>&1 || { tail -20 "$out/build-foxguard.log" >&2; die "scripts/build-foxguard.sh failed"; }
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) fg_asset=foxguard-linux-x64 ;;
+    Linux-aarch64|Linux-arm64) fg_asset=foxguard-linux-arm64 ;;
+    Darwin-arm64) fg_asset=foxguard-darwin-arm64 ;;
+    *) die "no Foxguard release asset for $(uname -s)-$(uname -m); set FOXGUARD_BIN" ;;
+  esac
+  bash "$root/scripts/fetch-foxguard.sh" "$work/bin" "$fg_asset" >"$out/fetch-foxguard.log" 2>&1 || { tail -20 "$out/fetch-foxguard.log" >&2; die "scripts/fetch-foxguard.sh failed (is a release pinned in deploy/foxguard.pin?)"; }
+  mv -f "$work/bin/$fg_asset" "$work/bin/foxguard"
   fox="$work/bin/foxguard"
 fi
 [ -x "$fox" ] || die "scanner not found at $fox"
@@ -100,7 +108,7 @@ export ZERO_FOXGUARD_PATH="$fox"
 done_step "$("${cli[@]}" --version) with $("$fox" --version 2>&1 | head -1)"
 
 # From here on the run uses a throwaway HOME, so no earlier findings, config or credentials can leak into it.
-# (The install or build above runs first, with the real HOME, because pnpm and cargo need their caches.)
+# (The install or build above runs first, with the real HOME, because pnpm needs its cache.)
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 unset OPENAI_API_KEY ANTHROPIC_API_KEY BITBUCKET_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN

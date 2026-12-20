@@ -1,8 +1,16 @@
-# The Foxguard scanner release that 0 ships next to the CLI.
+# The foxguard scanner release that 0security ships (npm packages, the GitHub release, the Docker image, CI).
 #
-# `tag none` means no foxguard release is pinned yet: release.yml then builds Foxguard from
-# packages/foxguard, as it always did. Once a `foxguard-release.yml` run has published a release,
-# replace the line below with `tag foxguard-vX.Y.Z` and add one `sha256 <hex> <asset>` line per asset,
-# copied from that release's checksums.txt. scripts/fetch-foxguard.sh refuses any download whose
-# SHA-256 differs from these lines, so a changed or re-uploaded release asset cannot reach a build.
+# foxguard is developed and released in its own repository, https://github.com/0sec-labs/foxguard
+# (.github/workflows/foxguard-release.yml there, tags foxguard-vX.Y.Z). This repository never compiles it:
+# scripts/fetch-foxguard.sh downloads the assets of the release named here and refuses any file whose
+# SHA-256 differs from the lines below, so a changed or re-uploaded release asset cannot reach a build.
+#
+# MAINTAINER, TO FILL IN: nothing is pinned yet (`tag none`), so every job that needs foxguard fails with
+# "no Foxguard release is pinned". Once the first foxguard release is published, replace `tag none` with
+# `tag foxguard-vX.Y.Z` and add these four lines with the hashes from that release's checksums.txt
+# (verify it first: cosign verify-blob or gh attestation verify --repo 0sec-labs/foxguard):
+#   sha256 <hex> foxguard-darwin-arm64
+#   sha256 <hex> foxguard-linux-x64
+#   sha256 <hex> foxguard-linux-arm64
+#   sha256 <hex> foxguard-windows-x64.exe
 tag none

@@ -389,7 +389,7 @@ There is no Bitbucket Pipe: copy this plain template into `bitbucket-pipelines.y
 # Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a repository variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 # Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
 # Add BITBUCKET_TOKEN as a deployment variable on the "security-report" environment, so only the publish step can read it.
-image: node:22
+image: node:24
 
 definitions:
   scripts:
@@ -435,6 +435,7 @@ A declarative multibranch pipeline, kept in a trusted place, with the token and 
 // Use a multibranch job and keep this file in a trusted place (the target branch or a separate repository).
 // Store the model key as a Jenkins credential "openai-api-key" and the Bitbucket token as "bitbucket-token".
 // Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL in environment {} to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
+// The agent needs Node.js 24 or newer with npm: the installer adds 0security with npm.
 pipeline {
   agent any
   environment {
@@ -506,6 +507,9 @@ steps:
   - checkout: self
     fetchDepth: 0
     persistCredentials: false
+  - task: UseNode@1 # The 0 installer needs Node.js 24 or newer.
+    inputs:
+      version: 24.x
   - bash: |
       set -eu
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
@@ -558,7 +562,7 @@ stages: [scan]
 
 zero-security:
   stage: scan
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   variables:

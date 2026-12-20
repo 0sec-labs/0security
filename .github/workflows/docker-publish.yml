@@ -113,8 +113,8 @@ jobs:
           if [ "$CURRENT" = "$SHA" ] && [ "$FORCE" != true ]; then skip ":edge already built from $SHA"; fi
           out publish true; out mode edge; out sha "$SHA"; out version ""; out minor ""; out latest false
 
-  # One native build per platform (no QEMU: the Foxguard Rust build under emulation
-  # was the slow, OOM-prone leg that once forced this image to amd64 only). Each leg
+  # One native build per platform (no QEMU: native-addon installs under emulation are slow; Foxguard
+  # is the pinned prebuilt release, fetched per architecture by the Dockerfile). Each leg
   # pushes its image by digest only, no tag; the merge job below assembles the tagged
   # multi-platform manifest from the two digests.
   build:

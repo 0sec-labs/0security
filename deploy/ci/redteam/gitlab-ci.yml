@@ -18,7 +18,7 @@ variables:
 
 redteam-evals:
   stage: redteam
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH # Saves the run history that merge requests compare against.
@@ -47,7 +47,7 @@ redteam-evals:
 redteam-agent:
   # The agent runs in this job with no sandbox: use a runner you can throw away and a test key.
   stage: redteam
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
   cache:
@@ -73,7 +73,7 @@ redteam-agent:
 
 redteam-comment:
   stage: report
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
       when: always

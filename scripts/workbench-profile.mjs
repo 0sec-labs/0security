@@ -14,8 +14,8 @@ export function immutableImageReference(value) {
 }
 
 export function assertWorkbenchFoxguardSource(metadata, expected) {
-  // Foxguard is built from packages/foxguard in this repository, so the receipt names
-  // that source instead of a downloaded revision and archive.
+  // Foxguard is the 0sec-labs/foxguard release pinned (tag and SHA-256) in deploy/foxguard.pin; the receipt
+  // names that repository, and the inventory adds the installed binary's SHA-256.
   if (!metadata || metadata.source !== expected.source
     || !Array.isArray(metadata.policyVersions) || !metadata.policyVersions.includes("v1") || !metadata.policyVersions.includes("v2")) {
     throw new Error("FoxGuard source identity or required policy versions do not match the build pins");
