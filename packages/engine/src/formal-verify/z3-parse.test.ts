@@ -47,4 +47,26 @@ describe("parseZ3Output", () => {
     expect(assignments.price).toBe(100);
     expect(assignments.total).toBe(0);
   });
+
+  it("returns error when Z3 (error ...) mentions sat or unsat", () => {
+    const satErr = parseZ3Output('(error "line 4: cannot get-value when result is not sat")', false);
+    expect(satErr.status).toBe("error");
+    const unsatErr = parseZ3Output('(error "expected unsat")', false);
+    expect(unsatErr.status).toBe("error");
+    const afterSat = parseZ3Output('sat\n(error "failed to produce model")', false);
+    expect(afterSat.status).toBe("error");
+  });
+
+  it("preserves semicolons, parentheses, and escaped quotes inside string literals", () => {
+    const model = `
+      ; real comment
+      (define-fun path () String "/admin;x")
+      (define-fun expr () String "/admin)x")
+      (define-fun quote () String "a""b;c)d")
+    `;
+    const assignments = parseModelAssignments(model);
+    expect(assignments.path).toBe("/admin;x");
+    expect(assignments.expr).toBe("/admin)x");
+    expect(assignments.quote).toBe('a"b;c)d');
+  });
 });
