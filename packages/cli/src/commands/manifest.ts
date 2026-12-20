@@ -20,6 +20,9 @@ export interface TopLevelCommand {
 
 /** Descriptions of the visible commands: the one copy the real groups and the root help share. */
 export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  test: "Test AI outputs against expected behavior using live models or recorded replies",
+  improve: "Generate prompt alternatives and verify quality and savings on held-out cases",
+  compare: "Compare two AI test runs and report regressions and fixes",
   scan: "Scan a folder or git repository for security bugs; prints the findings as a report",
   "threat-model": "Draft the repository's threat model as a file for people to review (optionally as a pull request)",
   ci: "Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests",
@@ -46,6 +49,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
 
 /** The only subcommands `--help` shows for each visible command. Everything else stays registered but hidden (see command-grammar.ts). */
 export const VISIBLE_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  test: ["generate-cases", "generate-assertions", "import"],
   ci: ["init"],
   sbom: ["generate", "check", "licenses", "scan-models", "agent-config", "java-usage", "reachability"],
   evidence: ["verify"],
@@ -64,6 +68,9 @@ export const VISIBLE_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = 
 export const VISIBLE_NESTED_GROUPS: readonly string[] = ["sentinels bitbucket"];
 
 export const TOP_LEVEL_COMMANDS: readonly TopLevelCommand[] = [
+  { name: "test", aliases: [], description: GROUP_DESCRIPTIONS["test"]!, options: true },
+  { name: "improve", aliases: [], description: GROUP_DESCRIPTIONS["improve"]!, options: true },
+  { name: "compare", aliases: [], description: GROUP_DESCRIPTIONS["compare"]!, options: true, arguments: "<a> <b>" },
   { name: "scan", aliases: [], description: GROUP_DESCRIPTIONS["scan"]!, options: true, arguments: "[target]" },
   { name: "threat-model", aliases: [], description: GROUP_DESCRIPTIONS["threat-model"]!, options: true, arguments: "[folder]" },
   { name: "ci", aliases: [], description: GROUP_DESCRIPTIONS["ci"]! },

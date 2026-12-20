@@ -82,23 +82,33 @@ To add checks to every pull request, run the following command in your repositor
 
 Only scan code you own or are authorized to test.
 
-### Auto-improve a prompt
+### Test and improve an AI application
 
-> Improve support ticket routing. Keep every correct decision and check whether we can cut inference cost by 30%.
-
-Give your coding agent the [routing suite](examples/support-routing/live/) and a model endpoint. From a source checkout with the latest CLI built, run the following.
+With the [current source build](https://docs.0.security/ai-testing/) and an `evaluation.yaml` in your project, run the following commands.
 
 ```bash
-cd examples/support-routing/live
-export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
-0security redteam evals --config evaluation.yaml --auto-improve 2 --min-savings 30 --results run.json
+0 test                           # Measure the current prompt
+0 improve --variants 2 --rounds 2 # Try up to four alternatives
+0 compare previous latest        # Inspect changes across saved runs
 ```
 
-0security generates alternatives, ranks them on development cases and checks the best qualifying prompt on held-out cases. Review the recommendation before changing the prompt. A failing baseline can still fail the suite.
+The second round uses earlier drafts and development scores to guide the next attempt. Your generation model gets no ticket text or replies from those tests. Review the recommendation, then test your chosen prompt under the same ID to compare it against the original.
 
-**What happened on Gemma 4 E4B?** The router expected `access` and received `**Queue Name:** Access`. In a quality-only run, Auto-improve raised exact matches from 0/36 to 36/36 on synthetic tickets, but used 24.6% more tokens. The separate savings run was inconclusive because the endpoint supplied no prices.
+### Auto-improve a prompt
 
-We then tested three hand-written alternatives. On 12 fresh tickets, the best short prompt and the generated quality winner both scored **12/12**, using **541 vs. 1,081 tokens**. [Inspect every reply and rerun the experiments](examples/support-routing/live/README.md).
+> Improve support ticket routing. Return exactly one queue name and check for regressions.
+
+The original prompt returned answers like `**Queue Name:** Access`. Our application expected `access`. We used GPT-6 Luna to rewrite the prompt and Gemma 4 E4B to route 36 synthetic tickets.
+
+| Prompt | Exact matches |
+| --- | ---: |
+| Original | 0/36 |
+| First round, best of two | 28/36 |
+| Second round, best of two | 36/36 |
+
+On 12 separate tickets, `0 compare` found **12 fixes and no regressions**. The winning prompt used 961 tokens, up from 883. To require a cost reduction as well, add `--min-savings 30` and supply target pricing. Missing prices make the savings decision inconclusive.
+
+[Inspect every draft and reply, or reproduce the two-model run](examples/support-routing/live/README.md#two-rounds-with-separate-models).
 
 ### Test AI behavior
 
@@ -108,7 +118,7 @@ Try the [support routing suite](examples/support-routing/README.md) from a check
 
 ```bash
 cd examples/support-routing
-0security redteam evals --config evaluation.yaml \
+0 test \
   --prompt prompts/candidate.txt --model-outputs replies/candidate.json --no-history
 ```
 
@@ -116,7 +126,7 @@ Both candidate replies pass. [Compare the baseline](examples/support-routing/REA
 
 Need a check specific to your product? [Write a verifier in Python or JavaScript](examples/custom-verifiers/README.md). The example grades the same saved replies in both languages and shows how a 100% pass rate can hide a missing label.
 
-For a live app, [configure a target](https://docs.0.security/prompt-evals/) and run `0security redteam evals --config redteam.yaml`. Test both what the app should refuse and what it should still do.
+For a live app, [configure a target](https://docs.0.security/prompt-evals/) and run `0 test` from the directory containing `evaluation.yaml`.
 
 ### Compare prompts in the console
 

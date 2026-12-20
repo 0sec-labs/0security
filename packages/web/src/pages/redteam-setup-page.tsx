@@ -92,7 +92,9 @@ export function RedteamSetupPage() {
   if (evaluation && config && !loaded.data?.form?.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/redteam", config)}>Back to runs</Link></p>;
   const data = options.data;
   const index = steps.findIndex(item => item.id === step);
-  const runCommand = saved ? `0security redteam ${form.evals ? "evals" : "run"} --config ${saved.output}` : "";
+  const outputArg = saved && !/^[a-zA-Z0-9_./-]+$/.test(saved.output)
+    ? "'" + saved.output.replaceAll("'", "'\\''") + "'" : saved?.output;
+  const runCommand = saved ? `${form.evals ? "0 test" : "0security redteam run"} --config ${outputArg}` : "";
 
   return <>
     <PageHeader title={evaluation ? config ? "Edit evaluation" : "New evaluation" : "Red teaming setup"} summary={evaluation ? "Define prompts, expected responses and the targets to compare." : undefined} actions={!evaluation && data.examples?.length ? <DropdownMenu>

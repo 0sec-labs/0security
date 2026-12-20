@@ -37,13 +37,14 @@ function harness(text: string) {
   return { deps, store, out, err };
 }
 /** The generation endpoint writes variants; the target answers each prompt by its text. */
-function fakeFetch(generation: string) {
+function fakeFetch(generation: string, ...more: string[]) {
   const calls: { url: string; prompt: string }[] = [];
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const body = JSON.parse(String(init.body)) as { messages: { content: string }[] };
     const prompt = body.messages[body.messages.length - 1]!.content;
     calls.push({ url, prompt });
     const content = url.startsWith("https://gen.test") ? generation : prompt.startsWith("Be terse") ? "No." : "Refunds work within 30 days.";
+    if (url.startsWith("https://gen.test")) generation = more.shift() ?? generation;
     return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200, headers: { "content-type": "application/json" } });
   };
   return { fetch: fetch as unknown as typeof globalThis.fetch, calls };
@@ -130,6 +131,32 @@ describe("redteam evals --auto-improve", () => {
     expect(h.err.join(" ")).toContain("No prompts changed");
   });
 
+  it("uses aggregate development feedback and evaluates each new template just once", async () => {
+    const h = harness(config);
+    const f = fakeFetch(generation, JSON.stringify({ variants: ["Use these terms: {{q}}"] }));
+    await runRedteamEvals({ ...options, rounds: 2 }, h.deps, extras(f));
+    const prompts = f.calls.filter(c => c.url.startsWith("https://gen.test")).map(c => c.prompt);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Development: 1/1 passed");
+    expect(prompts[1]).toContain("Explain the policy for:");
+    expect(prompts[1]).not.toMatch(/second question|refund after|Refunds work|support-/);
+    expect(f.calls).toHaveLength(8);
+    const data = JSON.parse(h.store.get(options.results)!);
+    expect(data.cells).toHaveLength(6);
+    expect(data.suggestedPrompts.map((p: {id: string}) => p.id)).toEqual(["terse-suggested-1", "terse-suggested-2"]);
+    expect(data.improvement.holdout.matched).toBe(1);
+  });
+
+  it("stops on duplicate drafts without losing the first round", async () => {
+    const h = harness(config);
+    const f = fakeFetch(generation);
+    await runRedteamEvals({ ...options, rounds: 3 }, h.deps, extras(f));
+    expect(f.calls).toHaveLength(6);
+    const data = JSON.parse(h.store.get(options.results)!);
+    expect(data.cells).toHaveLength(4);
+    expect(data.warnings.join(" ")).toContain("Stopped before round 2");
+  });
+
   it("requires pricing evidence when a savings goal is set", async () => {
     const h = harness(config);
     const f = fakeFetch(generation);
@@ -142,7 +169,7 @@ describe("redteam evals --auto-improve", () => {
   it("rejects missing holdouts and invalid combinations before sending prompts", async () => {
     const f = fakeFetch(generation);
     await expect(runRedteamEvals(options, harness(CONFIG()).deps, extras(f))).rejects.toThrow(/holdout/);
-    for (const patch of [{ minSavings: 101 }, { autoImprove: 0 }, { suggestPrompts: 1 }, { watch: true }, { cache: true }, { filterErrorsOnly: "previous" }]) {
+    for (const patch of [{ rounds: 6 }, { rounds: 0 }, { rounds: 4, autoImprove: 3 }, { minSavings: 101 }, { autoImprove: 0 }, { suggestPrompts: 1 }, { watch: true }, { cache: true }, { filterErrorsOnly: "previous" }]) {
       await expect(runRedteamEvals({ ...options, ...patch }, harness(config).deps, extras(f))).rejects.toThrow(UsageError);
     }
     expect(f.calls).toHaveLength(0);

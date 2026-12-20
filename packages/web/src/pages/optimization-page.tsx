@@ -1,3 +1,4 @@
+import { TestingCommand } from "@/redteam/testing-command";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBackendApi } from "@/api";
@@ -25,7 +26,7 @@ export function OptimizationPage() {
   const runs = query.data?.runs.filter(run => run.kind === "eval") ?? [];
   const selected = search.has("run") ? runs.find(run => run.id === search.get("run")) : runs[0];
   return <>
-    <PageHeader title="Prompt optimization" summary="Rank variants on development cases, then review the winner on held-out cases."
+    <PageHeader title="Prompt optimization" summary="Compare prompt changes on the same cases before choosing a version."
       actions={<><Button size="sm" variant="outline" render={<Link to="/prompts" />}>Prompt files</Button><GenerateVariants key={JSON.stringify([client.backendId, config, selected?.id])} config={config} source={selected} /></>} />
     <RedteamJobsStrip config={config} security={false} sameConfig savings={savingsTarget(search)} runningOnly={search.has("run")} />
     {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -41,13 +42,14 @@ export function OptimizationPage() {
       </div> : search.has("run") ? <div className="space-y-3 text-sm">
         <p>This evaluation is unavailable.</p>
         <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config)} />}>Show recent runs</Button>
-      </div> : <Card className="gap-3 p-5">
-        <h2 className="font-medium">Start with two prompts</h2>
-        <p className="text-muted-foreground">Run two versions together or generate variants with a configured generation model. Start from a prompt file to save and promote a winner.</p>
-        <div className="flex flex-wrap gap-2">
+      </div> : <Card className="items-center gap-3 px-5 py-12 text-center">
+        <h2 className="text-base font-medium">Start with a baseline</h2>
+        <p className="text-sm text-muted-foreground-1">Test your current prompt first. If you already have a test suite and a generation model, choose Auto-improve to try alternatives.</p>
+        <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="accent" render={<Link to={withConfig("/redteam", config)} />}>Go to evaluations</Button>
           <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh runs</Button>
         </div>
+        <TestingCommand improve />
       </Card>}
   </>;
 }
@@ -58,7 +60,12 @@ function Run({ id }: { id: string }) {
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return <LoadingState label="Prompt variants" />;
   const prompts = Array.from(new Set(query.data.cells.map(cell => cell.prompt)));
-  if (prompts.length < 2) return <p className="text-sm text-muted-foreground">This run has fewer than two prompts. Choose another run or generate variants.</p>;
+  if (prompts.length === 0) return <p className="text-sm text-muted-foreground">Choose an evaluation with a prompt to compare.</p>;
+  if (prompts.length === 1) return <Card className="items-center gap-3 px-5 py-10 text-center">
+    <h2 className="text-base font-medium">One prompt tested</h2>
+    <p className="text-sm text-muted-foreground-1">Choose Auto-improve to test alternatives against this baseline. Review changes on held-out cases before promoting a version.</p>
+    <TestingCommand improve />
+  </Card>;
   return <Variants run={query.data} prompts={prompts} id={id} />;
 }
 

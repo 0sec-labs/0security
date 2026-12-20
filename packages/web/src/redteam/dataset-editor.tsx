@@ -37,7 +37,7 @@ import { useBuilderOptions } from "./setup/api";
 import { AssertionRow, checkOptions } from "./setup/evals-editor";
 
 /**
- * Datasets edited in the console: `.redteam/datasets/<name>.jsonl` next to the config, in the row form `redteam evals` reads. The list
+ * Datasets edited in the console: `.redteam/datasets/<name>.jsonl` next to the config, in the row form `0 test` reads. The list
  * sits on /redteam/datasets above the test sets seen in saved runs; /redteam/datasets/files/:name edits one dataset's cases, imports
  * and exports it, and shows its versions with a diff. Case content is user text and may come from a run: rendered as text only.
  */
@@ -59,7 +59,7 @@ export function DatasetFilesSection() {
     </div>
     {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : loading || !query.data ? <LoadingState label="Loading dataset files" />
-      : !query.data.datasets.length ? <p className="text-sm text-muted-foreground-1">No dataset files yet. Create one, import a CSV, JSON or JSONL file, or add a failing result from a run review. Each is saved as <span className="font-mono">.redteam/datasets/&lt;name&gt;.jsonl</span> next to the config, so <span className="font-mono">redteam evals</span> runs it in CI.</p>
+      : !query.data.datasets.length ? <p className="text-sm text-muted-foreground-1">No dataset files yet. Create one, import a CSV, JSON or JSONL file, or add a failing result from a run review. Reference the dataset in your config to run it with <code>0 test</code>.</p>
       : <>
         {query.data.datasets.length > 5 ? <label className="relative min-w-48">
           <CapySearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
@@ -195,7 +195,7 @@ function FileActions({ doc, config }: { doc: DatasetDocument; config: string | u
 }
 
 function RunFromCi({ doc }: { doc: DatasetDocument }) {
-  if (doc.usedBy.length) return <p className="text-sm text-muted-foreground-1">The config runs this dataset in case <span className="font-mono">{doc.usedBy.join(", ")}</span>; <span className="font-mono">redteam evals</span> reads the file as saved here.</p>;
+  if (doc.usedBy.length) return <p className="text-sm text-muted-foreground-1">The config runs this dataset in case <span className="font-mono">{doc.usedBy.join(", ")}</span>; <span className="font-mono">0 test</span> reads the file as saved here.</p>;
   return <Card className="gap-2 p-4">
     <p className="text-sm">The config does not run this dataset yet. Add a case under <span className="font-mono">evals.cases</span>, with an assertion there or on each row:</p>
     <TextBlock>{configLine(doc.name)}</TextBlock>

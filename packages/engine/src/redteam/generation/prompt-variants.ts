@@ -39,6 +39,8 @@ export interface PromptVariantInput {
   /** Variants per prompt, within PROMPT_VARIANT_LIMITS.count. */
   count: number;
   instructions?: string;
+  /** Reserve prior IDs and skip duplicates across optimization rounds. */
+  previous?: readonly SuggestedPrompt[];
   model: AttackerModel;
   signal?: AbortSignal;
 }
@@ -127,6 +129,7 @@ export async function suggestPromptVariants(input: PromptVariantInput): Promise<
 
   let room = EVAL_LIMITS.prompts - input.evals.prompts.length;
   const taken = new Set(input.evals.prompts.map(p => p.id));
+  for (const earlier of input.previous ?? []) taken.add(earlier.id);
   const bySource = new Map<string, SuggestedPrompt[]>();
   let streak = 0;
   for (const source of sources) {
@@ -142,6 +145,7 @@ export async function suggestPromptVariants(input: PromptVariantInput): Promise<
     if (parsed.kind === "refused") { stats.refused++; notes.push(`prompt ${source.id}: the model declined to write variants (generator_refused)`); continue; }
     if (parsed.kind === "unusable") { stats.failed++; notes.push(`prompt ${source.id}: the reply was not the JSON the prompt asks for ({"variants": [...]})`); continue; }
     const kept: string[] = []; const seen = new Set([normal(source.template)]);
+    for (const earlier of input.previous ?? []) if (earlier.from === source.id) seen.add(normal(earlier.template));
     for (const item of parsed.items) {
       if (kept.length >= want) break;
       const text = typeof item === "string" ? clean(item).trim() : undefined;

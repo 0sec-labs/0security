@@ -1,3 +1,4 @@
+import { TestingCommand } from "@/redteam/testing-command";
 import { newEvaluation } from "@/redteam/evaluation";
 import { EvaluationStart } from "@/redteam/evaluation-start";
 import { useDeferredValue, useMemo, useState } from "react";
@@ -70,9 +71,15 @@ export function RedteamRunsPage({ security = false }: { security?: boolean }) {
             <div className="mb-2 flex size-11 items-center justify-center rounded-md border border-border-1 bg-secondary">
               <ChartNoAxesCombined className="size-5 text-muted-foreground-1" aria-hidden="true" />
             </div>
-            <h3 className="text-base font-medium">{query.data.truncated ? "No matches in recent runs" : security ? "No assessments yet" : "No runs yet"}</h3>
-            <p className="text-sm text-muted-foreground-1">{security ? "Completed red team reports from this project appear here." : "Create an evaluation or import a run to compare results here."}</p>
-            {!security && <Button variant="outline" size="sm" className="mt-3" render={<Link to={example} />}>View example<ArrowUpRight /></Button>}
+            <h3 className="text-base font-medium">{query.data.truncated ? "No matches in recent runs" : security ? "No assessments yet" : "Test your first prompt"}</h3>
+            <p className="text-sm text-muted-foreground-1">{security ? "Completed red team reports from this project appear here." : "Add test cases, check the answers and compare changes in quality, cost and latency."}</p>
+            {!security && <>
+              <div className="my-2 flex flex-wrap justify-center gap-2">
+                <Button variant="outline" size="sm" render={<Link to={example} />}>View example<ArrowUpRight /></Button>
+                <Button variant="ghost" size="sm" render={<Link to={withConfig("/optimization", config)} />}>Improve a prompt<ArrowUpRight /></Button>
+              </div>
+              <TestingCommand />
+            </>}
           </Card> : <RunsBody data={{ ...query.data, runs }} config={config} />}
           {query.data.runs.length > runs.length && <Link className="self-start text-sm text-muted-foreground-1 hover:underline" to={withConfig(security ? "/redteam" : "/redteam/security", config)}>
             {security ? "View evaluations" : "View security assessments"} ({query.data.runs.length - runs.length}) <ArrowUpRight className="inline size-3.5" aria-hidden="true" />

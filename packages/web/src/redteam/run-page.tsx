@@ -81,8 +81,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
   const run = query.data;
   const eval_ = run.kind === "eval";
   const production = isProductionRun(run);
-  // Compare prompts (prompt optimization) is for evals of two or more prompts; production trace runs have none to compare.
-  const comparePrompts = eval_ && !production && (run.matrix?.prompts.length ?? 0) >= 2;
+  const promptCount = eval_ && !production ? run.matrix?.prompts.length ?? 0 : 0;
   const tabs: [Tab, string][] = eval_ ? [["results", "Matrix"], ["overview", "Overview"], ["compare", "Compare"]] : [["overview", "Overview"], ["results", "Matrix"], ["frameworks", "Frameworks"], ["compare", "Compare"]];
   const first = tabs[0]![0];
   const asked = search.get("tab") as Tab | null;
@@ -103,7 +102,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
       actions={<div className="flex flex-wrap items-start gap-2 sm:justify-end">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}
-        {comparePrompts && <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config, { run: id })} />}>Compare prompts</Button>}
+        {promptCount > 0 && <Button variant="outline" size="sm" render={<Link to={withConfig("/optimization", config, { run: id })} />}>{promptCount === 1 ? "Improve prompt" : "Compare prompts"}</Button>}
         <ExportMenu run={run} config={config} />
         <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setDetailsRun(expanded ? undefined : id)}>
           Run details<ChevronDown aria-hidden="true" className={expanded ? "rotate-180" : ""} />

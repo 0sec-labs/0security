@@ -53,7 +53,7 @@ import { addOutputOptions, JsonlStream, planOutputs, tableOptions, writeOutputs,
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html", "jsonl", "yaml", "eval-xml"];
 export interface EvalsCliOptions extends EvalTraceOptions, IsolationCliOptions, EvalExecCliOptions, EvalFilterOptions, HookCliOptions, QuietOptions { config: string; /** One name, or several (repeatable, comma separated). */ target?: string | string[]; /** Regex on target names. */ filterTargets?: string; format?: string; /** One report file, or several by extension; a .jsonl one gets a line per finished cell. */ output?: string | string[]; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean; watch?: boolean; /** Labels stored with the saved run. */ description?: string; tag?: string[]; suggestPrompts?: number; /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge (see redteam-grader.ts). */ grader?: string;
-  autoImprove?: number; minSavings?: number;
+  autoImprove?: number; minSavings?: number; rounds?: number;
   checkpoint?: string; resume?: string;
   baseline?: string; saveBaseline?: string; tolerance?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions & EvalsAdHocOptions;
@@ -170,10 +170,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     datasetNotes.push(`${missing} cell(s) have no recorded reply and were skipped`);
   }
   const include = filters.include && recordedPlan?.include ? (cell: { prompt: string; case: string; target: string }) => filters.include!(cell) && recordedPlan.include!(cell) : filters.include ?? recordedPlan?.include;
-  if (options.autoImprove !== undefined) checkImprovementCases(evals);
+  if (options.autoImprove !== undefined) checkImprovementCases(evals, options.rounds);
   if (validating) {
     const problems = validationProblems(evals).map(p => `problem: ${p}`);
-    const lines = [...datasetNotes, ...(suggest !== undefined ? ["note: --suggest-prompts is not run by a check; the variants are written when the eval runs"] : [])];
+    const lines = [...datasetNotes, ...(suggest !== undefined ? ["note: Prompt generation is skipped during validation."] : [])];
     if (options.validate && !recordedPlan) {
       const doctor = await doctorEvals({ config, evals, ...(options.repeat !== undefined ? { repeat: options.repeat } : {}), targets: chosen, configPath: options.config, env: deps.env, isDir: deps.isDir });
       problems.push(...doctor.problems.map(p => `problem: ${p}`));
@@ -394,13 +394,36 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       env: deps.env, fetch: extras.fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), runCommand, cwd: target.kind === "command" ? resolve(target.cwd ?? dirname(resolve(options.config))) : dirname(resolve(options.config)),
       track: cleanup.track, untrack: cleanup.untrack, ...(usesScripts ? { scripts } : {}), mcp: { warn: deps.err, ...mcpConnect },
     }) } : {};
-    return runEvals({
+    const runBatch = (evals: typeof filters.evals) => runEvals({
       ...(extras.callbacks ? { callbacks: extras.callbacks } : {}),
       evals, targets: [...runners.map((runner, index) => ({ ...runner, ...conversing(chosen[index]!), ...(chosen[index]!.transform ? { transform: chosen[index]!.transform } : {}) })), ...chosenFunctions], ...(include ? { include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.repeat > 1 ? { repeat: exec.repeat } : {}), ...(exec.cache ? { cache: exec.cache } : {}), ...(config.pricing ? { pricing: config.pricing } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}), ...(scriptPrompts ? { promptScript: (script, context) => scripts.prompt(script, context) } : {}), ...(bases.includes("agent-rubric") ? { workspace: (path: string) => loadWorkspace(path, dirname(resolve(options.config))) } : {}),
       ...(judge ? { judge } : {}), ...(graderJudge ? { graderJudge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}), ...(judgeFor ? { judgeFor } : {}),
       ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}), ...(external ? { external } : {}),
       onCell, ...(checkpoint ? { checkpoint } : {}),
     });
+    const result = await runBatch(evals);
+    const rounds = options.rounds ?? 1;
+    if (!suggestedPrompts || options.autoImprove === undefined || rounds === 1) return result;
+    for (let round = 2; round <= rounds && !result.stopped && !cleanup.stopping(); round++) {
+      deps.err(`Auto-improve round ${round}/${rounds}`);
+      let next;
+      try {
+        next = await addSuggestedPrompts(filters.evals, options.autoImprove, config, options.config, deps, extras.fetch,
+          options.minSavings, { cells: result.cells, suggestions: suggestedPrompts });
+      } catch (error) {
+        if (!(error instanceof UsageError)) throw error;
+        warnings.push(`Stopped before round ${round}: ${error.message}`);
+        break;
+      }
+      if (cleanup.stopping()) break;
+      const prompts = next.evals.prompts.filter(p => p.id !== filters.evals.prompts[0]!.id);
+      const batch = await runBatch({ ...next.evals, prompts });
+      suggestedPrompts.push(...next.suggestions);
+      result.cells.push(...batch.cells);
+      result.stopped = batch.stopped;
+    }
+    result.stopped ||= cleanup.stopping();
+    return result;
   }, deps).catch(async (error: unknown) => { await hookRunner.drain(); await scripts.close(); throw error; })
     .finally(async () => { await tracing?.close(); await hookRunner.drain(); if (!hookRunner.has("afterAll")) await scripts.close(); await campaign.close(); });
   warnings.push(...hookRunner.summary());
@@ -537,11 +560,14 @@ async function runCaseGenerators(evals: NonNullable<RedteamConfig["evals"]>, tar
 }
 
 export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = defaultRunDeps): void {
-  const evals = redteam.command("evals");
+  registerEvaluationRunner(redteam.command("evals"), deps);
+}
+
+export function registerEvaluationRunner(evals: Command, deps: RunDeps, defaultConfig?: string): void {
   addIsolationOptions(evals);
   addOutputOptions(addRunLabelOptions(addEnvFileOption(evals))
-    .description("Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
-    .option("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`); required")
+    .description(evals.description() || "Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
+    .option("--config <file>", defaultConfig ? `Test configuration (default: ${defaultConfig})` : "The redteam.yaml with an evals: block (see `0 redteam init`); required")
     .option("--target <name>", "Evaluate only this target; repeat it (or separate names with commas) for several (default: every target except agents)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--checkpoint <dir>", "Save each completed evaluation cell in a new private local directory (up to 10000 cells and 64 MiB)")
     .option("--resume <dir>", "Resume an interrupted evaluation from a trusted local checkpoint with the same settings")
@@ -601,6 +627,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .addHelpText("after", `\n${assertionHelp()}\n`)
     .action(async (raw: Omit<EvalsRunOptions, "retryErrors"> & { retryErrors?: string | true }) => {
       // Not a required option in commander's sense, so `evals generate-cases` can take its own --config.
+      if (raw.config === undefined && defaultConfig) raw.config = defaultConfig;
       if (!raw.config) throw new UsageError("required option '--config <file>' not specified");
       const options: EvalsRunOptions = { ...raw, ...(raw.retryErrors !== undefined ? { retryErrors: raw.retryErrors === true ? "previous" : raw.retryErrors } : {}) } as EvalsRunOptions;
       process.exitCode = options.watch ? await watchRedteamEvals(options, deps) : await runRedteamEvals(options, deps);
