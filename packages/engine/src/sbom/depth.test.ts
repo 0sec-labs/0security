@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLicense, generateSbom, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseYarnLock, sriToHashes } from "./index.js";
+import { classifyLicense, generateSbom, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +130,60 @@ describe("poetry.lock", () => {
     expect(find(components, "requests").hashes).toBeUndefined();   // two files: no single artifact
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "urllib3").dependsOn).toEqual([]);
+  });
+});
+
+describe("uv.lock", () => {
+  const H = (c: string) => `sha256:${c.repeat(64)}`;
+  // As uv writes it: header arrays, the project itself (editable), two versions of numpy locked side by side,
+  // dependencies as inline tables (multi-line and one-line), and metadata arrays that must not be read as packages.
+  const lock = [
+    "version = 1", "revision = 3", 'requires-python = ">=3.10"', "resolution-markers = [", '    "python_full_version >= \'3.12\'",', '    "python_full_version < \'3.12\'",', "]", "",
+    "[manifest]", 'members = ["app", "helper"]', "",
+    "[[package]]", 'name = "app"', 'version = "0.1.0"', 'source = { editable = "." }', "dependencies = [",
+    '    { name = "Requests" },',
+    '    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < \'3.12\'" },',
+    '    { name = "numpy", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= \'3.12\'" },',
+    '    { name = "internal-sdk" },', '    { name = "forked" },', "]", "",
+    "[package.dev-dependencies]", "dev = [", '    { name = "pytest" },', "]", "",
+    "[package.metadata]", "requires-dist = [", '    { name = "requests", specifier = ">=2" },', "]", "",
+    "[[package]]", 'name = "requests"', 'version = "2.32.3"', 'source = { registry = "https://pypi.org/simple" }', 'dependencies = [{ name = "certifi" }, { name = "urllib3" }]',
+    `sdist = { url = "https://files.pythonhosted.org/r.tar.gz", hash = "${H("a")}", size = 1 }`,
+    "wheels = [", `    { url = "https://files.pythonhosted.org/r.whl", hash = "${H("b")}", size = 1 },`, "]", "",
+    "[[package]]", 'name = "certifi"', 'version = "2024.8.30"', 'source = { registry = "https://pypi.org/simple" }',
+    `sdist = { url = "https://files.pythonhosted.org/c.tar.gz", hash = "${H("a")}", size = 1 }`, "",
+    "[[package]]", 'name = "urllib3"', 'version = "2.2.3"', 'source = { registry = "https://pypi.org/simple/" }', "",
+    "[[package]]", 'name = "numpy"', 'version = "1.26.4"', 'source = { registry = "https://pypi.org/simple" }', 'resolution-markers = [', '    "python_full_version < \'3.12\'",', "]", "",
+    "[[package]]", 'name = "numpy"', 'version = "2.1.0"', 'source = { registry = "https://pypi.org/simple" }', "",
+    "[[package]]", 'name = "internal-sdk"', 'version = "3.0.0"', 'source = { registry = "https://pypi.example.internal/simple" }', "",
+    "[[package]]", 'name = "forked"', 'version = "0.9.0"', 'source = { git = "https://github.com/acme/forked?rev=main#0123456789abcdef" }', "",
+    "[[package]]", 'name = "pytest"', 'version = "8.3.3"', 'source = { registry = "https://pypi.org/simple" }', "",
+  ].join("\n");
+  it("reads every package, resolves dependencies by name or by the version uv pins when two are locked", () => {
+    const components = parseUvLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["app@0.1.0", "certifi@2024.8.30", "forked@0.9.0", "internal-sdk@3.0.0", "numpy@1.26.4", "numpy@2.1.0", "pytest@8.3.3", "requests@2.32.3", "urllib3@2.2.3"]);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["forked@0.9.0", "internal-sdk@3.0.0", "numpy@1.26.4", "numpy@2.1.0", "requests@2.32.3"]);
+    expect(refsOf(find(components, "requests").dependsOn)).toEqual(["certifi@2024.8.30", "urllib3@2.2.3"]);
+  });
+  it("marks packages not from PyPI, and gives a hash only for a single-file package", () => {
+    const components = parseUvLock(lock);
+    expect(find(components, "app").local).toBe("workspace");
+    expect(find(components, "forked").local).toBe("workspace");
+    expect(find(components, "internal-sdk").local).toBe("private-registry");
+    expect(find(components, "urllib3").local).toBeUndefined();
+    expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
+    expect(find(components, "requests").hashes).toBeUndefined();   // an sdist and a wheel: no single artifact
+  });
+  it("is found by name in a folder, and reads nothing from text that is not a lockfile", () => {
+    expect(parseUvLock("not toml at all\n[[package]]\nname = \"x\"\n")).toEqual([]);   // no version
+    const dir = mkdtempSync(join(tmpdir(), "0-uv-"));
+    try {
+      mkdirSync(join(dir, "service"));
+      writeFileSync(join(dir, "service", "uv.lock"), lock);
+      const sbom = generateSbom(dir, { toolVersion: "0" });
+      expect(sbom.lockfiles).toEqual([{ path: "service/uv.lock", label: "uv", components: 9 }]);
+      expect(sbom.bom.components.map(component => component.purl)).toContain("pkg:pypi/requests@2.32.3");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

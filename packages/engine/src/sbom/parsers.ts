@@ -355,6 +355,73 @@ export function parsePoetryLock(source: string): Component[] {
   });
 }
 
+/** PyPI's own index, as uv.lock records it in `source = { registry = "..." }`. */
+const PYPI_INDEX = /^https:\/\/pypi\.org\/simple\/?$/;
+/**
+ * uv.lock: `[[package]]` tables, where `source` is an inline table (`{ registry = "..." }`, or `editable`, `virtual`,
+ * `directory`, `path`, `git` or `url` for a package that is not from an index) and `dependencies` is an array of inline
+ * tables (`{ name = "x" }`, with `version` when more than one version of `x` is locked). A package from another index is
+ * marked `private-registry`, one not from an index (the project and its workspace members included) `workspace`. As for
+ * poetry.lock, a hash is reported only for a package with exactly one file (its sdist or a wheel).
+ */
+export function parseUvLock(source: string): Component[] {
+  interface UvPackage { name?: string; version?: string; kind?: string; index?: string; deps: Array<{ name: string; version?: string }>; files: string[] }
+  const packages: UvPackage[] = [];
+  let current: UvPackage | undefined;
+  let section = "";
+  // Inside a multi-line array: the package's `dependencies` or `wheels`, or one to skip.
+  let array: "dependencies" | "wheels" | "skip" | undefined;
+  const collect = (text: string, into: "dependencies" | "wheels"): void => {
+    if (!current) return;
+    if (into === "wheels") { for (const hash of text.matchAll(/\bhash\s*=\s*"([^"]*)"/g)) current.files.push(hash[1]!); return; }
+    // Each element starts with `{ name = "..."`; its `version`, if any, comes before the next element.
+    const starts = [...text.matchAll(/\{\s*name\s*=\s*"([^"]+)"/g)];
+    starts.forEach((start, index) => {
+      const element = text.slice(start.index, starts[index + 1]?.index ?? text.length);
+      const version = /\bversion\s*=\s*"([^"]+)"/.exec(element)?.[1];
+      current!.deps.push({ name: start[1]!, ...(version ? { version } : {}) });
+    });
+  };
+  for (const line of source.split(/\r?\n/)) {
+    if (array) {
+      if (/^\s*\]/.test(line)) { array = undefined; continue; }
+      if (array !== "skip") collect(line, array);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (trimmed === "[[package]]") { current = { deps: [], files: [] }; packages.push(current); section = ""; continue; }
+    if (/^\[[^\]]/.test(trimmed) && !trimmed.includes("=")) { section = trimmed.replace(/^\[+|\]+$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
+    const opens = /^([A-Za-z0-9_-]+)\s*=\s*\[(.*)$/.exec(line);
+    const oneLine = opens ? /\]\s*$/.test(opens[2]!) : false;
+    if (!current || section) { if (opens && !oneLine) array = "skip"; continue; }
+    const pair = /^(name|version)\s*=\s*"([^"]*)"/.exec(line);
+    if (pair) { current[pair[1] as "name" | "version"] = pair[2]!; continue; }
+    const from = /^source\s*=\s*\{\s*([a-z-]+)\s*=\s*"([^"]*)"/.exec(line);
+    if (from) { current.kind = from[1]!; current.index = from[2]!; continue; }
+    const sdist = /^sdist\s*=\s*\{.*?\bhash\s*=\s*"([^"]*)"/.exec(line);
+    if (sdist) { current.files.push(sdist[1]!); continue; }
+    if (opens) {
+      const into = opens[1] === "dependencies" ? "dependencies" : opens[1] === "wheels" ? "wheels" : undefined;
+      if (oneLine) { if (into) collect(opens[2]!, into); } else array = into ?? "skip";
+    }
+  }
+  const normalise = (name: string) => name.toLowerCase().replace(/[-_.]+/g, "-");
+  const locked = packages.filter((item): item is UvPackage & { name: string; version: string } => !!item.name && !!item.version);
+  const byName = new Map<string, Array<{ name: string; version: string }>>();
+  for (const item of locked) byName.set(normalise(item.name), [...(byName.get(normalise(item.name)) ?? []), item]);
+  return locked.map(item => {
+    const dependsOn = new Map<string, { name: string; version: string }>();
+    for (const dep of item.deps) {
+      const candidates = (byName.get(normalise(dep.name)) ?? []).filter(candidate => !dep.version || candidate.version === dep.version);
+      // A bare name is only resolved when exactly one version of that package is locked.
+      if (candidates.length === 1) dependsOn.set(`${candidates[0]!.name}@${candidates[0]!.version}`, { name: candidates[0]!.name, version: candidates[0]!.version });
+    }
+    const local: Component["local"] = item.kind === undefined ? undefined : item.kind === "registry" ? (PYPI_INDEX.test(item.index ?? "") ? undefined : "private-registry") : "workspace";
+    const only = item.files.length === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(item.files[0]!) : null;
+    return { ecosystem: "pypi" as const, name: item.name, version: item.version, ...(local ? { local } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
+  });
+}
+
 export function parseGoMod(source: string): Component[] {
   const found: Component[] = [];
   const replaces: Array<{ oldName: string; oldVersion?: string; newName: string; newVersion?: string }> = [];
@@ -549,6 +616,7 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "Cargo.lock", label: "Cargo", parse: parseCargoLock },
   { file: "go.mod", label: "Go", parse: parseGoMod },
   { file: "poetry.lock", label: "Poetry", parse: parsePoetryLock },
+  { file: "uv.lock", label: "uv", parse: parseUvLock },
   { file: "Pipfile.lock", label: "Pipenv", parse: parsePipfileLock },
   { file: "requirements.txt", label: "pip (pinned)", parse: parseRequirements },
   { file: "Gemfile.lock", label: "Bundler", parse: parseGemfileLock },
