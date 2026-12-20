@@ -8,8 +8,8 @@
 // the local database that held it cannot publish it again.
 import type { Pool, PoolClient } from "pg";
 
-/** The one advisory-lock key for writes to the record. */
-export const FINDINGS_RECORD_LOCK_KEY = 7_204_061_301;
+/** The one advisory-lock key for writes to the record (distinct from migrate/leader/audit/shared-store keys). */
+export const FINDINGS_RECORD_LOCK_KEY = 7_204_061_401;
 
 type Row = Record<string, unknown>;
 export type HaRecordKind = "scan" | "case" | "finding" | "verdict" | "history" | "event" | "work_item" | "artifact";
