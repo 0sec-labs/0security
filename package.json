@@ -111,7 +111,7 @@
   "packageManager": "pnpm@9.15.9",
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "node-sqlite3-wasm": "^0.8.62",
+    "node-sqlite3-wasm": "^0.9.0",
     "pdfkit": "^0.21.0",
     "playwright": "1.66.0",
     "tree-sitter": "0.22.4",
