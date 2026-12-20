@@ -145,7 +145,8 @@ function goRunSpec(rest: string[]): string | undefined {
     if (word === "|" || word === ";" || word === "&" || word === "(" || word === ")") return undefined;
     const flag = word.startsWith("--") ? word.slice(1) : word; // Go accepts -flag and --flag
     if (GO_VALUE.includes(flag)) { i++; continue; }
-    if (word.startsWith("-") || word.includes("=")) continue; // a module path has no "=", unlike -X name=value in -ldflags
+    // A module path has no "=" (the part after @ may, as in @>=v1.2.3), unlike -X name=value in -ldflags.
+    if (word.startsWith("-") || word.split("@")[0]!.includes("=")) continue;
     return word;
   }
   return undefined;

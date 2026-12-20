@@ -85,7 +85,7 @@ describe("launcher analysis", () => {
     ["dnx dotnetsay -- --version 1.2.3", "dnx"], ["go run -buildmode exe example.com/cmd@latest", "go run"], ["go run --tags demo example.com/cmd@latest", "go run"],
     ["go run example.com/cmd@abcdef123456", "go run"], ["podman --storage-driver vfs run busybox", "podman run"], ["pnpm --package renovate dlx renovate-config-validator", "pnpm dlx"],
     ["pnpm --package=yo@5.1.0 --package=generator-webapp dlx yo webapp", "pnpm dlx"], ["go -C . run example.com/cmd@latest", "go run"],
-    ["go run -ldflags -X main.version=dev example.com/cmd@latest", "go run"], ["podman --imagestore /var/lib/images run busybox", "podman run"], ["docker container run -- busybox", "docker run"],
+    ["go run -ldflags -X main.version=dev example.com/cmd@latest", "go run"], ["podman --imagestore /var/lib/images run busybox", "podman run"], ["docker container run -- busybox", "docker run"], ["go run example.com/cmd@>=v1.2.3", "go run"],
   ])("flags %s", (command, launcher) => { expect(launcherIssues(command).map(item => item.launcher)).toEqual([launcher]); });
   it.each([
     "dnx Some.Mcp.Server@1.2.3 --yes", "dnx Some.Mcp.Server --version 1.2.3 --yes", "go run github.com/acme/mcp@v1.2.3", "go run github.com/acme/mcp@v0.0.0-20240101000000-abcdef123456",
