@@ -169,6 +169,39 @@ describe("bun.lock", () => {
     expect(parseBunLock("{ not json")).toEqual([]);
     expect(parseBunLock('{ "lockfileVersion": 1, }')).toEqual([]);
   });
+  it("reads a lockfile with comments, and makes no package of a git, tarball, file or workspace entry", () => {
+    const odd = `{
+  // Bun accepts comments in its text lockfile
+  "lockfileVersion": 1, /* block, with "quotes", and a comma, */
+  "packages": {
+    "tar": ["tar@https://example.org/tar@123.tgz", { "dependencies": { "ms": "*" } }],
+    "gitdep": ["gitdep@git+https://github.com/acme/gitdep.git#1.2.3", { }, "acme-gitdep-1.2.3"],
+    "local": ["local@file:../local@1.0.0", { }],
+    "ws": ["ws@workspace:packages/ws"],
+    "ms": ["ms@2.1.3", "", { }, ""], // trailing comment
+  },
+}`;
+    expect(parseBunLock(odd).map(component => `${component.name}@${component.version}`)).toEqual(["ms@2.1.3"]);
+  });
+  it("adds the peer dependency Bun installed, and merges copies of one version without losing a hash or a private mark", () => {
+    const copies = `{
+  "lockfileVersion": 1,
+  "packages": {
+    "react": ["react@18.3.1", "", {}, ""],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "*" } }, ""],
+    "a": ["a@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "a/dup": ["dup@2.0.0", "", { "dependencies": { "react": "*" } }, ""],
+    "b": ["b@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "b/dup": ["dup@2.0.0", "https://npm.example.internal/dup-2.0.0.tgz", { "dependencies": { "ui": "*" } }, "${LODASH_SRI}"],
+  },
+}`;
+    const components = parseBunLock(copies);
+    expect(refsOf(find(components, "ui").dependsOn)).toEqual(["react@18.3.1"]);
+    expect(components.filter(component => component.name === "dup")).toHaveLength(1);
+    expect(refsOf(find(components, "dup").dependsOn)).toEqual(["react@18.3.1", "ui@1.0.0"]);
+    expect(find(components, "dup").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "dup").local).toBe("private-registry");
+  });
   it("is found by name in a folder", () => {
     const dir = mkdtempSync(join(tmpdir(), "0-bun-"));
     try {
