@@ -19,7 +19,7 @@ export const MAX_FILES = 1500;
 export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
-const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules)$/i;
+const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
@@ -29,6 +29,9 @@ const AGENT_FILES: RegExp[] = [
   /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/.+|prompts\/.+|agents\/.+)$/,
   /(?:^|\/)\.claude\/(?:settings(?:\.local)?\.json|commands\/.+|agents\/.+|skills\/.+)$/,
   /(?:^|\/)\.(?:gemini|codex|windsurf|continue)\/.+/,
+  // Windsurf imports its legacy root rules file; Roo Code reads .roo/rules*/ and .roomodes; Kiro reads .kiro/steering/;
+  // Amazon Q reads .amazonq/rules/ (each from the project root, per its own documentation).
+  /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
   /(?:^|\/)\.vscode\/(?:mcp|settings)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));
