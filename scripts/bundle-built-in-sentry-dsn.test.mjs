@@ -1,6 +1,6 @@
 // Guards the build-time handling of ZERO_RELEASE_SENTRY_DSN: unset/empty is fine,
 // a malformed value fails loudly without echoing it. The script under test is the
-// validator that scripts/bundle-cli.mjs and scripts/bun-compile.sh both call, so
+// validator that scripts/bundle-cli.mjs calls, so
 // the real bundle is not rebuilt here.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -53,7 +53,7 @@ test("bundle-cli validates before bundling and embeds via define", () => {
   assert.ok(source.indexOf("resolveBuildSentryDsn()") < source.indexOf("await build("));
 });
 
-test("the native release matrix provisions a DSN only for publishing runs", () => {
+test("the release build provisions a DSN only for publishing runs", () => {
   const release = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
   const dsn = release.split("\n").find(line => line.includes("secrets.ZERO_RELEASE_SENTRY_DSN"));
   const posthog = release.split("\n").find(line => line.includes("secrets.ZERO_RELEASE_POSTHOG_KEY"));

@@ -37,7 +37,7 @@ Open **Assessments** to review saved security runs. **Model scans** lists inspec
 | --- | --- |
 | Is this change safe to merge? | [Review a repository or diff](/findings/#scan-a-folder) with `0security scan`. Include infrastructure and CI configuration. Add a [threat model and policy](/threat-model-and-policy/) or [results from other scanners](/triage-any-scanner/). |
 | What ships in our software? | Generate a software bill of materials (SBOM) and [check dependencies](/dependency-audit/) for advisories, malicious packages and license issues. Import evidence helps prioritize review but cannot prove a vulnerable function runs. |
-| Where do we need post-quantum migration work? | The separate [Foxguard CLI](https://github.com/0sec-labs/0security/tree/main/packages/foxguard#security-modes) inventories cryptography with `foxguard pqc`. Export a CycloneDX cryptographic bill of materials (CBOM) and review migration candidates. This inventory alone cannot establish compliance. |
+| Where do we need post-quantum migration work? | The separate [Foxguard CLI](https://github.com/0sec-labs/foxguard#security-modes) inventories cryptography with `foxguard pqc`. Export a CycloneDX cryptographic bill of materials (CBOM) and review migration candidates. This inventory alone cannot establish compliance. |
 
 For compiled programs without source, [0verse](https://github.com/0sec-labs/0security/tree/main/packages/0verse) is a separate research project with its own installation.
 

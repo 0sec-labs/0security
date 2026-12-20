@@ -198,7 +198,7 @@ node bench/code-index-hard/proofs/ts-workspace/prove.mjs
 node bench/code-index-hard/proofs/variants-tenant/prove.mjs
 mvn -Dmaven.repo.local=/tmp/ledger-m2 -f bench/code-index-hard/proofs/java-ledger/pom.xml test
 
-# model runs (build the CLI with pnpm build and Foxguard with bash scripts/build-foxguard.sh first)
+# model runs (build the CLI with pnpm build, and fetch the pinned Foxguard into target/foxguard-bin/foxguard with scripts/fetch-foxguard.sh first)
 node bench/code-index/run.mjs --dry-run --fixtures ts-workspace,java-ledger --fixtures-dir bench/code-index-hard/fixtures
 node bench/code-index/run.mjs --run --mode scan --label hard --fixtures ts-workspace,java-ledger --fixtures-dir bench/code-index-hard/fixtures --repeat 5 --budget 3 --timeout 1500 --max-runs 40 --max-minutes 300 --concurrency 3 --out bench/code-index-hard/results
 node bench/code-index/run.mjs --run --mode variants --label hard --variants-dir bench/code-index-hard/variants --repeat 5 --budget 3 --timeout 1500 --max-runs 10 --max-minutes 180 --concurrency 2 --out bench/code-index-hard/results

@@ -70,7 +70,7 @@ describe.skipIf(process.platform === "win32")("disk database creation permission
 /**
  * These tests exercise the WASM (node-sqlite3-wasm) branch of the shim — the
  * one that runs under plain Node. The Bun branch of `createShimmedDatabase`
- * is exercised end-to-end by the bun-compiled binary (see scripts/bun-compile.sh).
+ * runs only when the bundle is started with Bun; releases ship no Bun binary.
  *
  * The runtime-detection branch test verifies that `isBunRuntime()` returns
  * the expected boolean for the current process AND that toggling the global

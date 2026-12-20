@@ -2,7 +2,7 @@
 # Exercise every supported public installation path in a fresh container.
 #
 # Usage:
-#   bash scripts/install-e2e.sh [binary|source|container|all]
+#   bash scripts/install-e2e.sh [script|source|container|all]
 set -euo pipefail
 
 readonly REPOSITORY="0sec-labs/0security"
@@ -21,8 +21,9 @@ require_docker() {
   }
 }
 
-check_binary_install() {
-  docker run --rm --pull=always ubuntu:24.04 bash -ceu '
+check_script_install() {
+  # install.sh needs Node.js 24 and npm, so it runs in the official Node image.
+  docker run --rm --pull=always node:24-bookworm-slim bash -ceu '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends ca-certificates curl
@@ -45,7 +46,6 @@ check_binary_install() {
     else
       echo "the latest release lists no foxguard-$platform; skipping the Foxguard check" >&2
     fi
-    ! command -v node
   '
 }
 
@@ -71,16 +71,16 @@ check_container_install() {
 
 require_docker
 case "$METHOD" in
-  binary) check_binary_install ;;
+  script) check_script_install ;;
   source) check_source_install ;;
   container) check_container_install ;;
   all)
-    check_binary_install
+    check_script_install
     check_source_install
     check_container_install
     ;;
   *)
-    echo "usage: $0 [binary|source|container|all]" >&2
+    echo "usage: $0 [script|source|container|all]" >&2
     exit 2
     ;;
 esac

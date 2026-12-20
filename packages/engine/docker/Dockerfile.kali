@@ -11,18 +11,21 @@
 # Run (manual):
 #   docker run --rm -it ghcr.io/0sec-labs/0-kali:latest bash
 
-FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (packages/foxguard), not downloaded. The
-# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
-# image, CI and the release binaries use the same compiler.
-ENV CARGO_BUILD_JOBS=2
+# Foxguard: the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, as in the CLI image. Never compiled
+# here; scripts/fetch-foxguard.sh checks the SHA-256 against the pin and fails while no release is pinned.
+FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS foxguard-fetch
+ARG TARGETARCH
 WORKDIR /build
-COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
-COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
-RUN bash scripts/ensure-rust.sh
-COPY packages/foxguard packages/foxguard
-RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
-    && install -D -m 0755 target/release/foxguard /out/foxguard
+COPY scripts/fetch-foxguard.sh scripts/fetch-foxguard.sh
+COPY deploy/foxguard.pin deploy/foxguard.pin
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+        amd64) asset=foxguard-linux-x64 ;; \
+        arm64) asset=foxguard-linux-arm64 ;; \
+        *) echo "Foxguard: no release asset for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    bash scripts/fetch-foxguard.sh /tmp/foxguard "$asset"; \
+    install -D -m 0755 "/tmp/foxguard/$asset" /out/foxguard
 
 FROM kalilinux/kali-rolling
 
@@ -90,8 +93,8 @@ RUN apt-get update -qq && \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Foxguard is built from packages/foxguard, as in the CLI image.
-COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
+# Foxguard is the pinned release, as in the CLI image.
+COPY --from=foxguard-fetch /out/foxguard /usr/local/bin/foxguard
 
 # Create a non-root user for running pentesting commands
 RUN useradd -m -s /bin/bash pentester \

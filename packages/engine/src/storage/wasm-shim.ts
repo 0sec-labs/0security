@@ -404,8 +404,8 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
  *
  * We use `createRequire` on the special `bun:sqlite` URL so that bundlers
  * which can't statically resolve `bun:` builtins still let the binary
- * import it at runtime. Marked external in scripts/bundle-cli.mjs and
- * scripts/bun-compile.sh to keep esbuild/bun bundle from rewriting it.
+ * import it at runtime. Marked external in scripts/bundle-cli.mjs to keep
+ * esbuild from rewriting it.
  */
 function createBunEngine(path: string, readOnly = false): RawDatabase {
   // Lazy require — bun:sqlite only exists under the Bun runtime, so any

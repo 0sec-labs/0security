@@ -111,7 +111,7 @@ node bench/code-index/run.mjs --run --mode variants --repeat 3 --max-runs 6
 node bench/code-index/poc-probe.mjs --image node:24-bookworm-slim@sha256:<digest>
 ```
 
-The harness needs a built CLI (`pnpm build`) and Foxguard (`bash scripts/build-foxguard.sh`, picked up from `target/foxguard-bin`). Results are written to `bench/code-index/results/`.
+The harness needs a built CLI (`pnpm build`) and Foxguard, picked up from `target/foxguard-bin` (since foxguard moved to its own repository: `mkdir -p target/foxguard-bin && bash scripts/fetch-foxguard.sh target/foxguard-bin foxguard-<platform> && mv target/foxguard-bin/foxguard-<platform> target/foxguard-bin/foxguard`; the measurement above used a build from the old `packages/foxguard`). Results are written to `bench/code-index/results/`.
 
 ## After the follow-ups (same harness, same model)
 

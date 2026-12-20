@@ -203,21 +203,21 @@ Migrations run on start and only go forward. To roll back, pin the previous tag 
 
 ## Supported Linux systems
 
-The Linux binaries need glibc 2.34 or newer. Tested on Ubuntu 22.04 and 24.04, Debian 12 and 13, and Amazon Linux 2023, on arm64 and x86_64 (foxguard is linked against an older glibc 2.28 image from v0.48.1, and the build fails if it needs anything above 2.34). Slim images need `curl` and `ca-certificates` installed first. On older or musl systems the installer removes the file and exits non-zero: use the container image.
+0security runs on Node.js 24 or newer. The foxguard scanner the installer adds is a native binary from the [foxguard releases](https://github.com/0sec-labs/foxguard/releases) and needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Amazon Linux 2023 and later, arm64 and x86_64). Slim images need `curl` and `ca-certificates` installed first. On older or musl systems the installer removes foxguard and exits non-zero: use the container image, or set `INSTALL_FOXGUARD=0`.
 
 For standalone console workers on Linux, make sure `ps` is on the service account’s `PATH`. On Debian and Ubuntu, it comes from `procps`, which the 0security engine image already includes. The host uses `ps` to confirm process ownership before starting or stopping the worker.
 
 ## Verify a release
 
-Every release asset (binaries, `checksums.txt`, CycloneDX SBOM `0-sbom.cdx.json`) has a build-provenance attestation. With a logged-in [GitHub CLI](https://cli.github.com/):
+Every release asset (the npm package `0security.tgz`, the `foxguard-<platform>` scanners, `install.sh`, `checksums.txt`, CycloneDX SBOM `0-sbom.cdx.json`) has a build-provenance attestation. With a logged-in [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify 0security-linux-x64 --repo 0sec-labs/0security
+gh attestation verify 0security.tgz --repo 0sec-labs/0security
 gh attestation verify checksums.txt --repo 0sec-labs/0security
 sha256sum --check --ignore-missing checksums.txt    # macOS: shasum -a 256 --check --ignore-missing checksums.txt
 ```
 
-`install.sh` verifies the attestation when `gh` is logged in; otherwise it prints the exact offline workstation commands and binary SHA-256 and checks the checksum alone. `INSTALL_ATTESTATION=require` fails instead; `=0` skips it. The checksum always runs. Pin a version: [Install a specific version](/#install-a-specific-version).
+`install.sh` verifies the attestation when `gh` is logged in; otherwise it prints the exact offline workstation commands and the package SHA-256 and checks the checksum alone. `INSTALL_ATTESTATION=require` fails instead; `=0` skips it. The checksum always runs. Pin a version: [Install a specific version](/#install-a-specific-version).
 
 ### Verify the signature
 
@@ -231,6 +231,12 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 ```
 
 `install.sh` runs this when `cosign` is installed and stops on a bad signature. `INSTALL_SIGNATURE=require` also stops when `cosign` is missing; `=0` skips it. Releases v0.45.0 and later are signed.
+
+The `foxguard-<platform>` assets are copies of a pinned [foxguard release](https://github.com/0sec-labs/foxguard/releases): the release workflow checks each against the SHA-256 in `deploy/foxguard.pin` and the foxguard release's own attestation before it lists them in `checksums.txt`. To check one against its origin as well:
+
+```bash
+gh attestation verify foxguard-linux-x64 --repo 0sec-labs/foxguard
+```
 
 ### Verify the container image
 
@@ -255,14 +261,14 @@ With `DO_NOT_TRACK=1` and an in-network model endpoint, 0 makes no automatic cal
 - Unavailable offline: update checks, public model prices, `sbom check` advisory lookups, `web_search`, remote extension sources.
 - The bundle and Helm install are untested on a real isolated network.
 
-On a connected machine (needs `cosign`; `docker` for `--image`), build a bundle that includes the verified binary, image and chart:
+On a connected machine (needs Node.js 24 with npm and `cosign`; `docker` for `--image`), build a bundle. It holds the verified npm package, the Foxguard binary for the platform, an npm cache with every dependency, and optionally the image and chart:
 
 ```bash
 scripts/airgap/build-bundle.sh --version 0.45.0 --out ./bundle --platform linux-x64 --image --chart
 tar cf 0-airgap-0.45.0.tar -C bundle . && shasum -a 256 0-airgap-0.45.0.tar
 ```
 
-On the isolated machine, compare the hash, then install (loads the image into docker or podman):
+On the isolated machine (needs Node.js 24 with npm), compare the hash, then install. npm installs offline from the bundled cache, and the image is loaded into docker or podman:
 
 ```bash
 mkdir 0-bundle && tar xf 0-airgap-0.45.0.tar -C 0-bundle

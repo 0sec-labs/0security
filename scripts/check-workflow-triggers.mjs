@@ -109,7 +109,7 @@ export function checkWorkflows(files) {
       const needs = (releaseJob.match(/^ {4}needs:\s*(.*)$/m) ?? [])[1] ?? "";
       if (!/\bmain-gate\b/.test(needs) || !/\bbuild\b/.test(needs)) errors.push("release.yml: the `release` job must need both `build` and `main-gate`");
     }
-    for (const asset of ["0-darwin-arm64", "0-linux-x64", "0-linux-arm64", "0-windows-x64.exe", "0security-darwin-arm64", "0security-linux-x64", "0security-linux-arm64", "0security-windows-x64.exe", "checksums.txt"]) {
+    for (const asset of ["0security.tgz", "foxguard-darwin-arm64", "foxguard-linux-x64", "foxguard-linux-arm64", "foxguard-windows-x64.exe", "checksums.txt"]) {
       if (!release.includes(asset)) errors.push(`release.yml: release asset ${asset} is missing`);
     }
     if (/continue-on-error:\s*true/.test(release)) errors.push("release.yml: no job may continue on error");
@@ -171,7 +171,7 @@ export function checkWorkflows(files) {
     if (name === "release.yml") {
       const gates = jobBlock(text, "e2e-license-gates") ?? "";
       const rest = (gates ? text.replace(gates, "") : text).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
-      if (rest.includes("ZERO_E2E_TEST_LICENSE")) errors.push("release.yml: ZERO_E2E_TEST_LICENSE may only appear in the e2e-license-gates job; it would embed a test key in a shipped binary");
+      if (rest.includes("ZERO_E2E_TEST_LICENSE")) errors.push("release.yml: ZERO_E2E_TEST_LICENSE may only appear in the e2e-license-gates job; it would embed a test key in a shipped build");
       if (gates && !/\n    if: .*inputs\.dry_run/.test(`\n${gates}`)) errors.push("release.yml: e2e-license-gates must be skipped for real releases (if: ... inputs.dry_run)");
       if (/upload-artifact|gh release|npm publish|docker push/.test(gates)) errors.push("release.yml: e2e-license-gates must not upload or publish anything");
     } else if (text.includes("ZERO_E2E_TEST_LICENSE")) errors.push(`${name}: ZERO_E2E_TEST_LICENSE is only allowed in release.yml's e2e-license-gates job`);

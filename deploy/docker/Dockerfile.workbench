@@ -5,25 +5,29 @@
 # Kali is opt-in and requires a pre-provisioned immutable base (see architecture doc).
 ARG WORKBENCH_BASE=debian-base
 ARG KALI_IMAGE=scratch
-FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (packages/foxguard), not downloaded. The
-# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
-# image, CI and the release binaries use the same compiler.
-ENV CARGO_BUILD_JOBS=2
+FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS node-runtime
+
+# Foxguard scanner: the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, never compiled here.
+# scripts/fetch-foxguard.sh checks the SHA-256 against the pin and fails while no release is pinned.
+FROM node-runtime AS foxguard-fetch
+ARG TARGETARCH
 WORKDIR /build
-COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
-COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
-RUN bash scripts/ensure-rust.sh
-COPY packages/foxguard packages/foxguard
-RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
-    && install -D -m 0755 target/release/foxguard /out/foxguard
-RUN printf '%s\n' '{"source":"packages/foxguard","policyVersions":["v1","v2"]}' > /out/foxguard-source.json
+COPY scripts/fetch-foxguard.sh scripts/fetch-foxguard.sh
+COPY deploy/foxguard.pin deploy/foxguard.pin
+RUN set -eu; \
+    case "${TARGETARCH:-arm64}" in \
+        amd64) asset=foxguard-linux-x64 ;; \
+        arm64) asset=foxguard-linux-arm64 ;; \
+        *) echo "Foxguard: no release asset for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    bash scripts/fetch-foxguard.sh /tmp/foxguard "$asset"; \
+    install -D -m 0755 "/tmp/foxguard/$asset" /out/foxguard; \
+    tag="$(bash scripts/fetch-foxguard.sh --status)"; tag="${tag#pinned }"; \
+    printf '{"source":"0sec-labs/foxguard","tag":"%s","policyVersions":["v1","v2"]}\n' "$tag" > /out/foxguard-source.json
 RUN mkdir /tmp/foxguard-policy-smoke \
     && printf 'pr_security_policy:\n  version: v2\n  scope: diff\n' > /tmp/foxguard-policy-smoke/.foxguard.yml \
     && printf 'print("ok")\n' > /tmp/foxguard-policy-smoke/fixture.py \
     && /out/foxguard --format json /tmp/foxguard-policy-smoke/fixture.py > /tmp/foxguard-policy-smoke/report.json
-
-FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS node-runtime
 
 FROM node-runtime AS native-deps
 ENV PNPM_HOME=/root/.local/share/pnpm \
@@ -77,8 +81,8 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 FROM ${WORKBENCH_BASE} AS workbench-base
-COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
-COPY --from=foxguard-builder /out/foxguard-source.json /usr/local/share/0/foxguard-source.json
+COPY --from=foxguard-fetch /out/foxguard /usr/local/bin/foxguard
+COPY --from=foxguard-fetch /out/foxguard-source.json /usr/local/share/0/foxguard-source.json
 ARG TARGETARCH
 RUN test "$TARGETARCH" = arm64
 # Release digests are vendor-published GitHub asset SHA256s, not downloaded

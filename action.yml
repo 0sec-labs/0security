@@ -6,7 +6,7 @@ branding:
   color: red
 inputs:
   version:
-    description: "Release of 0 to install, for example 0.41.0. Pin it: the binary is checked against that release's checksums."
+    description: "Release of 0 to install, for example 0.41.0. Pin it: the npm package and foxguard are checked against that release's checksums."
     required: true
   target:
     description: Folder to scan, relative to the workspace. It must stay inside the workspace.
@@ -177,6 +177,19 @@ outputs:
 runs:
   using: composite
   steps:
+    # 0security is a Node.js 24 package. Keep the runner's Node when it is new enough, so later steps see the same one.
+    - name: Check Node.js
+      id: node
+      shell: bash
+      run: |
+        major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+        if [ "$major" -ge 24 ] 2>/dev/null; then echo "setup=false" >> "$GITHUB_OUTPUT"; else echo "setup=true" >> "$GITHUB_OUTPUT"; fi
+    - name: Set up Node.js 24
+      if: steps.node.outputs.setup == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
     - name: Install 0
       shell: bash
       env:
@@ -185,7 +198,7 @@ runs:
         set -euo pipefail
         case "$VERSION" in ""|*[!0-9.]*) echo "::error::version must look like 0.41.0"; exit 1 ;; esac
         export INSTALL_DIR="$RUNNER_TEMP/0/bin"
-        # The installer from this same ref downloads that release and refuses it unless its checksum matches.
+        # The installer from this same ref downloads that release's npm package and foxguard and refuses them unless their checksums match.
         RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh "$GITHUB_ACTION_PATH/install.sh"
         echo "$INSTALL_DIR" >> "$GITHUB_PATH"
 

@@ -561,7 +561,7 @@ The folder must be a Git worktree. Eligible committed diffs pin both the base an
 
 If FoxGuard is installed, the scan runs it first. It takes seconds and costs nothing. The thread treats its hits as leads, checks each against the code, records only the real ones and says which it rejected. A pattern scanner cannot see logic bugs such as a missing ownership check, so the thread still reviews the entry points itself.
 
-FoxGuard ships next to `0security`. The install script installs it (set `INSTALL_FOXGUARD=0` to skip it). It keeps a `foxguard` you put in the install folder yourself; set `INSTALL_FOXGUARD=force` to replace it. A source checkout builds it with `cargo build --release` in `packages/foxguard`. Set `ZERO_FOXGUARD_PATH` to use another copy. Pass `--prepass off` to skip it. Each scanner stops after a time limit (120 seconds for FoxGuard, more for Trivy and OSV-Scanner; `--timeout` is the separate limit for the whole scan). On a slow or CPU-limited runner raise it with `--prepass-timeout <seconds>` or `ZERO_PREPASS_TIMEOUT_SECONDS`; the flag wins, and the value applies to every scanner. The limit does not grow with the size of the code. A scanner that hits it is skipped and the note says `did not finish within N seconds`. `--scanner` chooses the scanners (`foxguard`, `semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`); repeat the flag or separate ids with commas to run several. A scanner that is not installed is skipped, and 0 says how to install it. A Semgrep rule pack such as `p/default` is downloaded when it runs.
+FoxGuard ships next to `0security`. The install script installs it (set `INSTALL_FOXGUARD=0` to skip it). It keeps a `foxguard` you put in the install folder yourself; set `INSTALL_FOXGUARD=force` to replace it. The npm package gets it through the optional `@0security/foxguard-<platform>` package. In a source checkout, fetch the pinned release with `bash scripts/fetch-foxguard.sh <dir> foxguard-<platform>`. FoxGuard is developed in [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard). Set `ZERO_FOXGUARD_PATH` to use another copy. Pass `--prepass off` to skip it. Each scanner stops after a time limit (120 seconds for FoxGuard, more for Trivy and OSV-Scanner; `--timeout` is the separate limit for the whole scan). On a slow or CPU-limited runner raise it with `--prepass-timeout <seconds>` or `ZERO_PREPASS_TIMEOUT_SECONDS`; the flag wins, and the value applies to every scanner. The limit does not grow with the size of the code. A scanner that hits it is skipped and the note says `did not finish within N seconds`. `--scanner` chooses the scanners (`foxguard`, `semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`); repeat the flag or separate ids with commas to run several. A scanner that is not installed is skipped, and 0 says how to install it. A Semgrep rule pack such as `p/default` is downloaded when it runs.
 
 ```bash
 0security scan ~/code/app --scanner foxguard,gitleaks,trivy
@@ -1635,7 +1635,7 @@ Fetch and install the latest release binary for 0 (re-runs install.sh).
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--version <tag>` | — | Pin a specific release tag (e.g. v0.10.0) |
-| `--install-dir <path>` | — | Override the install directory (default: the folder of this binary, else ~/.0/bin) |
+| `--install-dir <path>` | — | Override the install directory (default: the folder of this install, else ~/.0/bin) |
 
 ### policy
 

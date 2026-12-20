@@ -39,9 +39,21 @@ const BUILT_IN_SENTRY_DSN = resolveBuildSentryDsn();
 // rules as the DSN: unset/empty embeds nothing, malformed throws before bundling.
 const BUILT_IN_POSTHOG_KEY = resolveBuildPostHogKey();
 
-// The staged parser wrapper is real only while `bun-compile.sh` is building a
-// standalone executable. The JavaScript/npm bundle takes the source-mode branch,
-// so retain those unreachable requires without trying to resolve generated files.
+// ZERO_E2E_TEST_LICENSE=1 builds a test bundle that also trusts the checked-in e2e
+// test license key (enterprise/test-vectors/e2e-test-key.json), for
+// scripts/e2e-license-gates.mjs only (#1063). It never ships: release.yml allows the
+// variable only in its e2e-license-gates job, and it refuses the release keys here.
+let TEST_LICENSE_PUBKEY = "";
+if (process.env.ZERO_E2E_TEST_LICENSE === "1") {
+  if (BUILT_IN_SENTRY_DSN || BUILT_IN_POSTHOG_KEY) {
+    throw new Error("bundle-cli: ZERO_E2E_TEST_LICENSE=1 builds a test-key bundle and cannot be combined with release secrets");
+  }
+  TEST_LICENSE_PUBKEY = JSON.parse(readFileSync("enterprise/test-vectors/e2e-test-key.json", "utf8")).publicKeyBase64;
+}
+
+// The source keeps a branch for staged parser addons (`./tree-sitter-compiled/`) that
+// only a standalone executable used. The bundle takes the source-mode branch, so keep
+// those unreachable requires external without trying to resolve generated files.
 const releaseOnlyAddonPlugin = {
   name: "external-release-only-addons",
   setup(build) {
@@ -84,9 +96,9 @@ const buildResult = await build({
     // Keep both packages intact and declare them in the dist runtime manifest.
     "tree-sitter",
     "tree-sitter-c",
-    // Direct native-addon requires exist only for Bun's standalone compiler.
-    // The JavaScript bundle defines that path off and leaves all `.node` imports
-    // external so esbuild never expects staged release-only assets.
+    // Direct native-addon requires belong to the standalone-executable branch,
+    // which the bundle defines off; leave all `.node` imports external so esbuild
+    // never expects staged assets.
     "*.node",
   ],
   define: {
@@ -96,12 +108,13 @@ const buildResult = await build({
     // the same root package.json.
     __ZERO_VERSION__: JSON.stringify(PKG_VERSION),
     __ZERO_RELEASE_CHANNEL__: JSON.stringify(process.env.ZERO_BUILD_RELEASE_CHANNEL === "beta" ? "beta" : "dev"),
-    // The JavaScript bundle ships tree-sitter as an external runtime dependency.
-    // Only `bun --compile` stages and embeds its native addons.
+    // The bundle ships tree-sitter as an external runtime dependency; it is never
+    // a compiled standalone executable.
     __ZERO_COMPILED_TARGET__: "undefined",
     __ZERO_BUILD_COMMIT__: JSON.stringify(BUILD_COMMIT),
     __ZERO_BUILT_IN_SENTRY_DSN__: JSON.stringify(BUILT_IN_SENTRY_DSN),
     __ZERO_BUILT_IN_POSTHOG_KEY__: JSON.stringify(BUILT_IN_POSTHOG_KEY),
+    __ZERO_TEST_LICENSE_PUBKEY__: JSON.stringify(TEST_LICENSE_PUBKEY),
   },
   plugins: [releaseOnlyAddonPlugin],
 });
@@ -168,8 +181,9 @@ copyFileSync(
   `${outdir}/cli-path-traversal-fixture.js`,
 );
 
-// Write the runtime package.json for dist/ (no workspace: deps). dist/ is never
-// published to a registry: it ships in the container image and the native build.
+// Write the runtime package.json for dist/ (no workspace: deps). dist/ itself is
+// never published: it ships in the container image, and scripts/npm-pack.mjs builds
+// the `0security` npm package from it (its dependencies and engines come from here).
 const publishPkg = {
   name: rootPkg.name,
   version: rootPkg.version,

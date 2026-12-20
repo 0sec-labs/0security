@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Stage the release binaries and CI scripts and write checksums.txt.
+# Stage the release assets and write checksums.txt.
 #
 # Usage: scripts/stage-release-assets.sh <dir>
 #
-# <dir> holds the built binaries named 0-<platform> and the Foxguard scanner
-# built from packages/foxguard, named foxguard-<platform>. Each 0 binary is copied, not
-# rebuilt, to 0security-<platform> so both names carry identical bytes. The old
-# 0-<platform> names stay published because installed copies update through them.
-# checksums.txt covers every name in both sets and every foxguard binary, so one
-# attested manifest verifies everything the installer fetches. It also covers the
-# installer and the two scripts downloaded by the CI templates.
+# <dir> holds 0security.tgz (the npm package, written by scripts/npm-pack.mjs --tarball-dir) and the foxguard
+# release assets foxguard-<platform> (the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, fetched by
+# scripts/fetch-foxguard.sh). The installer and the two scripts the CI templates download are copied in from the
+# checkout. checksums.txt lists exactly these files, so one signed and attested manifest verifies everything
+# install.sh and the CI templates fetch, and unrelated files in <dir> never enter it.
 set -euo pipefail
 
 dir="${1:?usage: stage-release-assets.sh <dir>}"
@@ -23,15 +21,12 @@ else
 fi
 
 cd "$dir"
-old=() new=() fox=()
+[ -f 0security.tgz ] || { echo "stage-release-assets: missing 0security.tgz in $dir" >&2; exit 1; }
+fox=()
 for p in $PLATFORMS; do
-  [ -f "0-$p" ] || { echo "stage-release-assets: missing 0-$p in $dir" >&2; exit 1; }
-  cp -f "0-$p" "0security-$p"
   [ -f "foxguard-$p" ] || { echo "stage-release-assets: missing foxguard-$p in $dir" >&2; exit 1; }
-  old+=("0-$p")
   fox+=("foxguard-$p")
-  new+=("0security-$p")
 done
 cp "$root/install.sh" "$root/deploy/ci/scripts/0-ci-scan.sh" "$root/deploy/ci/scripts/0-ci-publish.sh" .
-sum "${old[@]}" "${new[@]}" "${fox[@]}" > checksums.txt
+sum 0security.tgz "${fox[@]}" > checksums.txt
 sum install.sh 0-ci-scan.sh 0-ci-publish.sh >> checksums.txt

@@ -22,26 +22,41 @@ forbidden. The engine depends on neither of the other packages.
 
 ## Foxguard, the static analysis engine
 
-`packages/foxguard` is a self-contained Rust project: its own Cargo workspace
-root (`Cargo.toml`, `Cargo.lock`) and `rust-toolchain.toml` with an exact compiler
-pin, plus `deny.toml` for the advisory audit. It is the default pre-pass scanner: `0 scan` runs the `foxguard` binary
-and reads its SARIF. The TypeScript side only knows the executable name
-(`packages/engine/src/shared/scanners.ts`) and finds it in `ZERO_FOXGUARD_PATH`,
-next to `0`, or on `PATH`. There is no Rust-to-TypeScript API.
+Foxguard is the default pre-pass scanner: `0 scan` runs the `foxguard` binary
+and reads its SARIF. It is a Rust project developed in its own repository,
+[0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) (engine, rules, MCP
+server, its own CI, parity and precision benchmarks, and its release workflow
+`foxguard-release.yml`). This repository compiles no Rust and has no Rust CI.
 
-- `src/engine`, `src/rules`, `src/fix`: parsers, taint tracking, native rules and
-  autofix. `rules/` holds the YAML rules compiled into the binary, `schemas/` the
-  report contracts.
-- `src/bin/foxguard_mcp.rs`: the MCP server (`docs/mcp-server.md` in the crate).
-- Engine docs: `packages/foxguard/docs` (taint tracking, finding contract,
-  precision, Semgrep compatibility).
-- CI: the `rust` job in `.github/workflows/main.yml` runs only when
-  `packages/foxguard` (crate, Cargo files, toolchain pin) changes; nightly parity and precision
-  workflows are `foxguard-parity-nightly.yml` and `foxguard-precision-nightly.yml`.
-- Release: `.github/workflows/release.yml` builds `foxguard` on each runner
-  next to `0` and publishes `foxguard-<platform>` in the same `checksums.txt`,
-  attestation and signature as `0`. `install.sh` installs both
-  (`INSTALL_FOXGUARD=0` skips Foxguard).
+The TypeScript side only knows the executable name
+(`packages/engine/src/shared/scanners.ts`) and finds it in `ZERO_FOXGUARD_PATH`
+or on `PATH` (`packages/engine/src/code-index/foxguard.ts`). There is no
+Rust-to-TypeScript API.
+
+- Pin: `deploy/foxguard.pin` names one `foxguard-vX.Y.Z` release and the SHA-256
+  of each asset (`foxguard-darwin-arm64`, `-linux-x64`, `-linux-arm64`,
+  `-windows-x64.exe`). `scripts/fetch-foxguard.sh` downloads assets from that
+  release and refuses any whose checksum differs. Moving to a new foxguard
+  release is a reviewed change to the pin file.
+- CI: `.github/actions/setup-ci` fetches the pinned Linux asset and puts it on
+  `PATH` for the tests that run the real binary.
+- Release: `.github/workflows/release.yml` fetches the pinned assets, checks them
+  against the pin and the foxguard release's build-provenance attestation, and
+  publishes them next to `0security.tgz` in the same `checksums.txt`,
+  attestation and signature. `install.sh` installs the platform's asset next to
+  `0security` (`INSTALL_FOXGUARD=0` skips it), npm users get it through the
+  optional `@0security/foxguard-<platform>` packages, and the container image
+  fetches the asset for its architecture.
+
+## Distribution
+
+0security ships as one Node.js package (`0security` on npm, Node.js 24 or
+newer): the bundle `scripts/bundle-cli.mjs` writes to `dist/` (CLI, web console
+assets), the programmatic API (`0security/api`, `0security/matchers`) and a
+launcher in `deploy/npm/`. The release publishes the same tarball as
+`0security.tgz`, plus `install.sh`, the container image and the source tree.
+There are no standalone compiled binaries (the last release with them is
+v0.49.0).
 
 ## Layering rules
 
@@ -64,7 +79,7 @@ Enforced by `pnpm check:architecture` (`scripts/check-architecture.mjs`, run in
    `agent/skills/agent-skills.ts`).
 
 6. File-size ratchet: a non-test, non-generated source file (TypeScript, JavaScript
-   or Rust under `packages/`, `enterprise/`, `scripts/`) over 1,200
+   or Rust under `packages/` (only `packages/0verse` has Rust), `enterprise/`, `scripts/`) over 1,200
    lines must be listed in `fileSizes` in the baseline with its size. A listed
    file may grow by at most 5 percent and any unlisted file over the limit
    fails; shrinking only warns (run `--update-baseline` to lock the lower size

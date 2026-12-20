@@ -33,6 +33,8 @@ Pi supplies the shared native API transport. The runtime facade, provider-specif
 
 From a dedicated release checkout with the workspace dependencies installed, build and test the standalone executable on the target runner. Use a filename ending in `.exe` on Windows.
 
+Note (after v0.49.0): standalone executables are no longer built and `scripts/bun-compile.sh` is gone. The release now ships the Node.js package; `.github/workflows/release.yml` runs the same provider-route and packaged Pi checks against it. The commands below and the qualification records in this file describe the earlier binaries.
+
 ```sh
 pnpm build
 bash scripts/bun-compile.sh "" dist-bin/0-pi-qualification

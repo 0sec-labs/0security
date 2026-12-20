@@ -188,7 +188,7 @@ Do not claim HA in the docs before the storage phases are done. Until then, `ser
 
 - Sync to async touches 42 files. Mitigation: one subsystem per pull request, contract tests first.
 - SQLite and Postgres differ: types, `LIKE` case rules, transaction isolation, integer size. The contract suite and a Postgres run in CI catch them. The CI runner needs a Postgres service. Until then the Postgres tests run only where `ZERO_TEST_POSTGRES_URL` is set.
-- The release binary is built with Bun. The `pg` driver is pure JavaScript and should work, but phase 1 did not test it inside the compiled binary. Test this before phase 2 ships.
+- Up to v0.49.0 the release binary was built with Bun, and phase 1 did not test the pure JavaScript `pg` driver inside it. Releases after v0.49.0 ship only the Node.js package, so this no longer applies.
 - Clock differences between replicas move session expiry by their difference. With eight-hour sessions this is small; leases use database time.
 - Leader flapping if the database connection is unstable. Row claims keep jobs safe; only latency suffers.
 - A shared database widens the blast radius of a leak. Store only hashes of tokens and cookies, and require TLS off the loopback.

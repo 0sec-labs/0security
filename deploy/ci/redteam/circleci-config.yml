@@ -26,7 +26,7 @@ commands:
 jobs:
   redteam-evals:
     docker:
-      - image: node:22
+      - image: node:24
     steps:
       - checkout
       - install-0
@@ -58,7 +58,7 @@ jobs:
   redteam-agent:
     # The agent runs in this container with no sandbox: use a test key with no production access.
     docker:
-      - image: node:22
+      - image: node:24
     steps:
       - checkout
       - install-0
