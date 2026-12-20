@@ -192,10 +192,10 @@ describe("uv.lock", () => {
     expect(components.find(component => component.version === "2.0.0")!.hashes).toBeUndefined();   // two wheels, one of them without a hash
   });
   it("stays linear with many versions of one package", () => {
-    const many = Array.from({ length: 20000 }, (_, index) => `[[package]]\nname = "p"\nversion = "${index}"\ndependencies = [{ name = "p", version = "${index + 1}" }]\n`).join("\n");
+    const many = Array.from({ length: 40000 }, (_, index) => `[[package]]\nname = "p"\nversion = "${index}"\ndependencies = [{ name = "p", version = "${index + 1}" }]\n`).join("\n");
     const started = Date.now();
-    expect(parseUvLock(many)).toHaveLength(20000);
-    expect(Date.now() - started).toBeLessThan(5000);
+    expect(parseUvLock(many)).toHaveLength(40000);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
   it("is found by name in a folder, and reads nothing from text that is not a lockfile", () => {
     expect(parseUvLock("not toml at all\n[[package]]\nname = \"x\"\n")).toEqual([]);   // no version
