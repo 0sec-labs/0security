@@ -77,6 +77,16 @@ describe("launcher analysis", () => {
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
+  it.each([
+    ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],
+    ["go run github.com/acme/mcp/cmd/server@latest", "go run"], ["go run -tags x github.com/acme/mcp@main", "go run"],
+    ["docker container run -i acme/x", "docker run"], ["docker --context remote run -i acme/x", "docker run"], ["podman container run acme/x:latest", "podman run"],
+    ["pnpm --silent dlx some-mcp", "pnpm dlx"], ["yarn --cwd sub dlx some-mcp", "yarn dlx"],
+  ])("flags %s", (command, launcher) => { expect(launcherIssues(command).map(item => item.launcher)).toEqual([launcher]); });
+  it.each([
+    "dnx Some.Mcp.Server@1.2.3 --yes", "dnx Some.Mcp.Server --version 1.2.3 --yes", "go run github.com/acme/mcp@v1.2.3", "go run github.com/acme/mcp@v0.0.0-20240101000000-abcdef123456",
+    "go run github.com/acme/mcp@abcdef1234567890", "go run ./cmd/server", "go run main.go", "docker container run acme/x@sha256:" + "a".repeat(64), "docker container ls run", "pnpm --silent dlx some-mcp@1.2.3",
+  ])("does not flag %s", command => { expect(launcherIssues(command)).toEqual([]); });
 });
 
 describe("secrets are redacted", () => {

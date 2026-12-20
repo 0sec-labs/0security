@@ -1,5 +1,6 @@
 /**
- * Finds commands that fetch code which can change between runs: npx, bunx, pnpm dlx, yarn dlx, uvx, pipx run, docker run, and
+ * Finds commands that fetch code which can change between runs: npx, bunx, pnpm dlx, yarn dlx, uvx, pipx run, docker run, dnx,
+ * go run package@version, and
  * a download piped into a shell. The command is split into words and compared with patterns. Nothing is run or looked up.
  */
 export interface LauncherIssue { launcher: string; spec: string; reason: string; severity: "medium" | "high" }
@@ -90,6 +91,56 @@ function dockerPinned(image: string): string | undefined {
   return last.slice(colon + 1) === "latest" ? "the tag latest" : undefined;
 }
 
+/** The index of `sub` in `rest` when only flags come before it (and the values of the flags that take one), else -1. */
+function afterFlags(rest: string[], sub: readonly string[], flagsWithValue: readonly string[]): number {
+  for (let i = 0; i < rest.length; i++) {
+    const word = rest[i]!;
+    if (sub.includes(word)) return i;
+    if (!word.startsWith("-")) return -1;
+    if (flagsWithValue.includes(word)) i++;
+  }
+  return -1;
+}
+
+// Docker and Podman global options that take a value (docker --context x run ...).
+const DOCKER_GLOBAL_VALUE = ["-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--root", "--runroot"];
+
+// .NET tool exec options that take a value; NuGet versions are exact when they have no range brackets or wildcards.
+const DNX_VALUE = ["--add-source", "--configfile", "-a", "--arch", "--framework", "--source", "--version", "-v", "--verbosity"];
+const EXACT_NUGET = /^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function dnxPinned(rest: string[]): { spec: string; why?: string } | undefined {
+  let spec: string | undefined, version: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const word = rest[i]!;
+    if (word === "|" || word === ";" || word === "&" || word === "(" || word === ")") break;
+    if (word === "--version") { version = rest[i + 1]; i++; continue; }
+    if (word.startsWith("--version=")) { version = word.slice(10); continue; }
+    if (DNX_VALUE.includes(word)) { i++; continue; }
+    if (word.startsWith("-")) continue;
+    if (!spec) spec = word;
+  }
+  if (!spec) return undefined;
+  const at = spec.indexOf("@");
+  const wanted = at > 0 ? spec.slice(at + 1) : version;
+  if (wanted && EXACT_NUGET.test(wanted)) return { spec };
+  return { spec, why: wanted ? "a version range, so a later release can run" : "no version, so the latest release runs (use Package@1.2.3)" };
+}
+
+// go run flags that take a value as the next word (go run -tags x pkg@v1).
+const GO_VALUE = ["-C", "-exec", "-mod", "-modfile", "-tags", "-ldflags", "-gcflags", "-asmflags", "-p", "-pkgdir", "-overlay", "-toolexec", "-o", "-pgo"];
+
+function goRunSpec(rest: string[]): string | undefined {
+  for (let i = 0; i < rest.length; i++) {
+    const word = rest[i]!;
+    if (word === "|" || word === ";" || word === "&" || word === "(" || word === ")") return undefined;
+    if (GO_VALUE.includes(word)) { i++; continue; }
+    if (word.startsWith("-")) continue;
+    return word;
+  }
+  return undefined;
+}
+
 /** Every launcher problem in one command (the program and its arguments joined). */
 export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
   const found: LauncherIssue[] = [];
@@ -104,8 +155,8 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
       const spec = npmSpec(rest, ["--registry", "-c", "--call", "--cache", "--userconfig"]);
       const why = spec ? npmPinned(spec) : undefined;
       if (spec && why) issue(word, spec, why);
-    } else if ((word === "pnpm" || word === "yarn") && rest[0] === "dlx") {
-      const spec = npmSpec(rest.slice(1), []); const why = spec ? npmPinned(spec) : undefined;
+    } else if ((word === "pnpm" || word === "yarn") && afterFlags(rest, ["dlx"], ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter"]) >= 0) {
+      const spec = npmSpec(rest.slice(afterFlags(rest, ["dlx"], ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter"]) + 1), []); const why = spec ? npmPinned(spec) : undefined;
       if (spec && why) issue(`${word} dlx`, spec, why);
     } else if (word === "npm" && (rest[0] === "exec" || rest[0] === "x")) {
       const spec = npmSpec(rest.slice(1), ["--registry"]); const why = spec ? npmPinned(spec) : undefined;
@@ -120,10 +171,23 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
       const spec = pythonSpec(rest.slice(1), ["--spec"]); const why = spec ? pythonPinned(spec) : undefined;
       if (spec && why) issue("pipx run", spec, why);
     } else if (word === "docker" || word === "podman") {
-      const run = rest.indexOf("run");
-      if (run >= 0 && rest.slice(0, run).every(item => item.startsWith("-"))) {
+      // docker run, docker container run, and either with global options first (docker --context x run).
+      let run = afterFlags(rest, ["run", "container"], DOCKER_GLOBAL_VALUE);
+      if (run >= 0 && rest[run] === "container") run = rest[run + 1] === "run" ? run + 1 : -1;
+      if (run >= 0) {
         const image = dockerImage(rest.slice(run + 1)); const why = image ? dockerPinned(image) : undefined;
         if (image && why) issue(`${word} run`, image, why);
+      }
+    } else if ((word === "dnx" && base(ws[i - 1] ?? "").toLowerCase() !== "dotnet") || (word === "dotnet" && ((rest[0] === "tool" && rest[1] === "exec") || rest[0] === "dnx"))) {
+      const found2 = dnxPinned(word === "dnx" ? rest : rest.slice(rest[0] === "dnx" ? 1 : 2));
+      if (found2?.why) issue(word === "dnx" ? "dnx" : rest[0] === "dnx" ? "dotnet dnx" : "dotnet tool exec", found2.spec, found2.why);
+    } else if (word === "go" && rest[0] === "run") {
+      // Only a package with a version suffix is downloaded; a semantic version or a commit hash cannot change afterwards.
+      const spec = goRunSpec(rest.slice(1)); const at = spec ? spec.lastIndexOf("@") : -1;
+      if (spec && at > 0) {
+        const version = spec.slice(at + 1);
+        if (!/^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(version) && !/^[0-9a-f]{12,40}$/i.test(version))
+          issue("go run", spec, version === "latest" ? "the version latest, so the newest release runs" : "a branch or query, not an exact version (use package@v1.2.3)");
       }
     } else if (word === "curl" || word === "wget") {
       let j = i + 1;
