@@ -357,67 +357,134 @@ export function parsePoetryLock(source: string): Component[] {
 
 /** PyPI's own index, as uv.lock records it in `source = { registry = "..." }`. */
 const PYPI_INDEX = /^https:\/\/pypi\.org\/simple\/?$/;
+/** A TOML line without its comment: a `#` outside a string. */
+function tomlCode(line: string): string {
+  let quote = "";
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (quote) { if (quote === '"' && char === "\\") index += 1; else if (char === quote) quote = ""; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "#") return line.slice(0, index);
+  }
+  return line;
+}
+/** How many arrays and inline tables a piece of TOML opens, less those it closes, outside strings. */
+function tomlDepth(code: string): number {
+  let depth = 0;
+  let quote = "";
+  for (let index = 0; index < code.length; index += 1) {
+    const char = code[index]!;
+    if (quote) { if (quote === '"' && char === "\\") index += 1; else if (char === quote) quote = ""; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "[" || char === "{") depth += 1;
+    else if (char === "]" || char === "}") depth -= 1;
+  }
+  return depth;
+}
+/** A TOML string's value: a basic string's escapes decoded, a literal string as written. */
+function tomlString(raw: string): string {
+  if (raw.startsWith("'")) return raw.slice(1, -1);
+  try { return JSON.parse(raw.replace(/\\U([0-9a-fA-F]{8})/g, (_, hex: string) => JSON.stringify(String.fromCodePoint(parseInt(hex, 16))).slice(1, -1))) as string; } catch { return ""; }
+}
+const TOML_STRING_PAIR = /([A-Za-z0-9_-]+)[ \t]*=[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*')/y;
+/**
+ * The string-valued keys of each inline table directly inside a TOML array (`[ { name = "x", version = "1" }, ... ]`),
+ * read in one pass: strings are skipped as a whole, and keys of nested tables (a dependency's `source`) are not taken.
+ */
+function tomlInlineTables(text: string): Array<Record<string, string>> {
+  const tables: Array<Record<string, string>> = [];
+  let current: Record<string, string> | undefined;
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (char === '"' || char === "'") {
+      // A string outside a key (an array of strings, an `extra` list): skip it whole.
+      const close = char === '"' ? /"(?:[^"\\\n]|\\.)*"/y : /'[^'\n]*'/y;
+      close.lastIndex = index;
+      index = close.exec(text) ? close.lastIndex - 1 : text.length;
+      continue;
+    }
+    if (char === "[" || char === "{") { depth += 1; if (char === "{" && depth === 2) { current = {}; tables.push(current); } continue; }
+    if (char === "]" || char === "}") { depth -= 1; if (depth < 2) current = undefined; continue; }
+    if (current && depth === 2 && /[A-Za-z0-9_-]/.test(char) && !/[A-Za-z0-9_-]/.test(text[index - 1] ?? "")) {
+      TOML_STRING_PAIR.lastIndex = index;
+      const pair = TOML_STRING_PAIR.exec(text);
+      if (pair) { current[pair[1]!] ??= tomlString(pair[2]!); index = TOML_STRING_PAIR.lastIndex - 1; }
+    }
+  }
+  return tables;
+}
 /**
  * uv.lock: `[[package]]` tables, where `source` is an inline table (`{ registry = "..." }`, or `editable`, `virtual`,
- * `directory`, `path`, `git` or `url` for a package that is not from an index) and `dependencies` is an array of inline
- * tables (`{ name = "x" }`, with `version` when more than one version of `x` is locked). A package from another index is
- * marked `private-registry`, one not from an index (the project and its workspace members included) `workspace`. As for
- * poetry.lock, a hash is reported only for a package with exactly one file (its sdist or a wheel).
+ * `directory`, `path`, `git` or `url` for a package that is not from an index), `dependencies` an array of inline tables
+ * (`{ name = "x" }`, with `version` when more than one version of `x` is locked), and `[package.optional-dependencies]`
+ * the packages each extra adds. uv writes an extra of a package from an index only when something asks for it, so those
+ * are edges too; dependency groups (`[package.dev-dependencies]`) are not. A package from another index is marked
+ * `private-registry`, one not from an index (the project and its workspace members included) `workspace`. As for
+ * poetry.lock, a hash is reported only for a package with exactly one file (its sdist or a wheel). A package with no
+ * `version` (a project whose version is dynamic) cannot be identified, so it is left out.
  */
 export function parseUvLock(source: string): Component[] {
-  interface UvPackage { name?: string; version?: string; kind?: string; index?: string; deps: Array<{ name: string; version?: string }>; files: string[] }
+  interface UvPackage { name?: string; version?: string; kind?: string; index?: string; deps: Array<{ name: string; version?: string }>; files: number; hash?: string }
   const packages: UvPackage[] = [];
   let current: UvPackage | undefined;
   let section = "";
-  // Inside a multi-line array: the package's `dependencies` or `wheels`, or one to skip.
-  let array: "dependencies" | "wheels" | "skip" | undefined;
-  const collect = (text: string, into: "dependencies" | "wheels"): void => {
+  let pending: { key: string; text: string; depth: number } | undefined;
+  const value = (key: string, text: string): void => {
     if (!current) return;
-    if (into === "wheels") { for (const hash of text.matchAll(/\bhash\s*=\s*"([^"]*)"/g)) current.files.push(hash[1]!); return; }
-    // Each element starts with `{ name = "..."`; its `version`, if any, comes before the next element.
-    const starts = [...text.matchAll(/\{\s*name\s*=\s*"([^"]+)"/g)];
-    starts.forEach((start, index) => {
-      const element = text.slice(start.index, starts[index + 1]?.index ?? text.length);
-      const version = /\bversion\s*=\s*"([^"]+)"/.exec(element)?.[1];
-      current!.deps.push({ name: start[1]!, ...(version ? { version } : {}) });
-    });
+    if (section) {
+      if (section === "package.optional-dependencies") for (const table of tomlInlineTables(text)) if (table.name) current.deps.push({ name: table.name, ...(table.version ? { version: table.version } : {}) });
+      return;
+    }
+    if (key === "name" || key === "version") { const string = /^\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*$/.exec(text); if (string) current[key] = tomlString(string[1]!); return; }
+    if (key === "dependencies") { for (const table of tomlInlineTables(text)) if (table.name) current.deps.push({ name: table.name, ...(table.version ? { version: table.version } : {}) }); return; }
+    if (key === "source") {
+      const table = tomlInlineTables(`[${text}]`)[0];
+      const kind = table && Object.keys(table)[0];
+      if (kind) { current.kind = kind; current.index = table[kind]; }
+      return;
+    }
+    if (key === "sdist" || key === "wheels") {
+      for (const file of tomlInlineTables(key === "sdist" ? `[${text}]` : text)) { current.files += 1; current.hash = file.hash; }
+    }
   };
   for (const line of source.split(/\r?\n/)) {
-    if (array) {
-      if (/^\s*\]/.test(line)) { array = undefined; continue; }
-      if (array !== "skip") collect(line, array);
+    const code = tomlCode(line);
+    if (pending) {
+      pending.text += `\n${code}`;
+      pending.depth += tomlDepth(code);
+      if (pending.depth <= 0) { value(pending.key, pending.text); pending = undefined; }
       continue;
     }
-    const trimmed = line.trim();
-    if (trimmed === "[[package]]") { current = { deps: [], files: [] }; packages.push(current); section = ""; continue; }
-    if (/^\[[^\]]/.test(trimmed) && !trimmed.includes("=")) { section = trimmed.replace(/^\[+|\]+$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
-    const opens = /^([A-Za-z0-9_-]+)\s*=\s*\[(.*)$/.exec(line);
-    const oneLine = opens ? /\]\s*$/.test(opens[2]!) : false;
-    if (!current || section) { if (opens && !oneLine) array = "skip"; continue; }
-    const pair = /^(name|version)\s*=\s*"([^"]*)"/.exec(line);
-    if (pair) { current[pair[1] as "name" | "version"] = pair[2]!; continue; }
-    const from = /^source\s*=\s*\{\s*([a-z-]+)\s*=\s*"([^"]*)"/.exec(line);
-    if (from) { current.kind = from[1]!; current.index = from[2]!; continue; }
-    const sdist = /^sdist\s*=\s*\{.*?\bhash\s*=\s*"([^"]*)"/.exec(line);
-    if (sdist) { current.files.push(sdist[1]!); continue; }
-    if (opens) {
-      const into = opens[1] === "dependencies" ? "dependencies" : opens[1] === "wheels" ? "wheels" : undefined;
-      if (oneLine) { if (into) collect(opens[2]!, into); } else array = into ?? "skip";
-    }
+    const trimmed = code.trim();
+    if (trimmed === "[[package]]") { current = { deps: [], files: 0 }; packages.push(current); section = ""; continue; }
+    if (trimmed.startsWith("[")) { section = trimmed.replace(/^\[+\s*|\s*\]+$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
+    const pair = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(trimmed);
+    if (!pair) continue;
+    const depth = tomlDepth(pair[2]!);
+    if (depth > 0) pending = { key: pair[1]!, text: pair[2]!, depth };
+    else value(pair[1]!, pair[2]!);
   }
   const normalise = (name: string) => name.toLowerCase().replace(/[-_.]+/g, "-");
   const locked = packages.filter((item): item is UvPackage & { name: string; version: string } => !!item.name && !!item.version);
+  // name -> versions, and name@version -> how many packages (two indexes can each supply the same version).
   const byName = new Map<string, Array<{ name: string; version: string }>>();
-  for (const item of locked) byName.set(normalise(item.name), [...(byName.get(normalise(item.name)) ?? []), item]);
+  const byId = new Map<string, Array<{ name: string; version: string }>>();
+  for (const item of locked) {
+    for (const [map, key] of [[byName, normalise(item.name)], [byId, `${normalise(item.name)}@${item.version}`]] as const) {
+      const list = map.get(key);
+      if (list) list.push(item); else map.set(key, [item]);
+    }
+  }
   return locked.map(item => {
     const dependsOn = new Map<string, { name: string; version: string }>();
     for (const dep of item.deps) {
-      const candidates = (byName.get(normalise(dep.name)) ?? []).filter(candidate => !dep.version || candidate.version === dep.version);
-      // A bare name is only resolved when exactly one version of that package is locked.
+      // A bare name resolves only when one version of it is locked; a pinned one when that version is locked once.
+      const candidates = (dep.version ? byId.get(`${normalise(dep.name)}@${dep.version}`) : byName.get(normalise(dep.name))) ?? [];
       if (candidates.length === 1) dependsOn.set(`${candidates[0]!.name}@${candidates[0]!.version}`, { name: candidates[0]!.name, version: candidates[0]!.version });
     }
     const local: Component["local"] = item.kind === undefined ? undefined : item.kind === "registry" ? (PYPI_INDEX.test(item.index ?? "") ? undefined : "private-registry") : "workspace";
-    const only = item.files.length === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(item.files[0]!) : null;
+    const only = item.files === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(item.hash ?? "") : null;
     return { ecosystem: "pypi" as const, name: item.name, version: item.version, ...(local ? { local } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
   });
 }

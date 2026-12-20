@@ -174,6 +174,29 @@ describe("uv.lock", () => {
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "requests").hashes).toBeUndefined();   // an sdist and a wheel: no single artifact
   });
+  it("reads valid TOML uv does not write itself: comments, a closing bracket on the last line, keys in any order", () => {
+    const odd = [
+      "[[package]] # the app", 'name = "app"', 'version = "1.0.0"', 'source = { virtual = "." }',
+      'dependencies = [{ version = "2.0.0", name = "lib" }, { name = "lib", version = "1.0.0", marker = "sys_platform == \'x { name = \\"ghost\\" }\'" }]  # two versions',
+      "[package.optional-dependencies]", 'fast = [', '    { name = "speedups" }]', "",
+      "[[package]]", 'name = "lib"', 'version = "1.0.0"', 'source = { registry = "https://pypi\\u002eorg/simple" }', "",
+      "[[package]]", 'name = "lib"', 'version = "2.0.0"', 'source = { registry = "https://pypi.org/simple" }',
+      `wheels = [{ url = "https://files.pythonhosted.org/a.whl", hash = "sha256:${"a".repeat(64)}" }, { url = "https://files.pythonhosted.org/b.whl" }]`, "",
+      "[[package]]", 'name = "speedups"', 'version = "0.1.0"', 'source = { registry = "https://pypi.org/simple" }', "",
+      "[[package]]", 'name = "ghost"', 'version = "9.9.9"', 'source = { registry = "https://pypi.org/simple" }', "",
+    ].join("\n");
+    const components = parseUvLock(odd);
+    expect(components).toHaveLength(5);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["lib@1.0.0", "lib@2.0.0", "speedups@0.1.0"]);   // not ghost, which is only text in a marker
+    expect(components.find(component => component.version === "1.0.0" && component.name === "lib")!.local).toBeUndefined();   // PyPI, written with an escape
+    expect(components.find(component => component.version === "2.0.0")!.hashes).toBeUndefined();   // two wheels, one of them without a hash
+  });
+  it("stays linear with many versions of one package", () => {
+    const many = Array.from({ length: 20000 }, (_, index) => `[[package]]\nname = "p"\nversion = "${index}"\ndependencies = [{ name = "p", version = "${index + 1}" }]\n`).join("\n");
+    const started = Date.now();
+    expect(parseUvLock(many)).toHaveLength(20000);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
   it("is found by name in a folder, and reads nothing from text that is not a lockfile", () => {
     expect(parseUvLock("not toml at all\n[[package]]\nname = \"x\"\n")).toEqual([]);   // no version
     const dir = mkdtempSync(join(tmpdir(), "0-uv-"));
