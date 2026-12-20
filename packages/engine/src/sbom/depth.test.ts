@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLicense, generateSbom, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseYarnLock, sriToHashes } from "./index.js";
+import { classifyLicense, generateSbom, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseYarnLock, sriToHashes } from "./index.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +130,51 @@ describe("poetry.lock", () => {
     expect(find(components, "requests").hashes).toBeUndefined();   // two files: no single artifact
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "urllib3").dependsOn).toEqual([]);
+  });
+});
+
+describe("bun.lock", () => {
+  // As Bun writes it: JSON with trailing commas, a workspace, an alias, a copy nested under its parent, and a git dependency.
+  const lock = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "express": "^4.18.0", "vite": "npm:rolldown-vite@7.1.0", "forked": "github:acme/forked#abc123", }, },
+    "packages/ui": { "name": "@app/ui", "version": "0.1.0", },
+  },
+  "packages": {
+    "@app/ui": ["@app/ui@workspace:packages/ui"],
+    "express": ["express@4.18.2", "", { "dependencies": { "debug": "2.6.9", "@types/node": "*", }, "optionalDependencies": { "fsevents": "^2", }, }, "${LODASH_SRI}"],
+    "debug": ["debug@4.3.4", "", { "dependencies": { "ms": "2.1.2", }, }, "sha512-notbase64,}"],
+    "express/debug": ["debug@2.6.9", "", { "dependencies": { "ms": "2.0.0", }, }, ""],
+    "express/debug/ms": ["ms@2.0.0", "", {}, ""],
+    "ms": ["ms@2.1.2", "", {}, ""],
+    "@types/node": ["@types/node@20.11.0", "https://npm.example.internal/", {}, ""],
+    "vite": ["rolldown-vite@7.1.0", "", {}, ""],
+    "forked": ["forked@github:acme/forked#abc123", {}, "acme-forked-abc123"],
+  },
+}`;
+  it("reads registry packages with their place in the tree, aliases and nested copies", () => {
+    const components = parseBunLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["@types/node@20.11.0", "debug@2.6.9", "debug@4.3.4", "express@4.18.2", "ms@2.0.0", "ms@2.1.2", "rolldown-vite@7.1.0"]);
+    // express's own nested debug (2.6.9), not the top-level one; an optional dependency that is not installed is left out.
+    expect(refsOf(find(components, "express").dependsOn)).toEqual(["@types/node@20.11.0", "debug@2.6.9"]);
+    expect(refsOf(components.find(component => component.version === "2.6.9")!.dependsOn)).toEqual(["ms@2.0.0"]);
+    expect(refsOf(components.find(component => component.version === "4.3.4")!.dependsOn)).toEqual(["ms@2.1.2"]);
+  });
+  it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
+    const components = parseBunLock(lock);
+    expect(find(components, "express").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "@types/node").local).toBe("private-registry");
+    expect(find(components, "express").local).toBeUndefined();
+    expect(parseBunLock("{ not json")).toEqual([]);
+    expect(parseBunLock('{ "lockfileVersion": 1, }')).toEqual([]);
+  });
+  it("is found by name in a folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-bun-"));
+    try {
+      writeFileSync(join(dir, "bun.lock"), lock);
+      expect(generateSbom(dir, { toolVersion: "0" }).lockfiles).toEqual([{ path: "bun.lock", label: "Bun", components: 7 }]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

@@ -137,6 +137,86 @@ export function parseNpmLock(source: string): Component[] {
   return found;
 }
 
+/** bun.lock is JSON with trailing commas: drop a comma that is followed only by whitespace and `}` or `]`, outside strings. */
+function withoutTrailingCommas(source: string): string {
+  let out = "";
+  let inString = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]!;
+    if (inString) {
+      out += char;
+      if (char === "\\") { out += source[index + 1] ?? ""; index += 1; } else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') { inString = true; out += char; continue; }
+    if (char === ",") {
+      let next = index + 1;
+      while (next < source.length && /\s/.test(source[next]!)) next += 1;
+      if (source[next] === "}" || source[next] === "]") continue;
+    }
+    out += char;
+  }
+  return out;
+}
+/** The package names in a bun.lock key (`a`, `parent/child`, `@scope/a/@scope/b`): a scoped name keeps its slash. */
+function bunKeyNames(key: string): string[] {
+  const names: string[] = [];
+  const parts = key.split("/");
+  for (let index = 0; index < parts.length; index += 1) names.push(parts[index]!.startsWith("@") && index + 1 < parts.length ? `${parts[index]}/${parts[++index]}` : parts[index]!);
+  return names;
+}
+/**
+ * bun.lock (Bun 1.2 and later, text): `packages` maps a key to `[ "name@version", registry, { dependencies }, integrity ]`.
+ * A key names the package's place in the install tree (`parent/child` for a copy nested under `parent`), so a dependency
+ * is looked up from the package's own place outwards, as Node resolves it. An alias key installs the package its entry
+ * names. Workspace, git, file and tarball entries have no registry version and are skipped; a registry other than npm's
+ * marks the package `private-registry`. The binary `bun.lockb` is not read.
+ */
+export function parseBunLock(source: string): Component[] {
+  let lock: unknown;
+  try { lock = JSON.parse(withoutTrailingCommas(source)); } catch { return []; }
+  if (!isObject(lock) || !isObject(lock.packages)) return [];
+  const packages = lock.packages;
+  const identityOf = (key: string): { name: string; version: string } | undefined => {
+    const entry = packages[key];
+    if (!Array.isArray(entry) || typeof entry[0] !== "string") return undefined;
+    const at = entry[0].lastIndexOf("@");
+    const version = at > 0 ? entry[0].slice(at + 1) : "";
+    return /^\d/.test(version) ? { name: entry[0].slice(0, at), version } : undefined;
+  };
+  const resolve = (key: string, dep: string): { name: string; version: string } | undefined => {
+    const names = bunKeyNames(key);
+    for (let depth = names.length; depth >= 0; depth -= 1) {
+      const target = [...names.slice(0, depth), dep].join("/");
+      if (target in packages) return identityOf(target);
+    }
+    return undefined;
+  };
+  const found = new Map<string, Component>();
+  for (const [key, entry] of Object.entries(packages)) {
+    const identity = identityOf(key);
+    if (!identity || !Array.isArray(entry)) continue;
+    const id = `${identity.name}@${identity.version}`;
+    const info = isObject(entry[2]) ? entry[2] : {};
+    const dependsOn = new Map<string, { name: string; version: string }>();
+    for (const field of ["dependencies", "optionalDependencies"]) {
+      if (!isObject(info[field])) continue;
+      for (const dep of Object.keys(info[field] as object)) { const target = resolve(key, dep); if (target) dependsOn.set(`${target.name}@${target.version}`, target); }
+    }
+    const previous = found.get(id);
+    if (previous) {
+      // The same version installed at two places in the tree: one component, with the edges of both.
+      for (const target of dependsOn.values()) if (!previous.dependsOn!.some(other => other.name === target.name && other.version === target.version)) previous.dependsOn!.push(target);
+      continue;
+    }
+    const registry = text(entry[1]);
+    const local = registry && !isPublicUrl(registry, NPM_HOSTS) ? "private-registry" as const : undefined;
+    const hashes = sriToHashes(entry[3]);
+    found.set(id, { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [...dependsOn.values()] });
+  }
+  return [...found.values()];
+}
+
 /** `name@1.2.3`, `@scope/name@1.2.3(peer@2)`, `/name@1.2.3`, or the older `/name/1.2.3`. */
 function pnpmKey(raw: string): { name: string; version: string } | undefined {
   let key = cutAt(raw.replace(/^\//, ""), "(");
@@ -546,6 +626,7 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "npm-shrinkwrap.json", label: "npm", parse: parseNpmLock },
   { file: "pnpm-lock.yaml", label: "pnpm", parse: parsePnpmLock },
   { file: "yarn.lock", label: "yarn", parse: parseYarnLock },
+  { file: "bun.lock", label: "Bun", parse: parseBunLock },
   { file: "Cargo.lock", label: "Cargo", parse: parseCargoLock },
   { file: "go.mod", label: "Go", parse: parseGoMod },
   { file: "poetry.lock", label: "Poetry", parse: parsePoetryLock },
