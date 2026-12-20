@@ -82,10 +82,13 @@ describe("launcher analysis", () => {
     ["go run github.com/acme/mcp/cmd/server@latest", "go run"], ["go run -tags x github.com/acme/mcp@main", "go run"],
     ["docker container run -i acme/x", "docker run"], ["docker --context remote run -i acme/x", "docker run"], ["podman container run acme/x:latest", "podman run"],
     ["pnpm --silent dlx some-mcp", "pnpm dlx"], ["yarn --cwd sub dlx some-mcp", "yarn dlx"],
+    ["dnx dotnetsay -- --version 1.2.3", "dnx"], ["go run -buildmode exe example.com/cmd@latest", "go run"], ["go run --tags demo example.com/cmd@latest", "go run"],
+    ["go run example.com/cmd@abcdef123456", "go run"], ["podman --storage-driver vfs run busybox", "podman run"], ["pnpm --package renovate dlx renovate-config-validator", "pnpm dlx"],
   ])("flags %s", (command, launcher) => { expect(launcherIssues(command).map(item => item.launcher)).toEqual([launcher]); });
   it.each([
     "dnx Some.Mcp.Server@1.2.3 --yes", "dnx Some.Mcp.Server --version 1.2.3 --yes", "go run github.com/acme/mcp@v1.2.3", "go run github.com/acme/mcp@v0.0.0-20240101000000-abcdef123456",
-    "go run github.com/acme/mcp@abcdef1234567890", "go run ./cmd/server", "go run main.go", "docker container run acme/x@sha256:" + "a".repeat(64), "docker container ls run", "pnpm --silent dlx some-mcp@1.2.3",
+    "dnx dotnetsay@[2.1.0]", "go run ./hello@world.go", "go run ./cmd/server", "pnpm --package=typescript@5.8.3 dlx tsc",
+    "docker container run --quiet busybox@sha256:" + "b".repeat(64) + " echo hi", "go run main.go", "docker container run acme/x@sha256:" + "a".repeat(64), "docker container ls run", "pnpm --silent dlx some-mcp@1.2.3",
   ])("does not flag %s", command => { expect(launcherIssues(command)).toEqual([]); });
 });
 
