@@ -51,22 +51,38 @@ export class PostgresChangeFeed {
   /** True while the listening connection is up. */
   listening(): boolean { return this.#client !== undefined; }
 
+  #detach: (() => void) | undefined;
+
   #listen(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     this.#connecting ??= (async () => {
       let client: PoolClient | undefined;
+      let detach: (() => void) | undefined;
       try {
         client = await this.#pool.connect();
-        client.on("notification", message => { if (message.channel === this.#channel) this.#receive(message.payload); });
-        client.on("error", error => this.#lost(client!, error));
-        client.on("end", () => this.#lost(client!, new Error("The change feed connection ended.")));
-        await client.query(`LISTEN ${this.#channel}`);
-        if (this.#closed) { client.release(true); return; }
-        this.#client = client;
+        const active = client;
+        const onNotification = (message: { channel?: string; payload?: string }) => {
+          if (message.channel === this.#channel) this.#receive(message.payload);
+        };
+        const onError = (error: unknown) => this.#lost(active, error);
+        const onEnd = () => this.#lost(active, new Error("The change feed connection ended."));
+        detach = () => {
+          active.removeListener("notification", onNotification);
+          active.removeListener("error", onError);
+          active.removeListener("end", onEnd);
+        };
+        active.on("notification", onNotification);
+        active.on("error", onError);
+        active.on("end", onEnd);
+        await active.query(`LISTEN ${this.#channel}`);
+        if (this.#closed) { detach(); active.release(true); return; }
+        this.#client = active;
+        this.#detach = detach;
         // Notices sent while this replica was not listening are gone: tell receivers to read again.
         if (this.#listened) this.#deliver({ kind: "all", id: "*" });
         this.#listened = true;
       } catch (error) {
+        detach?.();
         client?.release(true);
         this.#onError?.(error);
         this.#retry();
@@ -78,6 +94,9 @@ export class PostgresChangeFeed {
   #lost(client: PoolClient, error: unknown): void {
     if (this.#client !== client) return;
     this.#client = undefined;
+    const detach = this.#detach;
+    this.#detach = undefined;
+    detach?.();
     try { client.release(true); } catch { /* already released */ }
     if (this.#closed) return;
     this.#onError?.(error);
@@ -125,9 +144,12 @@ export class PostgresChangeFeed {
     this.#timer = undefined;
     await this.#connecting;
     const client = this.#client;
+    const detach = this.#detach;
     this.#client = undefined;
+    this.#detach = undefined;
     this.#listeners.clear();
     if (client) {
+      detach?.();
       await client.query(`UNLISTEN ${this.#channel}`).catch(() => undefined);
       client.release();
     }
