@@ -41,10 +41,13 @@ function write(store: Store, homeDir?: string) {
   try { writeFileSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
   try { renameSync(temp, file); store.revision = next.revision; if (process.platform !== "win32") { const parent = openSync(directory, "r"); try { fsyncSync(parent); } finally { closeSync(parent); } } } finally { if (existsSync(temp)) unlinkSync(temp); }
 }
+const LOCK_WAIT_MS = 65_000;
 async function locked<T>(homeDir: string | undefined, operation: (store: Store) => Promise<T>): Promise<T> {
   const { directory, lock } = paths(homeDir); mkdirSync(directory, { recursive: true, mode: 0o700 }); checkPrivate(directory, true);
   let fd: number | undefined;
-  const deadline = Date.now() + 5000;
+  // The holder may be refreshing tokens: up to two requests of 30 seconds each run under this lock (chatgpt-plan-auth.ts).
+  // A waiter that gave up sooner failed a caller whose refresh was simply slow, so it waits out the longest refresh.
+  const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try { fd = openSync(lock, "wx", 0o600); writeFileSync(fd, String(process.pid)); break; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline) throw new Error("ChatGPT connection storage is busy. Close other connection operations and retry; an interrupted operation may require removing its stale lock."); await new Promise(resolve => setTimeout(resolve, 25)); }
