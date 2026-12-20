@@ -191,6 +191,31 @@ describe("uv.lock", () => {
     expect(components.find(component => component.version === "1.0.0" && component.name === "lib")!.local).toBeUndefined();   // PyPI, written with an escape
     expect(components.find(component => component.version === "2.0.0")!.hashes).toBeUndefined();   // two wheels, one of them without a hash
   });
+  it("reads multi-line strings, quoted keys and headers, and decodes an escaped backslash as one", () => {
+    const quoted = [
+      '[[ "package" ]]', '"name" = "app"', 'version = "1.0.0"', 'source = { virtual = "." }',
+      "dependencies = [",
+      '    { name = "lib", marker = """',
+      "sys_platform == 'linux' and ]] [[package]] }\\",
+      '""" },',
+      '    { "name" = "other" },',
+      "]",
+      '[package . "optional-dependencies"]', 'fast = [{ name = "speedups" }]', "",
+      "[[package]]", 'name = "lib"', 'version = "1.0.0"', 'source = { registry = "https://pypi.org/simple\\\\U0000002F" }', "",
+      "[[package]]", 'name = "other"', 'version = "2.0.0"', "",
+      "[[package]]", 'name = "speedups"', 'version = "0.1.0"', "",
+    ].join("\n");
+    const components = parseUvLock(quoted);
+    expect(components.map(component => component.name).sort()).toEqual(["app", "lib", "other", "speedups"]);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["lib@1.0.0", "other@2.0.0", "speedups@0.1.0"]);
+    expect(find(components, "lib").local).toBe("private-registry");   // the index URL ends in a literal backslash-U, not "/"
+  });
+  it("reads a long section header in linear time", () => {
+    const header = `[[package]]\nname = "a"\nversion = "1"\n[package.metadata."a${" ".repeat(200000)}b"]\n[[package]]\nname = "b"\nversion = "2"\n`;
+    const started = Date.now();
+    expect(parseUvLock(header)).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
   it("stays linear with many versions of one package", () => {
     const many = Array.from({ length: 40000 }, (_, index) => `[[package]]\nname = "p"\nversion = "${index}"\ndependencies = [{ name = "p", version = "${index + 1}" }]\n`).join("\n");
     const started = Date.now();
