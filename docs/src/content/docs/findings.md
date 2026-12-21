@@ -6,16 +6,20 @@ tableOfContents:
   maxHeadingLevel: 2
 ---
 
-Findings pair a security issue with evidence from a thread, scan or Sentinel. They cover code, dependencies and SBOMs, AI apps and agents, infrastructure, CI configuration and built artifacts. Duplicates share a fingerprint, so a decision applies to every occurrence.
+Use **Findings** to review evidence from threads, scans and Sentinels. Findings cover code, dependencies and SBOMs, AI apps and agents, infrastructure, CI configuration and built artifacts. Duplicate findings share a fingerprint and a triage decision.
 
 ## Review findings in the app
 
-1. **Find an issue.** Open **Findings**. Switch between list and board views, choose **All**, **Needs review** or **Closed**, and search or filter by severity and status.
-2. **Read the evidence.** Open a finding to see its evidence, severity, triage state and source thread. **Code location** shows the stored `path:line` and suggested replacement without opening the file. Share a specific finding using its stable URL at `/findings/<fingerprint>`.
-3. **Triage or hand off.** Choose **Accept** or **Dismiss**, optionally add a note, or use **Undo** to reset. While a finding needs review, its available destinations are **Done**, **Cancelled** and **Accepted**. Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. **Terminal command** shows the CLI equivalent, and **Re-verify** opens a new verification thread without changing status.
-4. **Review or share the result.** The **Fix** section shows the branch recorded by `0security findings fix`, pull request, draft state, local `--test` results and the diff when the branch is local. **Refresh CI** updates **Code-host CI** when the host reports a status. Export JSON, Markdown, HTML, SARIF or PDF from the finding or the list’s **More actions**. Select multiple findings to change status, dismiss, export or add them to a thread together.
+1. **Find an issue.** Open **Findings** and switch between list and board views. Choose **All**, **Needs review** or **Closed**. Search or filter by severity and status.
+2. **Read the evidence.** Open a finding to see its evidence, severity, triage state and source thread. Use **Code location** to read the stored `path:line` and suggested replacement without opening the file. To share the finding, use its stable URL at `/findings/<fingerprint>`.
+3. **Triage the finding.** Choose **Accept** or **Dismiss** and add a note if needed. Use **Undo** to reset. While a finding needs review, you can move it to **Done**, **Cancelled** or **Accepted**.
+4. **Hand it off.** Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. Find the CLI equivalent under **Terminal command**. **Re-verify** starts a new verification thread and keeps the current status.
+5. **Review the fix.** In **Fix**, check the branch recorded by `0security findings fix`, pull request, draft state and local `--test` results. You can see the diff if the branch is local. Use **Refresh CI** to update **Code-host CI** when the host reports a status.
+6. **Export or act in bulk.** Export JSON, Markdown, HTML, SARIF or PDF from the finding or the list’s **More actions** menu. Select multiple findings to change status, dismiss, export or add them to a thread together.
 
 ## List and inspect findings
+
+List findings from the local database, filter by severity and triage, or open one by ID.
 
 ```bash
 0security findings
@@ -23,7 +27,7 @@ Findings pair a security issue with evidence from a thread, scan or Sentinel. Th
 0security findings show 3f2a
 ```
 
-`findings` is `findings list`. It reads the local database and groups duplicates; `--all` shows raw rows. An ID can be a unique prefix. `--db-path <file>` reads another database.
+Use `findings` as shorthand for `findings list`. Add `--all` to see individual rows or `--db-path <file>` to read another database. You can use a unique ID prefix.
 
 | Filter | Values |
 |---|---|
@@ -34,7 +38,7 @@ Findings pair a security issue with evidence from a thread, scan or Sentinel. Th
 | `--scope` | `in`, `out` or `all` (default) |
 | `--limit <n>` | Default 50 |
 
-`--scan <scan or thread id>` lists one scan, merging its batch threads, like `findings export --scan`. Its header line gives the scan totals; filters narrow only the entries below it.
+To list one scan and merge its batch threads, use `--scan <scan or thread id>`. You can use the same option with `findings export --scan`. Filters narrow the entries below the header. The header still shows totals for the entire scan.
 
 ## Rank findings by what matters to you
 
@@ -109,14 +113,16 @@ A finding a model rejected is kept, not deleted: the scan marks it `false-positi
 
 ### Accept a risk
 
-An accepted risk needs a reason and an expiry.
+When you accept a risk, give a reason and an expiry. List expiring risks to see what needs review soon.
 
 ```bash
 0security findings update 3f2a --status accepted --reason "Fix scheduled, SEC-142" --expires 90d --approver "security lead"
 0security findings list --expiring 30
 ```
 
-`--expires` takes a date (`2026-12-31`) or days (`90d`). After it passes, the finding is open again in lists, exports and the next scan. The approver is a label you type; 0 does not check it against a login. Every change goes to the audit log. JSON, Markdown and `findings evidence` carry reason, expiry and approver; SARIF adds a `suppressions` entry so code scanning hides the result while the acceptance lasts.
+- Give `--expires` a date (`2026-12-31`) or a duration (`90d`). The finding reopens in lists, exports and the next scan after it expires.
+- Enter an approver label. 0 does not check it against a login. Every change goes to the audit log.
+- Check JSON, Markdown or `findings evidence` for the reason, expiry and approver. SARIF adds a `suppressions` entry to hide the result in code scanning while the acceptance lasts.
 
 ## Verified and Not verified
 
@@ -616,14 +622,20 @@ Each scan, fix and verify run records cost, duration and counts on your machine.
 
 ## Export and share
 
+Export selected findings to SARIF or export a scan to Markdown.
+
 ```bash
 0security findings list 3f2a 91bc --format sarif -o findings.sarif
 0security findings export --scan <scan id> --format md -o report.md
 ```
 
-Without `-o` the report goes to stdout. `findings export` writes JSON, Markdown, SARIF, HTML, PDF, DefectDojo (`--format defectdojo`) and a review folder (`--format sheet`). The app exports the first five. Bring a report back with `0security findings list --import ./report.json --db-path <db>`; imported findings are discovered and unverified.
+- **Output.** Omit `-o` to print the report to stdout.
+- **Formats.** Export JSON, Markdown, SARIF, HTML or PDF from the CLI or app. With `findings export`, you can also export DefectDojo (`--format defectdojo`) or a review folder (`--format sheet`).
+- **Import.** Bring a report back with `0security findings list --import ./report.json --db-path <db>`. Imported findings are discovered and unverified.
 
-A full report carries evidence, proof-of-concept steps and descriptions that can quote source code or secrets. Check it before you share it.
+:::caution[Check reports before sharing]
+A full report includes evidence, proof-of-concept steps and descriptions that can quote source code or secrets.
+:::
 
 Mirror findings into GitHub issues, or into the Security tab:
 

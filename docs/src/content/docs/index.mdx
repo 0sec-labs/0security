@@ -14,7 +14,7 @@ head:
 
 import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/components";
 
-[Install 0security](#install), then [open the console](#try-the-console).
+[Install 0security](#install) and [open the local console](#try-the-console). Choose a workspace for your first task.
 
 <div class="quickstart-paths">
 <CardGrid>
@@ -38,16 +38,16 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    **Requires Node.js 24+ with npm.** Run the installer’s printed `export PATH=...` line.
+    Run the `export PATH=...` line printed by the installer. You need Node.js 24 or newer with npm.
 
-    Foxguard is optional and ships for Apple Silicon macOS and x64 or ARM64 Linux. [Installer details](/self-hosting/#verify-a-release).
+    Foxguard is optional. The installer includes it on Apple Silicon macOS and x64 or ARM64 Linux. [Installer details](/self-hosting/#verify-a-release).
   </TabItem>
   <TabItem label="npm">
     ```bash
     npm install -g 0security
     ```
 
-    Requires Node.js 24+. Until npm publishing is enabled, use the install script or Docker.
+    Use the install script or Docker until npm publishing is enabled. The npm package requires Node.js 24 or newer.
   </TabItem>
   <TabItem label="Docker">
     ```bash
@@ -64,17 +64,19 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     node packages/cli/dist/index.js web
     ```
 
-    Requires Node.js 24+ and pnpm. See [Foxguard setup](/self-hosting/#verify-a-release) for source builds.
+    Use Node.js 24 or newer and pnpm. See [Foxguard setup](/self-hosting/#verify-a-release) for source builds.
   </TabItem>
 </Tabs>
 
 ## Try the console
 
+Open the console from your terminal.
+
 ```bash
 0security
 ```
 
-Choose a workspace from the top left.
+Use the workspace switcher in the top-left corner.
 
 - **Compare answers.** Open **AI Testing → Evaluations → View example**. Turn on **Changed verdicts only**. [Try it from the CLI](/ai-testing/).
 - **Review code.** Connect a [model](/models/), then choose **Code Security → New chat**. Pick a folder and ask for a review. Check **Findings** for evidence.

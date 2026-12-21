@@ -1,19 +1,25 @@
 ---
 title: What 0security can do
-description: Find the right 0security workspace or tool for your next check.
+description: Compare AI outputs, inspect model files, and review code in the 0security console.
 ---
 
-Open the console with `0security`. The workspace switcher at the top left returns you to the last view you used in each workspace.
+Open the console from your terminal.
+
+```sh
+0security
+```
+
+Use the workspace switcher in the top-left corner. Each workspace remembers your last view.
 
 ## AI Testing
 
 - **Choose a model.** Compare [models](/redteam-providers/) on the same [test cases](/prompt-evals/). Include normal questions and requests the model should decline. Inspect failures behind each score.
 - **Check a prompt or retrieval change.** Compare [prompt variants](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) on a fixed dataset. Measure quality and response time, and [use a baseline](/prompt-evals/#regression-gate-against-a-baseline) to catch regressions.
-- **Choose a version to ship.** In **Prompt optimization**, compare answers and check regressions before you [promote a version](/prompts/).
+- **Choose a version to ship.** Open **Prompt optimization**. Compare answers and check regressions before you [promote a version](/prompts/).
 
 ### Bring your own tests and data
 
-Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Teams with OpenTelemetry can opt in to [grading production traces](/production-traces/). Check what data goes to the judge before using real conversations.
+Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Teams with OpenTelemetry can opt in to [grading production traces](/production-traces/). Before you use real conversations, check what data goes to the judge.
 
 Run prompt comparisons with `0security redteam evals`, red-team configurations with `0security redteam run`, and paired agent suites with `0security eval`. For test code, see [Python and pytest](/python/), the [Node.js API](/programmatic-api/) and [Vitest, Jest and Chai matchers](/test-matchers/).
 
@@ -45,7 +51,7 @@ For compiled programs without source, [0verse](https://github.com/0sec-labs/0sec
 - **Cryptography** reads a Foxguard `cbom.cdx.json` from the project root.
 - **Local file** opens a CycloneDX JSON file up to 20 MB in browser memory. Close the file to return to the project inventory.
 
-After generating a report, refresh and check its source and modification date. The inventory is unavailable if its input files are missing.
+After you generate a report, refresh the inventory. Check the report’s source and modification date. If the inventory is unavailable, check that its input files exist.
 
 ## From review to release
 
@@ -55,9 +61,15 @@ After generating a report, refresh and check its source and modification date. T
 
 ## Run and extend 0security
 
-- **Set up.** Choose [models](/models/), [configure approvals](/configuration/) and review [data flow](/data-flow/). Check your setup with `0security config doctor`.
+- **Set up.** Choose [models](/models/), [configure approvals](/configuration/) and review [data flow](/data-flow/).
 - **Deploy.** See [Computers](/computers/), [server mode](/server-mode/) and [self-hosting](/self-hosting/).
 - **Customize.** Add [skills](/skills/) and [extensions](/extensions/), or look up commands and flags in the [CLI reference](/commands/).
+
+Check your setup from the terminal.
+
+```sh
+0security config doctor
+```
 
 ## Enterprise features
 

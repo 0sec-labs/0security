@@ -7,16 +7,28 @@ A registered computer runs work where its Threads and files live.
 
 ## Deploy a worker
 
+Use a Linux host with `sudo`. The first deployment installs Node 24 and a C compiler. If you’re deploying from a source checkout, run `pnpm run build:bundle` or point `ZERO_WORKER_ASSETS` at a folder containing `dist/0.js`.
+
+Connect over SSH with key authentication, or create a Lima VM.
+
 ```bash
 0security computers add --ssh user@host        # any Linux SSH host with key auth
 0security computers add --lima zero-worker     # a Lima VM
+```
+
+List your computers to find the worker ID.
+
+```bash
 0security computers list
+```
+
+Use the ID to reconnect, stop, or remove a worker.
+
+```bash
 0security computers repair <id>                # reconnect the tunnel
 0security computers stop <id>                  # files and registration stay
 0security computers remove <id>                # remote files stay
 ```
-
-The worker needs Linux and `sudo`. The first deployment installs Node 24 and a C compiler. When deploying from a source checkout, run `pnpm run build:bundle` or point `ZERO_WORKER_ASSETS` at a folder containing `dist/0.js`.
 
 - `--target-git <url>` clones an HTTPS repository in place of the bundled demo target.
 - `--ssh-config <path>` uses an OpenSSH configuration file, such as a Lima instance’s `ssh.config`.
@@ -25,23 +37,27 @@ The worker needs Linux and `sudo`. The first deployment installs Node 24 and a C
 See all [worker flags](/commands/#computers).
 
 :::caution[SSH trust and credentials]
-0 refuses unknown SSH hosts unless you pass `--trust-new-host`. Use `--forward-provider-key` only on hosts you own. It sends your `OPENAI_API_KEY` to the worker.
+Unknown hosts require `--trust-new-host`. Use `--forward-provider-key` only on hosts you own because it sends them your `OPENAI_API_KEY`.
 :::
 
 ## Run a computer by hand
 
 1. Install 0 on the server and [connect a model](/models/).
 2. Set `ZERO_REMOTE_ENGINE_TOKEN` on both machines to the same secret. Use 32 to 4096 non-whitespace characters and keep it separate from the browser control token.
-3. Start the listener on the server, then open the SSH tunnel from the client.
+
+Start the listener on the server. Keep it on loopback. 0 only accepts plain HTTP on loopback.
 
 ```bash
 0security --host 127.0.0.1 --port 48123 --no-open \
   --engine-token-env ZERO_REMOTE_ENGINE_TOKEN \
   --engine-workspace /srv/repos/app
-ssh -N -L 48124:127.0.0.1:48123 user@server
 ```
 
-Keep the listener on loopback. 0 allows plain HTTP only on loopback.
+Open the SSH tunnel from your client.
+
+```bash
+ssh -N -L 48124:127.0.0.1:48123 user@server
+```
 
 | Server option | Meaning |
 | --- | --- |
@@ -54,7 +70,7 @@ Clients can only lower limits; they cannot replace the server's workspace, provi
 
 ## Register the computer
 
-Create `~/.0/engines.json`, or pass `--engines-config <path>`:
+Save your computer’s connection in `~/.0/engines.json` or pass `--engines-config <path>` to use a different file.
 
 ```json
 {
@@ -80,8 +96,15 @@ Pick the remote host and the local model source (only `chatgpt-codex`; you must 
 
 ## Use it from the CLI
 
+List the threads on a registered engine.
+
 ```bash
 0security threads list --engine staging --engines-config /abs/engines.json --format json
+```
+
+To call the remote API directly, pass the engine URL and token variable.
+
+```bash
 0security api <path> --method POST --data @body.json --engine-url http://127.0.0.1:48124 --engine-token-env ZERO_REMOTE_ENGINE_TOKEN
 ```
 
@@ -89,11 +112,13 @@ Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSO
 
 ### Continue the same work
 
+Send a message to a live thread.
+
 ```bash
 0security threads send <session-id> "Summarize the retained evidence" --engine staging
 ```
 
-`send` attaches to a live Thread, not an archived one. A pending decision returns exit status 2 and stays pending in the browser.
+Archived threads can’t receive messages. If a decision is pending, the command exits with status 2 and leaves the decision pending in the browser.
 
 ## Hosted sandboxes (opt-in)
 

@@ -9,15 +9,15 @@ description: Test a prompt offline, compare runs and use Auto-improve to find ch
 | See which cases changed across runs | `0 compare previous latest` |
 | Generate and verify prompt alternatives | `0 improve` |
 
-Defaults to `evaluation.yaml`. Override with `--config`.
+Use `--config` to select a file other than `evaluation.yaml`.
 
 :::note[Older CLI releases]
-Use `0security redteam evals` for offline tests. To use the commands below, follow the Source tab in [Install](/#install) and substitute `node /absolute/path/to/0security/packages/cli/dist/index.js` for `0`.
+If `0 test` is missing, use `0security redteam evals --config evaluation.yaml` with the same offline flags. For the newer CLI, use the Source tab in [Install](/#install) and replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
 :::
 
 ## Run a test offline
 
-Use a checkout of the [repository](https://github.com/0sec-labs/0security). The example needs no API key.
+From your [repository](https://github.com/0sec-labs/0security) checkout, grade the supplied support replies. You don’t need an API key.
 
 1. **Test the candidate.** Both recorded replies should pass.
 
@@ -32,7 +32,7 @@ Use a checkout of the [repository](https://github.com/0sec-labs/0security). The 
    0 test --model-outputs replies/comparison.json --no-history
    ```
 
-Use the candidate-only command in CI and refresh recordings after application changes.
+In CI, run the candidate-only check. Record new replies when your application changes.
 
 <details class="docs-agent-prompt" id="offline-agent-prompt">
 <summary>Agent prompt for the offline example</summary>
@@ -44,8 +44,10 @@ Follow the two commands in https://docs.0.security/ai-testing/#run-a-test-offlin
 Report both exit codes, the pass counts, and which reply differs. The candidate should pass
 both replies. The comparison should pass 3 of 4 and exit 1.
 
-Use only the supplied recorded replies. Do not install software, use credentials, call a live
-model, or edit files. If the checkout or the 0 test command is missing, tell me what is missing.
+Use only the supplied recorded replies. Keep the source files unchanged and use --results to
+write each report to a separate temporary file outside the checkout. Do not install software,
+use credentials, or call a live model. If the checkout or the 0 test command is missing, tell me
+what is missing.
 ```
 
 </details>
@@ -74,13 +76,13 @@ Live requests may incur charges.
 0 test --prompt candidate.txt --results candidate.json
 ```
 
-Compare the results with your baseline and check the replies that changed. For repeated tests with the same prompt and target IDs, use `0 compare previous latest` to inspect regressions. Auto-improve leaves the original prompt unchanged.
+Compare the results with your baseline and check the replies that changed. Run `0 compare previous latest` to find regressions between runs with the same prompt and target IDs. Auto-improve leaves the original prompt unchanged.
 
 ## Test your own application
 
-- **Choose cases.** Start with real failures from [production traces](/production-traces/) and ordinary tasks that already work. Give each case a stable ID.
-- **Define success.** Use [checks](/prompt-evals/#assertions) for behavior your application depends on, such as a valid tool call or a correct label.
-- **Set constraints.** Add `--min-savings 30` to `0 improve` to require 30% lower target inference cost. Missing prices make the savings decision inconclusive.
-- **Verify a change.** Run [the candidate in CI](/prompt-evals/#run-it-in-ci) and keep a separate set of unseen cases for a final check.
+1. Give each test case a stable ID. Include known failures from [production traces](/production-traces/) and common tasks that already work.
+2. Add [checks](/prompt-evals/#assertions) for behavior your app depends on, such as a valid tool call or the correct label.
+3. Add `--min-savings 30` to `0 improve` if you require 30% lower target inference cost. Without prices, the savings check is inconclusive.
+4. Run [the candidate in CI](/prompt-evals/#run-it-in-ci). Keep a separate set of unseen cases for the final check.
 
 See the [evaluation reference](/prompt-evals/) for configuration, [Auto-improve](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) for selection rules and [Python](/python/) for pytest integration.

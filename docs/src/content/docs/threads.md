@@ -3,15 +3,17 @@ title: Chats
 description: Run a job in the browser app, from the terminal or headless.
 ---
 
-Start a chat to ask the agent to review a change or investigate a finding. The CLI calls a saved conversation a thread.
+Use a chat to work through a code review or finding. In the CLI, a saved chat is a thread.
 
 ## Start the app
+
+Run this command to open the local app in your browser. You don’t need an account.
 
 ```bash
 0
 ```
 
-Starts the app locally and opens it. No account needed. Flags: `--port` (default `48123`, `0` picks a free port), `--host` (default `127.0.0.1`), `--no-open`, `--db-path`, `--ready-json`. See [Commands](/commands/).
+The app listens on `127.0.0.1:48123` by default. Pass `--port 0` to use a free port or `--no-open` to skip opening the browser. For `--host`, `--db-path`, and `--ready-json`, see [Commands](/commands/).
 
 ## Run a thread
 
@@ -35,7 +37,7 @@ A thread runs shell commands as your user in the chosen folder; an optional sand
 
 ### Saved threads
 
-Use **Search anything** (⌘K or Ctrl+K) to find a conversation. A saved link at `/chats/saved/<id>` opens the live session if available. Otherwise, send a message to resume the saved conversation.
+Find a chat with **Search anything** (⌘K or Ctrl+K). Its saved link at `/chats/saved/<id>` opens any live session. If the session has ended, send a message to resume the chat.
 
 Set idle archiving under **Settings → Conversations**. Choose off, 7, 14, 30 or 90 days. Projects can lower the following helper limits.
 

@@ -3,7 +3,7 @@ title: Evaluations
 description: Compare prompts and models on the same cases, check recorded replies offline and catch quality regressions in CI.
 ---
 
-Evaluate prompts and models against the same test cases. [Start with the AI Testing walkthrough](/ai-testing/), or choose a task below.
+[Run your first evaluation](/ai-testing/) or choose a command for your task.
 
 - **Grade replies** with `0 test`.
 - **Compare saved runs** with `0 compare previous latest`.
@@ -15,15 +15,15 @@ Keep using `0security redteam evals --config redteam.yaml`, or pass `--config re
 
 ## Compare two prompts offline
 
-From [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout, grade four recorded replies across two prompts and two tickets. You need the CLI only.
+Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. Use the CLI to grade the supplied replies.
 
 ```bash
 0 test --config evaluation.yaml --model-outputs replies/comparison.json --no-history
 ```
 
-Expect **3 of 4 replies to pass** and exit code **1**. Both prompts handle the duplicate charge. Only the candidate routes the password reset to `access`. The baseline uses `billing`, which passes the shared queue check but fails the ticket-specific check.
+Expect **3 of 4 replies to pass** and exit code **1**. Both prompts handle the duplicate charge. The baseline sends the password reset to `billing`. That queue passes the shared check, but this ticket requires `access`.
 
-For CI, test the candidate alone and require a reply for every ticket.
+In CI, grade only the candidate and require a reply for each ticket.
 
 ```bash
 0 test --config evaluation.yaml \
@@ -31,15 +31,15 @@ For CI, test the candidate alone and require a reply for every ticket.
   --require-complete --no-history
 ```
 
-Both tickets pass and the command exits **0**. After editing a prompt, refresh the [recorded replies](#grading-recorded-replies-offline) or run against a live target.
+Expect both replies to pass and exit code **0**. After changing a prompt, refresh the [recorded replies](#grading-recorded-replies-offline) or test a live target.
 
 [Agent prompt for the offline example](/ai-testing/#offline-agent-prompt)
 
 ## Test your application
 
-- Turn a real failure into a [test case](#datasets) and choose [checks](#assertions) for correctness, format, latency or cost.
-- Run in [Python with pytest](/python/) or [Node.js](/programmatic-api/), or use the CLI below.
-- [Compare against a known good run](#regression-gate-against-a-baseline) in CI. Use [production traces](/production-traces/) to find cases your suite missed.
+1. Turn a real failure into a [test case](#datasets). Add [checks](#assertions) for correctness, format, latency or cost.
+2. Run the evaluation from the CLI, [Python with pytest](/python/) or [Node.js](/programmatic-api/).
+3. In CI, [compare against a known good run](#regression-gate-against-a-baseline). Use [production traces](/production-traces/) to find gaps in your test cases.
 
 ## Write the evals
 
@@ -1274,9 +1274,13 @@ Both run after the other filters, in that order. A shard or range with no case l
 
 ## Grading recorded replies offline
 
-Try the [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) to compare two prompts with shared cases and checks. For CI, select the candidate prompt and add `--require-complete` to fail if any selected reply is missing. By default, the CLI warns and skips missing replies.
+Use `--model-outputs <file>` to grade replies from a log, tool or prior run. The [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) uses one set of cases and checks for two prompts.
 
-`--model-outputs <file>` grades replies you already have, from a log, another tool or an earlier run, against the cases' assertions. No target is called: the config's targets are not used, and the run makes no request unless a model-graded check needs the judge the config names. The file is JSON, read as data only (at most 50 million characters and 2000 entries), in one of three shapes:
+:::tip[Require a reply for each case in CI]
+Select the candidate prompt and add `--require-complete` to fail on missing replies. By default, the CLI warns and skips them.
+:::
+
+The run skips configured targets. It can still call a model judge if an assertion requires one. Use a JSON file with up to 50 million characters and 2,000 entries. The CLI reads the file as data in one of three shapes.
 
 ```json
 ["first recorded reply", { "id": "v2", "output": "second reply", "latencyMs": 850, "costUsd": 0.0004 }]

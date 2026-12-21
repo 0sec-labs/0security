@@ -5,7 +5,9 @@ description: Connect a model provider, choose models per role and control how 0 
 
 ## Connect
 
-Open `0security` and go to **Settings → Models**. Pick a provider, add a key or sign in, then choose a **Default model**.
+1. Open `0security` and go to **Settings → Models**.
+2. Pick a provider and add a key or sign in.
+3. Choose a **Default model**.
 
 In a shell, set your provider’s key and run:
 
@@ -35,10 +37,10 @@ With no model connected, `0security scan` stops before it starts a console. It p
 | GMI Cloud | `GMI_API_KEY` ([details](#gmi-cloud)) |
 | Amazon Bedrock | AWS credential chain, with `ZERO_SELECTED_PROVIDER=bedrock` ([details](#amazon-bedrock)) |
 
-`0security config doctor` lists each provider as `configured`, `bad` or `missing`. `configured` means a key exists, not that it works.
+Run `0security config doctor` to check each provider’s status. `configured` confirms a key is present. Other statuses are `bad` and `missing`. Test the connection separately to verify the key works.
 
 :::caution[Credentials for shared environments]
-On shared machines, in CI, and behind services, use an API key, [Bedrock](#amazon-bedrock), a [gateway](#enterprise-gateway-bedrock-through-litellm), or [Entra ID](#azure-openai-with-entra-id). Consumer subscription logins, including `codex login` and [ChatGPT Codex](#chatgpt-codex), are for individual local use only. Check your provider's terms.
+For teams, CI, and services, use an API key, [Bedrock](#amazon-bedrock), a [gateway](#enterprise-gateway-bedrock-through-litellm), or [Entra ID](#azure-openai-with-entra-id). Reserve `codex login`, [ChatGPT Codex](#chatgpt-codex), and other consumer logins for personal, local use. Check your provider’s terms.
 :::
 
 ## Choose a model
@@ -266,13 +268,28 @@ Pin `ZERO_SELECTED_PROVIDER` and `ZERO_MODEL` as in [Azure OpenAI](#azure-openai
 
 ## Manage connections from a shell
 
+Save the key from an environment variable.
+
 ```bash
 0security models connect openai --key-env MY_OPENAI_KEY
+```
+
+Test the saved connection.
+
+```bash
 0security models connect openai --test
+```
+
+Set your default model.
+
+```bash
 0security models set --provider openai gpt-5.4-mini
 ```
 
-`models connect <provider> --remove --yes` removes a connection, and `0security models list [--provider <id>]` lists the models your connected providers offer. See [models](/commands/#models). Keys never go on the command line.
+- List models from your connected providers with `0security models list [--provider <id>]`.
+- Remove a connection with `models connect <provider> --remove --yes`.
+
+Keep keys in environment variables. See the [models CLI reference](/commands/#models).
 
 ## Where credentials live
 
