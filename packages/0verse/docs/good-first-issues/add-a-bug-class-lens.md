@@ -6,11 +6,12 @@
 ## What
 
 Add a new static **detection lens** — a high-recall hypothesis source over the
-decompiled C. Candidate gaps include **path traversal**, **uninitialized-memory
-use**, and **TOCTOU**. Inspect the existing lens first: signed/unsigned size
-confusion is already covered by `intoverflow_lens`, off-by-one shapes by
-`logic_lens`, and loop-index writes by `loop_oob_lens`. Extend those where
-appropriate instead of registering a duplicate detector.
+decompiled C. Candidate gaps include **path traversal** and
+**uninitialized-memory use**. Inspect the existing lens first: signed/unsigned
+size confusion is already covered by `intoverflow_lens`, off-by-one shapes by
+`logic_lens`, loop-index writes by `loop_oob_lens`, and check-then-use file
+races by `toctou_lens`. Extend those where appropriate instead of registering a
+duplicate detector.
 
 ## Why
 

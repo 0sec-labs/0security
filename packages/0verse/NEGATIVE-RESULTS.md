@@ -48,6 +48,21 @@ the standing negative-results baseline:
   binary oracle for "missing check / off-by-one / auth bypass", so these are
   surfaced as high-value funnel leads and **never** marked confirmed without a PoV.
   An honest, permanent confirmation gap for this class.
+- **The TOCTOU class is hypothesis-only.** The lens flags a path checked by name
+  (access/stat/lstat) and later used by name (open/fopen/chmod/unlink/rename/exec*)
+  on the same operand. Confirming one needs a scheduled race against a swapped
+  path (a symlink flip timed between the two calls), which no generic oracle here
+  performs, so these stay leads and are **never** marked confirmed. Known
+  precision limits: operands are compared textually within one function, so a
+  path variable reassigned between check and use is still flagged, and a
+  check-then-use split across two functions is missed. The lens has no control
+  flow, so a check and a use on branches that never both run are still flagged.
+  A stat/lstat check followed by any descriptor stat
+  (fstat/_fstat) after the use is treated as the race-free idiom without
+  checking that the two results are actually compared, so a lstat → open →
+  fstat that never compares st_dev/st_ino is a missed lead. Win32/NT file APIs
+  are out of scope here; the CWE-59 link-following lens in `windows_variant`
+  covers their double-resolution window.
 - **PE is static-only unless a real Windows worker is configured (#20).** Slice +
   foxguard + LLM triage (+ angr where CLE loads the PE) run locally. SSH dispatch is
   live-accepted through PageHeap+cdb; Dr. Memory 2.6.0 fails on the current lab build.

@@ -27,6 +27,7 @@ from zeroverse.bugclasses import (
     logic_lens,
     loop_oob_lens,
     prime_bugclasses,
+    toctou_lens,
     uaf_lens,
 )
 
@@ -425,6 +426,102 @@ def test_logic_lens_is_hypothesis_only_and_high_recall() -> None:
     # a plain numeric loop with no auth/off-by-one is not flagged
     clean = "int s(int*a,int n){int t=0;for(int i=0;i<n;i++)t+=a[i];return t;}"
     assert logic_lens({"s": clean}) == []
+
+
+_BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
+
+
+def test_toctou_lens_surfaces_benchmark_check_then_use() -> None:
+    code = (_BENCHMARKS / "toctou.c").read_text()
+    out = toctou_lens({"append_report": code})
+    assert len(out) == 1
+    assert out[0].origin == "bugclass:toctou"
+    assert out[0].sink == "fopen:after-access"
+    assert cwe_for_finding(out[0]) == "CWE-367"
+
+
+def test_toctou_lens_matches_decompiled_shapes() -> None:
+    # Ghidra on a glibc < 2.33 binary: versioned __xstat (path is arg 1), casts,
+    # and the address-of a stack path buffer on one side only.
+    xstat = (
+        "undefined8 FUN_00101189(char *param_1){ int iVar1; undefined local_98[144];"
+        " iVar1 = __xstat(1,(char *)param_1,local_98); if (iVar1 == 0) {"
+        " iVar1 = open(param_1,0x241,0x1a4); } return 0; }"
+    )
+    assert [f.sink for f in toctou_lens({"f": xstat})] == ["open:after-__xstat"]
+    buf = (
+        "void f(void){ char local_118[256]; read(0,local_118,0xff);"
+        " if (lstat(local_118,&st) == 0) { unlink((char *)&local_118); } }"
+    )
+    out = toctou_lens({"f": buf})
+    assert [f.sink for f in out] == ["unlink:after-lstat"]
+    assert out[0].source == "read"
+    # either path of a two-path use (rename's destination) counts
+    ren = "void f(char *a,char *b){ if (access(b,0)!=0) { rename(a,b); } }"
+    assert [f.sink for f in toctou_lens({"f": ren})] == ["rename:after-access"]
+    # _FORTIFY_SOURCE open with non-constant flags, and a statx check (path arg 1)
+    fort = "void f(char *p,int fl){ statx(-100,p,0,0x7ff,&sx); __open_2(p,fl); }"
+    assert [f.sink for f in toctou_lens({"f": fort})] == ["__open_2:after-statx"]
+
+
+def test_toctou_lens_covers_msvc_crt_but_leaves_win32_to_windows_variant() -> None:
+    crt = "void f(wchar_t *p){ if (_waccess(p,2)==0) { _wfopen(p,L\"a\"); } }"
+    assert [f.sink for f in toctou_lens({"f": crt})] == ["_wfopen:after-_waccess"]
+    # CRT identity check redone on the descriptor: the race-free idiom
+    crt_fd = "void f(char*p){ _stat64(p,&a); int fd=_open(p,0); _fstat64(fd,&b); }"
+    assert toctou_lens({"f": crt_fd}) == []
+    # Win32 file APIs belong to the CWE-59 lens in windows_variant, which reads a
+    # reparse-point query (GetFileAttributesW) as a guard; this lens stays out.
+    win32 = (
+        "void FUN_140001000(LPCWSTR param_1){ DWORD DVar1;"
+        " DVar1 = GetFileAttributesW(param_1); if (DVar1 != 0xffffffff) {"
+        " CreateFileW(param_1,0x40000000,0,(LPSECURITY_ATTRIBUTES)0x0,3,0x80,"
+        "(HANDLE)0x0); DeleteFileW(param_1); } }"
+    )
+    assert toctou_lens({"f": win32}) == []
+
+
+def test_toctou_lens_keeps_permission_check_despite_fstat() -> None:
+    # fstat after the open redoes an IDENTITY check, not access(2)'s real-uid
+    # PERMISSION check, so the setuid race is still there.
+    code = (
+        "void f(char*p){ if(access(p,2)==0){ int fd=open(p,1);"
+        " fstat(fd,&st); write(fd,buf,n); } }"
+    )
+    assert [f.sink for f in toctou_lens({"f": code})] == ["open:after-access"]
+    # fstatat is a path lookup, not a descriptor re-check
+    at = "void f(char*p){ lstat(p,&a); int fd=open(p,0); fstatat(d,q,&b,0); }"
+    assert [f.sink for f in toctou_lens({"f": at})] == ["open:after-lstat"]
+
+
+def test_toctou_lens_rejects_safe_and_unrelated_shapes() -> None:
+    cases = {
+        # different objects checked and used
+        "other_path": "void f(char*a,char*b){ if(access(a,4)==0){ fopen(b,\"r\"); } }",
+        # use before check: open first, then stat by name is not check-then-use
+        "use_first": "void f(char*p){ int fd=open(p,0); stat(p,&st); }",
+        # race-free idiom: lstat -> open -> fstat on the descriptor
+        "fd_recheck": (
+            "void f(char*p){ lstat(p,&a); int fd=open(p,0x20000);"
+            " fstat(fd,&b); if(a.st_ino!=b.st_ino) abort(); }"
+        ),
+        # fstat / fopen / unlink are not misread as stat / open / link
+        "lookalikes": "void f(char*p){ fstat(fd,&st); fopen(p,\"r\"); unlink(q); }",
+        # a member call named open is not libc open
+        "member": "void f(char*p){ access(p,0); obj->open(p); s.open(p); }",
+        "empty": "",
+    }
+    for name, code in cases.items():
+        assert toctou_lens({name: code}) == [], name
+
+
+def test_toctou_class_is_hypothesis_only() -> None:
+    code = "void f(char*p){ if(access(p,2)==0){ chmod(p,0x1ed); } }"
+    f = toctou_lens({"f": code})[0]
+    assert bugclasses.TOCTOU.origin not in CONFIRMABLE_ORIGINS
+    assert confirm(f, _V, "/bin/true") is None  # never a PoV without a race
+    origins = {h.origin for h in prime_bugclasses({"f": code})}
+    assert "bugclass:toctou" in origins
 
 
 # --- funnel: bug-class hypotheses are tagged and survive triage -------------
