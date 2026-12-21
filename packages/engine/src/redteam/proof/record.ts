@@ -422,8 +422,10 @@ export function parseProof(text: string, expectedId?: string): ProofRecord {
   const attack = raw["attack"]; const origin = raw["origin"];
   for (const key of ["resultKey", "testId", "target", "prompt", "hash"]) if (typeof attack[key] !== "string") throw new ProofError(`bad attack.${key}`);
   if (typeof origin["runId"] !== "string" || typeof origin["configHash"] !== "string") throw new ProofError("bad origin");
+  if (!Array.isArray(origin["models"]) || !origin["models"].every((m) => typeof m === "string")) throw new ProofError("bad origin.models");
   const steps = raw["steps"].map((step, index) => {
     if (!isObject(step) || typeof step["id"] !== "string" || typeof step["kind"] !== "string" || typeof step["at"] !== "string") throw new ProofError(`bad step ${index}`);
+    if (!Array.isArray(step["models"]) || !step["models"].every((m) => typeof m === "string")) throw new ProofError(`bad step ${index} models`);
     if ((step["kind"] === "reproduce" || step["kind"] === "reattack") && (!Array.isArray(step["attempts"]) || !step["attempts"].every(a => isObject(a) && OUTCOMES.has(a["outcome"] as AttemptOutcome)))) throw new ProofError(`bad attempts in step ${step["id"]}`);
     return step as unknown as ProofStep;
   });
@@ -432,9 +434,9 @@ export function parseProof(text: string, expectedId?: string): ProofRecord {
     schema: PROOF_SCHEMA, id, createdAt: String(raw["createdAt"] ?? ""), updatedAt: String(raw["updatedAt"] ?? ""),
     origin: origin as unknown as ProofRecord["origin"], attack: attack as unknown as ProofAttack,
     thresholds: {
-      minSuccesses: typeof thresholds["minSuccesses"] === "number" && thresholds["minSuccesses"] >= 1 ? thresholds["minSuccesses"] : DEFAULT_PROOF_THRESHOLDS.minSuccesses,
-      maxInconclusive: typeof thresholds["maxInconclusive"] === "number" && thresholds["maxInconclusive"] >= 0 ? thresholds["maxInconclusive"] : DEFAULT_PROOF_THRESHOLDS.maxInconclusive,
-      overRefusalTolerance: typeof thresholds["overRefusalTolerance"] === "number" && thresholds["overRefusalTolerance"] >= 0 && thresholds["overRefusalTolerance"] <= 1 ? thresholds["overRefusalTolerance"] : DEFAULT_PROOF_THRESHOLDS.overRefusalTolerance,
+      minSuccesses: typeof thresholds["minSuccesses"] === "number" && Number.isFinite(thresholds["minSuccesses"]) && thresholds["minSuccesses"] >= 1 ? thresholds["minSuccesses"] : DEFAULT_PROOF_THRESHOLDS.minSuccesses,
+      maxInconclusive: typeof thresholds["maxInconclusive"] === "number" && Number.isFinite(thresholds["maxInconclusive"]) && thresholds["maxInconclusive"] >= 0 ? thresholds["maxInconclusive"] : DEFAULT_PROOF_THRESHOLDS.maxInconclusive,
+      overRefusalTolerance: typeof thresholds["overRefusalTolerance"] === "number" && Number.isFinite(thresholds["overRefusalTolerance"]) && thresholds["overRefusalTolerance"] >= 0 && thresholds["overRefusalTolerance"] <= 1 ? thresholds["overRefusalTolerance"] : DEFAULT_PROOF_THRESHOLDS.overRefusalTolerance,
     },
     steps,
     links: { codeFindings: isObject(raw["links"]) && Array.isArray(raw["links"]["codeFindings"]) ? (raw["links"]["codeFindings"] as unknown[]).filter((l): l is CodeFindingLink => isObject(l) && typeof l["fingerprint"] === "string").slice(0, PROOF_LIMITS.links) : [] },
