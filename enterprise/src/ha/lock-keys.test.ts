@@ -1,3 +1,6 @@
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
+//
+// Every HA advisory lock key must be distinct, or unrelated writers queue behind one lock.
 import { describe, expect, it } from "vitest";
 import { LEADER_KEYS } from "./leader.js";
 import { MIGRATION_LOCK_KEY } from "./migrate.js";
