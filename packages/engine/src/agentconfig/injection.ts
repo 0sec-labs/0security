@@ -14,7 +14,9 @@ const BASE64 = /[A-Za-z0-9+/]{200,}={0,2}/g;
 /** Files whose purpose is to instruct an agent: visible instructions in them are what the author meant, so only hidden or encoded text is reported. */
 export function isRulesFile(path: string): boolean {
   const p = path.toLowerCase();
-  return /(?:^|\/)(?:claude|agents|gemini)\.md$/.test(p) || /(?:^|\/)\.cursorrules$/.test(p) || /(?:^|\/)\.cursor\/rules\//.test(p) || /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/)/.test(p) || /(?:^|\/)\.clinerules(?:\/|$)/.test(p) || /(?:^|\/)\.windsurf\/rules\//.test(p);
+  return /(?:^|\/)(?:claude|agents?|gemini)\.md$/.test(p) || /(?:^|\/)\.cursorrules$/.test(p) || /(?:^|\/)\.cursor\/rules\//.test(p) || /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/)/.test(p) || /(?:^|\/)\.clinerules(?:\/|$)/.test(p) || /(?:^|\/)\.windsurf\/rules\//.test(p)
+    || /(?:^|\/)\.windsurfrules$/.test(p) || /(?:^|\/)\.devin\/rules\//.test(p) || /(?:^|\/)\.roo\/rules(?:-[^/]+)?\//.test(p) || /(?:^|\/)\.roorules(?:-[^/]+)?$/.test(p)
+    || /(?:^|\/)\.kiro\/steering\//.test(p) || /(?:^|\/)\.amazonq\/rules\//.test(p);
 }
 
 function printableShare(bytes: Buffer): number {
