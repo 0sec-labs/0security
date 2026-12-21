@@ -209,6 +209,10 @@ For standalone console workers on Linux, make sure `ps` is on the service accoun
 
 ## Verify a release
 
+- **Install script.** Find the package in `~/.0/bin/.0security` and the executables in `~/.0/bin`. Use `--modify-path` to update your shell startup files. Use `0` as an alias for `0security`. If your platform has no Foxguard release, the script installs 0security alone.
+- **npm.** On Windows, macOS, and Linux, npm can add the matching `@0security/foxguard-<platform>` package as an optional dependency. It has no install scripts.
+- **Source.** Fetch [Foxguard](https://github.com/0sec-labs/foxguard) with `bash scripts/fetch-foxguard.sh ~/.0/bin foxguard-<platform>`. The script verifies the checksum for the release in `deploy/foxguard.pin`. Set `ZERO_FOXGUARD_PATH` to the binary or put it on `PATH` as `foxguard`.
+
 Every release asset (the npm package `0security.tgz`, the `foxguard-<platform>` scanners, `install.sh`, `checksums.txt`, CycloneDX SBOM `0-sbom.cdx.json`) has a build-provenance attestation. With a logged-in [GitHub CLI](https://cli.github.com/):
 
 ```bash

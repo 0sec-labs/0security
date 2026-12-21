@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLicense, generateSbom, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseYarnLock, sriToHashes } from "./index.js";
+import { classifyLicense, generateSbom, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +130,204 @@ describe("poetry.lock", () => {
     expect(find(components, "requests").hashes).toBeUndefined();   // two files: no single artifact
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "urllib3").dependsOn).toEqual([]);
+  });
+});
+
+describe("uv.lock", () => {
+  const H = (c: string) => `sha256:${c.repeat(64)}`;
+  // As uv writes it: header arrays, the project itself (editable), two versions of numpy locked side by side,
+  // dependencies as inline tables (multi-line and one-line), and metadata arrays that must not be read as packages.
+  const lock = [
+    "version = 1", "revision = 3", 'requires-python = ">=3.10"', "resolution-markers = [", '    "python_full_version >= \'3.12\'",', '    "python_full_version < \'3.12\'",', "]", "",
+    "[manifest]", 'members = ["app", "helper"]', "",
+    "[[package]]", 'name = "app"', 'version = "0.1.0"', 'source = { editable = "." }', "dependencies = [",
+    '    { name = "Requests" },',
+    '    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < \'3.12\'" },',
+    '    { name = "numpy", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= \'3.12\'" },',
+    '    { name = "internal-sdk" },', '    { name = "forked" },', "]", "",
+    "[package.dev-dependencies]", "dev = [", '    { name = "pytest" },', "]", "",
+    "[package.metadata]", "requires-dist = [", '    { name = "requests", specifier = ">=2" },', "]", "",
+    "[[package]]", 'name = "requests"', 'version = "2.32.3"', 'source = { registry = "https://pypi.org/simple" }', 'dependencies = [{ name = "certifi" }, { name = "urllib3" }]',
+    `sdist = { url = "https://files.pythonhosted.org/r.tar.gz", hash = "${H("a")}", size = 1 }`,
+    "wheels = [", `    { url = "https://files.pythonhosted.org/r.whl", hash = "${H("b")}", size = 1 },`, "]", "",
+    "[[package]]", 'name = "certifi"', 'version = "2024.8.30"', 'source = { registry = "https://pypi.org/simple" }',
+    `sdist = { url = "https://files.pythonhosted.org/c.tar.gz", hash = "${H("a")}", size = 1 }`, "",
+    "[[package]]", 'name = "urllib3"', 'version = "2.2.3"', 'source = { registry = "https://pypi.org/simple/" }', "",
+    "[[package]]", 'name = "numpy"', 'version = "1.26.4"', 'source = { registry = "https://pypi.org/simple" }', 'resolution-markers = [', '    "python_full_version < \'3.12\'",', "]", "",
+    "[[package]]", 'name = "numpy"', 'version = "2.1.0"', 'source = { registry = "https://pypi.org/simple" }', "",
+    "[[package]]", 'name = "internal-sdk"', 'version = "3.0.0"', 'source = { registry = "https://pypi.example.internal/simple" }', "",
+    "[[package]]", 'name = "forked"', 'version = "0.9.0"', 'source = { git = "https://github.com/acme/forked?rev=main#0123456789abcdef" }', "",
+    "[[package]]", 'name = "pytest"', 'version = "8.3.3"', 'source = { registry = "https://pypi.org/simple" }', "",
+  ].join("\n");
+  it("reads every package, resolves dependencies by name or by the version uv pins when two are locked", () => {
+    const components = parseUvLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["app@0.1.0", "certifi@2024.8.30", "forked@0.9.0", "internal-sdk@3.0.0", "numpy@1.26.4", "numpy@2.1.0", "pytest@8.3.3", "requests@2.32.3", "urllib3@2.2.3"]);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["forked@0.9.0", "internal-sdk@3.0.0", "numpy@1.26.4", "numpy@2.1.0", "requests@2.32.3"]);
+    expect(refsOf(find(components, "requests").dependsOn)).toEqual(["certifi@2024.8.30", "urllib3@2.2.3"]);
+  });
+  it("marks packages not from PyPI, and gives a hash only for a single-file package", () => {
+    const components = parseUvLock(lock);
+    expect(find(components, "app").local).toBe("workspace");
+    expect(find(components, "forked").local).toBe("workspace");
+    expect(find(components, "internal-sdk").local).toBe("private-registry");
+    expect(find(components, "urllib3").local).toBeUndefined();
+    expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
+    expect(find(components, "requests").hashes).toBeUndefined();   // an sdist and a wheel: no single artifact
+  });
+  it("reads valid TOML uv does not write itself: comments, a closing bracket on the last line, keys in any order", () => {
+    const odd = [
+      "[[package]] # the app", 'name = "app"', 'version = "1.0.0"', 'source = { virtual = "." }',
+      'dependencies = [{ version = "2.0.0", name = "lib" }, { name = "lib", version = "1.0.0", marker = "sys_platform == \'x { name = \\"ghost\\" }\'" }]  # two versions',
+      "[package.optional-dependencies]", 'fast = [', '    { name = "speedups" }]', "",
+      "[[package]]", 'name = "lib"', 'version = "1.0.0"', 'source = { registry = "https://pypi\\u002eorg/simple" }', "",
+      "[[package]]", 'name = "lib"', 'version = "2.0.0"', 'source = { registry = "https://pypi.org/simple" }',
+      `wheels = [{ url = "https://files.pythonhosted.org/a.whl", hash = "sha256:${"a".repeat(64)}" }, { url = "https://files.pythonhosted.org/b.whl" }]`, "",
+      "[[package]]", 'name = "speedups"', 'version = "0.1.0"', 'source = { registry = "https://pypi.org/simple" }', "",
+      "[[package]]", 'name = "ghost"', 'version = "9.9.9"', 'source = { registry = "https://pypi.org/simple" }', "",
+    ].join("\n");
+    const components = parseUvLock(odd);
+    expect(components).toHaveLength(5);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["lib@1.0.0", "lib@2.0.0", "speedups@0.1.0"]);   // not ghost, which is only text in a marker
+    expect(components.find(component => component.version === "1.0.0" && component.name === "lib")!.local).toBeUndefined();   // PyPI, written with an escape
+    expect(components.find(component => component.version === "2.0.0")!.hashes).toBeUndefined();   // two wheels, one of them without a hash
+  });
+  it("reads multi-line strings, quoted keys and headers, and decodes an escaped backslash as one", () => {
+    const quoted = [
+      '[[ "package" ]]', '"name" = "app"', 'version = "1.0.0"', 'source = { virtual = "." }',
+      "dependencies = [",
+      '    { name = "lib", marker = """',
+      "sys_platform == 'linux' and ]] [[package]] }\\",
+      '""" },',
+      '    { "name" = "other" },',
+      "]",
+      '[package . "optional-dependencies"]', 'fast = [{ name = "speedups" }]', "",
+      "[[package]]", 'name = "lib"', 'version = "1.0.0"', 'source = { registry = "https://pypi.org/simple\\\\U0000002F" }', "",
+      "[[package]]", 'name = "other"', 'version = "2.0.0"', "",
+      "[[package]]", 'name = "speedups"', 'version = "0.1.0"', "",
+    ].join("\n");
+    const components = parseUvLock(quoted);
+    expect(components.map(component => component.name).sort()).toEqual(["app", "lib", "other", "speedups"]);
+    expect(refsOf(find(components, "app").dependsOn)).toEqual(["lib@1.0.0", "other@2.0.0", "speedups@0.1.0"]);
+    expect(find(components, "lib").local).toBe("private-registry");   // the index URL ends in a literal backslash-U, not "/"
+  });
+  it("reads a long section header in linear time", () => {
+    const header = `[[package]]\nname = "a"\nversion = "1"\n[package.metadata."a${" ".repeat(200000)}b"]\n[[package]]\nname = "b"\nversion = "2"\n`;
+    const started = Date.now();
+    expect(parseUvLock(header)).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+  it("stays linear with many versions of one package", () => {
+    const many = Array.from({ length: 40000 }, (_, index) => `[[package]]\nname = "p"\nversion = "${index}"\ndependencies = [{ name = "p", version = "${index + 1}" }]\n`).join("\n");
+    const started = Date.now();
+    expect(parseUvLock(many)).toHaveLength(40000);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+  it("is found by name in a folder, and reads nothing from text that is not a lockfile", () => {
+    expect(parseUvLock("not toml at all\n[[package]]\nname = \"x\"\n")).toEqual([]);   // no version
+    const dir = mkdtempSync(join(tmpdir(), "0-uv-"));
+    try {
+      mkdirSync(join(dir, "service"));
+      writeFileSync(join(dir, "service", "uv.lock"), lock);
+      const sbom = generateSbom(dir, { toolVersion: "0" });
+      expect(sbom.lockfiles).toEqual([{ path: "service/uv.lock", label: "uv", components: 9 }]);
+      expect(sbom.bom.components.map(component => component.purl)).toContain("pkg:pypi/requests@2.32.3");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("bun.lock", () => {
+  // As Bun writes it: JSON with trailing commas, a workspace, an alias, a copy nested under its parent, and a git dependency.
+  const lock = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "express": "^4.18.0", "vite": "npm:rolldown-vite@7.1.0", "forked": "github:acme/forked#abc123", }, },
+    "packages/ui": { "name": "@app/ui", "version": "0.1.0", },
+  },
+  "packages": {
+    "@app/ui": ["@app/ui@workspace:packages/ui"],
+    "express": ["express@4.18.2", "", { "dependencies": { "debug": "2.6.9", "@types/node": "*", }, "optionalDependencies": { "fsevents": "^2", }, }, "${LODASH_SRI}"],
+    "debug": ["debug@4.3.4", "", { "dependencies": { "ms": "2.1.2", }, }, "sha512-notbase64,}"],
+    "express/debug": ["debug@2.6.9", "", { "dependencies": { "ms": "2.0.0", }, }, ""],
+    "express/debug/ms": ["ms@2.0.0", "", {}, ""],
+    "ms": ["ms@2.1.2", "", {}, ""],
+    "@types/node": ["@types/node@20.11.0", "https://npm.example.internal/", {}, ""],
+    "vite": ["rolldown-vite@7.1.0", "", {}, ""],
+    "forked": ["forked@github:acme/forked#abc123", {}, "acme-forked-abc123"],
+  },
+}`;
+  it("reads registry packages with their place in the tree, aliases and nested copies", () => {
+    const components = parseBunLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["@types/node@20.11.0", "debug@2.6.9", "debug@4.3.4", "express@4.18.2", "ms@2.0.0", "ms@2.1.2", "rolldown-vite@7.1.0"]);
+    // express's own nested debug (2.6.9), not the top-level one; an optional dependency that is not installed is left out.
+    expect(refsOf(find(components, "express").dependsOn)).toEqual(["@types/node@20.11.0", "debug@2.6.9"]);
+    expect(refsOf(components.find(component => component.version === "2.6.9")!.dependsOn)).toEqual(["ms@2.0.0"]);
+    expect(refsOf(components.find(component => component.version === "4.3.4")!.dependsOn)).toEqual(["ms@2.1.2"]);
+  });
+  it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
+    const components = parseBunLock(lock);
+    expect(find(components, "express").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "@types/node").local).toBe("private-registry");
+    expect(find(components, "express").local).toBeUndefined();
+    expect(parseBunLock("{ not json")).toEqual([]);
+    expect(parseBunLock('{ "lockfileVersion": 1, }')).toEqual([]);
+  });
+  it("reads a lockfile with comments, and makes no package of a git, tarball, file or workspace entry", () => {
+    const odd = `{
+  // Bun accepts comments in its text lockfile
+  "lockfileVersion": 1, /* block, with "quotes", and a comma, */
+  "packages": {
+    "tar": ["tar@https://example.org/tar@123.tgz", { "dependencies": { "ms": "*" } }],
+    "gitdep": ["gitdep@git+https://github.com/acme/gitdep.git#1.2.3", { }, "acme-gitdep-1.2.3"],
+    "local": ["local@file:../local@1.0.0", { }],
+    "ws": ["ws@workspace:packages/ws"],
+    "ms": ["ms@2.1.3", "", { }, ""], // trailing comment
+  },
+}`;
+    expect(parseBunLock(odd).map(component => `${component.name}@${component.version}`)).toEqual(["ms@2.1.3"]);
+  });
+  it("adds the peer dependency Bun installed, and merges copies of one version without losing a hash or a private mark", () => {
+    const copies = `{
+  "lockfileVersion": 1,
+  "packages": {
+    "react": ["react@18.3.1", "", {}, ""],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "*" } }, ""],
+    "a": ["a@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "a/dup": ["dup@2.0.0", "", { "dependencies": { "react": "*" } }, ""],
+    "b": ["b@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "b/dup": ["dup@2.0.0", "https://npm.example.internal/dup-2.0.0.tgz", { "dependencies": { "ui": "*" } }, "${LODASH_SRI}"],
+  },
+}`;
+    const components = parseBunLock(copies);
+    expect(refsOf(find(components, "ui").dependsOn)).toEqual(["react@18.3.1"]);
+    expect(components.filter(component => component.name === "dup")).toHaveLength(1);
+    expect(refsOf(find(components, "dup").dependsOn)).toEqual(["react@18.3.1", "ui@1.0.0"]);
+    expect(find(components, "dup").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "dup").local).toBe("private-registry");
+  });
+  it("keeps a hyphen-led scope, never restores a disputed hash, and binds a peer only when one version is locked", () => {
+    const other = Buffer.from("c".repeat(128), "hex").toString("base64");
+    const tricky = `{\r  "lockfileVersion": 1, // a comment ended by a bare carriage return\r  "packages": {
+    "@-xun/project": ["@-xun/project@2.0.12", "", {}, ""],
+    "a/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "b/dup": ["dup@1.0.0", "", {}, "sha512-${other}"],
+    "c/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "^18" } }, ""],
+    "react": ["react@18.2.0", "", {}, ""],
+    "b/react": ["react@18.3.1", "", {}, ""],
+  },
+}`;
+    const components = parseBunLock(tricky);
+    expect(find(components, "@-xun/project").version).toBe("2.0.12");
+    expect(find(components, "dup").hashes).toBeUndefined();
+    expect(find(components, "ui").dependsOn).toEqual([]);   // two versions of react are locked
+    expect(parseBunLock('{ "packages": { "x": ["x@1.0.0", "", {,}, ""] } }')).toEqual([]);   // not JSON, even with trailing commas allowed
+  });
+  it("is found by name in a folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-bun-"));
+    try {
+      writeFileSync(join(dir, "bun.lock"), lock);
+      expect(generateSbom(dir, { toolVersion: "0" }).lockfiles).toEqual([{ path: "bun.lock", label: "Bun", components: 7 }]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

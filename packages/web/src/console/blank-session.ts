@@ -1,7 +1,7 @@
 import type { ConsoleSessionSnapshot, DesktopConsoleSession } from "@0/engine/shared";
 import type { WorkspaceMode } from "@/lib/workspace-mode";
 
-/** Preserve existing AppSec drafts. Once a chat has an ID, its own key takes over. */
+/** Preserve existing Code Security drafts. Once a chat has an ID, its own key takes over. */
 export const blankDraftId = (mode: WorkspaceMode) => mode === "ai" ? "new-ai" : "new";
 
 /** An empty conversation can still have unsent text. Never replace that draft with another one. */

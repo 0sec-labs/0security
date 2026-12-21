@@ -31,10 +31,35 @@ async function runExec(
   return { output: result.output, timedOut: result.timedOut, ...(result.spawnError ? { spawnError: result.spawnError } : {}) };
 }
 
+const VALID_INVARIANT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 abstract class BaseStateBackend implements SolverBackend {
   abstract readonly id: FormalBackendId;
   abstract probe(): Promise<SolverProbe>;
   abstract check(query: SolverQuery): Promise<SolverResult>;
+
+  protected validateStateQuery(
+    query: Extract<SolverQuery, { kind: "state-machine" }>,
+    started: number,
+  ): SolverResult | undefined {
+    if (query.specPath && query.inline !== undefined) {
+      return {
+        status: "error",
+        backend: this.id,
+        durationMs: Date.now() - started,
+        detail: "cannot combine inline spec with specPath",
+      };
+    }
+    if (!VALID_INVARIANT.test(query.invariant)) {
+      return {
+        status: "error",
+        backend: this.id,
+        durationMs: Date.now() - started,
+        detail: `invalid invariant name: ${query.invariant}`,
+      };
+    }
+    return undefined;
+  }
 
   protected missing(started: number, detail: string): SolverResult {
     return { status: "missing", backend: this.id, durationMs: Date.now() - started, detail };
@@ -88,13 +113,15 @@ export class QuintBackend extends BaseStateBackend {
     if (query.kind !== "state-machine") {
       return { status: "error", backend: "quint", durationMs: Date.now() - started, detail: "Quint expects a state-machine query" };
     }
+    const invalid = this.validateStateQuery(query, started);
+    if (invalid) return invalid;
     const path = this.binaryPath ?? resolveSolverBinary("quint");
     if (!path) return this.missing(started, "quint not found on PATH");
 
     const dir = mkdtempSync(join(tmpdir(), "0-quint-"));
     try {
       const specPath = query.specPath ?? join(dir, "spec.qnt");
-      if (query.inline) writeFileSync(specPath, query.inline, "utf8");
+      if (query.inline !== undefined) writeFileSync(specPath, query.inline, "utf8");
       if (!existsSync(specPath)) {
         return { status: "error", backend: "quint", durationMs: Date.now() - started, detail: `spec not found: ${specPath}` };
       }
@@ -148,13 +175,15 @@ export class ApalacheBackend extends BaseStateBackend {
     if (query.kind !== "state-machine") {
       return { status: "error", backend: "apalache", durationMs: Date.now() - started, detail: "Apalache expects a state-machine query" };
     }
+    const invalid = this.validateStateQuery(query, started);
+    if (invalid) return invalid;
     const path = this.binaryPath ?? resolveSolverBinary("apalache");
     if (!path) return this.missing(started, "apalache-mc not found on PATH");
 
     const dir = mkdtempSync(join(tmpdir(), "0-apalache-"));
     try {
       const specPath = query.specPath ?? join(dir, "Spec.tla");
-      if (query.inline) writeFileSync(specPath, query.inline, "utf8");
+      if (query.inline !== undefined) writeFileSync(specPath, query.inline, "utf8");
       if (!existsSync(specPath)) {
         return { status: "error", backend: "apalache", durationMs: Date.now() - started, detail: `spec not found: ${specPath}` };
       }
@@ -200,18 +229,21 @@ export class TlcBackend extends BaseStateBackend {
     if (query.kind !== "state-machine") {
       return { status: "error", backend: "tlc", durationMs: Date.now() - started, detail: "TLC expects a state-machine query" };
     }
+    const invalid = this.validateStateQuery(query, started);
+    if (invalid) return invalid;
     const path = this.binaryPath ?? resolveSolverBinary("tlc");
     if (!path) return this.missing(started, "tlc not found on PATH");
 
     const dir = mkdtempSync(join(tmpdir(), "0-tlc-"));
     try {
       const specPath = query.specPath ?? join(dir, "Spec.tla");
-      if (query.inline) writeFileSync(specPath, query.inline, "utf8");
+      if (query.inline !== undefined) writeFileSync(specPath, query.inline, "utf8");
       if (!existsSync(specPath)) {
         return { status: "error", backend: "tlc", durationMs: Date.now() - started, detail: `spec not found: ${specPath}` };
       }
-      // Config that checks the named invariant.
-      const cfg = join(dirname(specPath), `${basename(specPath, ".tla")}.cfg`);
+      // Reuse caller's sibling .cfg when present; otherwise write generated .cfg inside the temp directory.
+      const callerCfg = join(dirname(specPath), `${basename(specPath, ".tla")}.cfg`);
+      const cfg = existsSync(callerCfg) ? callerCfg : join(dir, `${basename(specPath, ".tla")}.cfg`);
       if (!existsSync(cfg)) {
         writeFileSync(cfg, `SPECIFICATION Spec\nINVARIANT ${query.invariant}\n`, "utf8");
       }

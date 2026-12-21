@@ -12,13 +12,77 @@ export interface ParsedZ3Output {
 }
 
 function stripComments(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((line) => {
-      const idx = line.indexOf(";");
-      return idx >= 0 ? line.slice(0, idx) : line;
-    })
-    .join("\n");
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          out += '"';
+          i += 1;
+        } else {
+          inString = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ";") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      if (i < text.length) out += "\n";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** Find matching closing ')' index for '(' at `openIdx`, respecting SMT-LIB string literals. */
+function findMatchingParen(text: string, openIdx: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = openIdx; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') i += 1;
+        else inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** Extract quote-aware `(define-fun name () Sort value)` assignments. */
+function parseDefineFuns(text: string): Record<string, string | number | boolean> {
+  const assignments: Record<string, string | number | boolean> = {};
+  const headerRe = /\(define-fun\s+([^\s()]+)\s*\(\s*\)\s+[^\s()]+\s+/g;
+  let m: RegExpExecArray | null;
+  while ((m = headerRe.exec(text)) !== null) {
+    const closeIdx = findMatchingParen(text, m.index);
+    if (closeIdx < 0) continue;
+    const rawName = m[1]!;
+    const name = rawName.startsWith("|") && rawName.endsWith("|") && rawName.length >= 2 ? rawName.slice(1, -1) : rawName;
+    const rawValue = text.slice(m.index + m[0].length, closeIdx).trim();
+    if (rawValue) assignments[name] = parseSmtAtom(rawValue);
+    headerRe.lastIndex = closeIdx + 1;
+  }
+  return assignments;
 }
 
 /** Parse a single SMT value atom into JS. */
@@ -46,22 +110,15 @@ export function parseSmtAtom(raw: string): string | number | boolean {
  * Extract (define-fun name () Sort value) and ((name value)) pairs from a model.
  */
 export function parseModelAssignments(modelText: string): Record<string, string | number | boolean> {
-  const assignments: Record<string, string | number | boolean> = {};
   const text = stripComments(modelText);
-
-  // (define-fun name () Sort value)
-  const defineFun = /\(define-fun\s+([^\s()]+)\s*\(\s*\)\s+[^\s()]+\s+([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
-  let m: RegExpExecArray | null;
-  while ((m = defineFun.exec(text)) !== null) {
-    const name = m[1]!.startsWith("|") ? m[1]!.slice(1, -1) : m[1]!;
-    assignments[name] = parseSmtAtom(m[2]!.trim());
-  }
+  const assignments = parseDefineFuns(text);
 
   // get-value style: ((x 1) (y true) (s "a"))
   const pairs = /\(\s*([^\s()]+)\s+((?:"(?:[^"]|"")*"|#x[0-9a-fA-F]+|#b[01]+|-?\d+|true|false|\([^)]*\)|[^\s()]+))\s*\)/g;
+  let m: RegExpExecArray | null;
   while ((m = pairs.exec(text)) !== null) {
     const name = m[1]!.startsWith("|") ? m[1]!.slice(1, -1) : m[1]!;
-    if (name === "model" || name === "error") continue;
+    if (name === "model" || name === "error" || name === "define-fun") continue;
     if (!(name in assignments)) assignments[name] = parseSmtAtom(m[2]!);
   }
 
@@ -73,15 +130,18 @@ export function parseZ3Output(output: string, timedOut: boolean): ParsedZ3Output
   const text = output.trim();
   if (!text) return { status: "error", detail: "empty solver output" };
 
+  const lines = text.split(/\r?\n/).map((l) => l.trim().toLowerCase());
   const lower = text.toLowerCase();
   if (/\berror\b/.test(lower) && !/\bsat\b/.test(lower) && !/\bunsat\b/.test(lower)) {
     return { status: "error", detail: text.slice(0, 500) };
   }
 
-  // First decisive status line wins.
-  const lines = text.split(/\r?\n/).map((l) => l.trim().toLowerCase());
+  // First decisive line wins. An (error ...) line before any verdict is an error, even when its message says
+  // "sat"; one after the verdict is about a later command (z3 prints "model is not available" for the
+  // (get-model) the runner appends after an unsat check) and does not change the verdict.
   let status: FormalSolverStatus | undefined;
   for (const line of lines) {
+    if (/^\(error\b/.test(line)) return { status: "error", detail: text.slice(0, 500) };
     if (line === "sat") {
       status = "sat";
       break;

@@ -1,23 +1,25 @@
 ---
 title: What 0security can do
-description: Choose checks for source code, dependencies, cryptography, LLMs, AI applications and agents. See what runs in the console, CLI and separate tools.
+description: Compare AI outputs, inspect model files, and review code in the 0security console.
 ---
 
-Start with what changed. A team choosing an LLM can test the model directly. A team releasing an assistant can also check its answers, the actions it takes and the code that grants it access.
+Open the console from your terminal.
 
-Use the switcher in the upper left of the console to return to your last view in each workspace.
+```sh
+0security
+```
+
+Use the workspace switcher in the top-left corner. Each workspace remembers your last view.
 
 ## AI Testing
 
-| What are you deciding? | Where to start |
-| --- | --- |
-| Which LLM should we use? | Compare [models](/redteam-providers/) on the same [test cases](/prompt-evals/). Include ordinary questions and requests the model should decline. Review the failures behind each score. |
-| Did a prompt or retrieval change help? | Compare [prompt variants](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) on a fixed dataset. Check quality and response time. Use a [baseline](/prompt-evals/#regression-gate-against-a-baseline) to catch regressions. |
-| Which prompt should we ship? | Open **Prompt optimization** to review side-by-side answers. Inspect regressions and [promote a version](/prompts/) after checking the tradeoffs. |
+- **Choose a model.** Compare [models](/redteam-providers/) on the same [test cases](/prompt-evals/). Include normal questions and requests the model should decline. Inspect failures behind each score.
+- **Check a prompt or retrieval change.** Compare [prompt variants](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) on a fixed dataset. Measure quality and response time, and [use a baseline](/prompt-evals/#regression-gate-against-a-baseline) to catch regressions.
+- **Choose a version to ship.** Open **Prompt optimization**. Compare answers and check regressions before you [promote a version](/prompts/).
 
 ### Bring your own tests and data
 
-Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Teams with OpenTelemetry can opt in to [grading production traces](/production-traces/). Check what data goes to the judge before using real conversations.
+Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Teams with OpenTelemetry can opt in to [grading production traces](/production-traces/). Before you use real conversations, check what data goes to the judge.
 
 Run prompt comparisons with `0security redteam evals`, red-team configurations with `0security redteam run`, and paired agent suites with `0security eval`. For test code, see [Python and pytest](/python/), the [Node.js API](/programmatic-api/) and [Vitest, Jest and Chai matchers](/test-matchers/).
 
@@ -31,7 +33,9 @@ Open **Assessments** to review saved security runs. **Model scans** lists inspec
 | Did an agent actually take an action? | [Agent evaluations](/ai-security/#evaluate-agents-with-suites) pair security checks with ordinary tasks. Inspect tool calls alongside replies and [track fixes](/redteam-proof/). |
 | What are we importing? | [Inspect model files](/ai-security/#check-model-files) without loading the model. [Review agent configuration](/ai-security/#check-agent-configuration) for broad permissions, exposed secrets and unpinned MCP launchers. |
 
-## AppSec
+<span id="appsec"></span>
+
+## Code Security
 
 | What are you deciding? | Where to start |
 | --- | --- |
@@ -43,9 +47,11 @@ For compiled programs without source, [0verse](https://github.com/0sec-labs/0sec
 
 ### Project inventories
 
-**Supply chain** reads `sbom.cdx.json` from the project root. If absent, it looks for supported lockfiles at that level only. **Cryptography** reads a Foxguard `cbom.cdx.json` report from the root. Refresh after generating a report. Check the source and modification date before relying on a result. Missing files mean the inventory is unavailable.
+- **Supply chain** reads `sbom.cdx.json` at the project root or looks for supported lockfiles at that level.
+- **Cryptography** reads a Foxguard `cbom.cdx.json` from the project root.
+- **Local file** opens a CycloneDX JSON file up to 20 MB in browser memory. Close the file to return to the project inventory.
 
-You can also open a local CycloneDX JSON file up to 20 MB. It stays in browser memory. Close it to return to the project inventory.
+After you generate a report, refresh the inventory. Check the report’s source and modification date. If the inventory is unavailable, check that its input files exist.
 
 ## From review to release
 
@@ -55,13 +61,22 @@ You can also open a local CycloneDX JSON file up to 20 MB. It stays in browser m
 
 ## Run and extend 0security
 
-Run `0security` for the web console. Choose [models](/models/), [configure approvals](/configuration/) and check [data flow](/data-flow/). Run `0security config doctor` to check setup. See [Computers](/computers/), [server mode](/server-mode/) and [self-hosting](/self-hosting/) for deployment options.
+- **Set up.** Choose [models](/models/), [configure approvals](/configuration/) and review [data flow](/data-flow/).
+- **Deploy.** See [Computers](/computers/), [server mode](/server-mode/) and [self-hosting](/self-hosting/).
+- **Customize.** Add [skills](/skills/) and [extensions](/extensions/), or look up commands and flags in the [CLI reference](/commands/).
 
-Customize checks with [skills](/skills/) and [extensions](/extensions/). The [CLI reference](/commands/) lists commands and flags.
+Check your setup from the terminal.
+
+```sh
+0security config doctor
+```
 
 ## Enterprise features
 
-The free team server holds 5 accounts. A license key adds more accounts, a shared findings server, SAML, SCIM, custom roles, signed evidence, audit log retention and export, and native Bitbucket. Scans, fixes, the web console and verifying evidence stay free. [Teams and enterprise](/server-mode/#teams-and-enterprise)
+- **Free** includes a team server with up to 5 accounts, scans, fixes, the web console and evidence verification.
+- **Licensed** adds accounts, a shared findings server, SAML, SCIM, custom roles, signed evidence, audit log retention and export, and native Bitbucket.
+
+See [teams and enterprise](/server-mode/#teams-and-enterprise).
 
 ## Not tested live
 

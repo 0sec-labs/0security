@@ -1,5 +1,6 @@
 ---
 import { Icon } from '@astrojs/starlight/components';
+import DocsCodeControls from './DocsCodeControls.astro';
 import { GITHUB_URL, WEBSITE_URL } from './links';
 
 const { editUrl, lastUpdated, lang, pagination } = Astro.locals.starlightRoute;
@@ -34,3 +35,4 @@ const { prev, next } = pagination;
     </span>
   </div>
 </footer>
+<DocsCodeControls />

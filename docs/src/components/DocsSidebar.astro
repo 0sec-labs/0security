@@ -2,23 +2,26 @@
 import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
 import DocsSidebarList from './DocsSidebarList.astro';
-import { getSections } from './sections';
 
 const { sidebar } = Astro.locals.starlightRoute;
-const { sections, active, tabbed, entries } = getSections(sidebar);
 ---
 
-{tabbed && (
-  <nav class="docs-section-switch" aria-label="Documentation sections">
-    {sections.map((section) => (
-      <a
-        href={section.href}
-        aria-current={section === active ? 'true' : undefined}
-        {...(section.external ? { target: '_blank', rel: 'noopener' } : {})}
-      >{section.label}</a>
-    ))}
-  </nav>
-)}
-<SidebarPersister><DocsSidebarList entries={entries} /></SidebarPersister>
-
+<SidebarPersister><DocsSidebarList entries={sidebar} /></SidebarPersister>
 <div class="md:sl-hidden"><MobileMenuFooter /></div>
+
+<script>
+  // A restored disclosure preference must never hide the current page.
+  const current = document.querySelector('.docs-nav-list [aria-current="page"]');
+  if (current) {
+    for (let parent = current.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    const sidebar = document.getElementById('starlight__sidebar');
+    if (sidebar && matchMedia('(min-width: 50rem)').matches) {
+      const link = current.getBoundingClientRect();
+      const pane = sidebar.getBoundingClientRect();
+      sidebar.scrollTop += Math.max(0, link.bottom - pane.bottom + 12)
+        + Math.min(0, link.top - pane.top - 12);
+    }
+  }
+</script>

@@ -52,9 +52,10 @@ const PROXY_KEYS = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "a
 /** A no_proxy value that matches nothing, so an ambient NO_PROXY cannot route Bedrock around the guard. */
 const NO_BYPASS = "0security-bedrock-egress-guard.invalid";
 
-const guards = new Map<string, Promise<EgressProxy>>();
 type GuardEvent = { kind: "decision"; decision: EgressDecision } | { kind: "upstream"; host: string; port: number; code?: string };
-const listeners = new Set<(event: GuardEvent) => void>();
+type GuardListener = (event: GuardEvent) => void;
+interface GuardEntry { proxy: Promise<EgressProxy>; listeners: Set<GuardListener> }
+const guards = new Map<string, GuardEntry>();
 const reported = new Set<string>();
 
 function regionsInPlay(env: Readonly<NodeJS.ProcessEnv>, baseUrl: string, modelId: string): Set<string> {
@@ -99,17 +100,17 @@ function strictScopeDeclared(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return Boolean(env.ZERO_EGRESS_SCOPE?.trim() || env.ZERO_EGRESS_SCOPE_FILE?.trim()) || (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase() === "strict";
 }
 
-function onDecision(decision: EgressDecision, auditAll: boolean): void {
+function onDecision(decision: EgressDecision, auditAll: boolean, targetListeners: Set<GuardListener>): void {
   if (decision.decision === "deny") {
     diag.warn("egress_blocked", `Bedrock egress guard blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode, provider: "bedrock" });
   } else if (auditAll) {
     diag.info("egress_allowed", `Bedrock egress guard allowed ${decision.host}:${decision.port}`, { host: decision.host, port: decision.port, provider: "bedrock" });
   }
-  notify({ kind: "decision", decision });
+  notify(targetListeners, { kind: "decision", decision });
 }
 
-function notify(event: GuardEvent): void {
-  for (const listener of listeners) { try { listener(event); } catch { /* a listener never breaks the proxy */ } }
+function notify(targetListeners: Set<GuardListener>, event: GuardEvent): void {
+  for (const listener of targetListeners) { try { listener(event); } catch { /* a listener never breaks the proxy */ } }
 }
 
 export interface BedrockEgressCall {
@@ -145,20 +146,22 @@ export async function guardBedrockCall(input: {
   const scope = bedrockEgressScope(env, input.baseUrl, input.modelId);
   const auditAll = (env.ZERO_EGRESS_AUDIT ?? "").trim().toLowerCase() === "all";
   const key = JSON.stringify([scope, auditAll]);
-  let guard = guards.get(key);
-  if (!guard) {
-    guard = startEgressProxy({
-      scope, unref: true, onDecision: (decision) => onDecision(decision, auditAll),
-      onUpstreamFailure: (failure) => notify({ kind: "upstream", ...failure }),
+  let entry = guards.get(key);
+  if (!entry) {
+    const entryListeners = new Set<GuardListener>();
+    const proxyPromise = startEgressProxy({
+      scope, unref: true, onDecision: (decision) => onDecision(decision, auditAll, entryListeners),
+      onUpstreamFailure: (failure) => notify(entryListeners, { kind: "upstream", ...failure }),
     });
-    guards.set(key, guard);
-    guard.catch(() => guards.delete(key));
+    entry = { proxy: proxyPromise, listeners: entryListeners };
+    guards.set(key, entry);
+    proxyPromise.catch(() => guards.delete(key));
   }
   let proxy: EgressProxy;
-  try { proxy = await guard; } catch (error) {
+  try { proxy = await entry.proxy; } catch (error) {
     throw new BedrockEgressError(`The Bedrock egress guard could not start, so no request was sent: ${error instanceof Error ? error.message : String(error)}`);
   }
-  let listener: ((event: GuardEvent) => void) | undefined;
+  let listener: GuardListener | undefined;
   if (input.onRefused) {
     const onRefused = input.onRefused;
     listener = (event) => {
@@ -170,11 +173,12 @@ export async function guardBedrockCall(input: {
         onRefused(new BedrockEgressError(`Bedrock request to ${decision.host}:${decision.port} refused by the egress allowlist (${decision.reason}). Set BEDROCK_BASE_URL or AWS_REGION to the endpoint you use, or add the host to ZERO_EGRESS_ALLOW_HOSTS.`));
       }
     };
-    listeners.add(listener);
+    entry.listeners.add(listener);
   }
+  const activeEntry = entry;
   return {
     env: { https_proxy: proxy.url, http_proxy: proxy.url, no_proxy: NO_BYPASS, NO_PROXY: NO_BYPASS },
-    release: () => { if (listener) listeners.delete(listener); },
+    release: () => { if (listener) activeEntry.listeners.delete(listener); },
   };
 }
 
@@ -199,7 +203,7 @@ export async function applyBedrockEgress(
 export async function resetBedrockEgressForTests(): Promise<void> {
   const running = [...guards.values()];
   guards.clear();
-  listeners.clear();
+  for (const entry of running) entry.listeners.clear();
   reported.clear();
-  await Promise.all(running.map((guard) => guard.then((proxy) => proxy.stop(), () => undefined)));
+  await Promise.all(running.map((entry) => entry.proxy.then((proxy) => proxy.stop(), () => undefined)));
 }

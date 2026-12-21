@@ -65,8 +65,8 @@ try {
       await switcher(to).waitFor();
     };
     await page.waitForURL(url => (url.pathname === '/chats' && url.searchParams.get('new') === '1') || /^\/chats\/[^/]+$/.test(url.pathname));
-    await switcher('AppSec').waitFor();
-    await checkBrand('AppSec');
+    await switcher('Code Security').waitFor();
+    await checkBrand('Code Security');
     await historyRows.first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('dialog').count(), 0, 'release notes never interrupt startup');
     const releaseCard = nav.getByRole('region', { name: "What's new" });
@@ -110,14 +110,14 @@ try {
     });
     const certificate = page.getByRole('cell', { name: 'Example certificate' });
     await certificate.waitFor();
-    await switchWorkspace('AppSec', 'AI Testing');
-    await switchWorkspace('AI Testing', 'AppSec');
+    await switchWorkspace('Code Security', 'AI Testing');
+    await switchWorkspace('AI Testing', 'Code Security');
     await certificate.waitFor();
     await page.getByRole('button', { name: 'Close file' }).click();
     assert.equal(await certificate.count(), 0);
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/reports');
-    await switchWorkspace('AppSec', 'AI Testing');
+    await switchWorkspace('Code Security', 'AI Testing');
     await switchWorkspace('AI Testing', 'AI Security');
     await page.waitForURL(url => url.pathname === '/redteam/security');
     for (const name of ['Assessments', 'Red teaming', 'Model scans']) assert.ok(await link(name).isVisible(), name);
@@ -141,7 +141,7 @@ try {
     assert.equal(await link('New chat').count(), 0);
     assert.equal(await nav.getByRole('button', { name: 'Search conversations' }).count(), 0);
     await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
-    assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
+    assert.equal(await historyRows.count(), 0, 'legacy conversations belong to Code Security');
     const tools = nav.getByRole('group', { name: 'Evaluation tools' });
     const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
@@ -203,12 +203,12 @@ try {
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await switcher('AI Testing').locator('[data-brand-mark]').click();
-    await page.getByRole('menuitem', { name: /AppSec/ }).click();
+    await page.getByRole('menuitem', { name: /Code Security/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
     await page.setViewportSize({ width: 1280, height: 720 });
     await historyRows.first().waitFor();
-    await switchWorkspace('AppSec', 'AI Testing');
+    await switchWorkspace('Code Security', 'AI Testing');
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
     await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
@@ -244,7 +244,7 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByText('Saved in this browser').waitFor();
     assert.equal(await page.getByText('Agent v2').count(), 0);
-    await switchWorkspace('AI Testing', 'AppSec');
+    await switchWorkspace('AI Testing', 'Code Security');
     await historyRows.first().waitFor();
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),

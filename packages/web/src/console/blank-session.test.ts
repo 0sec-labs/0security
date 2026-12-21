@@ -14,13 +14,13 @@ describe("blank sessions", () => {
     expect(findBlankSession(list.slice(0, 1), null, false, item => item.id === "ai")).toBeUndefined();
   });
   test("keeps pending drafts separate and preserves established session drafts", () => {
-    const drafts = { "new:root": "AppSec", [`${blankDraftId("ai")}:root`]: "AI", "existing:root": "unsent" };
+    const drafts = { "new:root": "Code Security", [`${blankDraftId("ai")}:root`]: "AI", "existing:root": "unsent" };
     expect(canAdoptDraft(drafts, "existing", "different text")).toBe(false);
     expect(canAdoptDraft(drafts, "existing", "")).toBe(true);
     expect(canAdoptDraft(drafts, "first", "AI")).toBe(true);
     const adopted = remapSessionDrafts(drafts, blankDraftId("ai"), "first");
     expect(adopted["first:root"]).toBe("AI");
-    expect(remapSessionDrafts(adopted, blankDraftId("appsec"), "second")["second:root"]).toBe("AppSec");
+    expect(remapSessionDrafts(adopted, blankDraftId("appsec"), "second")["second:root"]).toBe("Code Security");
     expect(remapSessionDrafts(drafts, blankDraftId("ai"), "existing")["existing:root"]).toBe("unsent");
   });
   test("ready, empty, untitled sessions are blank", () => {
