@@ -21,17 +21,27 @@ test("the repository satisfies the update contract", () => {
 test("renaming a release asset is caught", () => {
   const root = copy();
   const p = join(root, ".github/workflows/release.yml");
-  writeFileSync(p, readFileSync(p, "utf8").replaceAll("0-linux-x64", "0-linux-amd64"));
-  assert.ok(checkUpdateContract(root).some((e) => e.includes("0-linux")));
+  writeFileSync(p, readFileSync(p, "utf8").replaceAll("foxguard-linux-x64", "foxguard-linux-amd64"));
+  assert.ok(checkUpdateContract(root).some((e) => e.includes("foxguard-linux-x64")));
 });
 
-test("dropping an old or new asset name from the release is caught", () => {
-  for (const name of ["0-linux-x64", "0security-linux-x64"]) {
+test("dropping the npm package or a foxguard asset from the release is caught", () => {
+  for (const name of ["0security.tgz", "foxguard-linux-x64"]) {
     const root = copy();
     const p = join(root, ".github/workflows/release.yml");
-    writeFileSync(p, readFileSync(p, "utf8").replaceAll(`dist-bin/${name}\n`, ""));
+    writeFileSync(p, readFileSync(p, "utf8").replaceAll(`dist-release/${name}\n`, ""));
     assert.ok(checkUpdateContract(root).some((e) => e.includes(name)), name);
   }
+});
+
+test("an installer that downloads an asset the release does not publish, or drops the older-release handoff, is caught", () => {
+  const root = copy();
+  const p = join(root, "install.sh");
+  writeFileSync(p, readFileSync(p, "utf8").replace('FG_ASSET="foxguard-linux-arm64"', 'FG_ASSET="foxguard-linux-aarch64"').replace('fetch_or_fail "${RELEASE_BASE_URL}/install.sh"', "true"));
+  const errors = checkUpdateContract(root);
+  assert.ok(errors.some((e) => e.includes("downloads foxguard-linux-aarch64")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("no mapping to release asset foxguard-linux-arm64")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("own install.sh")), errors.join("\n"));
 });
 
 test("dropping the legacy slug fallback is caught", () => {

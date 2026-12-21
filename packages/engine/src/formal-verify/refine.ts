@@ -17,17 +17,49 @@ export interface RefinementHook {
   }): SolverQuery | undefined;
 }
 
+const CHECK_SAT = "(check-sat)";
+
+/** Find the first `(check-sat)` token outside SMT-LIB line comments and string literals. */
+function findCheckSatIndex(source: string): number {
+  let inString = false;
+  let inComment = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (inComment) {
+      if (ch === "\n") inComment = false;
+      continue;
+    }
+    if (inString) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') i += 1;
+        else inString = false;
+      }
+      continue;
+    }
+    if (ch === ";") {
+      inComment = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (source.startsWith(CHECK_SAT, i)) return i;
+  }
+  return -1;
+}
+
 /** Append an SMT assertion to an existing SMT query. */
 export function appendSmtAssertion(query: SolverQuery, assertion: string): SolverQuery | undefined {
   if (query.kind !== "smt") return undefined;
-  const source = query.source.replace(
-    /\(check-sat\)/,
-    `(assert ${assertion})\n(check-sat)`,
-  );
-  if (source === query.source) {
-    return { ...query, source: `${query.source.trimEnd()}\n(assert ${assertion})\n(check-sat)\n` };
+  const idx = findCheckSatIndex(query.source);
+  if (idx < 0) {
+    return { ...query, source: `${query.source.trimEnd()}\n(assert ${assertion})\n${CHECK_SAT}\n` };
   }
-  return { ...query, source };
+  return {
+    ...query,
+    source: `${query.source.slice(0, idx)}(assert ${assertion})\n${query.source.slice(idx)}`,
+  };
 }
 
 export const DEFAULT_MAX_REFINEMENTS = 3;

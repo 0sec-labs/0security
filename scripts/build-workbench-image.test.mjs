@@ -84,8 +84,8 @@ test("Gobuster version compatibility retries only the known rejected subcommand"
   assert.equal(workbenchProbeFallback("other", ["version"], { status: 3, stderr: "No help topic for 'version'" }), null);
 });
 
-test("FoxGuard receipts require the in-repo source and both policy versions", () => {
-  const expected = { source: "packages/foxguard" };
+test("FoxGuard receipts require the pinned release source and both policy versions", () => {
+  const expected = { source: "0sec-labs/foxguard" };
   const metadata = { ...expected, policyVersions: ["v1", "v2"] };
   assert.equal(assertWorkbenchFoxguardSource(metadata, expected), metadata);
   for (const invalid of [undefined, { ...metadata, source: "https://example.invalid/foxguard" }, { ...metadata, policyVersions: ["v1"] }]) {

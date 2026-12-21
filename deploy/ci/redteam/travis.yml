@@ -8,7 +8,7 @@
 os: linux
 dist: jammy
 language: node_js
-node_js: "22"
+node_js: "24"
 
 if: type = pull_request OR branch = main # Builds of main save the run history that pull requests compare against.
 

@@ -173,7 +173,7 @@ export class SharedThreadStore {
     const size = Buffer.byteLength(input.body);
     const blobKey = this.#blobs && size > this.#inlineLimit ? this.#blobKey(input.savedId, digest) : null;
     if (blobKey) await this.#blobs!.put(blobKey, input.body);
-    const seen: { previousBlob: string | null } = { previousBlob: null };
+    const seen: { previousBlob: string | null; checked: boolean } = { previousBlob: null, checked: false };
     try {
       const result = await this.#db.transaction(async tx => {
         const now = await this.#now(tx);
@@ -185,6 +185,7 @@ export class SharedThreadStore {
         const seq = num((await tx.all("SELECT COALESCE(MAX(seq), 0) AS seq FROM zero_ha_thread_transcripts"))[0]?.seq) + 1;
         const revision = current ? num(current.revision) + 1 : 1;
         seen.previousBlob = current ? str(current.blob_key) : null;
+        seen.checked = true;
         const values = [revision, seq, blobKey ? null : input.body, blobKey, size, digest, input.turnInFlight ? 1 : 0, input.fence?.owner ?? null, now];
         if (current) await tx.run("UPDATE zero_ha_thread_transcripts SET revision = ?, seq = ?, body = ?, blob_key = ?, size = ?, digest = ?, turn_in_flight = ?, writer = ?, deleted = 0, updated_at = ? WHERE saved_id = ?", [...values, input.savedId]);
         else await tx.run("INSERT INTO zero_ha_thread_transcripts (revision, seq, body, blob_key, size, digest, turn_in_flight, writer, deleted, updated_at, saved_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)", [...values, input.savedId]);
@@ -194,7 +195,19 @@ export class SharedThreadStore {
       return result;
     } catch (error) {
       // A refused write leaves no blob behind unless the record already names it.
-      if (blobKey && seen.previousBlob !== blobKey) await this.#blobs!.delete(blobKey).catch(() => undefined);
+      if (blobKey) {
+        let referenced = seen.previousBlob === blobKey;
+        if (!referenced && !seen.checked) {
+          try {
+            const row = (await this.#db.all("SELECT blob_key FROM zero_ha_thread_transcripts WHERE saved_id = ?", [input.savedId]))[0];
+            referenced = str(row?.blob_key) === blobKey;
+          } catch {
+            // If we cannot confirm the blob is unreferenced, keep it rather than risk deleting a live transcript.
+            referenced = true;
+          }
+        }
+        if (!referenced) await this.#blobs!.delete(blobKey).catch(() => undefined);
+      }
       throw error;
     }
   }

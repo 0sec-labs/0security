@@ -73,8 +73,8 @@ export const RULES: readonly AgentConfigRule[] = [
       "https://github.com/nrwl/nx/security/advisories/GHSA-cxm3-wv7p-598c",
       "https://cwe.mitre.org/data/definitions/494.html",
     ],
-    explanation: "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx or docker run downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
-    fix: "Pin an exact version (package@1.2.3 or package==1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file.",
+    explanation: "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx, docker run, dnx or go run package@version downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
+    fix: "Pin an exact version (package@1.2.3, package==1.2.3 or module@v1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file.",
   }),
   r({
     id: "agent-config/mcp-secret", title: "Secret in an MCP server's env or headers", severity: "high", heuristic: false, cwe: ["CWE-798"],

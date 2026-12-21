@@ -6,7 +6,7 @@
  *      `ZERO_ANALYTICS_POSTHOG_HOST`). An EMPTY key override disables the
  *      direct path outright, even in a release build.
  *   2. The release-embedded project key (`__ZERO_BUILT_IN_POSTHOG_KEY__`, set by
- *      scripts/bundle-cli.mjs / scripts/bun-compile.sh from the
+ *      scripts/bundle-cli.mjs from the
  *      ZERO_RELEASE_POSTHOG_KEY secret) with the EU host.
  *   3. Nothing. Source builds and PR builds embed no key and send nothing.
  *

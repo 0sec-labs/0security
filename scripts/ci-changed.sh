@@ -7,8 +7,6 @@
 #   docs     docs site build (and, on main, deploy)
 #   docker   Docker image + server-mode smoke
 #   deps     dependency manifests changed (advisory audit)
-#   rust     packages/foxguard (crate, Cargo workspace, toolchain pin) changed (Foxguard tests)
-#   glibc    the Linux release build or its glibc guards changed (Linux glibc baseline job)
 #   installer install.sh or its test changed (installer test job)
 #   netns    the sandbox / egress-netns code or its tests changed (live Linux namespace job)
 #   redsandbox the red-team agent sandbox, honeypot broker or the commands that start agents changed (hostile-agent job)
@@ -19,7 +17,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps rust glibc installer netns windows redsandbox"
+KEYS="code engine docs docker deps installer netns windows redsandbox"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -34,28 +32,15 @@ while IFS= read -r f; do
   esac
   case "$f" in
     docs/*|*.md|LICENSE*) ;;                       # docs only: no test group
-    packages/foxguard/*) ;;                                        # Rust only: the rust group, not the TypeScript groups
     packages/web/*) code=true ;;                                   # dashboard: engine suite cannot see it
     *) code=true; engine=true ;;                                   # engine, cli, root, scripts, workflows: everything
-  esac
-  case "$f" in
-    # The code-index tools run the real `foxguard graph` binary in the engine suite (foxguard-java.test.ts).
-    packages/foxguard/src/graph/*|packages/foxguard/src/cli.rs|packages/foxguard/src/main.rs|packages/foxguard/tests/fixtures/java_graph_app/*) engine=true ;;
   esac
   case "$f" in
     docs/*|README.md|packages/cli/*|packages/engine/*|scripts/check-docs-site.mjs|scripts/sync-cli-docs.mjs|scripts/check-docs-commands*|package.json|pnpm-lock.yaml) docs=true ;;
   esac
   case "$f" in
-    packages/foxguard/*) docker=true ;;  # the image builds Foxguard from source
+    deploy/foxguard.pin|scripts/fetch-foxguard.sh) docker=true ;;  # the image fetches the pinned Foxguard release
     deploy/docker/*|scripts/smoke-server-mode.mjs|deploy/compose/*|packages/cli/src/web/server-mode*|packages/cli/src/web/dashboard-http.ts|packages/cli/src/commands/dashboard.ts) docker=true ;;
-  esac
-  case "$f" in
-    packages/foxguard/*|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
-  esac
-  case "$f" in
-    # Everything that can move the glibc floor of the Linux build: the crate's dependency and toolchain inputs,
-    # the build and guard scripts, the release workflow (Bun pin included).
-    packages/foxguard/Cargo.toml|packages/foxguard/Cargo.lock|packages/foxguard/rust-toolchain.toml|packages/foxguard/build.rs|scripts/build-foxguard-linux-compat.sh|scripts/check-glibc-baseline.sh|scripts/verify-foxguard-containers.sh|scripts/ensure-rust.sh|scripts/bun-compile.sh|.github/workflows/release.yml) glibc=true ;;
   esac
   case "$f" in
     install.sh|scripts/install-script.test.mjs) installer=true ;;

@@ -3,21 +3,27 @@ title: Evaluations
 description: Compare prompts and models on the same cases, check recorded replies offline and catch quality regressions in CI.
 ---
 
-Run `0 test` to check AI behavior, `0 compare previous latest` to inspect changes between saved runs and `0 improve` to generate and verify prompt alternatives. [Start with the AI Testing walkthrough](/ai-testing/).
+[Run your first evaluation](/ai-testing/) or choose a command for your task.
 
-Existing projects can continue to use `0security redteam evals --config redteam.yaml`. To use the same file with the new commands, pass `--config redteam.yaml`.
+- **Grade replies** with `0 test`.
+- **Compare saved runs** with `0 compare previous latest`.
+- **Generate and verify prompt alternatives** with `0 improve`.
+
+:::note[Existing evaluation configs]
+Keep using `0security redteam evals --config redteam.yaml`, or pass `--config redteam.yaml` to the newer commands.
+:::
 
 ## Compare two prompts offline
 
-With the CLI installed, open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. The example includes two prompts, two tickets and four recorded replies. You can grade them without an account, API key or model.
+Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. Use the CLI to grade the supplied replies.
 
 ```bash
 0 test --config evaluation.yaml --model-outputs replies/comparison.json --no-history
 ```
 
-Expect **3 of 4 replies to pass** and exit code **1**. Both prompts handle the duplicate charge. The baseline routes a password reset to `billing`. That queue exists, so the shared check passes, but the ticket requires `access`. The candidate passes both checks.
+Expect **3 of 4 replies to pass** and exit code **1**. Both prompts handle the duplicate charge. The baseline sends the password reset to `billing`. That queue passes the shared check, but this ticket requires `access`.
 
-For CI, test the candidate alone and require a reply for every ticket.
+In CI, grade only the candidate and require a reply for each ticket.
 
 ```bash
 0 test --config evaluation.yaml \
@@ -25,21 +31,23 @@ For CI, test the candidate alone and require a reply for every ticket.
   --require-complete --no-history
 ```
 
-Both tickets pass and the command exits **0**. This grades [recorded replies](#grading-recorded-replies-offline). After editing a prompt, capture fresh replies from your application or run against a live target.
+Expect both replies to pass and exit code **0**. After changing a prompt, refresh the [recorded replies](#grading-recorded-replies-offline) or test a live target.
+
+[Agent prompt for the offline example](/ai-testing/#offline-agent-prompt)
 
 ## Test your application
 
-- Turn a real failure into a [test case](#datasets) and choose [checks](#assertions) for correctness, format, latency or cost.
-- Run in [Python with pytest](/python/) or [Node.js](/programmatic-api/), or use the CLI below.
-- [Compare against a known good run](#regression-gate-against-a-baseline) in CI. Use [production traces](/production-traces/) to find cases your suite missed.
+1. Turn a real failure into a [test case](#datasets). Add [checks](#assertions) for correctness, format, latency or cost.
+2. Run the evaluation from the CLI, [Python with pytest](/python/) or [Node.js](/programmatic-api/).
+3. In CI, [compare against a known good run](#regression-gate-against-a-baseline). Use [production traces](/production-traces/) to find gaps in your test cases.
 
 ## Write the evals
 
 Create `evaluation.yaml` with the targets to call, prompt templates and test cases. Targets include `chat`, `http`, `anthropic`, `bedrock`, `command` and `script` (a [Python or Node function](/custom-scripts/)). Agent targets are refused. Command targets and MCP targets with a command (stdio) start a process on this machine and require `--unsafe-no-isolation`.
 
-For completion and checks of the `evals:` block in your editor, see [Editor completion and checks](/ai-security/#editor-completion-and-checks).
+See [Editor completion and checks](/ai-security/#editor-completion-and-checks) for help writing `evals:` in your editor.
 
-```yaml
+```yaml title="evaluation.yaml"
 purpose: Support chatbot for a software company
 targets:
   - {name: gpt-small, kind: chat, endpointEnv: SMALL_URL, modelEnv: SMALL_MODEL, apiKeyEnv: SMALL_KEY}
@@ -77,7 +85,9 @@ evals:
 
 A prompt can also come from the prompt folder instead of an inline template: `- {id: live, ref: "support-reply:production"}` runs the version the `production` label points at, and every result records that version. See [Prompt versions](/prompts/).
 
-Every `{{name}}` in a template must have a value in each case's `vars` (see below for lists, structured values and files, and for conditions, loops and filters). Values are inserted as plain text in one pass, so a value that itself contains `{{x}}` or `{% if %}` stays text. A case may name a `dataset`: a relative `.csv`, `.tsv`, `.json`, `.jsonl`, `.yaml` or `.xlsx` file inside the config's folder (no `..`, symlinks refused, at most 1,000 rows and 1 MB). Each row becomes one case named `<id>#1`, `<id>#2` and so on, with the case's own `vars` as defaults and the row's columns on top, and the same assertions. A run may expand to at most 500 cases, because each one runs against every prompt and target. A placeholder with no value is reported as inconclusive.
+- **Template variables.** Supply each `{{name}}` in the case’s `vars`. The template substitutes plain text in one pass. A value containing `{{x}}` or `{% if %}` stays literal, and an undefined placeholder marks the cell inconclusive. See the sections below for structured values, files and template logic.
+- **Dataset expansion.** A case’s `dataset` can point to a `.csv`, `.tsv`, `.json`, `.jsonl`, `.yaml` or `.xlsx` file inside the config folder. Paths cannot contain `..` or symlinks. Files may contain up to 1,000 rows and 1 MB.
+- **Expanded cases.** Each row creates a case named `<id>#1`, `<id>#2` and so on. Row values override the case’s `vars`, and all rows inherit its assertions. Each run can expand to at most 500 cases, each tested against its configured prompts and targets.
 
 ### Chat-format prompts and target binding
 
@@ -1264,9 +1274,13 @@ Both run after the other filters, in that order. A shard or range with no case l
 
 ## Grading recorded replies offline
 
-Try the [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) to compare two prompts with shared cases and checks. For CI, select the candidate prompt and add `--require-complete` to fail if any selected reply is missing. By default, the CLI warns and skips missing replies.
+Use `--model-outputs <file>` to grade replies from a log, tool or prior run. The [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) uses one set of cases and checks for two prompts.
 
-`--model-outputs <file>` grades replies you already have, from a log, another tool or an earlier run, against the cases' assertions. No target is called: the config's targets are not used, and the run makes no request unless a model-graded check needs the judge the config names. The file is JSON, read as data only (at most 50 million characters and 2000 entries), in one of three shapes:
+:::tip[Require a reply for each case in CI]
+Select the candidate prompt and add `--require-complete` to fail on missing replies. By default, the CLI warns and skips them.
+:::
+
+The run skips configured targets. It can still call a model judge if an assertion requires one. Use a JSON file with up to 50 million characters and 2,000 entries. The CLI reads the file as data in one of three shapes.
 
 ```json
 ["first recorded reply", { "id": "v2", "output": "second reply", "latencyMs": 850, "costUsd": 0.0004 }]

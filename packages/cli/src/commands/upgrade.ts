@@ -1,19 +1,18 @@
 /**
- * `0 config doctor upgrade` — fetches and installs a 0 binary via the canonical
- * install.sh script. Delegates to the shared {@link performAutoUpdate}
- * helper so that both manual `upgrade` and automatic policy use the same
- * single installer path.
+ * `0 config doctor upgrade` — installs the latest release via the canonical
+ * install.sh script (the npm package of the release and foxguard, checked
+ * against the release's checksums). Delegates to the shared
+ * {@link performAutoUpdate} helper so that both manual `upgrade` and automatic
+ * policy use the same single installer path.
  *
- * Windows support: install.sh does not target Windows, so we print the
- * download URL and tell the user to refresh manually.
+ * Windows support: install.sh does not target Windows, so we print the npm
+ * command instead.
  */
 
 import type { Command } from "commander";
 import chalk from "chalk";
 import { performAutoUpdate } from "../utils/update-check.js";
-import { isNpmStyleInstall, NPM_UPDATE_HINT } from "../utils/install-origin.js";
-
-const RELEASES_URL = "https://github.com/0sec-labs/0security/releases/latest";
+import { isNpmStyleInstall, NPM_UPDATE_COMMAND, NPM_UPDATE_HINT } from "../utils/install-origin.js";
 
 interface UpgradeOptions {
   version?: string;
@@ -23,18 +22,16 @@ interface UpgradeOptions {
 export function registerUpgradeCommand(program: Command): void {
   program
     .command("upgrade")
-    .description("Fetch and install the latest 0 binary (re-runs install.sh)")
+    .description("Install the latest release with install.sh (the npm package and foxguard, checksum-verified)")
     .option("--version <tag>", "Pin a specific release tag (e.g. v0.10.0)")
-    .option("--install-dir <path>", "Override the install directory (default: the folder of this binary, else ~/.0/bin)")
+    .option("--install-dir <path>", "Override the install directory (default: the folder of this install, else ~/.0/bin)")
     .action(async (opts: UpgradeOptions) => {
       if (process.platform === "win32") {
         console.log("");
         console.log(`  ${chalk.bold("0security config doctor upgrade")} doesn't support Windows yet.`);
         console.log("");
-        console.log(`  Download the latest ${chalk.cyan("0-windows-x64.exe")} from:`);
-        console.log(`    ${chalk.cyan(RELEASES_URL)}`);
-        console.log("");
-        console.log(`  Replace your current binary in place.`);
+        console.log(`  Update with npm (Node.js 24 or newer):`);
+        console.log(`    ${chalk.cyan(NPM_UPDATE_COMMAND)}`);
         console.log("");
         process.exit(1);
       }
@@ -43,7 +40,7 @@ export function registerUpgradeCommand(program: Command): void {
         console.log(chalk.yellow(`  ${NPM_UPDATE_HINT}`));
       }
       console.log("");
-      console.log(`  ${chalk.bold("0security config doctor upgrade")} — fetching the latest binary\u2026`);
+      console.log(`  ${chalk.bold("0security config doctor upgrade")} — running the install script\u2026`);
       if (opts.version) console.log(`    ${chalk.dim(`tag=${opts.version}`)}`);
       if (opts.installDir) console.log(`    ${chalk.dim(`install_dir=${opts.installDir}`)}`);
       const result = await performAutoUpdate({ version: opts.version, installDir: opts.installDir });

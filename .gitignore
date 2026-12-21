@@ -1,6 +1,11 @@
 node_modules/
 dist/
+# Release builds (scripts/npm-pack.mjs, scripts/fetch-foxguard.sh, scripts/e2e-license-gates.mjs)
 dist-bin/
+dist-release/
+dist-foxguard/
+dist-e2e-license/
+npm-out/
 *.tsbuildinfo
 **/.0/dev-engines/
 .DS_Store
@@ -56,10 +61,4 @@ __pycache__/
 /target/
 *-target/
 .fp-check-target/
-packages/foxguard/benchmarks/repos/
-packages/foxguard/benchmarks/results*.md
-packages/foxguard/benchmarks/.version-worktrees-*/
-packages/foxguard/benchmarks/precision/clones/
-packages/foxguard/.registry-snapshot/
-packages/foxguard/rules/kernel/dirty-frag-class/queries/.scratch.*/
 dist-api/

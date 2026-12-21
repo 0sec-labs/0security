@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: "Test AI applications, improve prompts and review code for security risks before you merge. Run 0security locally or in CI."
+description: "Test AI applications and review code with the open-source CLI and local console."
 template: doc
 prev: false
 head:
@@ -9,18 +9,26 @@ head:
   - tag: meta
     attrs:
       name: description
-      content: "Test AI applications, improve prompts and review code for security risks before you merge. Run 0security locally or in CI."
+      content: "Test AI applications and review code with the open-source CLI and local console."
 ---
 
-import { Tabs, TabItem } from "@astrojs/starlight/components";
+import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/components";
 
-0security is an open-source toolkit for testing AI behavior, optimizing prompts and reviewing code and AI applications for security risks. Pick a workspace from the top left of the console.
+[Install 0security](#install) and [open the local console](#try-the-console). Choose a workspace for your first task.
 
-| Workspace | First task |
-| --- | --- |
-| **AI Testing** | [Run a test without an API key](/ai-testing/), compare prompts and try Auto-improve on a live model. |
-| **AppSec** | [Review a change](/threads/) and check the evidence behind each [finding](/findings/). |
-| **AI Security** | [Inspect model files](/ai-security/#check-model-files) or review what an agent can access. |
+<div class="quickstart-paths">
+<CardGrid>
+  <Card title="AI Testing" icon="analytics">
+    [Compare example results](/ai-testing/) without an API key.
+  </Card>
+  <Card title="Code Security" icon="code-branch">
+    [Review a change](/threads/) and inspect the [findings](/findings/).
+  </Card>
+  <Card title="AI Security" icon="padlock">
+    [Check model files](/ai-security/#check-model-files).
+  </Card>
+</CardGrid>
+</div>
 
 ## Install
 
@@ -30,9 +38,16 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    Apple Silicon macOS and x64 or ARM64 Linux. Installs `0security` (alias `0`) and `foxguard` to `~/.0/bin` and prints the `export PATH=...` line to run. `--modify-path` edits your shell startup files.
+    Run the `export PATH=...` line printed by the installer. You need Node.js 24 or newer with npm.
 
-    Windows (experimental): download `0security-windows-x64.exe` from [Releases](https://github.com/0sec-labs/0security/releases/latest).
+    Foxguard is optional. The installer includes it on Apple Silicon macOS and x64 or ARM64 Linux. [Installer details](/self-hosting/#verify-a-release).
+  </TabItem>
+  <TabItem label="npm">
+    ```bash
+    npm install -g 0security
+    ```
+
+    Use the install script or Docker until npm publishing is enabled. The npm package requires Node.js 24 or newer.
   </TabItem>
   <TabItem label="Docker">
     ```bash
@@ -40,7 +55,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
       -v "$PWD:/work/source:ro" ghcr.io/0sec-labs/0security:latest --help
     ```
 
-    Runs CLI commands, not the browser app. Replace `--help` with a command. See [Server mode and Docker](/server-mode/).
+    Replace `--help` with a CLI command. [Run the browser app in Docker](/server-mode/).
   </TabItem>
   <TabItem label="Source">
     ```bash
@@ -49,19 +64,27 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
     node packages/cli/dist/index.js web
     ```
 
-    Needs Node.js 24 or newer and pnpm.
+    Use Node.js 24 or newer and pnpm. See [Foxguard setup](/self-hosting/#verify-a-release) for source builds.
   </TabItem>
 </Tabs>
 
 ## Try the console
 
-Run `0security` to open the local console. You can explore the evaluation example without connecting a model.
+Open the console from your terminal.
 
-- **Compare answers.** Select **AI Testing → Evaluations → View example**. Turn on **Changed verdicts only**. Check where the candidate sends a password reset request. [Run a comparison from the CLI](/ai-testing/).
-- **Review code.** Connect a [model](/models/) in Settings. In **AppSec**, choose **New chat**, pick your folder and ask for a review of your changes. Open **Findings** to inspect the evidence.
-- **Check model files.** Choose **AI Security → Model scans** and enter a file or folder inside the project. [Learn what the scanner checks](/ai-security/#check-model-files).
+```bash
+0security
+```
 
-Only test systems you own or have permission to assess. Live tests can send data to configured services. [Review data flows](/data-flow/) before using sensitive examples.
+Use the workspace switcher in the top-left corner.
+
+- **Compare answers.** Open **AI Testing → Evaluations → View example**. Turn on **Changed verdicts only**. [Try it from the CLI](/ai-testing/).
+- **Review code.** Connect a [model](/models/), then choose **Code Security → New chat**. Pick a folder and ask for a review. Check **Findings** for evidence.
+- **Check model files.** Choose **AI Security → Model scans** and pick a project file or folder. [See what gets checked](/ai-security/#check-model-files).
+
+<Aside type="caution" title="Before running live tests">
+  Only test systems you own or have permission to assess. Live tests can send data to configured services. [Review data flows](/data-flow/) before using sensitive examples.
+</Aside>
 
 ## Scan from the terminal
 
@@ -91,13 +114,13 @@ curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh
 
 | Variable | Effect |
 | --- | --- |
-| `RELEASE_BASE_URL` | Where `checksums.txt` and binaries come from: a release folder or mirror. |
-| `INSTALL_DIR` | Install folder. Default `~/.0/bin`. |
+| `RELEASE_BASE_URL` | Where `checksums.txt`, `0security.tgz` and `foxguard` come from: a release folder or mirror. Releases up to v0.49.0 shipped standalone binaries instead; install one of those with the `install.sh` from that release tag. |
+| `INSTALL_DIR` | Install folder. Default `~/.0/bin`. The npm package goes in `.0security` inside it. |
 | `INSTALL_ATTESTATION=require` | Fail unless an authenticated `gh` (2.49 or newer) verifies the build-provenance attestation. Default: verify if `gh` is available. `0` skips. |
 | `INSTALL_SIGNATURE=require` | Fail unless `cosign` verifies the Sigstore signature. Default: verify if `cosign` is installed. `0` skips. |
 | `INSTALL_FOXGUARD` | `0` skips Foxguard. `force` replaces a `foxguard` the installer did not install. |
 
-When `gh` or `cosign` is missing, `install.sh` prints the exact offline workstation verification commands and the binary's SHA-256 while reporting `not verified` for any skipped check. See [Verify a release](/self-hosting/#verify-a-release).
+When `gh` or `cosign` is missing, `install.sh` prints the exact offline workstation verification commands and the package's SHA-256 while reporting `not verified` for any skipped check. See [Verify a release](/self-hosting/#verify-a-release).
 
 Foxguard needs glibc 2.34 or newer. On Alpine or older Linux use the container image or set `INSTALL_FOXGUARD=0`.
 
@@ -111,7 +134,9 @@ Delete `~/.0/bin` (or `INSTALL_DIR`) and the `# 0.security CLI` block in your sh
 0security config doctor upgrade
 ```
 
-Verifies the checksum, then replaces the binary. Update checks: [configuration](/configuration/#update-checks).
+The script verifies checksums and replaces the package. If you have a standalone binary, install Node.js 24 first.
+
+For an npm install, run `npm install -g 0security@latest`. See [update checks](/configuration/#update-checks).
 
 ## The words 0 uses
 
@@ -131,7 +156,7 @@ Verifies the checksum, then replaces the binary. Update checks: [configuration](
 
 - **`0: command not found`**: run `export PATH="$HOME/.0/bin:$PATH"` and add it to your profile.
 - **Model provider missing**: add a key in **Settings → Models**. See [Models](/models/).
-- **`database is locked`**: another process writes the same SQLite file. Stop it. `config doctor --fix` moves a damaged file aside and creates a new one without recovering rows, so back up first.
+- **`database is locked`**: stop the other process writing to SQLite. Back up before using `config doctor --fix`, which replaces the damaged file without recovering rows.
 - **The app does not open**: run `0security --no-open` and open the printed URL.
 - **Still stuck**: [open an issue](https://github.com/0sec-labs/0security/issues) with the `config doctor` output and the error, with keys, tokens and target data removed. Report vulnerabilities in 0 itself via [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
 

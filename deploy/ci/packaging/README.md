@@ -14,6 +14,8 @@ The command also writes a `.tar.gz` package and `.tar.gz.sha256` sidecar beside 
 
 The scanner and publisher require distinct labels **and distinct physical Jenkins nodes**. Use ephemeral scan nodes; publisher nodes must have no untrusted jobs. Only the scan gets the model credential; only the publisher gets the Bitbucket credential. Stash/unstash transfers the three fixed report files. The publisher performs no checkout, uses a fresh workspace and deletes it afterward. Jenkins permissions, agent isolation and trusted Pipeline provenance are prerequisites, not properties a library can enforce across a compromised controller.
 
+Both nodes need curl and Node.js 24 or newer with npm: from the release after v0.49.0 the packaged installer adds 0security with npm.
+
 The one-step call is:
 
 ```groovy

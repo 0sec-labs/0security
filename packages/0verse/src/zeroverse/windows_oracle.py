@@ -34,6 +34,22 @@ _INPUT_SHA_RE = re.compile(
     r"^0VERSE-INPUT-SHA256:(?P<digest>[0-9a-fA-F]{64})\r?$", re.MULTILINE
 )
 _SSH_HOST_RE = re.compile(r"^[A-Za-z0-9_.:@-]+$")
+CDB_EXCEPTION_RE = re.compile(
+    r"^\s*EXCEPTION_CODE:\s*\([^)]*\)\s*(?:0x)?(?P<code>[0-9a-fA-F]+)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+CDB_VERIFIER_STOP_RE = re.compile(
+    r"^\s*VERIFIER STOP\s+[0-9a-fA-F]{8,16}\s*:",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CDB_APPVERIFIER_RE = re.compile(
+    r"^\s*APPLICATION_VERIFIER_[A-Z0-9_]+(?:\s*\([0-9a-fA-F]{4,}\)|\s*:)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CDB_EXR_CODE_RE = re.compile(
+    r"^\s*ExceptionCode:\s*[0-9a-fA-F]{8}\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _invalid_run(detail: str, *, timed_out: bool = False) -> RunResult:
@@ -74,6 +90,19 @@ def extract_debugger_report(report: str, run_id: str) -> str:
     )
     matches = [m.group("body") for m in pattern.finditer(report)]
     return matches[0] if len(matches) == 1 else ""
+
+
+def has_cdb_crash_record(report: str) -> bool:
+    """Return True when ``report`` contains a structured cdb/AppVerifier crash record."""
+    return any(
+        regex.search(report)
+        for regex in (
+            CDB_VERIFIER_STOP_RE,
+            _CDB_APPVERIFIER_RE,
+            CDB_EXCEPTION_RE,
+            _CDB_EXR_CODE_RE,
+        )
+    )
 
 
 def _encoded_powershell(script: str) -> str:
@@ -407,7 +436,8 @@ class WindowsWorker:
                 "Write-Output \"0VERSE-INPUT-SHA256:$inputHash\";"
                 f"& {_ps_quote(gflags)} /p /enable {_ps_quote(binary_path.name)} /full *>$null;"
                 "try {"
-                f"& {_ps_quote(cdb)} -g -G -logo {_ps_quote(remote_cdb_log)} -c '!analyze -v;q' "
+                f"& {_ps_quote(cdb)} -G -logo {_ps_quote(remote_cdb_log)} "
+                "-c 'sxi out;g;!analyze -v;q' "
                 f"{_ps_quote(remote_binary)} {_ps_quote(remote_poc)} *>$null"
                 f"}} finally {{ & {_ps_quote(gflags)} /p /disable "
                 f"{_ps_quote(binary_path.name)} *>$null }};"
@@ -426,8 +456,7 @@ class WindowsWorker:
                 outcome = _invalid_run(detail)
                 return outcome  # noqa: RET504 - finally may invalidate this mutable result
             debugger_text = extract_debugger_report(report, run_id)
-            markers = ("VERIFIER STOP", "APPLICATION_VERIFIER_", "EXCEPTION_CODE:")
-            crashed = any(marker in debugger_text.upper() for marker in markers)
+            crashed = has_cdb_crash_record(debugger_text)
             outcome = RunResult(
                 crashed,
                 sanitizer="pageheap-cdb" if crashed else "",

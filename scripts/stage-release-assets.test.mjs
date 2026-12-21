@@ -11,29 +11,23 @@ const platforms = ["darwin-arm64", "linux-x64", "linux-arm64", "windows-x64.exe"
 const ciScripts = ["install.sh", "0-ci-scan.sh", "0-ci-publish.sh"];
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
-function staged(skip, skipFox) {
+function staged({ skipTarball = false, skipFox } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "0-stage-test-"));
-  for (const p of platforms) if (p !== skip) writeFileSync(join(dir, `0-${p}`), `binary ${p}\n`);
+  if (!skipTarball) writeFileSync(join(dir, "0security.tgz"), "npm package\n");
   for (const p of platforms) if (p !== skipFox) writeFileSync(join(dir, `foxguard-${p}`), `foxguard ${p}\n`);
   return dir;
 }
 
-test("each binary is copied to the 0security name and checksums.txt lists both sets", () => {
+test("checksums.txt lists the npm package, every foxguard asset and the CI scripts, with their digests", () => {
   const dir = staged();
   try {
     const run = spawnSync("bash", [script, dir], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
-    const names = platforms.flatMap((p) => [`0-${p}`, `0security-${p}`, `foxguard-${p}`]);
+    const names = ["0security.tgz", ...platforms.map((p) => `foxguard-${p}`)];
     assert.deepEqual(readdirSync(dir).sort(), [...names, ...ciScripts, "checksums.txt"].sort());
     const lines = readFileSync(join(dir, "checksums.txt"), "utf8").trim().split("\n");
     assert.equal(lines.length, names.length + ciScripts.length);
-    for (const p of platforms) {
-      const oldBytes = readFileSync(join(dir, `0-${p}`));
-      assert.deepEqual(readFileSync(join(dir, `0security-${p}`)), oldBytes);
-      for (const name of [`0-${p}`, `0security-${p}`]) {
-        assert.ok(lines.some((l) => l.startsWith(`${sha(oldBytes)} `) && l.endsWith(` ${name}`)), name);
-      }
-    }
+    for (const name of names) assert.ok(lines.includes(`${sha(readFileSync(join(dir, name)))}  ${name}`), name);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -52,18 +46,18 @@ test("the release manifest includes the checksums of the CI scripts from the che
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a missing binary fails and writes no checksums.txt", () => {
-  const dir = staged("linux-arm64");
+test("a missing npm package fails and writes no checksums.txt", () => {
+  const dir = staged({ skipTarball: true });
   try {
     const run = spawnSync("bash", [script, dir], { encoding: "utf8" });
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /missing 0-linux-arm64/);
+    assert.match(run.stderr, /missing 0security\.tgz/);
     assert.equal(existsSync(join(dir, "checksums.txt")), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a missing foxguard binary fails and writes no checksums.txt", () => {
-  const dir = staged(undefined, "linux-x64");
+test("a missing foxguard asset fails and writes no checksums.txt", () => {
+  const dir = staged({ skipFox: "linux-x64" });
   try {
     const run = spawnSync("bash", [script, dir], { encoding: "utf8" });
     assert.notEqual(run.status, 0);
@@ -72,20 +66,13 @@ test("a missing foxguard binary fails and writes no checksums.txt", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("foxguard binaries are checksummed with the same digests as their bytes", () => {
-  const dir = staged();
-  try {
-    assert.equal(spawnSync("bash", [script, dir], { encoding: "utf8" }).status, 0);
-    const text = readFileSync(join(dir, "checksums.txt"), "utf8");
-    for (const p of platforms) assert.ok(text.includes(`${sha(readFileSync(join(dir, `foxguard-${p}`)))}  foxguard-${p}`), p);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("unrelated files in the folder are not listed", () => {
+test("unrelated files in the folder, such as standalone binaries, are not listed", () => {
   const dir = staged();
   try {
     writeFileSync(join(dir, "stray.txt"), "x");
+    writeFileSync(join(dir, "0-linux-x64"), "old binary");
     assert.equal(spawnSync("bash", [script, dir], { encoding: "utf8" }).status, 0);
-    assert.ok(!readFileSync(join(dir, "checksums.txt"), "utf8").includes("stray"));
+    const text = readFileSync(join(dir, "checksums.txt"), "utf8");
+    assert.ok(!text.includes("stray") && !text.includes("0-linux-x64"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

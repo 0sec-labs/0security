@@ -123,3 +123,15 @@ test("the offline cache serves a verified copy without the network and is filled
   assert.equal(third.status, 1);
   t.done();
 });
+
+test("the default download location is the 0sec-labs/foxguard release of the pinned tag, and an unpinned fetch says how to fix it", () => {
+  const text = readFileSync(script, "utf8");
+  assert.match(text, /repo="\$\{FOXGUARD_REPO:-0sec-labs\/foxguard\}"/);
+  assert.match(text, /https:\/\/github\.com\/\$repo\/releases\/download\/\$tag/);
+  const none = setup({ pin: ["tag none"] });
+  try {
+    const refused = none.run(none.out, "foxguard-linux-x64");
+    assert.equal(refused.status, 3);
+    assert.match(refused.stderr, /no Foxguard release is pinned .*0sec-labs\/foxguard/);
+  } finally { none.done(); }
+});

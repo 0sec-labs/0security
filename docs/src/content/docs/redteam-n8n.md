@@ -11,7 +11,7 @@ Nothing in this setup contacts a 0security service. The CLI talks only to the ta
 
 - **Self-hosted n8n.** The Execute Command node runs a shell command on the machine n8n runs on, so it exists only in self-hosted n8n.
 - **The Execute Command node is blocked by default.** n8n leaves it out unless you change `NODES_EXCLUDE`. Setting the variable replaces n8n's default list, so to allow only Execute Command and keep the Local File Trigger blocked, set `NODES_EXCLUDE='["n8n-nodes-base.localFileTrigger"]'` and restart n8n. Anyone who can edit workflows can then run commands as the n8n user: only do this on an instance where every editor may do that.
-- **A glibc Linux host.** The `0security` release binary needs glibc 2.34 or newer (Debian 12, Ubuntu 22.04, Amazon Linux 2023 and later). The official n8n Docker image is based on Alpine Linux, where the binary does not start. Run n8n on a glibc host instead (for example installed with npm), or run 0security on a separate machine and call it with n8n's **SSH** node using the same command as below.
+- **Node.js 24 on the n8n host.** `0security` is a Node.js 24 package. The install script also adds the foxguard scanner, which needs glibc 2.34 or newer and is not used by red-team runs: on the Alpine-based official n8n Docker image, install with `INSTALL_FOXGUARD=0` (and Node.js 24 if the image has an older one). Or run 0security on a separate machine and call it with n8n's **SSH** node using the same command as below.
 - **The CLI, installed as the user n8n runs as:**
 
 ```sh

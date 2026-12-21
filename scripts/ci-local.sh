@@ -10,9 +10,8 @@
 #
 # Not replayed: `uses:` steps (checkout/setup-*), "Bootstrap runner" (CI disk
 # and corepack shim preflight) and "Provide Foxguard" (uses a foxguard already
-# on PATH; falls back to building packages/foxguard only if none is found). The
-# `foxguard` and `rust` jobs are not replayed: run `cargo test` in packages/foxguard
-# (or the targeted subset) for Rust changes.
+# on PATH; otherwise fetches the release pinned in deploy/foxguard.pin with
+# scripts/fetch-foxguard.sh, and runs without one when nothing is pinned).
 # `playwright install --with-deps` is run without --with-deps (needs root).
 # Network is used only by what the steps themselves need (pnpm install,
 # playwright browser download, `npm install` in dist/).
@@ -28,10 +27,6 @@
 #                   diff reaches). Run the full replay (no flag) before pushing to main.
 #   --parallel      run the engine/bench suite concurrently with everything
 #                   else (it needs no build output and no ports)
-#   --only standalone-smoke
-#                   compile the native binary for THIS platform and run the
-#                   release smoke (scripts/smoke-standalone-binary.sh), the same
-#                   check the Release dry run does on every native runner
 #   --from NAME     start at the first step whose name contains NAME
 #   --only NAME     run just the matching step(s)
 #   --skip-build    skip "Build CLI" (reuse existing dist/ and package outputs)
@@ -77,9 +72,9 @@ const push = (job, s, env) => {
   seen.add(s.run);
   out.push({ job, name: s.name, run: s.run, env: { ...env, ...(s.env || {}) } });
 };
-// `changes` (path selection) and `verify` (aggregate) have nothing to replay; `foxguard` and `rust` build Rust; `netns-live` changes host namespaces and iptables with sudo, `redteam-sandbox-live` installs bubblewrap with sudo (hosted runners only).
+// `changes` (path selection) and `verify` (aggregate) have nothing to replay; `netns-live` changes host namespaces and iptables with sudo, `redteam-sandbox-live` installs bubblewrap with sudo (hosted runners only).
 for (const [jobName, job] of Object.entries(doc.jobs)) {
-  if (jobName === "changes" || jobName === "verify" || jobName === "foxguard" || jobName === "rust" || jobName === "netns-live" || jobName === "redteam-sandbox-live") continue;
+  if (jobName === "changes" || jobName === "verify" || jobName === "netns-live" || jobName === "redteam-sandbox-live") continue;
   for (const s of job.steps || []) {
     if (s.uses && s.uses.startsWith("./")) {          // local composite action
       const action = parse(fs.readFileSync(s.uses.replace(/\/?$/, "/") + "action.yml", "utf8"));
@@ -95,11 +90,22 @@ trap 'rm -rf "$TMP"' EXIT
 REAL_HOME="$HOME"
 mkdir -p "$TMP/home" "$TMP/runner-temp"
 
-# Prefer the foxguard on PATH; otherwise build one from packages/foxguard into a temp dir.
+# Prefer the foxguard on PATH; otherwise fetch the pinned release (deploy/foxguard.pin) into a temp dir.
 FOXDIR=""
 if ! command -v foxguard >/dev/null 2>&1; then
-  FOXDIR="$TMP/runner-temp/0-tools/bin"
-  INSTALL_DIR="$FOXDIR" bash "$ROOT/scripts/build-foxguard.sh" || echo "warning: building foxguard failed" >&2
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) fg_asset=foxguard-linux-x64 ;;
+    Linux-aarch64|Linux-arm64) fg_asset=foxguard-linux-arm64 ;;
+    Darwin-arm64) fg_asset=foxguard-darwin-arm64 ;;
+    *) fg_asset="" ;;
+  esac
+  if [ -n "$fg_asset" ] && [ "$(bash "$ROOT/scripts/fetch-foxguard.sh" --status)" != unpinned ]; then
+    FOXDIR="$TMP/runner-temp/0-tools/bin"
+    if bash "$ROOT/scripts/fetch-foxguard.sh" "$FOXDIR" "$fg_asset"; then mv -f "$FOXDIR/$fg_asset" "$FOXDIR/foxguard"
+    else echo "warning: fetching the pinned foxguard failed" >&2; fi
+  else
+    echo "warning: no foxguard on PATH and none pinned in deploy/foxguard.pin; the tests that need it will fail" >&2
+  fi
 fi
 
 # Pin pnpm to the repo's packageManager version for every step (also inside
@@ -117,19 +123,6 @@ field() { node -e 'console.log(JSON.parse(process.argv[1])[+process.argv[2]][pro
 # checks it can reach (and falls back to the full suite for shared/root/CI files).
 if [ "$FAST" = 1 ]; then
   exec node scripts/test-changed.mjs
-fi
-
-# standalone-smoke: not a workflow step of main.yml; mirrors release.yml on this platform.
-if [ "$ONLY" = standalone-smoke ]; then
-  t0=$SECONDS
-  bin="$ROOT/dist-bin/0-local-smoke"; mkdir -p "$ROOT/dist-bin"
-  ( set -e
-    corepack pnpm@"$PNPM_VERSION" --filter "@0/cli..." build
-    corepack pnpm@"$PNPM_VERSION" --filter "@0/web..." build
-    bash scripts/bun-compile.sh "" "dist-bin/0-local-smoke"
-    bash scripts/smoke-standalone-binary.sh "$bin"
-    PATH="$TMP/shim:$PATH" bash scripts/smoke-packaged-pi.sh "$bin" ) || { echo "[ci-local] RED: standalone-smoke ($((SECONDS - t0))s)"; exit 1; }
-  echo "[ci-local] GREEN: standalone-smoke ($((SECONDS - t0))s)"; exit 0
 fi
 
 run_step() {   # run_step <index> : executes one workflow step in the scrubbed env
@@ -179,7 +172,7 @@ started=0 failed=()
 for i in $(seq 0 $((COUNT - 1))); do
   name="$(field "$i" name)"
   [ "$LIST" = 1 ] && { echo "[$(field "$i" job)] $name"; continue; }
-  case "$name" in "Bootstrap runner"|"Provide Foxguard (built from packages/foxguard)") continue ;; esac
+  case "$name" in "Bootstrap runner"|"Provide Foxguard (the release pinned in deploy/foxguard.pin)") continue ;; esac
   [ "${#bgidx[@]}" -gt 0 ] && [ "$(field "$i" job)" = engine ] && continue
   if [ "${#bgidx[@]}" -gt 0 ] && [ "$launched" = 0 ]; then
     case "$name" in "Install dependencies"|"Build CLI"|"Check package layering") ;; *) launch_bg ;; esac

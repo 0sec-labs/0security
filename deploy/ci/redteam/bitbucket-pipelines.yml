@@ -3,7 +3,7 @@
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The step fails on 1 and on 2.
 # The XML is an artifact for the test reporter you use. This template gates on the threshold only: Bitbucket refreshes a cache about weekly,
 # so it cannot carry the run history that `--fail-on-new` compares against. Use GitHub Actions or GitLab for that, or a persistent runner.
-image: node:22
+image: node:24
 
 definitions:
   scripts:

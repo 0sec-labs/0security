@@ -64,8 +64,6 @@ jobs:
       docs: ${{ steps.diff.outputs.docs }}
       docker: ${{ steps.diff.outputs.docker }}
       deps: ${{ steps.diff.outputs.deps }}
-      rust: ${{ steps.diff.outputs.rust }}
-      glibc: ${{ steps.diff.outputs.glibc }}
       installer: ${{ steps.diff.outputs.installer }}
       netns: ${{ steps.diff.outputs.netns }}
       windows: ${{ steps.diff.outputs.windows }}
@@ -96,39 +94,8 @@ jobs:
           fi
           bash scripts/ci-changed.sh "$base" | tee -a "$GITHUB_OUTPUT"
 
-  foxguard:
-    name: build foxguard once
-    # The default scanner is built from packages/foxguard, not downloaded. The
-    # binary is cached by the hash of everything that can change it, so a
-    # TypeScript-only change restores it instead of compiling Rust; the other
-    # jobs fetch it as an artifact (setup-ci builds it itself if it is gone).
-    runs-on: graphide
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Restore the cached binary
-        id: cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: foxguard-bin
-          key: foxguard-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/foxguard/**') }}
-      - name: Build Foxguard
-        if: steps.cache.outputs.cache-hit != 'true'
-        env:
-          INSTALL_DIR: ${{ github.workspace }}/foxguard-bin
-        run: bash scripts/build-foxguard.sh
-      - name: Share the binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: foxguard-${{ github.run_id }}
-          path: foxguard-bin/foxguard
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
-
   build:
     name: build CLI once
-    needs: foxguard
     runs-on: graphide
     timeout-minutes: 20
     steps:
@@ -166,10 +133,10 @@ jobs:
           fetch-tags: true
       - uses: ./.github/actions/setup-ci
       # Helm chart and EKS Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs).
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.16.4
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.9.8
           terraform_wrapper: false
@@ -575,155 +542,6 @@ jobs:
       - name: Audit JavaScript dependencies
         run: pnpm audit --audit-level=high
 
-  rust:
-    name: foxguard (${{ matrix.os }})
-    # Only when packages/foxguard (its Cargo workspace and toolchain pin included) changed
-    # (scripts/ci-changed.sh), and always on tags. TypeScript-only diffs skip it.
-    needs: changes
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true')) }}
-    runs-on: ${{ matrix.os }}
-    # macOS is only in the matrix on tags (a release still requires it green). Off tags the hosted
-    # macOS runner is scarce and used to hold the whole run for ~15 minutes, so it runs in the
-    # separate advisory workflow foxguard-macos.yml instead and never gates Main.
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ startsWith(github.ref, 'refs/tags/') && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
-    env:
-      CARGO_TERM_COLOR: always
-      # Single source of truth for the Semgrep version the parity tests and the
-      # nightly parity job use. Bump deliberately with a parity-test run.
-      SEMGREP_VERSION: "1.163.0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        run: bash scripts/ensure-rust.sh
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            packages/foxguard/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-${{ hashFiles('packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-
-      - name: Format
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: packages/foxguard
-        run: cargo fmt --all --check
-      - name: Clippy
-        working-directory: packages/foxguard
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test
-        working-directory: packages/foxguard
-        run: cargo test --locked
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          python-version: "3.12"
-      - name: Semgrep parity suites
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: packages/foxguard
-        run: |
-          pip install "semgrep==${SEMGREP_VERSION}"
-          for t in semgrep_parity semgrep_parity_javascript semgrep_parity_go semgrep_parity_java semgrep_parity_c semgrep_parity_kotlin semgrep_parity_haskell semgrep_parity_inverse; do
-            cargo test --locked --test "$t"
-          done
-      - name: Benchmark corpus metadata and sealed negative controls
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          set -euo pipefail
-          cd packages/foxguard
-          python3 benchmarks/precision/precision.py validate
-          python3 -m unittest benchmarks/precision/test_zero_research.py benchmarks/precision/test_fixed_cases_v2.py
-          python3 -m unittest discover -s benchmarks/fixed-negative-controls-v2 -p 'test_*.py'
-          python3 -m unittest discover -s benchmarks/held-out-capability-v1 -p 'test_*.py'
-          cargo build --locked --bin foxguard
-          ref=$(python3 benchmarks/fixed-negative-controls-v2/fixed_controls.py run \
-            --candidate-id "ci-${GITHUB_SHA}" \
-            --champion-binary target/debug/foxguard \
-            --challenger-binary target/debug/foxguard \
-            --champion-source-root . \
-            --challenger-source-root . \
-            --results-dir "$RUNNER_TEMP/foxguard-negative-controls/raw" \
-            --output "$RUNNER_TEMP/foxguard-negative-controls/evidence.json")
-          python3 benchmarks/fixed-negative-controls-v2/fixed_controls.py verify \
-            --artifact "$RUNNER_TEMP/foxguard-negative-controls/evidence.json" \
-            --ref "$ref"
-      - name: Dogfood (foxguard scans its own source)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          set -euo pipefail
-          cd packages/foxguard
-          cargo build --release --locked --bin foxguard
-          fg=target/release/foxguard
-          "$fg" --severity high src/
-          "$fg" secrets src/
-          # Bypass .foxguard.yml so the repo baseline does not suppress fixture findings.
-          if "$fg" --config /dev/null tests/fixtures/ >/dev/null 2>&1; then
-            echo "::error::Expected foxguard to find issues in test fixtures but it exited clean"
-            exit 1
-          fi
-      - name: Cache the pinned OWASP Benchmark checkout
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: ${{ runner.temp }}/bench-compare
-          # The checkout is pinned by commit (packages/foxguard/scripts/owasp-guard.mjs), so the key never needs to change.
-          key: owasp-benchmark-2734ae486356765ea4e45393a28e20bcb5047f8c
-      - name: OWASP Benchmark precision guard
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          BENCH_COMPARE_CACHE: ${{ runner.temp }}/bench-compare
-        # All 2,740 cases (no subset): one scan takes seconds. Fails when false positives rise above, or true
-        # positives fall below, the recorded limits in packages/foxguard/scripts/owasp-guard.json.
-        run: node packages/foxguard/scripts/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/packages/foxguard/target/release/foxguard" --check
-
-  glibc:
-    name: glibc baseline (linux)
-    # Cheap PR version of the release guard (#1062, #1061). The release workflow builds Foxguard in a
-    # glibc 2.28 image and checks it; here the same build is cached by everything that decides the glibc
-    # floor (dependency lock, toolchain pin, build script and its pinned image digests), so it is rebuilt
-    # only when one of those changes, not on every source edit. Gated by path (scripts/ci-changed.sh `glibc`),
-    # and always on tags.
-    needs: changes
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.glibc == 'true')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Restore the glibc 2.28 Foxguard build
-        id: foxguard-compat
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: dist-bin/foxguard-linux-x64
-          key: foxguard-compat-${{ runner.arch }}-${{ hashFiles('packages/foxguard/Cargo.toml', 'packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml', 'packages/foxguard/build.rs', 'scripts/build-foxguard-linux-compat.sh', 'scripts/ensure-rust.sh') }}
-      - name: Build Foxguard in the glibc 2.28 image
-        # The script runs scripts/check-glibc-baseline.sh on the result itself.
-        if: steps.foxguard-compat.outputs.cache-hit != 'true'
-        run: bash scripts/build-foxguard-linux-compat.sh dist-bin/foxguard-linux-x64
-      - name: Check the Foxguard glibc baseline
-        run: bash scripts/check-glibc-baseline.sh dist-bin/foxguard-linux-x64
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          # Keep in step with the Bun pin in release.yml: a Bun bump that raises the glibc floor of the
-          # compiled `0` fails here instead of at release time.
-          bun-version: "1.3.14"
-      - name: Check the Bun runtime glibc baseline
-        # The runtime stub is the same whatever payload is appended; a one-line program is enough to measure it.
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          echo 'console.log("ok")' > "$work/stub.ts"
-          bun build --compile --target=bun-linux-x64-baseline "$work/stub.ts" --outfile "$work/0-linux-x64"
-          bash scripts/check-glibc-baseline.sh "$work/0-linux-x64"
-
   installer:
     name: installer script
     # install.sh is exercised against stubbed curl/uname/gh; nothing else in CI runs these tests.
@@ -907,16 +725,15 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, rust, glibc, installer, netns-live, redteam-sandbox-live, windows-sandbox-live]
+    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, installer, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every job to pass or be skipped by path
         env:
-          # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
-          # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }} ${{ needs['redteam-sandbox-live'].result }}
+          # Every job is judged strictly.
+          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['redteam-sandbox-live'].result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do

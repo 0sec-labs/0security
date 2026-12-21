@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds and smoke-tests the native binaries, publishes the GitHub Release with the notes from `docs/CHANGELOG.md`, (when enabled) the npm wrappers, and (when enabled) the `0security` Python package on PyPI. This file is the process around that tag.
+A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds the Node package once on Linux, smoke-tests it, publishes the GitHub Release (the npm tarball `0security.tgz`, the pinned Foxguard binaries, `install.sh`, `checksums.txt` and its signature) with the notes from `docs/CHANGELOG.md`, (when enabled) the npm packages, and (when enabled) the `0security` Python package on PyPI. Releases ship no standalone `0` binaries: 0security needs Node.js 24, or runs from the container image. This file is the process around that tag.
 
 ## Cadence
 
@@ -66,7 +66,19 @@ Replace `0.49.0` with the version. Run from a clean checkout of up-to-date `main
 
    This moves `packages/cli/src/commands/ci-init-pin.ts` and the `ci init` snapshot (`packages/cli/src/commands/__tests__/__snapshots__/ci-init.test.ts.snap`) together. A release cannot name its own commit, so the pin trails the CLI version by one release, and `--check` fails when it trails by two or when the snapshot differs from the pin.
 
-8. Check the GitHub Release page: notes read well, all binaries and `checksums.txt` are attached.
+8. Check the GitHub Release page: notes read well, and `0security.tgz`, the four `foxguard-*` files, `install.sh`, the CI helpers, `checksums.txt` and `checksums.txt.sigstore.json` are attached.
+
+## Foxguard: a pinned release from its own repository
+
+Foxguard lives in [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard); this repository builds no Rust. `deploy/foxguard.pin` names one of its releases (`tag foxguard-vX.Y.Z`) and the SHA-256 of each binary the release uses: `foxguard-darwin-arm64`, `foxguard-linux-x64`, `foxguard-linux-arm64` and `foxguard-windows-x64.exe`. `scripts/fetch-foxguard.sh` downloads a binary and checks it against the pin; the release build also checks the binaries' build-provenance attestations (`gh attestation verify --repo 0sec-labs/foxguard`, signed by that repository's `foxguard-release.yml`). CI, the Docker images and the release all read the same pin. While it has no tag, the Docker builds and the release build fail with a message naming `deploy/foxguard.pin`, and CI warns and fails the tests that run Foxguard.
+
+To move to a new Foxguard: take the tag and its `checksums.txt` from the Foxguard release page, rewrite the `tag` and the four `sha256` lines of `deploy/foxguard.pin`, and merge that in a PR. `bash scripts/fetch-foxguard.sh --status` prints the pinned tag.
+
+## npm packages
+
+`npm-publish` in `release.yml` publishes, for stable `x.y.z` releases only, the exact `0security.tgz` from the GitHub Release (after verifying `checksums.txt` and its signature), the alias `0sec-cli`, and one package per Foxguard platform: `@0security/foxguard-linux-x64`, `@0security/foxguard-linux-arm64`, `@0security/foxguard-darwin-arm64` and `@0security/foxguard-win32-x64`, built from the pinned binaries. `0security` lists them as optional dependencies limited by `os` and `cpu`, so npm installs only the matching one; no package has an install script. It uses npm trusted publishing (OIDC, no token) in the `npm-publish` environment and stays off until the repository variable `NPM_PUBLISH_ENABLED` is `true`.
+
+One-time setup: on npmjs.com, add a trusted publisher (GitHub Actions, owner `0sec-labs`, repository `0security`, workflow `release.yml`, environment `npm-publish`) to each of the six packages. A package that does not exist yet is created by its first publish from an account in the `@0security` scope, after which the trusted publisher can be added. Then set `NPM_PUBLISH_ENABLED` = `true`.
 
 ## The prep set
 
@@ -154,14 +166,15 @@ Use this when `main` already carries something that must not ship in the patch (
 Pushing the tag starts two workflows on the tag's commit:
 
 - `0: Main` (`main.yml`) runs in full. A tag run skips nothing: every group runs, including the docker server smoke that a branch run skips when no Docker file changed.
-- `0: Release` (`release.yml`) builds and smoke-tests the four native binaries. Its `main-gate` job polls once a minute, for up to 120 minutes, for a completed successful `0: Main` push run for that exact commit on that tag. A green run of `main`, or of the release branch, does not count. The publish job needs both `build` and `main-gate`.
+- `0: Release` (`release.yml`) builds and smoke-tests the npm package. Its `main-gate` job polls once a minute, for up to 120 minutes, for a completed successful `0: Main` push run for that exact commit on that tag. A green run of `main`, or of the release branch, does not count. The publish job needs both `build` and `main-gate`.
 
 | Failure | Meaning | Fix |
 | --- | --- | --- |
 | `main-gate`: "Main finished without success" | a job in the tag's `0: Main` run failed | find the failing job. A flake: re-run the failed jobs of that `0: Main` run, then re-run the failed `0: Release` run. A real failure: fix forward (see "Roll back"); the tag stays. |
 | `main-gate`: "timed out waiting" | `0: Main` queued or ran past 120 minutes | re-run `0: Release` once `0: Main` has concluded |
 | `main-gate`: "is not a release tag" | a non-dry manual dispatch with a commit or branch as `tag` | dispatch with the `v<semver>` tag name |
-| a build or smoke job | a binary is broken on one platform | the dry run should have caught it; fix forward |
+| `build`: "no Foxguard release is pinned" | `deploy/foxguard.pin` has no tag | fill in the pin (see "Foxguard"), merge, cut the next patch |
+| a build or smoke job | the package does not install or run | the dry run should have caught it; fix forward |
 | release notes step | no or empty `## [x.y.z]` section in `docs/CHANGELOG.md` at the tag | the tag cannot change: cut the next patch |
 | `gh release create --verify-tag` | the tag is not on the remote | push the tag |
 
@@ -208,7 +221,7 @@ Never delete or move a tag. Take the least step that stops the harm:
 
 ## The dry run
 
-`release.yml` also runs on every push to `main` that touches the binary's inputs and nightly, and in those cases it is a dry run: it builds and smoke-tests every native binary, stages the assets and dry-packs the npm packages, and publishes nothing. To dry-run a branch by hand: Actions, "0: Release", Run workflow, pick the branch, set `tag` to the commit or tag to build (a commit is accepted for a dry run) and tick `dry_run`. From the CLI: `gh workflow run release.yml --ref <branch> -f tag=<sha> -f dry_run=true`. Do this on the release PR before merging when the release changes the build, the CLI entry point or the packaging. A green dry run on the commit you are about to tag is the best evidence the tag will publish; if the nightly dry run on `main` is red, fix that before Thursday, not after tagging.
+`release.yml` also runs on every push to `main` that touches the package's inputs and nightly, and in those cases it is a dry run: it builds the bundle, packs and smoke-tests the npm packages, installs the staged assets with `install.sh`, and publishes nothing. To dry-run a branch by hand: Actions, "0: Release", Run workflow, pick the branch, set `tag` to the commit or tag to build (a commit is accepted for a dry run) and tick `dry_run`. From the CLI: `gh workflow run release.yml --ref <branch> -f tag=<sha> -f dry_run=true`. Do this on the release PR before merging when the release changes the build, the CLI entry point or the packaging. A green dry run on the commit you are about to tag is the best evidence the tag will publish; if the nightly dry run on `main` is red, fix that before Thursday, not after tagging.
 
 For changes to the Pi runtime or its provider routes, use the [Pi release checks](decisions/pi-migration.md#run-the-release-checks) to verify the packaged defensive workflows and record the tested revision.
 
