@@ -52,7 +52,8 @@ import { applyTierSettings, loadTierMap, repoIdentifier, resolveTier, settingsSe
 import { knownIn, leadsToFindings, loadKnown, type KnownSet } from "../scan-known.js";
 import { codexInstalled, modelUsable } from "../scan-no-model.js";
 import { createPrePassOnly, runPrePassFor } from "./scan-prepass.js";
-import { noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
+import { connectedInline, noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
+import { offerInlineConnect } from "../scan-connect-model.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyPocImage } from "../executed-poc-image.js";
 import { loadSettings } from "../state/settings.js";
@@ -114,6 +115,8 @@ export interface ScanDeps {
   modelUsable?(options: { provider?: string | undefined; model?: string | undefined }): Promise<boolean>;
   /** True when the Codex CLI is installed, so `codex login` is a way in. Only asked when no model is connected. */
   codexInstalled?(): Promise<boolean>;
+  /** No model is connected: offer a person at a terminal to connect one now. True when one was connected, so the scan goes on. Optional: without it the scan prints how to connect one and stops. */
+  connectModel?(options: { provider?: string | undefined; jsonToStdout: boolean }): Promise<boolean>;
   /** Start a headless console for this scan; returns how to stop it. Used only when none is running. */
   startConsole(dbPath?: string): Promise<(() => void) & { failure?: () => string | undefined }>;
   /** What `git status` lists in the folder, or undefined when it is not a git work tree. A scan must leave it as it found it. */
@@ -159,6 +162,7 @@ export const defaultScanDeps: ScanDeps = {
   startConsole: startHeadlessConsole,
   modelUsable: options => modelUsable(options),
   codexInstalled,
+  connectModel: options => offerInlineConnect(options),
   saveScope: saveScopeLabels,
   scopeHint: interactiveScopeHint,
   open: options => openConsole(options),
@@ -931,7 +935,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
     // An empty pinned PR and a settled resume need no model.
-    if (options.resume === undefined && await noModelAndNoConsole(options, deps)) {
+    if (options.resume === undefined && await noModelAndNoConsole(options, deps) && !await connectedInline(options, deps)) {
       if (options.skill === "pr-diff-review" && options.allowPartial && !pocImage && options.prepass !== "only") {
         const bounded = await tryPiSourceReview({
           options, deps, resolved, budget, startedAt, extras, scope, steering, modelFreeOnly: true,
@@ -968,7 +972,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: manifestHead ? async () => manifestHead : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths ?? worktreeBatch?.files.map(file => file.path) ?? (localDiff?.sizes && preferPinnedBatches ? batchScope : undefined), worktreeSource: worktreeBatch, pinnedManifestSizes: workbenchSource?.sizes ?? (localDeletions?.length ? localDiff?.sizes : undefined), pinnedDeletedPaths: workbenchSource?.deletedPaths ?? localDeletions, err: deps.err,
     });
     const canReadSettledBatchReceipts = batched?.scan.executionMode === "pinned-source" && batched.batches.length === 0;
-    if (options.resume !== undefined && !canReadSettledBatchReceipts && await noModelAndNoConsole(options, deps)) {
+    if (options.resume !== undefined && !canReadSettledBatchReceipts && await noModelAndNoConsole(options, deps) && !await connectedInline(options, deps)) {
       await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly });
       return;
     }

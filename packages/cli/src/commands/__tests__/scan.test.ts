@@ -3757,6 +3757,29 @@ describe("a scan with no model connected", () => {
     expect(run.requests.length).toBeGreaterThan(0);
     expect(process.exitCode ?? 0).toBe(0);
   });
+
+  it("goes on with the scan when the person connects a model at the prompt", async () => {
+    const run = fakes(finishedSnapshot());
+    const realOpen = run.deps.open;
+    let probed = false;
+    run.deps.open = vi.fn(async (opts: never) => { if (!probed) { probed = true; return noConsole(); } return realOpen(opts); }) as never;
+    run.deps.modelUsable = vi.fn<NonNullable<ScanDeps["modelUsable"]>>().mockResolvedValueOnce(false).mockResolvedValue(true);
+    run.deps.connectModel = vi.fn(async () => true);
+    await runScan(folder(), options({ prepass: "off", format: "md" }), run.deps);
+    expect(run.deps.connectModel).toHaveBeenCalledWith({ provider: undefined, jsonToStdout: false });
+    expect(run.requests.length).toBeGreaterThan(0);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(run.err.join("\n")).not.toMatch(/nothing to run the scan with/);
+  });
+
+  it("keeps the message and exit code 2 when no model is connected at the prompt, and never asks for a JSON report on stdout", async () => {
+    const declined = vi.fn(async () => false);
+    const { deps, err } = unconfigured({ connectModel: declined });
+    await runScan(folder(), options({ prepass: "off", format: "json" }), deps);
+    expect(declined).toHaveBeenCalledWith({ provider: undefined, jsonToStdout: true });
+    expect(process.exitCode).toBe(2);
+    expect(err.join("\n")).toMatch(/nothing to run the scan with/);
+  });
 });
 
 describe("scan_finished telemetry", () => {

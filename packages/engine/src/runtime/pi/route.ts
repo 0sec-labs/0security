@@ -213,7 +213,9 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
         label: canonicalBase ? providerLabel(provider) : OPENAI_COMPAT_LABEL };
   }
   // deepseek / together / gmi / others with a key speak chat-completions; xai honours an operator-selected Responses wire.
-  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: OPENAI_COMPAT_LABEL };
+  // The label names the provider (DeepSeek, Together AI, ...): errors read "DeepSeek API error", never "OpenAI-...", so a
+  // refused key points at the right account and variable.
+  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
 }
 
 /** Responses is required for function tools plus reasoning on these models. */

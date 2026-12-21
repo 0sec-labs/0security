@@ -38,11 +38,13 @@ Use `findings` as shorthand for `findings list`. Add `--all` to see individual r
 | Filter | Values |
 |---|---|
 | `--severity` | `critical`, `high`, `medium`, `low`, `info` |
-| `--status` | `discovered`, `verified`, `confirmed`, `scored`, `reported`, `fixed`, `false-positive` |
+| `--status` | `discovered`, `verified`, `confirmed`, `scored`, `reported`, `fixed`, `fixed-pending-merge`, `false-positive`, or `open` (everything not fixed or a false positive) |
 | `--triage` | `new`, `accepted`, `suppressed` |
 | `--category` | A [category](#finding-categories) |
 | `--scope` | `in`, `out` or `all` (default) |
 | `--limit <n>` | Default 50 |
+
+Case does not matter (`High` is `high`). Any other value exits with code 2 and lists the values.
 
 Use `--scan <scan or thread id>` to list one scan and combine its batch threads. Use `findings export --scan` to export the same scope. Filters narrow the list, while the header shows totals for the entire scan.
 
