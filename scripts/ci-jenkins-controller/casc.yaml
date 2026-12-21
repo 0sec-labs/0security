@@ -1,0 +1,55 @@
+# Jenkins configuration for the controller test. Nothing here is a production setting: the controller listens only on
+# 127.0.0.1 of the test machine and is removed when the test ends.
+jenkins:
+  systemMessage: "0security CI recipe test controller"
+  numExecutors: 2
+  authorizationStrategy: unsecured
+  # A pull request build: the recipes run their stages only when changeRequest() is true, which reads CHANGE_ID.
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: CHANGE_ID
+            value: "42"
+          - key: CHANGE_TARGET
+            value: "main"
+  # Two agents on distinct nodes, as the shared library requires. EXCLUSIVE keeps `agent any` on the built-in node.
+  nodes:
+    - permanent:
+        name: "scan-node"
+        labelString: "ephemeral-security-scan"
+        remoteFS: "/tmp/agents/scan-node"
+        numExecutors: 1
+        mode: EXCLUSIVE
+        launcher: inbound
+    - permanent:
+        name: "publish-node"
+        labelString: "trusted-security-publisher"
+        remoteFS: "/tmp/agents/publish-node"
+        numExecutors: 1
+        mode: EXCLUSIVE
+        launcher: inbound
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "openai-api-key"
+              secret: "test-model-key-not-real-1234"
+          - string:
+              scope: GLOBAL
+              id: "bitbucket-token"
+              secret: "test-bitbucket-token-not-real-5678"
+unclassified:
+  # The library exported by deploy/ci/packaging/package-jenkins-library.sh, as a trusted library pinned to one commit.
+  globalLibraries:
+    libraries:
+      - name: "0security"
+        defaultVersion: "__LIBRARY_COMMIT__"
+        allowVersionOverride: false
+        implicit: false
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: "file:///fixtures/library.git"

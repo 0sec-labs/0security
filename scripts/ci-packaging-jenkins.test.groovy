@@ -1,5 +1,6 @@
 // Execute the real shared-library Groovy control flow with a minimal Jenkins step harness.
 // This is not a Jenkins controller or a live-agent qualification.
+// Run: pnpm test:ci-jenkins-groovy (scripts/ci-packaging-jenkins-groovy.sh fetches a pinned Groovy jar), or
 // java -cp /path/to/groovy.jar groovy.ui.GroovyMain scripts/ci-packaging-jenkins.test.groovy REPO_ROOT
 assert args.length == 1
 File root = new File(args[0])

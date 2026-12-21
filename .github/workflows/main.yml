@@ -68,6 +68,7 @@ jobs:
       netns: ${{ steps.diff.outputs.netns }}
       windows: ${{ steps.diff.outputs.windows }}
       redsandbox: ${{ steps.diff.outputs.redsandbox }}
+      cirecipes: ${{ steps.diff.outputs.cirecipes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -561,6 +562,39 @@ jobs:
           package-manager-cache: false
       - run: node --test scripts/install-script.test.mjs
 
+  jenkins-recipes:
+    name: Jenkins recipes
+    # The Jenkins CI recipes on a real Jenkins LTS controller in Docker (#688, #453, #445): deploy/ci/Jenkinsfile and the
+    # exported shared library run unchanged, with an offline release mirror, a stand-in 0security and a fake Bitbucket
+    # Code Insights server (scripts/ci-jenkins-controller.e2e.mjs). Then the library's Groovy control-flow test with a
+    # pinned Groovy jar. No secrets. Gated by path (scripts/ci-changed.sh `cirecipes`), and always on tags.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.cirecipes == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Shared library control flow (Groovy)
+        env:
+          ZERO_GROOVY_CACHE: ${{ runner.temp }}/groovy
+        run: sh scripts/ci-packaging-jenkins-groovy.sh
+      - name: Jenkins controller
+        env:
+          ZERO_TEST_REQUIRE_DOCKER: "1"
+        run: node scripts/ci-jenkins-controller.e2e.mjs
+
   netns-live:
     name: live egress netns
     # The only lane that runs the real `ip`/`iptables`/`sysctl` egress-netns code (#819); everywhere else it is
@@ -725,7 +759,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, installer, netns-live, redteam-sandbox-live, windows-sandbox-live]
+    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, installer, jenkins-recipes, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -733,7 +767,7 @@ jobs:
       - name: Require every job to pass or be skipped by path
         env:
           # Every job is judged strictly.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['redteam-sandbox-live'].result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['jenkins-recipes'].result }} ${{ needs['redteam-sandbox-live'].result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do

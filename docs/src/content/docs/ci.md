@@ -347,9 +347,22 @@ Add `security-events: write` to the job permissions for the separate upload.
 
 ## Bitbucket, Jenkins and Azure Pipelines
 
-The Action is GitHub only. Elsewhere, install the same pinned release: scan the change, upload, fail on severity. Each template checks `install.sh` and the helper scripts against a SHA-256 written in it (install options: [Install a specific version](/#install-a-specific-version)). The templates are tested with stand-ins, not live services; try them on a branch first.
+The Action is GitHub only. Elsewhere, install the same pinned release: scan the change, upload, fail on severity. Each template checks `install.sh` and the helper scripts against a SHA-256 written in it (install options: [Install a specific version](/#install-a-specific-version)). Only the Code Insights upload and the pull request review have run against a live Bitbucket; the pipeline templates have not run in a live pipeline (see [What ran live](#what-ran-live)). Try them on a branch first.
 
 **Bitbucket Cloud setup:** enable Pipelines (needs `bitbucket-pipelines.yml` on the default branch); create the deployment environment `security-report` with `BITBUCKET_TOKEN` as a secured variable (a repository access token that reads the repository and writes Code Insights reports); put the model key in a secured repository variable. For a branch pipeline set `ZEROCI_BASE_BRANCH`.
+
+### What ran live
+
+Live, on one Bitbucket Cloud test repository:
+
+- 2026-11-25: `deploy/ci/rehearsal/bitbucket-cloud.sh` uploaded its fixture report (three findings) with `0security findings upload --to bitbucket-cloud`. All five automatic checks passed: the upload, a `FAILED` result, the `SECURITY` type, three annotations, and still three after a second upload. The same day `0security sentinels bitbucket` reviewed a pull request and published a Code Insights report with one `HIGH` annotation, a summary comment and an inline comment.
+- 2026-11-26: `sentinels bitbucket watch --once` reviewed two open pull requests and a new one. In the pull request's **Files changed** tab the annotation showed above the inline comment, and its explanation and code block displayed correctly. The report data was also read back through the API.
+
+Tested only with stand-ins:
+
+- The Bitbucket Pipelines, Jenkins and Azure Pipelines templates and the Jenkins library have not run in a live pipeline.
+- Bitbucket Data Center has not been tested live at all: Code Insights limits, annotation placement, how reports look, and comment length.
+- `deploy/ci/Jenkinsfile` and the packaged Jenkins library run on a real Jenkins LTS controller in Docker, with two agents on separate nodes (`pnpm test:ci-jenkins-controller`). The Jenkinsfiles and the library run unchanged, and the pinned scripts are the real files at the release tag. A local copy of the release stands in for GitHub, and a stand-in `0security` and a fake Data Center Code Insights server stand in for the CLI and Bitbucket. The test checks which step got which credential, the report, the annotations and the build result. `pnpm test:ci-jenkins-groovy` runs the library's Groovy code with the Jenkins steps replaced by a test harness. `scripts/ci-recipes.test.mjs` runs the scan and publish scripts against a stand-in `0security`.
 
 ### Secrets and untrusted pull requests
 
@@ -635,7 +648,7 @@ Run one job at a time: concurrent runs can duplicate an issue.
 
 `0security sentinels bitbucket` reviews pull requests from a machine you run, on Bitbucket Cloud and Data Center, with no hosted service. Each review scans the changed files, publishes a Code Insights report, keeps one summary comment current and adds up to ten inline comments.
 
-This is a paid feature (`bitbucket-native` enterprise license; see [Free and paid](/server-mode/#free-and-paid)): `review` and `watch` refuse without a key; `doctor`, the Pipe, the templates and the Code Insights upload stay free. If a running `watch` loses its key past the 30 days of grace it logs `reviews paused: ...` and resumes when a key is installed.
+This is a paid feature (`bitbucket-native` enterprise license; see [Free and paid](/server-mode/#free-and-paid)): `review` and `watch` refuse without a key; `doctor`, the templates and the Code Insights upload stay free. If a running `watch` loses its key past the 30 days of grace it logs `reviews paused: ...` and resumes when a key is installed.
 
 You need a clone whose `origin` is the Bitbucket repository and `BITBUCKET_TOKEN` with rights to read pull requests and write comments and Code Insights reports. Data Center: `--platform dc --repo PROJECT/repo --url https://bitbucket.example.com`. From a Sentinel: [Bitbucket pull request trigger](/sentinels/#bitbucket-pull-request-trigger).
 
@@ -706,4 +719,4 @@ Add `--product`, `--affected-versions`, `--mitigation`, `--contact` or `--facts 
 
 ## Packaged Jenkins library
 
-`deploy/ci/jenkins-library/` keeps the model key (scan) apart from the Bitbucket token (publish); build it with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/deploy/ci/packaging).  Tested with stand-ins only.
+`deploy/ci/jenkins-library/` keeps the model key (scan) apart from the Bitbucket token (publish); build it with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/deploy/ci/packaging). It has run on a real Jenkins controller in Docker with stand-ins for the CLI and Bitbucket, not in a live pipeline (see [What ran live](#what-ran-live)).
