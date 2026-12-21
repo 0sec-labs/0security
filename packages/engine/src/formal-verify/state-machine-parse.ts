@@ -31,16 +31,76 @@ function coerceValue(raw: string): unknown {
   return t.replace(/^"|"$/g, "");
 }
 
+/** Extract balanced `{ ... }` body starting at `openIdx`, respecting quoted strings. */
+function extractBalancedBrace(text: string, openIdx: number): string | undefined {
+  let depth = 0;
+  let inString = false;
+  for (let i = openIdx; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(openIdx + 1, i);
+    }
+  }
+  return undefined;
+}
+
+/** Split a state object body into top-level comma/newline entries without breaking nested braces/brackets. */
+function splitTopLevelEntries(body: string): string[] {
+  const entries: string[] = [];
+  let start = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let inString = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]!;
+    if (inString) {
+      if (ch === "\\" && i + 1 < body.length) i += 1;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") braceDepth += 1;
+    else if (ch === "}" && braceDepth > 0) braceDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if ((ch === "," || ch === "\n") && braceDepth === 0 && bracketDepth === 0) {
+      const part = body.slice(start, i).trim();
+      if (part) entries.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = body.slice(start).trim();
+  if (tail) entries.push(tail);
+  return entries;
+}
+
 /** Extract JSON-ish state maps from Quint/TLC textual traces when present. */
 function parseStateBlocks(text: string): Array<{ action?: string; state: Record<string, unknown> }> {
   const steps: Array<{ action?: string; state: Record<string, unknown> }> = [];
 
-  // Quint run: [State N] { balance: 0, couponAvailable: true, ... }
-  const quintBlocks = text.matchAll(/\[State\s+(\d+)\]\s*(\{[\s\S]*?\})/gi);
-  for (const m of quintBlocks) {
-    const body = m[2]!;
+  // Quint run: [State N] { balance: 0, couponAvailable: true, user: { id: 1 } }
+  const quintHeaders = text.matchAll(/\[State\s+\d+\]\s*\{/gi);
+  for (const m of quintHeaders) {
+    const openIdx = m.index! + m[0].length - 1;
+    const body = extractBalancedBrace(text, openIdx);
+    if (body === undefined) continue;
     const state: Record<string, unknown> = {};
-    for (const kv of body.matchAll(/([A-Za-z_][\w]*)\s*:\s*([^,}\n]+)/g)) {
+    for (const entry of splitTopLevelEntries(body)) {
+      const kv = /^([A-Za-z_][\w]*)\s*:\s*([\s\S]+)$/.exec(entry);
+      if (!kv) continue;
       state[kv[1]!] = coerceValue(kv[2]!);
     }
     if (Object.keys(state).length > 0) steps.push({ state });
@@ -115,8 +175,17 @@ export function parseStateMachineOutput(
   if (!text) return { status: "error", detail: "empty state-machine solver output" };
 
   const lower = text.toLowerCase();
-  if (/\[violation\]|invariant\s+violated|counterexample|found a violation|violation of/i.test(text)) {
+  const explicitViolation =
+    /\[violation\]|invariant(?:\s+[A-Za-z0-9_]+)?\s+(?:is\s+)?violated|found a violation|violation of|\b[1-9]\d*\s+counterexamples?\b/i.test(
+      text,
+    );
+  if (explicitViolation) {
     return violationResult(text, backend, invariant);
+  }
+
+  const explicitError = /^(?:error|fatal|exception|failed to|tlc threw)\b|\berror:\s|\bunknown option\b/im.test(text);
+  if (explicitError) {
+    return { status: "error", detail: text.slice(0, 500) };
   }
 
   const noViolation =
@@ -127,6 +196,10 @@ export function parseStateMachineOutput(
     // A random simulator only sampled some traces: report that, never UNSAT.
     if (mode === "sampled") return { status: "unknown", detail: SAMPLED_NO_COUNTEREXAMPLE, sampled: true };
     return { status: "unsat" };
+  }
+
+  if (/\bcounterexample\b/i.test(text) && !/\b(?:0|no)\s+counterexamples?\b/i.test(lower)) {
+    return violationResult(text, backend, invariant);
   }
 
   if (/unknown|timeout|out of resources|solver result is unknown/i.test(lower)) {

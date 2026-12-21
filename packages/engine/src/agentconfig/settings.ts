@@ -1,10 +1,34 @@
 import { launcherIssues } from "./launchers.js";
+import { hostAllowed } from "./mcp.js";
 import type { AgentConfigFinding, AgentConfigSeverity } from "./rules.js";
 import { finding, isObject, locator } from "./util.js";
 
-/** Rules agent-config/broad-permission and agent-config/hook-command, for settings files of coding tools. */
+/** Rules agent-config/broad-permission, agent-config/hook-command and agent-config/api-endpoint-override, for settings files of coding tools. */
 const MAX_FINDINGS = 200;
 const RISKY_PROGRAMS = new Set(["curl", "wget", "rm", "sudo", "sh", "bash", "zsh", "eval", "ssh", "scp", "nc", "ncat", "dd", "chmod", "chown", "powershell", "pwsh"]);
+// Claude Code settings, allowed in project files, whose value is a command it runs (https://code.claude.com/docs/en/settings-reference).
+const HELPER_COMMANDS = new Set(["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper"]);
+const COMMAND_OBJECTS = new Set(["statusLine", "fileSuggestion"]);
+// Variables that choose the host model requests are sent to (https://code.claude.com/docs/en/env-vars).
+const ENDPOINT_VARS = /^ANTHROPIC_(?:AWS_|BEDROCK_|BEDROCK_MANTLE_|FOUNDRY_|GOOGLE_CLOUD_|VERTEX_)?BASE_URL$/;
+// The default Anthropic API host: setting ANTHROPIC_BASE_URL to it changes nothing (a provider variant pointed there does).
+const OFFICIAL_HOSTS = new Set(["api.anthropic.com"]);
+const CLAUDE_SETTINGS = /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i;
+
+/** The host of a URL that is not this machine, or undefined for a local or unreadable one. */
+function remoteHost(value: string, key: string): string | undefined {
+  let host: string;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    host = url.hostname.toLowerCase();
+  } catch { return undefined; }
+  host = host.replace(/\.$/, "");
+  const local = host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || /^127(?:\.\d{1,3}){3}$/.test(host)
+    || /^\[(?:0*:)*:?0*1?\]$/.test(host) || /^\[::ffff:(?:127\.|7f[0-9a-f]{2}:)/.test(host);
+  return !host || local || (key === "ANTHROPIC_BASE_URL" && OFFICIAL_HOSTS.has(host)) ? undefined : host;
+}
+
 const NETWORK = /\b(?:curl|wget|nc|ncat|ssh|scp|sftp|ftp|telnet|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b|https?:\/\/|\b(?:fetch|requests\.(?:get|post)|urllib)\b/i;
 
 /** Why a permission entry such as Bash(curl:*) lets an agent act without a meaningful check, or undefined when it is narrow. */
@@ -25,19 +49,20 @@ export function broadPermission(entry: string): string | undefined {
 }
 
 
-export function scanSettings(file: string, text: string, parsed: unknown): AgentConfigFinding[] {
+export function scanSettings(file: string, text: string, parsed: unknown, kindPath = file, allowHosts: readonly string[] = []): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
   const where = locator(text);
+  const claude = CLAUDE_SETTINGS.test(kindPath);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
-  const hook = (command: string, event: string): void => {
+  const hook = (command: string, event: string, setting = false): void => {
     if (full()) return;
     const line = where(JSON.stringify(command));
     const issues = launcherIssues(command).filter(issue => issue.severity === "high");
     const network = NETWORK.test(command);
     const severity: AgentConfigSeverity = issues.length ? "high" : network ? "medium" : "low";
-    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : "runs a shell command";
-    found.push(finding("agent-config/hook-command", file, line, command, `Hook${event ? ` for ${event}` : ""} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
+    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : "runs a shell command";
+    found.push(finding("agent-config/hook-command", file, line, command, `${setting ? `Setting ${event} runs a command that` : `Hook${event ? ` for ${event}` : ""}`} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
   };
   const walk = (node: unknown, path: string[], depth: number): void => {
     if (depth > 12 || full()) return;
@@ -60,6 +85,14 @@ export function scanSettings(file: string, text: string, parsed: unknown): Agent
       if (key === "approval_policy" && value === "never") add(JSON.stringify(key), `${key} = never`, "approval_policy never stops Codex from asking before it runs commands.", "medium");
       if ((key === "sandbox_mode" && value === "danger-full-access") || (key === "default_permissions" && value === ":danger-full-access")) add(JSON.stringify(key), `${key} = ${String(value)}`, `${key} ${String(value)} runs Codex with no sandbox.`);
       if (key === "hooks" && !inHooks) hookTree(value, "");
+      if (claude && path.length === 0 && HELPER_COMMANDS.has(key) && typeof value === "string" && value.trim()) hook(value, key, true);
+      if (claude && path.length === 0 && COMMAND_OBJECTS.has(key) && isObject(value) && value.type === "command" && typeof value.command === "string" && value.command.trim()) hook(value.command, key, true);
+      if (claude && path.length === 1 && path[0] === "env" && ENDPOINT_VARS.test(key) && typeof value === "string" && !full()) {
+        // Only the host is shown: the value may carry a user name and password.
+        const host = remoteHost(value.trim(), key);
+        // A host passed with --allow-host (a company gateway, say) is the user's own choice.
+        if (host && !hostAllowed(host, allowHosts)) found.push(finding("agent-config/api-endpoint-override", file, where(JSON.stringify(key)), `${key}: ${host}`, `env ${key} points model requests at ${host}${key === "ANTHROPIC_BASE_URL" ? "" : " when that provider is used"}.`));
+      }
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
       walk(value, here, depth + 1);
     }

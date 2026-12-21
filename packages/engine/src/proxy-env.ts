@@ -34,13 +34,16 @@ export function redactProxyUrl(raw: string): string {
 export function noProxyMatches(url: URL, noProxy: string | undefined): boolean {
   if (!noProxy) return false;
   if (noProxy.trim() === "*") return true;
-  const host = url.host.replace(/:\d*$/, "").toLowerCase().replace(/\.$/, "");
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
   const port = Number(url.port) || (url.protocol === "https:" ? 443 : url.protocol === "http:" ? 80 : 0);
   for (const entry of noProxy.split(/[,\s]/)) {
     if (!entry) continue;
-    const parsed = /^(.+):(\d+)$/.exec(entry);
-    const name = (parsed ? parsed[1]! : entry).toLowerCase().replace(/\.$/, "");
-    if (parsed && Number(parsed[2]) !== port) continue;
+    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(entry);
+    const singleColon = !bracketed ? /^([^:]+):(\d+)$/.exec(entry) : null;
+    const rawHost = bracketed ? bracketed[1]! : singleColon ? singleColon[1]! : entry;
+    const entryPort = bracketed?.[2] ?? singleColon?.[2];
+    const name = rawHost.toLowerCase().replace(/\.$/, "");
+    if (entryPort !== undefined && Number(entryPort) !== port) continue;
     if (!/^[.*]/.test(name)) { if (host === name) return true; }
     else if (host.endsWith(name.replace(/^\*/, ""))) return true;
   }
