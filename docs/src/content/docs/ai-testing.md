@@ -1,23 +1,15 @@
 ---
 title: AI Testing
-description: Test a prompt offline, compare runs and use Auto-improve to find changes that hold up on unseen cases.
+description: Compare recorded replies, then try Auto-improve on live requests.
 ---
-
-| Goal | Command |
-| --- | --- |
-| Test a prompt, model or application | `0 test` |
-| See which cases changed across runs | `0 compare previous latest` |
-| Generate and verify prompt alternatives | `0 improve` |
-
-Use `--config` to select a file other than `evaluation.yaml`.
-
-:::note[Older CLI releases]
-If `0 test` is missing, use `0security redteam evals --config evaluation.yaml` with the same offline flags. For the newer CLI, use the Source tab in [Install](/#install) and replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
-:::
 
 ## Run a test offline
 
-From your [repository](https://github.com/0sec-labs/0security) checkout, grade the supplied support replies. You don’t need an API key.
+Start in your [repository checkout](https://github.com/0sec-labs/0security). The example uses recorded replies and needs no API key.
+
+:::note[Older CLI releases]
+If `0 test` is missing, substitute `0security redteam evals --config evaluation.yaml` and keep the offline flags. For newer commands, [build from source](/#install).
+:::
 
 1. **Test the candidate.** Both recorded replies should pass.
 
@@ -32,7 +24,7 @@ From your [repository](https://github.com/0sec-labs/0security) checkout, grade t
    0 test --model-outputs replies/comparison.json --no-history
    ```
 
-In CI, run the candidate-only check. Record new replies when your application changes.
+In CI, run only the candidate check. Refresh the recorded replies when your app changes.
 
 <details class="docs-agent-prompt" id="offline-agent-prompt">
 <summary>Agent prompt for the offline example</summary>
@@ -54,7 +46,7 @@ what is missing.
 
 ## Try Auto-improve on live replies
 
-The [live example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live) uses a separate suite with 36 synthetic tickets. Start an OpenAI-compatible endpoint using the instructions in that example. From the offline example directory, run the following.
+Start an OpenAI-compatible endpoint for the [36-ticket example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live). From `examples/support-routing`, run the commands below.
 
 ```bash
 cd live
@@ -63,10 +55,8 @@ export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
 0 improve --variants 2 --rounds 2 --results run.json
 ```
 
-The example uses one endpoint to answer tickets and generate prompt alternatives. You can configure a different model for each role.
-
 :::note
-Live requests may incur charges.
+Live requests may incur charges. One endpoint answers tickets and suggests prompts by default. You can use separate models.
 :::
 
 1. Check `improvement` in `run.json`. The best qualifying prompt on development cases must also pass on held-out cases. A failing baseline can still cause exit code **1**.
@@ -76,9 +66,11 @@ Live requests may incur charges.
 0 test --prompt candidate.txt --results candidate.json
 ```
 
-Compare the results with your baseline and check the replies that changed. Run `0 compare previous latest` to find regressions between runs with the same prompt and target IDs. Auto-improve leaves the original prompt unchanged.
+Auto-improve keeps your original prompt. Use `0 compare previous latest` to compare runs with matching prompt and target IDs.
 
 ## Test your own application
+
+Use `--config` if your file has a name other than `evaluation.yaml`. For a [source build](/#install), replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
 
 1. Give each test case a stable ID. Include known failures from [production traces](/production-traces/) and common tasks that already work.
 2. Add [checks](/prompt-evals/#assertions) for behavior your app depends on, such as a valid tool call or the correct label.

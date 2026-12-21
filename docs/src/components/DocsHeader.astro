@@ -4,7 +4,10 @@ import SiteTitle from 'virtual:starlight/components/SiteTitle';
 import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
 import GitHubLink from './GitHubLink.astro';
 import { DEMO_URL } from './links';
+import { sectionLabelFor } from './sections';
 
+const { entry, sidebar } = Astro.locals.starlightRoute;
+const section = sectionLabelFor(sidebar);
 ---
 
 <div class="docs-header">
@@ -12,6 +15,13 @@ import { DEMO_URL } from './links';
     <SiteTitle />
     <a class="docs-brand-label" href="/">Docs</a>
   </div>
+  {section && (
+    <div class="docs-location">
+      <span>{section}</span>
+      <span aria-hidden="true">/</span>
+      <span>{entry.data.title}</span>
+    </div>
+  )}
   <div class="docs-header-actions">
     <div class="docs-header-search"><Search /></div>
     <div class="docs-header-extra">

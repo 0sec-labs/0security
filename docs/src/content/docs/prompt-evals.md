@@ -1,21 +1,11 @@
 ---
 title: Evaluations
-description: Compare prompts and models on the same cases, check recorded replies offline and catch quality regressions in CI.
+description: Compare prompts on the same test cases and catch regressions in CI.
 ---
-
-[Run your first evaluation](/ai-testing/) or choose a command for your task.
-
-- **Grade replies** with `0 test`.
-- **Compare saved runs** with `0 compare previous latest`.
-- **Generate and verify prompt alternatives** with `0 improve`.
-
-:::note[Existing evaluation configs]
-Keep using `0security redteam evals --config redteam.yaml`, or pass `--config redteam.yaml` to the newer commands.
-:::
 
 ## Compare two prompts offline
 
-Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. Use the CLI to grade the supplied replies.
+Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout and grade the recorded replies.
 
 ```bash
 0 test --config evaluation.yaml --model-outputs replies/comparison.json --no-history
@@ -36,6 +26,12 @@ Expect both replies to pass and exit code **0**. After changing a prompt, refres
 [Agent prompt for the offline example](/ai-testing/#offline-agent-prompt)
 
 ## Test your application
+
+[Run your first evaluation](/ai-testing/) with `0 test`. Compare saved runs with `0 compare previous latest` or generate alternatives with `0 improve`.
+
+:::note[Existing evaluation configs]
+Keep using `0security redteam evals --config redteam.yaml`, or pass `--config redteam.yaml` to the newer commands.
+:::
 
 1. Turn a real failure into a [test case](#datasets). Add [checks](#assertions) for correctness, format, latency or cost.
 2. Run the evaluation from the CLI, [Python with pytest](/python/) or [Node.js](/programmatic-api/).

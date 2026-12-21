@@ -1,25 +1,29 @@
 ---
 title: Findings
-description: Review, triage, verify and export findings in the browser app or from the CLI.
+description: Review evidence, decide what to fix and track the result.
 tableOfContents:
   minHeadingLevel: 2
   maxHeadingLevel: 2
 ---
 
-Use **Findings** to review evidence from threads, scans and Sentinels. Findings cover code, dependencies and SBOMs, AI apps and agents, infrastructure, CI configuration and built artifacts. Duplicate findings share a fingerprint and a triage decision.
-
 ## Review findings in the app
 
-1. **Find an issue.** Open **Findings** and switch between list and board views. Choose **All**, **Needs review** or **Closed**. Search or filter by severity and status.
-2. **Read the evidence.** Open a finding to see its evidence, severity, triage state and source thread. Use **Code location** to read the stored `path:line` and suggested replacement without opening the file. To share the finding, use its stable URL at `/findings/<fingerprint>`.
-3. **Triage the finding.** Choose **Accept** or **Dismiss** and add a note if needed. Use **Undo** to reset. While a finding needs review, you can move it to **Done**, **Cancelled** or **Accepted**.
-4. **Hand it off.** Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. Find the CLI equivalent under **Terminal command**. **Re-verify** starts a new verification thread and keeps the current status.
-5. **Review the fix.** In **Fix**, check the branch recorded by `0security findings fix`, pull request, draft state and local `--test` results. You can see the diff if the branch is local. Use **Refresh CI** to update **Code-host CI** when the host reports a status.
-6. **Export or act in bulk.** Export JSON, Markdown, HTML, SARIF or PDF from the finding or the list’s **More actions** menu. Select multiple findings to change status, dismiss, export or add them to a thread together.
+1. Open **Findings → Needs review**. Filter by severity or status in the list or board.
+2. Select a finding. Check its evidence and source thread. **Code location** shows the saved `path:line` and suggested replacement.
+3. [Triage the finding](#triage-a-finding) with **Accept** or **Dismiss**. Add a note if needed. **Undo** resets the decision.
+4. Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. **Terminal command** shows the CLI equivalent.
+
+<details>
+<summary>Status, fixes and bulk actions</summary>
+
+- **Status.** Switch between **All**, **Needs review** and **Closed**. Move an item from **Needs review** to **Done**, **Cancelled** or **Accepted**. **Re-verify** opens a new thread without changing its status.
+- **Duplicates.** Findings with the same fingerprint share a triage decision and a stable URL at `/findings/<fingerprint>`.
+- **Fixes.** In **Fix**, check the branch recorded by `0security findings fix`, pull request, draft state and local `--test` results. Local branches include a diff. **Refresh CI** updates **Code-host CI** when the host reports a status.
+- **Bulk actions.** Select findings to change status, dismiss, export or add to a thread. Use **More actions** or open one finding to [export](#export-and-share) JSON, Markdown, HTML, SARIF or PDF.
+
+</details>
 
 ## List and inspect findings
-
-List findings from the local database, filter by severity and triage, or open one by ID.
 
 ```bash
 0security findings

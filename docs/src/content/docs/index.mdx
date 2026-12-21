@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: "Test AI applications and review code with the open-source CLI and local console."
+description: "Test AI apps and review code locally with 0security."
 template: doc
 prev: false
 head:
@@ -9,24 +9,25 @@ head:
   - tag: meta
     attrs:
       name: description
-      content: "Test AI applications and review code with the open-source CLI and local console."
+      content: "Test AI apps and review code locally with 0security."
 ---
 
-import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/components";
-
-[Install 0security](#install) and [open the local console](#try-the-console). Choose a workspace for your first task.
+import { Aside, CardGrid, Icon, Tabs, TabItem } from "@astrojs/starlight/components";
 
 <div class="quickstart-paths">
 <CardGrid>
-  <Card title="AI Testing" icon="analytics">
-    [Compare example results](/ai-testing/) without an API key.
-  </Card>
-  <Card title="Code Security" icon="code-branch">
-    [Review a change](/threads/) and inspect the [findings](/findings/).
-  </Card>
-  <Card title="AI Security" icon="padlock">
-    [Check model files](/ai-security/#check-model-files).
-  </Card>
+  <article class="card">
+    <a class="title" href="/ai-testing/"><Icon name="analytics" class="icon" />AI Testing</a>
+    <p class="body">Compare recorded replies.</p>
+  </article>
+  <article class="card">
+    <a class="title" href="/threads/"><Icon name="code-branch" class="icon" />Code Security</a>
+    <p class="body">Review changes and <a href="/findings/">findings</a>.</p>
+  </article>
+  <article class="card">
+    <a class="title" href="/ai-security/#check-model-files"><Icon name="padlock" class="icon" />AI Security</a>
+    <p class="body">Check model files.</p>
+  </article>
 </CardGrid>
 </div>
 
@@ -38,16 +39,14 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    Run the `export PATH=...` line printed by the installer. You need Node.js 24 or newer with npm.
-
-    Foxguard is optional. The installer includes it on Apple Silicon macOS and x64 or ARM64 Linux. [Installer details](/self-hosting/#verify-a-release).
+    Requires Node.js 24+ and npm. Run the printed `export PATH=...` command. [Installer details](/self-hosting/#verify-a-release)
   </TabItem>
   <TabItem label="npm">
+    Use the install script or Docker until npm publishing is enabled. The npm package requires Node.js 24+.
+
     ```bash
     npm install -g 0security
     ```
-
-    Use the install script or Docker until npm publishing is enabled. The npm package requires Node.js 24 or newer.
   </TabItem>
   <TabItem label="Docker">
     ```bash
@@ -64,26 +63,24 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     node packages/cli/dist/index.js web
     ```
 
-    Use Node.js 24 or newer and pnpm. See [Foxguard setup](/self-hosting/#verify-a-release) for source builds.
+    Requires Node.js 24+ and pnpm. [Foxguard setup](/self-hosting/#verify-a-release)
   </TabItem>
 </Tabs>
 
 ## Try the console
 
-Open the console from your terminal.
-
 ```bash
 0security
 ```
 
-Use the workspace switcher in the top-left corner.
+Choose a workspace at the top left.
 
-- **Compare answers.** Open **AI Testing → Evaluations → View example**. Turn on **Changed verdicts only**. [Try it from the CLI](/ai-testing/).
-- **Review code.** Connect a [model](/models/), then choose **Code Security → New chat**. Pick a folder and ask for a review. Check **Findings** for evidence.
-- **Check model files.** Choose **AI Security → Model scans** and pick a project file or folder. [See what gets checked](/ai-security/#check-model-files).
+- **AI Testing → Evaluations → View example**. No API key needed. Select **Changed verdicts only**. [CLI example](/ai-testing/)
+- **Code Security → New chat**. Connect a [model](/models/), select a folder and ask for a review.
+- **AI Security → Model scans**. Choose a [model file](/ai-security/#check-model-files) or folder.
 
 <Aside type="caution" title="Before running live tests">
-  Only test systems you own or have permission to assess. Live tests can send data to configured services. [Review data flows](/data-flow/) before using sensitive examples.
+  Only test systems you own or have permission to assess. Live tests can [send data to configured services](/data-flow/).
 </Aside>
 
 ## Scan from the terminal
@@ -94,9 +91,9 @@ export OPENAI_API_KEY=...
 0security findings list
 ```
 
-Export with `--format sarif` or `--format json`. See [Pull request checks](/ci/) and the [CLI reference](/commands/).
+Export findings with `--format sarif` or `--format json`. [Pull request checks](/ci/)
 
-To [check dependencies](/dependency-audit/), generate a software bill of materials and scan it.
+Generate an SBOM to [check dependencies](/dependency-audit/).
 
 ```bash
 0security sbom generate . -o sbom.cdx.json
@@ -112,21 +109,11 @@ curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh
   | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/vX.Y.Z bash
 ```
 
-| Variable | Effect |
-| --- | --- |
-| `RELEASE_BASE_URL` | Where `checksums.txt`, `0security.tgz` and `foxguard` come from: a release folder or mirror. Releases up to v0.49.0 shipped standalone binaries instead; install one of those with the `install.sh` from that release tag. |
-| `INSTALL_DIR` | Install folder. Default `~/.0/bin`. The npm package goes in `.0security` inside it. |
-| `INSTALL_ATTESTATION=require` | Fail unless an authenticated `gh` (2.49 or newer) verifies the build-provenance attestation. Default: verify if `gh` is available. `0` skips. |
-| `INSTALL_SIGNATURE=require` | Fail unless `cosign` verifies the Sigstore signature. Default: verify if `cosign` is installed. `0` skips. |
-| `INSTALL_FOXGUARD` | `0` skips Foxguard. `force` replaces a `foxguard` the installer did not install. |
-
-When `gh` or `cosign` is missing, `install.sh` prints the exact offline workstation verification commands and the package's SHA-256 while reporting `not verified` for any skipped check. See [Verify a release](/self-hosting/#verify-a-release).
-
-Foxguard needs glibc 2.34 or newer. On Alpine or older Linux use the container image or set `INSTALL_FOXGUARD=0`.
+For v0.49.0 and earlier, use the `install.sh` from that release tag. [Installer options and verification](/self-hosting/#verify-a-release)
 
 ### Uninstall
 
-Delete `~/.0/bin` (or `INSTALL_DIR`) and the `# 0.security CLI` block in your shell startup files.
+Remove the 0security files from `~/.0/bin` or your `INSTALL_DIR`. Delete the `# 0.security CLI` block from your shell profile.
 
 ### Update
 
@@ -134,18 +121,18 @@ Delete `~/.0/bin` (or `INSTALL_DIR`) and the `# 0.security CLI` block in your sh
 0security config doctor upgrade
 ```
 
-The script verifies checksums and replaces the package. If you have a standalone binary, install Node.js 24 first.
+Upgrading from a standalone binary? Install Node.js 24+ first.
 
-For an npm install, run `npm install -g 0security@latest`. See [update checks](/configuration/#update-checks).
+For npm, run `npm install -g 0security@latest`. [Update checks](/configuration/#update-checks)
 
 ## The words 0 uses
 
 | In the console | What it means |
 | --- | --- |
-| [Chat](/threads/) | A saved conversation about a task. The CLI calls it a thread. |
-| [Automation](/sentinels/) | A recurring task or pull request check. Its profile sets the model, folder and computer. |
-| [Finding](/findings/) | A security issue and its evidence. Check whether the issue has been reproduced. |
-| [Evaluation](/prompt-evals/) | A run that checks model or app replies against your test cases. |
+| [Chat](/threads/) | A saved conversation (CLI thread). |
+| [Automation](/sentinels/) | A recurring task or pull request check. |
+| [Finding](/findings/) | A security issue and its evidence. |
+| [Evaluation](/prompt-evals/) | A test of model or app replies. |
 | [Assessment](/ai-security/) | A security test of a model, application or agent. |
 
 ## Troubleshooting
@@ -154,11 +141,12 @@ For an npm install, run `npm install -g 0security@latest`. See [update checks](/
 0security config doctor
 ```
 
-- **`0: command not found`**: run `export PATH="$HOME/.0/bin:$PATH"` and add it to your profile.
-- **Model provider missing**: add a key in **Settings → Models**. See [Models](/models/).
-- **`database is locked`**: stop the other process writing to SQLite. Back up before using `config doctor --fix`, which replaces the damaged file without recovering rows.
-- **The app does not open**: run `0security --no-open` and open the printed URL.
-- **Still stuck**: [open an issue](https://github.com/0sec-labs/0security/issues) with the `config doctor` output and the error, with keys, tokens and target data removed. Report vulnerabilities in 0 itself via [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
+- **Command not found** — Add `export PATH="$HOME/.0/bin:$PATH"` to your shell profile and restart the shell.
+- **Missing provider** — Add a key in [Settings → Models](/models/).
+- **Database locked** — Stop the other SQLite writer. Back up before using `config doctor --fix`. It replaces the damaged file without recovering rows.
+- **Browser won’t open** — Run `0security --no-open` and follow the printed URL.
+
+[Report an issue](https://github.com/0sec-labs/0security/issues) with the error and doctor output. Remove credentials and target data first. Report vulnerabilities via [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
 
 <div className="docs-resources">
 

@@ -72,7 +72,7 @@
   --docs-nav-height: 3.5rem;
   --docs-sidebar-width: 17.5rem;
   --docs-toc-width: 15rem;
-  --docs-measure: 54rem;
+  --docs-measure: clamp(49rem, 50vw, 68rem);
 
   --duration-fast: .15s;
   --duration-base: .2s;
@@ -186,11 +186,11 @@
   --sl-text-body: var(--text-base);
   --sl-text-code: var(--text-sm);
   --sl-text-h1: var(--text-3xl);
-  --sl-text-h2: 1.5rem;
+  --sl-text-h2: 1.4375rem;
   --sl-text-h3: 1.25rem;
   --sl-text-h4: var(--text-lg);
   --sl-text-h5: var(--text-base);
-  --sl-line-height: 1.7;
+  --sl-line-height: 1.75;
   --sl-line-height-headings: 1.2;
   --sl-menu-button-size: var(--h-control-md);
   --sl-shadow-sm: none;

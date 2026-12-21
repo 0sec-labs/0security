@@ -1,18 +1,23 @@
+<template id="docs-wrap-control">
+  <button type="button" class="docs-code-wrap" aria-label="Wrap long lines">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 19h4" />
+    </svg>
+  </button>
+</template>
 <script>
+  const template = document.querySelector<HTMLTemplateElement>('#docs-wrap-control')!;
   for (const frame of document.querySelectorAll('.expressive-code .frame')) {
     const pre = frame.querySelector('pre');
     if (!pre) continue;
 
-    const wrap = document.createElement('button');
-    wrap.type = 'button';
-    wrap.className = 'docs-code-wrap';
-    wrap.textContent = 'Wrap';
-    wrap.setAttribute('aria-label', 'Wrap long lines');
-    wrap.setAttribute('aria-pressed', String(pre.classList.contains('wrap')));
-    wrap.addEventListener('click', () => {
-      const wrapped = pre.classList.toggle('wrap');
+    const wrap = template.content.firstElementChild!.cloneNode(true) as HTMLButtonElement;
+    function updateButton(wrapped: boolean) {
       wrap.setAttribute('aria-pressed', String(wrapped));
-    });
+      wrap.title = wrapped ? 'Disable word wrap' : 'Enable word wrap';
+    }
+    updateButton(pre.classList.contains('wrap'));
+    wrap.addEventListener('click', () => updateButton(pre.classList.toggle('wrap')));
     frame.append(wrap);
   }
 </script>

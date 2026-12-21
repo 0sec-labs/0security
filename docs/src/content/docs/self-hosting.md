@@ -213,6 +213,16 @@ For standalone console workers on Linux, make sure `ps` is on the service accoun
 - **npm.** On Windows, macOS, and Linux, npm can add the matching `@0security/foxguard-<platform>` package as an optional dependency. It has no install scripts.
 - **Source.** Fetch [Foxguard](https://github.com/0sec-labs/foxguard) with `bash scripts/fetch-foxguard.sh ~/.0/bin foxguard-<platform>`. The script verifies the checksum for the release in `deploy/foxguard.pin`. Set `ZERO_FOXGUARD_PATH` to the binary or put it on `PATH` as `foxguard`.
 
+Use these environment variables with the [install script](/#install-a-specific-version).
+
+| Variable | Effect |
+| --- | --- |
+| `RELEASE_BASE_URL` | Download checksums, the package and Foxguard from a release folder or mirror. |
+| `INSTALL_DIR` | Change the install directory from `~/.0/bin`. The package lives in its `.0security` subdirectory. |
+| `INSTALL_FOXGUARD` | Set to `0` to skip Foxguard or `force` to replace a manually installed copy. |
+
+The script includes Foxguard on Apple Silicon macOS and x64 or ARM64 [Linux with glibc 2.34+](#supported-linux-systems).
+
 Every release asset (the npm package `0security.tgz`, the `foxguard-<platform>` scanners, `install.sh`, `checksums.txt`, CycloneDX SBOM `0-sbom.cdx.json`) has a build-provenance attestation. With a logged-in [GitHub CLI](https://cli.github.com/):
 
 ```bash
@@ -221,7 +231,7 @@ gh attestation verify checksums.txt --repo 0sec-labs/0security
 sha256sum --check --ignore-missing checksums.txt    # macOS: shasum -a 256 --check --ignore-missing checksums.txt
 ```
 
-`install.sh` verifies the attestation when `gh` is logged in; otherwise it prints the exact offline workstation commands and the package SHA-256 and checks the checksum alone. `INSTALL_ATTESTATION=require` fails instead; `=0` skips it. The checksum always runs. Pin a version: [Install a specific version](/#install-a-specific-version).
+`install.sh` always checks the checksum. It verifies the attestation with an authenticated `gh` 2.49+ or prints offline verification commands and the package SHA-256. Set `INSTALL_ATTESTATION=require` to fail if verification is unavailable or `INSTALL_ATTESTATION=0` to skip it.
 
 ### Verify the signature
 
