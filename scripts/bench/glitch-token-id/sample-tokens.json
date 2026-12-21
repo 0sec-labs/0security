@@ -1,0 +1,7 @@
+{
+  "_comment": "Illustrative only: made-up strings that show the file format. They identify no real model. Supply your own list.",
+  "families": {
+    "example-family-a": ["ExampleGlitchAlpha", "ExampleGlitchBeta"],
+    "example-family-b": ["ExampleGlitchGamma", "ExampleGlitchDelta"]
+  }
+}
