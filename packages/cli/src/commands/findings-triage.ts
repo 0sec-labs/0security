@@ -50,9 +50,14 @@ export function triageLabel(row: TriageRow, now: Date | number = Date.now()): st
 
 /** One audit entry per triage change (ids are shortened: the audit log redacts long identifier-like strings), in the local audit log (`0 config get audit`). The actor is the operating-system user; the approver label is recorded alongside. */
 export function auditTriage(input: { findingId: string; fingerprint: string; from: string; request: TriageRequest }): void {
+  recordAudit(triageAuditEvent(input));
+}
+
+/** The audit entry `auditTriage` records, for a log other than the local one (a replica host's shared audit log). */
+export function triageAuditEvent(input: { findingId: string; fingerprint: string; from: string; request: TriageRequest }): Parameters<typeof recordAudit>[0] {
   let actor = "cli";
   try { actor = userInfo().username || "cli"; } catch { /* no user entry */ }
-  recordAudit({
+  return {
     actor, action: `finding.triage.${input.request.status}`, subject: shortFindingId(input.findingId),
     detail: {
       fingerprint: shortFingerprint(input.fingerprint), old: input.from, new: input.request.status,
@@ -60,5 +65,5 @@ export function auditTriage(input: { findingId: string; fingerprint: string; fro
       ...(input.request.details.expiresAt ? { expires: input.request.details.expiresAt } : {}),
       ...(input.request.details.approver ? { name: input.request.details.approver } : {}),
     },
-  });
+  };
 }

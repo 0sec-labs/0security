@@ -95,6 +95,14 @@ export const RECORD_LOADS = {
     await uploads(loaded, scans);
     return loaded.entries;
   },
+  /** New or changed findings next to known ones (a variant next to its parent): those findings, their families and scans. */
+  findings: (ids: readonly string[]): RecordLoad => async tx => {
+    const loaded = new Loaded(tx);
+    const rows = await loaded.select("finding", "id", ids);
+    await families(loaded, strings(rows, "fingerprint"));
+    await loaded.select("scan", "id", strings(rows, "scanId"));
+    return loaded.entries;
+  },
   /** An edit of one finding's own columns. */
   finding: (id: string): RecordLoad => async tx => {
     const loaded = new Loaded(tx);
