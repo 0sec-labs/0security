@@ -100,9 +100,8 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
           suppressErrorRendering: true,
           maxTextSize: 10_000,
           maxEdges: 100,
-          htmlLabels: false,
           theme: scheme === "dark" ? "dark" : "default",
-          secure: ["securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "htmlLabels", "suppressErrorRendering"],
+          secure: ["securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering"],
         });
         const { svg } = await mermaid.render(id, source);
         if (!cancelled) setResult({ source, svg: sanitizeSvg(svg) });
