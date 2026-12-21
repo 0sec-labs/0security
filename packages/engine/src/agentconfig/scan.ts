@@ -19,16 +19,20 @@ export const MAX_FILES = 1500;
 export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
-const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules)$/i;
+const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
 const AGENT_FILES: RegExp[] = [
-  /(?:^|\/)(?:claude|agents|gemini)\.md$/, /(?:^|\/)claude\.local\.md$/, /(?:^|\/)\.cursorrules$/, /(?:^|\/)\.clinerules(?:\/.+)?$/, /(?:^|\/)opencode\.jsonc?$/,
+  /(?:^|\/)(?:claude|agents?|gemini)\.md$/, /(?:^|\/)claude\.local\.md$/, /(?:^|\/)\.cursorrules$/, /(?:^|\/)\.clinerules(?:\/.+)?$/, /(?:^|\/)opencode\.jsonc?$/,
   /(?:^|\/)\.cursor\/(?:rules\/.+|mcp\.json|cli\.json|hooks\.json)$/,
   /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/.+|prompts\/.+|agents\/.+)$/,
   /(?:^|\/)\.claude\/(?:settings(?:\.local)?\.json|commands\/.+|agents\/.+|skills\/.+)$/,
   /(?:^|\/)\.(?:gemini|codex|windsurf|continue)\/.+/,
+  // Devin Desktop (formerly Windsurf) reads .devin/rules/ and imports the legacy root .windsurfrules; Roo Code reads
+  // .roo/rules*/, .roomodes, the fallback .roorules and .roorules-{mode} files and a root AGENT.md; Kiro reads .kiro/;
+  // Amazon Q reads .amazonq/ (each the project location its own documentation gives).
+  /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.devin\/rules\/.+/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.roorules(?:-[^/]+)?$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
   /(?:^|\/)\.vscode\/(?:mcp|settings)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));
@@ -74,14 +78,14 @@ function readText(path: string, limit: number): { text: string; bytes: number } 
 }
 
 /** Analyses one file's text. Pure: the same text and path give the same findings. */
-export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> = {}): { findings: AgentConfigFinding[]; invalidJson: boolean } {
+export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean } {
   const findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text)];
   const lower = rel.toLowerCase();
   let invalidJson = false;
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { findings.push(...scanSettings(rel, text, parsed), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else { findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) findings.push(...scanAllowedTools(rel, text));
   return { findings: findings.slice(0, 500), invalidJson };
 }
@@ -98,7 +102,8 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
     const got = readText(real, limit);
     if ("reason" in got) { report.skipped.push({ file: rel, reason: got.reason }); return; }
     total += got.bytes;
-    const { findings, invalidJson } = scanText(rel, got.text, options.allowHosts ? { allowHosts: options.allowHosts } : {});
+    // A file named directly has only its name as rel; its real path still says whether it is in a .claude folder.
+    const { findings, invalidJson } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath: real.split(sep).join("/") });
     report.filesScanned.push(rel);
     report.findings.push(...findings);
     if (invalidJson) report.skipped.push({ file: rel, reason: "not-valid-json" });

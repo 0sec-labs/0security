@@ -115,8 +115,8 @@ export function importCases(format: string, text: string): DatasetCase[] {
 const serializedRecord = (item: DatasetCase): Record<string, unknown> => JSON.parse(serializeCases([item])) as Record<string, unknown>;
 
 const csvCell = (text: string): string => /[",\r\n]/.test(text) || /^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-/** Formula-looking cells are prefixed with `'` so a spreadsheet does not run them; the loader then reads the `'` as part of the text. */
-const safeCell = (text: string): string => csvCell(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text);
+/** Formula-looking cells are prefixed with `'` so a spreadsheet does not run them (matching report/tabular.ts); the loader then reads the `'` as part of the text. */
+const safeCell = (text: string): string => csvCell(/^[=+\-@\t\r]/.test(text) || /^[\s\u00a0]+[=+\-@]/.test(text) ? `'${text}` : text);
 
 /**
  * The cases as JSONL (the stored file), a JSON array, or CSV in the loader's column conventions (`__assert` holds a JSON list). CSV cells
@@ -149,7 +149,11 @@ export class DatasetStore {
     return true;
   }
   private ensureDir(path: string): void {
-    if (existsSync(path) && (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory())) throw new DatasetStoreError("the datasets folder must be a folder, not a symbolic link");
+    let stat;
+    try { stat = lstatSync(path); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new DatasetStoreError("the datasets folder must be a folder, not a symbolic link");
     mkdirSync(path, { recursive: true });
   }
   private write(path: string, text: string): void { writeFileAtomic(path, text, 0o644); }

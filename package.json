@@ -111,7 +111,7 @@
   "packageManager": "pnpm@9.15.9",
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "node-sqlite3-wasm": "^0.8.62",
+    "node-sqlite3-wasm": "^0.9.0",
     "pdfkit": "^0.21.0",
     "playwright": "1.66.0",
     "tree-sitter": "0.22.4",
@@ -154,7 +154,7 @@
       "postcss-selector-parser@^7.0.0": "^7.1.6",
       "zod": "4.6.6",
       "vitest": "5.1.0",
-      "astro": "7.5.1",
+      "astro": "7.5.2",
       "vite": "^8.2.4",
       "@astrojs/markdown-remark": "^7.3.0",
       "@hono/node-server@>=1.0.0 <2.1.6": "2.1.6",
