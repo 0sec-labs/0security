@@ -76,7 +76,8 @@ async function listLangfuse(endpoint: TracePullEndpoint, options: ListTracesOpti
     if (input !== undefined) attributes["input.value"] = input;
     if (output !== undefined) attributes["output.value"] = output;
     const start = isoNanos(item["timestamp"]);
-    const latency = typeof item["latency"] === "number" && Number.isFinite(item["latency"]) && item["latency"] >= 0 ? BigInt(Math.round(item["latency"] * 1000)) * 1_000_000n : 0n;
+    const latencyMs = typeof item["latency"] === "number" ? Math.round(item["latency"] * 1000) : NaN;
+    const latency = Number.isFinite(latencyMs) && latencyMs >= 0 ? BigInt(latencyMs) * 1_000_000n : 0n;
     const name = typeof item["name"] === "string" && item["name"].trim() ? cleanText(item["name"], SPAN_LIMITS.name) : "trace";
     spans.push({ traceId, spanId: rootId, name, kind: 1, startTimeUnixNano: start, endTimeUnixNano: (BigInt(start) + latency).toString(), attributes, status: { code: 0 } });
     try {

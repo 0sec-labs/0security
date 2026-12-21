@@ -166,6 +166,10 @@ jobs:
           path: .redteam/runs
           key: redteam-evals-${{ github.run_id }}
           restore-keys: redteam-evals-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (the 0 installer needs Node.js 24 or newer)
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Install a pinned 0
         run: |
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
@@ -208,6 +212,10 @@ jobs:
           path: .redteam/runs
           key: redteam-agent-${{ github.run_id }}
           restore-keys: redteam-agent-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (the 0 installer needs Node.js 24 or newer)
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Install a pinned 0
         run: |
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
@@ -332,7 +340,7 @@ variables:
 
 redteam-evals:
   stage: redteam
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH # Saves the run history that merge requests compare against.
@@ -361,7 +369,7 @@ redteam-evals:
 redteam-agent:
   # The agent runs in this job with no sandbox: use a runner you can throw away and a test key.
   stage: redteam
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
   cache:
@@ -387,7 +395,7 @@ redteam-agent:
 
 redteam-comment:
   stage: report
-  image: node:22
+  image: node:24
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
       when: always
@@ -426,7 +434,7 @@ To get the merge request note, add a masked `REDTEAM_NOTE_TOKEN` variable: a pro
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The step fails on 1 and on 2.
 # The XML is an artifact for the test reporter you use. This template gates on the threshold only: Bitbucket refreshes a cache about weekly,
 # so it cannot carry the run history that `--fail-on-new` compares against. Use GitHub Actions or GitLab for that, or a persistent runner.
-image: node:22
+image: node:24
 
 definitions:
   scripts:
@@ -473,6 +481,7 @@ This template gates on the threshold and the exit codes only. Bitbucket refreshe
 // Use a multibranch job, keep this file in a trusted place and trust pull requests only from users with write access. Fork pull requests are skipped.
 // The run history that `--fail-on-new` compares against is kept on the agent in ~/.cache/0security-redteam/<job>: builds of main save it,
 // pull requests read it. Run on agents that keep that folder (the label below); with an empty folder the first run is the baseline.
+// The agents need Node.js 24 or newer with npm: the installer adds 0security with npm.
 pipeline {
   agent { label 'redteam' }
   environment {
@@ -579,6 +588,9 @@ jobs:
     steps:
       - checkout: self
         persistCredentials: false
+      - task: UseNode@1 # The 0 installer needs Node.js 24 or newer.
+        inputs:
+          version: 24.x
       - task: Cache@2
         displayName: Restore the run history
         inputs:
@@ -628,6 +640,9 @@ jobs:
     steps:
       - checkout: self
         persistCredentials: false
+      - task: UseNode@1 # The 0 installer needs Node.js 24 or newer.
+        inputs:
+          version: 24.x
       - task: Cache@2
         displayName: Restore the run history
         inputs:
@@ -703,7 +718,7 @@ commands:
 jobs:
   redteam-evals:
     docker:
-      - image: node:22
+      - image: node:24
     steps:
       - checkout
       - install-0
@@ -735,7 +750,7 @@ jobs:
   redteam-agent:
     # The agent runs in this container with no sandbox: use a test key with no production access.
     docker:
-      - image: node:22
+      - image: node:24
     steps:
       - checkout
       - install-0
@@ -793,7 +808,7 @@ Save it as `.circleci/config.yml` and put the endpoint variables in the `redteam
 os: linux
 dist: jammy
 language: node_js
-node_js: "22"
+node_js: "24"
 
 if: type = pull_request OR branch = main # Builds of main save the run history that pull requests compare against.
 
@@ -862,6 +877,7 @@ Save it as `.travis.yml` and set the endpoint variables in the repository settin
 # requests compare against. Builds of forks would run the fork's agent with these secrets: add an ACTOR_ACCOUNT_ID filter for your team.
 # The history is kept with the project's cache. Use an Amazon S3 cache: a local cache stays on one host and is often gone.
 # Both gates run, and the build fails with the first failing gate's code. The agent runs on the build host with no sandbox: use a test key.
+# The installer adds 0security with npm: the build image needs Node.js 24 or newer (pick an image that has it, or install it in the install phase first).
 version: 0.2
 
 env:

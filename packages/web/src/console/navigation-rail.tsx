@@ -41,7 +41,7 @@ export function useSidebarShortcut(toggle: () => void) {
   }, [toggle]);
 }
 
-/** ⇧⌘O opens a new chat in AppSec and ⌘, opens settings from anywhere in the app. */
+/** ⇧⌘O opens a new chat in Code Security and ⌘, opens settings from anywhere in the app. */
 export function useShellNavigationShortcuts(settingsHref: string) {
   const navigate = useNavigate();
   const mode = useWorkspaceMode();
@@ -79,7 +79,7 @@ function useNewChatHref() {
 }
 
 const modes = {
-  appsec: { label: "AppSec", description: "Code, dependencies and cryptography", icon: CodeXml },
+  appsec: { label: "Code Security", description: "Code, dependencies and cryptography", icon: CodeXml },
   ai: { label: "AI Testing", description: "Prompts, datasets and model quality", icon: FlaskConical },
   security: { label: "AI Security", description: "Assessments and model scans", icon: ShieldCheck },
 } as const;

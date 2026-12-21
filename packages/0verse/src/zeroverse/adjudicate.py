@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from .oracle import host_can_launch, run_sanitizer, sanitizer_report
 from .pe_symbols import resolve_crash_frame
-from .windows_oracle import WindowsWorker
+from .windows_oracle import CDB_EXCEPTION_RE, CDB_VERIFIER_STOP_RE, WindowsWorker
 
 if TYPE_CHECKING:
     from .agentic import AgentResult, AgentVerdict
@@ -245,7 +245,6 @@ _DRMEM_ACCESS_RE = re.compile(
     re.IGNORECASE,
 )
 _DRMEM_FRAME_RE = re.compile(r"^\s*#\s*\d+\s+(?P<rest>.+?)\s*$")
-_CDB_EXCEPTION_RE = re.compile(r"EXCEPTION_CODE:\s*\([^)]*\)\s*(?:0x)?([0-9a-fA-F]+)", re.I)
 _CDB_ACCESS_RE = re.compile(r"Attempt to (read from|write to) address", re.I)
 _CDB_FRAME_RE = re.compile(
     r"^\s*[0-9a-fA-F`]+\s+.*?"
@@ -398,8 +397,8 @@ def parse_drmemory_crash(report: str) -> CrashInfo:
 
 def parse_cdb_crash(report: str) -> CrashInfo:
     """Parse ``cdb !analyze -v`` output produced under PageHeap/AppVerifier."""
-    code_match = _CDB_EXCEPTION_RE.search(report)
-    code = code_match.group(1).lower().lstrip("0") if code_match else ""
+    code_match = CDB_EXCEPTION_RE.search(report)
+    code = code_match.group("code").lower().lstrip("0") if code_match else ""
     access_match = _CDB_ACCESS_RE.search(report)
     access = "WRITE" if access_match and access_match.group(1).lower().startswith("write") else (
         "READ" if access_match else ""
@@ -407,7 +406,7 @@ def parse_cdb_crash(report: str) -> CrashInfo:
     if code.endswith("c0000409"):
         kind = "stack-buffer-overflow"
         access = access or "WRITE"
-    elif code.endswith("c0000374") or "VERIFIER STOP" in report.upper():
+    elif code.endswith("c0000374") or CDB_VERIFIER_STOP_RE.search(report):
         kind = "heap-buffer-overflow"
         access = access or "WRITE"
     elif code.endswith("c0000005"):

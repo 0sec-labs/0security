@@ -377,7 +377,8 @@ def test_windows_oracle_ignores_undelimited_target_stdout_markers(
             body = (
                 f"0VERSE-BUILDLABEX:test.canary\n"
                 f"0VERSE-REPORT-BEGIN:{tag}\n"
-                "VERIFIER STOP\nUNADDRESSABLE ACCESS\n"
+                "VERIFIER STOP 000000000000000F: corrupted suffix pattern\n"
+                "UNADDRESSABLE ACCESS\n"
                 f"0VERSE-REPORT-END:{tag}\n"
             ).encode()
             return SimpleNamespace(returncode=0, stdout=body, stderr=b"")
@@ -386,3 +387,55 @@ def test_windows_oracle_ignores_undelimited_target_stdout_markers(
     monkeypatch.setattr(WindowsWorker, "_ssh", delimited_ssh)
     assert worker.run_drmemory(binary, b"poc").crashed
     assert worker.run_pageheap(binary, b"poc").crashed
+
+
+def test_pageheap_ignores_outputdebugstring_noise_and_uses_sxi_out(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+
+    binary = tmp_path / "target.exe"
+    binary.write_bytes(b"MZ")
+    seen_scripts: list[str] = []
+
+    def make_ssh(inner: str):
+        def fake_ssh(self: WindowsWorker, script: str, *, timeout: float) -> SimpleNamespace:
+            if "0VERSE-BUILDLABEX" in script:
+                seen_scripts.append(script)
+                m = re.search(r"0VERSE-REPORT-BEGIN:(0verse-[0-9a-f]+)", script)
+                assert m is not None
+                tag = m.group(1)
+                body = (
+                    f"0VERSE-BUILDLABEX:test.canary\n"
+                    f"0VERSE-REPORT-BEGIN:{tag}\n"
+                    f"{inner}"
+                    f"0VERSE-REPORT-END:{tag}\n"
+                ).encode()
+                return SimpleNamespace(returncode=0, stdout=body, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        return fake_ssh
+
+    monkeypatch.setattr(
+        "zeroverse.windows_oracle.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    )
+    worker = WindowsWorker("worker-02.example.test", lab_only=True)
+
+    noise = "VERIFIER STOP\nAPPLICATION_VERIFIER_\nEXCEPTION_CODE:\n"
+    monkeypatch.setattr(WindowsWorker, "_ssh", make_ssh(noise))
+    assert not worker.run_pageheap(binary, b"poc").crashed
+    assert not parse_cdb_crash(noise).crashed
+    assert "-G -logo" in seen_scripts[-1]
+    assert "-g -G" not in seen_scripts[-1]
+    assert "sxi out;g;!analyze -v;q" in seen_scripts[-1]
+
+    for valid in (
+        "VERIFIER STOP 000000000000000F: corrupted suffix pattern\n",
+        "EXCEPTION_CODE: (NTSTATUS) 0xc0000005\n",
+        "APPLICATION_VERIFIER_HEAPS_CORRUPTED_HEAP_BLOCK_SUFFIX (000F)\n",
+        "ExceptionCode: c0000005\n",
+    ):
+        monkeypatch.setattr(WindowsWorker, "_ssh", make_ssh(valid))
+        assert worker.run_pageheap(binary, b"poc").crashed

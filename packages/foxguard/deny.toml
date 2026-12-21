@@ -1,3 +1,0 @@
-# cargo-deny policy for the advisory audit in .github/workflows/0verse.yml.
-# No advisory is ignored.
-[advisories]

@@ -893,17 +893,18 @@ Options:
   -h, --help         display help for command
 
 Commands:
-  upgrade [options]  Fetch and install the latest 0 binary (re-runs install.sh)
+  upgrade [options]  Install the latest release with install.sh (the npm package and foxguard,
+                     checksum-verified)
   workbench          Set up and inspect the sandboxed execution workbench (no Docker)
 
 ### 0security doctor upgrade
 Usage: 0security config doctor upgrade [options]
 
-Fetch and install the latest 0 binary (re-runs install.sh)
+Install the latest release with install.sh (the npm package and foxguard, checksum-verified)
 
 Options:
   --version <tag>       Pin a specific release tag (e.g. v0.10.0)
-  --install-dir <path>  Override the install directory (default: the folder of this binary, else
+  --install-dir <path>  Override the install directory (default: the folder of this install, else
                         ~/.0/bin)
   -h, --help            display help for command
 

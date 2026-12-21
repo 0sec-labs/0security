@@ -29,6 +29,10 @@ jobs:
           path: .redteam/runs
           key: redteam-evals-${{ github.run_id }}
           restore-keys: redteam-evals-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (the 0 installer needs Node.js 24 or newer)
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Install a pinned 0
         run: |
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
@@ -71,6 +75,10 @@ jobs:
           path: .redteam/runs
           key: redteam-agent-${{ github.run_id }}
           restore-keys: redteam-agent-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (the 0 installer needs Node.js 24 or newer)
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Install a pinned 0
         run: |
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"

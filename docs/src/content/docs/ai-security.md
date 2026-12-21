@@ -661,7 +661,7 @@ File paths are relative to the config file's folder; absolute paths and `~/` als
 
 The string that is signed is the values of `signedFields`, in that order, joined by a newline: `timestamp` (Unix milliseconds, or seconds with `timestampUnit: s`), `nonce` (16 random bytes as hex), `method` (upper case), `host`, `path` (with the query), `body` (the exact bytes sent) and `bodySha256` (its SHA-256 as hex). The signature is base64 (`encoding: base64url` or `hex` also work) and fills `{{signature}}` in `headerTemplate`, which may also use `{{timestamp}}`, `{{nonce}}`, `{{keyId}}` and `{{algorithm}}`. A signed timestamp or nonce that the template does not carry is sent in `X-Signature-Timestamp` or `X-Signature-Nonce` (`timestampHeader`, `nonceHeader` rename them). JSON, form and multipart bodies are signed over the bytes that go on the wire. A websocket target signs its handshake (`GET`, the path, an empty body). With OAuth2, the retry after a 401 is signed again. A header the signature sets cannot also be in `headers` or set by `auth`.
 
-To sign with a key from a PKCS#12 bundle, export the key to PEM first (`openssl pkcs12 -in bundle.p12 -nocerts -out signing.pem`); Java keystores (JKS) are not read. `pfxFile` needs Node.js (the npm package); with the standalone binary use `certFile` and `keyFile`.
+To sign with a key from a PKCS#12 bundle, export the key to PEM first (`openssl pkcs12 -in bundle.p12 -nocerts -out signing.pem`); Java keystores (JKS) are not read. `pfxFile` needs Node.js; the standalone binaries of v0.49.0 and earlier read only `certFile` and `keyFile`.
 
 ### Reading the answer: responseFields and transform
 

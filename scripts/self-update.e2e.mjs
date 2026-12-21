@@ -1,25 +1,27 @@
 // Update from the web console, end to end, fully offline.
 //
-// A copy of the bun runtime stands in for the installed `0` binary (a managed install: named `0`, in a
-// writable folder). It serves the real built console. A fake release server (loopback) plays GitHub: the
-// latest-release JSON, the real install.sh, checksums and a "new" 0 that is the same console built as
-// version 999.0.0. A headless Chromium then:
+// An install-script install stands in for a managed install: the package under <bin>/.0security, run by Node
+// with ZERO_INSTALL_METHOD=script and ZERO_INSTALL_DIR, as the install script's wrapper does. It serves the
+// real built console. A fake release server (loopback) plays GitHub: the latest-release JSON, the real
+// install.sh, checksums and a "new" 0security.tgz that runs the same console built as version 999.0.0.
+// A headless Chromium then:
 //   1. sees "Update available · 999.0.0" with the primary button "Update and restart",
 //   2. clicks it, watches the card turn into "Updating…" / "Restarting…", the server go away and come back,
-//   3. reconnects on its own and shows the "Updated to 999.0.0" toast, with the binary replaced on disk,
+//   3. reconnects on its own and shows the "Updated to 999.0.0" toast, with the package replaced on disk,
 //      the audit log holding update.apply, and a different process serving the page.
-// It also checks that Docker and source installs show the right instruction and no Update button.
+// It also checks that a Docker install shows the right instruction and no Update button (a source checkout
+// shows no card at all).
 // Run after `pnpm build` (needs dist/0.js and packages/web/dist). HOME is always a temp folder.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
@@ -34,13 +36,9 @@ if (shots) mkdirSync(shots, { recursive: true });
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const NEW_VERSION = '999.0.0';
 const OLD_VERSION = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-const asset = process.platform === 'darwin' && process.arch === 'arm64' ? '0-darwin-arm64'
-  : process.platform === 'linux' && process.arch === 'x64' ? '0-linux-x64'
-  : process.platform === 'linux' && process.arch === 'arm64' ? '0-linux-arm64' : undefined;
-if (!asset) { console.log('self-update e2e: no release asset for this platform; skipped'); process.exit(0); }
+const asset = '0security.tgz';
+if (process.platform === 'win32') { console.log('self-update e2e: the install script does not run on Windows; skipped'); process.exit(0); }
 if (!existsSync(join(dist, '0.js')) || !existsSync(join(assets, 'index.html'))) throw new Error('Build first: pnpm build (needs dist/0.js and packages/web/dist).');
-const bun = spawnSync('which', ['bun'], { encoding: 'utf8' }).stdout.trim();
-if (!bun) { console.log('self-update e2e: bun is not installed; skipped'); process.exit(0); }
 
 const base = mkdtempSync(join(tmpdir(), 'zero-self-update-'));
 const children = [];
@@ -70,16 +68,25 @@ let replaced = 0;
   }
 })(newDist);
 assert.ok(replaced > 0, 'could not stamp the new version into the copied bundle');
-// What a release asset would be: a program. Here a script that starts the 999.0.0 console; `shift` drops the
-// old bundle path the restart carries over (a compiled 0 has no such argument).
-const newProgram = `#!/bin/sh\nshift\nexec "${bun}" "${newDist}/0.js" "$@"\n`;
-const checksums = `${createHash('sha256').update(newProgram).digest('hex')}  ${asset}\n`;
+// A package whose bin/0.js runs a bundle: the release's npm tarball, without dependencies so npm installs it
+// with no registry. The 999.0.0 one runs the stamped copy.
+function packageTarball(name, bundle, version) {
+  const staging = join(base, `pkg-${name}`);
+  mkdirSync(join(staging, 'package', 'bin'), { recursive: true });
+  writeFileSync(join(staging, 'package', 'package.json'), JSON.stringify({ name: '0security', version, type: 'module', bin: { '0security': 'bin/0.js' } }));
+  writeFileSync(join(staging, 'package', 'bin', '0.js'), `await import(${JSON.stringify(pathToFileURL(join(bundle, '0.js')).href)});\n`);
+  const tarball = join(base, `${name}.tgz`);
+  assert.equal(spawnSync('tar', ['czf', tarball, '-C', staging, 'package']).status, 0);
+  return tarball;
+}
+const newTarball = readFileSync(packageTarball('new', newDist, NEW_VERSION));
+const checksums = `${createHash('sha256').update(newTarball).digest('hex')}  ${asset}\n`;
 const release = createServer((req, res) => {
   const route = req.url ?? '';
   if (route === '/latest') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ tag_name: `v${NEW_VERSION}` })); }
   else if (route === '/install.sh') res.end(readFileSync(join(root, 'install.sh')));
   else if (route === `/releases/download/v${NEW_VERSION}/checksums.txt`) res.end(checksums);
-  else if (route === `/releases/download/v${NEW_VERSION}/${asset}`) res.end(newProgram);
+  else if (route === `/releases/download/v${NEW_VERSION}/${asset}`) res.end(newTarball);
   else { res.writeHead(404); res.end('not found'); }
 });
 await new Promise(done => release.listen(0, '127.0.0.1', done));
@@ -87,7 +94,7 @@ cleanups.push(() => release.close());
 const origin = `http://127.0.0.1:${release.address().port}`;
 
 // ---- an installed 0 ------------------------------------------------------------------------------------------
-function install(name, { binary = true, settings = { updatePolicy: 'notify' } } = {}) {
+function install(name, { managed = true, settings = { updatePolicy: 'notify' } } = {}) {
   const folder = join(base, name);
   const home = join(folder, 'home');
   mkdirSync(join(home, '.0'), { recursive: true });
@@ -96,17 +103,23 @@ function install(name, { binary = true, settings = { updatePolicy: 'notify' } } 
   writeFileSync(join(home, '.0', 'last-update-check'), JSON.stringify({ lastCheckedAt: new Date().toISOString(), latestVersion: `v${NEW_VERSION}` }));
   const bin = join(folder, 'bin');
   mkdirSync(bin, { recursive: true });
-  const program = binary ? join(bin, '0') : bun;
-  if (binary) { cpSync(bun, program); chmodSync(program, 0o755); }
-  return { folder, home, bin, program };
+  // A managed install runs <bin>/.0security/.../bin/0.js (what the install script leaves); the others run dist/0.js.
+  const entry = managed ? join(bin, '.0security', 'lib', 'node_modules', '0security', 'bin', '0.js') : join(dist, '0.js');
+  if (managed) {
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(join(dirname(entry), '..', 'package.json'), JSON.stringify({ name: '0security', version: OLD_VERSION, type: 'module' }));
+    writeFileSync(entry, `await import(${JSON.stringify(pathToFileURL(join(dist, '0.js')).href)});\n`);
+  }
+  const env = managed ? { ZERO_INSTALL_METHOD: 'script', ZERO_INSTALL_DIR: bin } : {};
+  return { folder, home, bin, entry, env };
 }
 
 function start(installed, env = {}) {
   return new Promise(async (done, fail) => {
     const port = await freePort();
-    const child = spawn(installed.program, [join(dist, '0.js'), '--port', String(port), '--db-path', join(installed.folder, 'data.db'), '--asset-dir', assets, '--no-open'], {
+    const child = spawn(process.execPath, [installed.entry, '--port', String(port), '--db-path', join(installed.folder, 'data.db'), '--asset-dir', assets, '--no-open'], {
       cwd: installed.folder, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH, HOME: installed.home, SHELL: '/bin/sh', TMPDIR: installed.folder, ZERO_UPDATE_ORIGIN: origin, INSTALL_FOXGUARD: '0', DO_NOT_TRACK: '1', DO_NOT_TRACK: '1', ...env },
+      env: { PATH: process.env.PATH, HOME: installed.home, SHELL: '/bin/sh', TMPDIR: installed.folder, ZERO_UPDATE_ORIGIN: origin, INSTALL_FOXGUARD: '0', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_cache: join(installed.folder, 'npm-cache'), ...installed.env, ...env },
     });
     children.push(child);
     let output = '';
@@ -147,7 +160,7 @@ try {
   browser = await chromium.launch({ headless: true });
   cleanups.push(() => browser?.close());
 
-  // ---- 1. a managed binary: Update and restart -------------------------------------------------------------
+  // ---- 1. a managed install: Update and restart -------------------------------------------------------------
   const managed = install('managed');
   const first = await start(managed);
   const page = await pageFor(first);
@@ -163,7 +176,7 @@ try {
   assert.equal(status.canApply, true);
   assert.deepEqual({ kind: status.install.kind, managed: status.install.managed }, { kind: 'binary', managed: true });
   const oldPid = first.child.pid;
-  const before = readFileSync(managed.program);
+  const before = readFileSync(managed.entry, 'utf8');
 
   await button.click();
   const busy = card(page).getByRole('button', { name: /Updating…|Restarting…/ });
@@ -175,10 +188,10 @@ try {
   await wait(300);
   assert.equal(await card(page).count(), 0, 'the card is gone once the new version runs');
 
-  const after = readFileSync(managed.program);
-  assert.notDeepEqual(after, before, 'the binary in the folder of the running one was replaced');
-  assert.equal(after.toString('utf8'), newProgram, 'the replacement is the verified release asset');
-  assert.equal(statSync(managed.program).mode & 0o111 ? true : false, true, 'the replacement is executable');
+  const after = readFileSync(managed.entry, 'utf8');
+  assert.notEqual(after, before, 'the package in the folder of the running one was replaced');
+  assert.ok(after.includes(pathToFileURL(newDist).href), 'the replacement is the verified release tarball');
+  assert.ok(existsSync(join(managed.bin, '0security')) && statSync(join(managed.bin, '0security')).mode & 0o111, 'the install script wrote an executable 0security');
   const current = await controlGet(first, '/api/console/update-status');
   assert.equal(current.current, NEW_VERSION, 'the same URL now serves the new version');
   assert.equal(current.available, false);
@@ -189,15 +202,14 @@ try {
   assert.equal(first.child.exitCode, 0, 'the old process exited cleanly after handing over');
   assert.notEqual(oldPid, undefined);
   await page.context().close();
-  // Stop the restarted server (not a child of ours: find it through the registered engine listing by port).
-  spawnSync('pkill', ['-f', `${newDist}/0.js`]);
+  // Stop the restarted server (not a child of ours: it runs the entry inside the temp folder).
+  spawnSync('pkill', ['-f', base]);
 
   // ---- 2. other install kinds: the right instruction, no button that cannot work ---------------------------
   for (const [name, env, command, forbidden] of [
     ['docker', { ZERO_IN_DOCKER: '1' }, 'docker pull ghcr.io/0sec-labs/0security:latest', 'Update and restart'],
-    ['source', {}, 'git pull', 'Update and restart'],
   ]) {
-    const kind = install(name, { binary: false });
+    const kind = install(name, { managed: false });
     const server = await start(kind, env);
     const view = await pageFor(server);
     const cardText = await card(view).innerText();
@@ -225,6 +237,6 @@ try {
   throw error;
 } finally {
   for (const child of children) { try { child.kill('SIGTERM'); } catch { /* gone */ } }
-  spawnSync('pkill', ['-f', `${newDist}/0.js`]);
+  spawnSync('pkill', ['-f', base]);
   for (const cleanup of cleanups.reverse()) { try { await cleanup(); } catch { /* best effort */ } }
 }

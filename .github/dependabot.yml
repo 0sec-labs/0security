@@ -26,15 +26,6 @@ updates:
       # tree-sitter-c 0.23.x peers on tree-sitter ^0.22.1; 0.25 makes `npm ci` of the published runtime fail with ERESOLVE.
       - dependency-name: tree-sitter
         update-types: [version-update:semver-minor, version-update:semver-major]
-  - package-ecosystem: cargo
-    # The Foxguard engine (packages/foxguard). The compiler is pinned in rust-toolchain.toml.
-    directory: /packages/foxguard
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directories: [/, /.github/actions/setup-ci]
     schedule:
@@ -55,5 +46,3 @@ updates:
       # A new Node major is a project decision (corepack is gone in 25+, CI and engines are on 24).
       - dependency-name: node
         update-types: [version-update:semver-major]
-      # The foxguard-builder stage installs the compiler pinned in rust-toolchain.toml, so a base-image bump changes nothing.
-      - dependency-name: rust

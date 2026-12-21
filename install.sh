@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
-# Install the latest standalone binary for this host as `0security`, with `0` as a symlink alias.
+# Install 0security (the npm package published with the release, for Node.js 24 or newer) as `0security`, with `0`
+# as a symlink alias, and the foxguard scanner for this host next to it. Every download is checked against the
+# release's checksums.txt, whose attestation and signature are verified when gh or cosign is available.
 set -eu
 
 REPO="0sec-labs/0security"
@@ -15,6 +17,7 @@ for arg in "$@"; do
     -h|--help)
       printf '%s\n' "Usage: sh install.sh [--modify-path]" \
         "  --modify-path   also add the install folder to PATH in ~/.profile and your shell's rc file" \
+        "Needs Node.js 24 or newer with npm, curl, and sha256sum or shasum." \
         "Environment: INSTALL_DIR (default ~/.0/bin), RELEASE_BASE_URL, INSTALL_FOXGUARD=0 to skip Foxguard" >&2
       exit 0
       ;;
@@ -27,31 +30,28 @@ fail() {
   exit 1
 }
 
+# 0security itself runs on Node.js; only foxguard is built per platform. A host without a foxguard build
+# (Intel macOS, other CPUs) gets 0security without it.
 case "$(uname -s)" in
   Darwin)
     case "$(uname -m)" in
-      arm64) ASSET="0-darwin-arm64" ;;
-      *) fail "unsupported macOS architecture; download a matching release asset manually" ;;
+      arm64) FG_ASSET="foxguard-darwin-arm64" ;;
+      *) FG_ASSET="" ;;
     esac
     ;;
   Linux)
     case "$(uname -m)" in
-      x86_64|amd64) ASSET="0-linux-x64" ;;
-      aarch64|arm64) ASSET="0-linux-arm64" ;;
-      *) fail "unsupported Linux architecture; download a matching release asset manually" ;;
+      x86_64|amd64) FG_ASSET="foxguard-linux-x64" ;;
+      aarch64|arm64) FG_ASSET="foxguard-linux-arm64" ;;
+      *) FG_ASSET="" ;;
     esac
     ;;
   *)
-    fail "unsupported operating system; download the matching GitHub Release asset manually"
+    fail "unsupported operating system; on Windows install the npm package from the release (npm install -g ${RELEASE_BASE_URL}/0security.tgz) or use the container image"
     ;;
 esac
-
-# Releases publish each binary as `0security-<platform>` and, so installed older
-# copies can still update, as `0-<platform>`. Prefer the new name and fall back to
-# the old one when a release or mirror has only that.
-NEW_ASSET="0security-${ASSET#0-}"
-# Foxguard ships beside `0` under the same platform suffix.
-FG_ASSET="foxguard-${ASSET#0-}"
+# The npm package, published on every release under this fixed name.
+ASSET="0security.tgz"
 
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -64,7 +64,9 @@ fi
 
 manifest="$(mktemp "${TMPDIR:-/tmp}/0-checksums.XXXXXX")"
 signature_bundle=""
-binary=""
+work=""
+stage=""
+wrapper=""
 fg_binary=""
 alias_link=""
 # INSTALL_DIR is created only once the checksums and signature checks have
@@ -75,7 +77,9 @@ dir_created=""
 dir_existing_ancestor=""
 installed=""
 cleanup() {
-  rm -f "$manifest" "$signature_bundle" "$binary" "$fg_binary" "$alias_link"
+  rm -f "$manifest" "$signature_bundle" "$wrapper" "$fg_binary" "$alias_link"
+  [ -z "$work" ] || rm -rf "$work"
+  [ -z "$stage" ] || rm -rf "$stage"
   if [ -n "$dir_created" ] && [ -z "$installed" ]; then
     cleanup_dir="$INSTALL_DIR"
     while [ "$cleanup_dir" != "$dir_existing_ancestor" ]; do
@@ -182,29 +186,40 @@ else
   fi
 fi
 
-# Everything that can reject the checksums has run; now the folder is needed.
-d="$INSTALL_DIR"
-while [ ! -d "$d" ]; do
-  dir_created=1
-  d="$(dirname "$d")"
-done
-dir_existing_ancestor="$d"
-mkdir -p "$INSTALL_DIR"
-binary="$(mktemp "${INSTALL_DIR}/.${ASSET}.XXXXXX")"
-
-printf '%s\n' "Downloading ${NEW_ASSET}…" >&2
-if download "${RELEASE_BASE_URL}/${NEW_ASSET}" "$binary" 2>/dev/null; then
-  ASSET="$NEW_ASSET"
-else
-  printf '%s\n' "${NEW_ASSET} is not available in this release; downloading ${ASSET}…" >&2
-  download "${RELEASE_BASE_URL}/${ASSET}" "$binary" \
-    || fail "could not download ${ASSET} from ${RELEASE_BASE_URL}. Likely causes: that version or release does not exist (check the version in RELEASE_BASE_URL), there is no network connection, or a proxy is blocking github.com"
+# A release published before 0security became an npm package (v0.49.0 and older) has no 0security.tgz: it ships
+# standalone binaries and the installer that installs them. Run that installer, after checking it against the same
+# verified checksums.txt, so a pinned older version installs as it always did.
+if ! awk -v asset="$ASSET" '$2 == asset || $2 == ("*" asset) { found = 1 } END { exit !found }' "$manifest"; then
+  awk '$2 == "install.sh" || $2 == "*install.sh" { found = 1 } END { exit !found }' "$manifest" \
+    || fail "checksums.txt has no entry for ${ASSET}; this is not a 0security release"
+  work="$(mktemp -d "${TMPDIR:-/tmp}/0-install.XXXXXX")"
+  printf '%s\n' "This release has no ${ASSET}; it predates the npm package. Running the installer published with it…" >&2
+  fetch_or_fail "${RELEASE_BASE_URL}/install.sh" "$work/install.sh" "install.sh"
+  legacy_expected="$(awk '$2 == "install.sh" || $2 == "*install.sh" { print $1; exit }' "$manifest")"
+  [ "$legacy_expected" = "$(sha256_file "$work/install.sh")" ] || fail "checksum mismatch for install.sh; refusing to run it"
+  legacy_status=0
+  sh "$work/install.sh" "$@" || legacy_status=$?
+  exit "$legacy_status"
 fi
+
+command -v node >/dev/null 2>&1 || fail "Node.js 24 or newer is required (https://nodejs.org/). Without Node.js, run the container image instead: docker run ghcr.io/0sec-labs/0security"
+node_version="$(node -p 'process.versions.node' 2>/dev/null || true)"
+case "${node_version%%.*}" in
+  ''|*[!0-9]*) node_major=0 ;;
+  *) node_major="${node_version%%.*}" ;;
+esac
+[ "$node_major" -ge 24 ] || fail "Node.js 24 or newer is required, found ${node_version:-an unknown version} ($(command -v node)). Install Node.js 24 (https://nodejs.org/), or run the container image: docker run ghcr.io/0sec-labs/0security"
+command -v npm >/dev/null 2>&1 || fail "npm is required (it comes with Node.js)"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/0-install.XXXXXX")"
+tarball="$work/${ASSET}"
+printf '%s\n' "Downloading ${ASSET}…" >&2
+download "${RELEASE_BASE_URL}/${ASSET}" "$tarball" \
+  || fail "could not download ${ASSET} from ${RELEASE_BASE_URL}. Likely causes: that version or release does not exist (check the version in RELEASE_BASE_URL), there is no network connection, or a proxy is blocking github.com"
 
 printf '%s\n' "Verifying ${ASSET}…" >&2
 expected="$(awk -v asset="$ASSET" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$manifest")"
-[ -n "$expected" ] || fail "checksums.txt has no entry for ${ASSET}"
-actual="$(sha256_file "$binary")"
+actual="$(sha256_file "$tarball")"
 [ "$expected" = "$actual" ] || fail "checksum mismatch for ${ASSET}; refusing to install"
 
 if [ -n "$offline_verify_needed" ]; then
@@ -232,10 +247,63 @@ else
   verified_summary="checksum verified; signature and attestation not verified"
 fi
 
-printf '%s\n' "Installing 0security…" >&2
-chmod 755 "$binary"
-mv -f "$binary" "${INSTALL_DIR}/0security"
-binary=""
+# Everything that can reject the download has run; now the folder is needed.
+d="$INSTALL_DIR"
+while [ ! -d "$d" ]; do
+  dir_created=1
+  d="$(dirname "$d")"
+done
+dir_existing_ancestor="$d"
+mkdir -p "$INSTALL_DIR"
+
+# npm installs the verified tarball into a private prefix inside INSTALL_DIR: no global npm folder, no sudo. Its
+# runtime dependencies come from the npm registry. --ignore-scripts: nothing runs at install time. foxguard comes
+# from this release below, so the optional per-platform foxguard packages are left out.
+printf '%s\n' "Installing 0security with npm…" >&2
+pkg_dir="${INSTALL_DIR}/.0security"
+stage="$(mktemp -d "${INSTALL_DIR}/.0security.new.XXXXXX")"
+if ! npm_output="$(npm install --global --prefix "$stage" --omit=optional --omit=dev --ignore-scripts \
+    --no-audit --no-fund --loglevel=error "$tarball" 2>&1)"; then
+  printf '%s\n' "$npm_output" >&2
+  fail "npm could not install ${ASSET}. Likely causes: no access to the npm registry (registry.npmjs.org, or the registry your npm is configured for) for its dependencies, or a proxy"
+fi
+[ -f "$stage/lib/node_modules/0security/bin/0.js" ] || fail "npm did not install the 0security package from ${ASSET}"
+
+# Swap the new package in, then write the command. The old package stays in place until the new one is complete.
+old_pkg=""
+if [ -e "$pkg_dir" ] || [ -L "$pkg_dir" ]; then
+  old_pkg="${INSTALL_DIR}/.0security.old.$$"
+  rm -rf "$old_pkg"
+  mv "$pkg_dir" "$old_pkg"
+fi
+mv "$stage" "$pkg_dir"
+stage=""
+[ -z "$old_pkg" ] || rm -rf "$old_pkg"
+
+# `0security` is a small sh wrapper that runs the package on Node.js. It marks the install as the install script's
+# (so updates run this script again, into this folder) and points 0security at the foxguard installed next to it.
+quoted_install_dir="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
+node_path="$(command -v node)"
+quoted_node="$(printf '%s' "$node_path" | sed "s/'/'\\\\''/g")"
+wrapper="${INSTALL_DIR}/.0security.wrapper.$$"
+cat > "$wrapper" <<WRAPPER
+#!/bin/sh
+# 0security, installed by the 0security install script. To update it, run that script again (or: 0security config doctor upgrade).
+ZERO_INSTALL_METHOD=script
+ZERO_INSTALL_DIR='${quoted_install_dir}'
+export ZERO_INSTALL_METHOD ZERO_INSTALL_DIR
+if [ -z "\${ZERO_FOXGUARD_PATH:-}" ] && [ -x "\$ZERO_INSTALL_DIR/foxguard" ]; then
+  ZERO_FOXGUARD_PATH="\$ZERO_INSTALL_DIR/foxguard"
+  export ZERO_FOXGUARD_PATH
+fi
+# The Node.js that installed it, or the one on PATH once that is gone.
+node_bin='${quoted_node}'
+[ -x "\$node_bin" ] || node_bin=node
+exec "\$node_bin" "\$ZERO_INSTALL_DIR/.0security/lib/node_modules/0security/bin/0.js" "\$@"
+WRAPPER
+chmod 755 "$wrapper"
+mv -f "$wrapper" "${INSTALL_DIR}/0security"
+wrapper=""
 installed=1
 # `0` is a relative symlink to `0security`. The link is built under a temporary
 # name and renamed over `0`, so an older plain `0` file is replaced in one step
@@ -250,12 +318,12 @@ else
   printf '%s\n' "Installed 0security to ${INSTALL_DIR}/0security; ${verified_summary}" >&2
 fi
 
-# Install the default static analyzer (Foxguard) next to `0`, so source reviews
-# do not require Node/npm. It is built from this repository's packages/foxguard by
-# the same release workflow as `0`, published as foxguard-<platform>, and listed
-# in the same checksums.txt, so the attestation and signature checks above cover
-# it. INSTALL_FOXGUARD=0 opts out for pre-provisioned hosts. A release or mirror
-# that has no foxguard asset leaves 0security installed without it.
+# Install the default static analyzer (Foxguard) next to `0`. It is the release of
+# https://github.com/0sec-labs/foxguard pinned in deploy/foxguard.pin, re-published
+# with each 0security release as foxguard-<platform> and listed in the same
+# checksums.txt, so the attestation and signature checks above cover it.
+# INSTALL_FOXGUARD=0 opts out for pre-provisioned hosts. A release, mirror or
+# platform that has no foxguard asset leaves 0security installed without it.
 # A foxguard that this installer did not put there (an operator's own build) is
 # kept: the installer records the SHA-256 of the one it installs in
 # .foxguard.sha256, and replaces the file only while it still matches that
@@ -270,7 +338,9 @@ if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ "${INSTALL_FOXGUARD:-1}" != "force" 
     printf '%s\n' "0 installer: keeping the Foxguard you already have at ${fg_target} (not installed by this installer). Run again with INSTALL_FOXGUARD=force to replace it." >&2
   fi
 fi
-if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ]; then
+if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ] && [ -z "$FG_ASSET" ]; then
+  printf '%s\n' "0 installer: there is no Foxguard build for $(uname -s) $(uname -m); 0security is installed without it" >&2
+elif [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ]; then
   fg_expected="$(awk -v asset="$FG_ASSET" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$manifest")"
   if [ -z "$fg_expected" ]; then
     printf '%s\n' "0 installer: this release lists no ${FG_ASSET}; keeping 0security installed without Foxguard" >&2

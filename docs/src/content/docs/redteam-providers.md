@@ -194,6 +194,6 @@ export NO_PROXY=localhost,127.0.0.1,.corp.example
 - Nothing changes when neither `HTTPS_PROXY` nor `HTTP_PROXY` is set (lower-case names work too). `NO_PROXY` alone does nothing.
 - Hosts that `NO_PROXY` names are reached directly. Add `localhost` and `127.0.0.1` when you test a local model or the honeypot, because a local address is otherwise sent to the proxy as well.
 - The proxy is applied only inside these commands, never to the whole CLI, so the console's own calls to localhost are unaffected. The console's "Test target" and "Discover" buttons use the proxy for that one request.
-- It uses the proxy agent built into Node (`http.setGlobalProxyFromEnv`); no extra package is installed. On a Node build without it the command prints a hint and connects directly; start it with `NODE_USE_ENV_PROXY=1` instead. The standalone binary (Bun) reads the same variables itself.
+- It uses the proxy agent built into Node (`http.setGlobalProxyFromEnv`); no extra package is installed. On a Node build without it the command prints a hint and connects directly; start it with `NODE_USE_ENV_PROXY=1` instead.
 - A proxy URL that cannot be parsed stops the command with an error, and proxy credentials are never printed.
 - WebSocket targets started from the console's "Test target" go direct; in a `redteam run` they use the proxy like everything else.

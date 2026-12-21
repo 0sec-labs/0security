@@ -50,26 +50,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
         with:
           toolchain: stable
       - name: Install cargo-deny
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-deny@0.20.2
-      # Scanner test fixtures hold deliberately vulnerable lockfiles and are not audited.
-      # packages/foxguard/deny.toml ignores one unmaintained-crate notice (see there). Lockfiles retain disabled optional backends. Check every resolved
-      # workspace feature and platform, without advisory exceptions.
+      # packages/0verse/deny.toml ignores no advisory. Lockfiles retain disabled optional backends. Check every resolved
+      # workspace feature and platform, without advisory exceptions. cargo-deny reads metadata; nothing is compiled.
       - name: Audit resolved Rust dependencies
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
         run: |
           set -euo pipefail
           while IFS= read -r -d '' lockfile; do
-            cargo deny --config packages/foxguard/deny.toml --manifest-path "${lockfile%Cargo.lock}Cargo.toml" \
+            cargo deny --config packages/0verse/deny.toml --manifest-path "${lockfile%Cargo.lock}Cargo.toml" \
               --workspace --all-features --locked check advisories
-          done < <(git ls-files -z -- '**/Cargo.lock' ':!packages/foxguard/tests/fixtures')
+          done < <(git ls-files -z -- '**/Cargo.lock')
 
   core:
     # Core checks use the locked dev environment and need no bench hardware.

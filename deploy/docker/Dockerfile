@@ -9,7 +9,7 @@
 #
 # Platforms: linux/amd64 and linux/arm64. The published image is a multi-platform manifest built by
 # .github/workflows/docker-publish.yml with one native runner per platform. Nothing in this file is
-# architecture specific except AzureHound, which selects its pinned checksum from TARGETARCH.
+# architecture specific except AzureHound and Foxguard, which select their pinned checksums from TARGETARCH.
 #   docker buildx build --platform linux/arm64 -f deploy/docker/Dockerfile .
 #
 #   docker build -f deploy/docker/Dockerfile --target toolbox   →  tooling only, no CLI (useful as smolvm image)
@@ -25,22 +25,26 @@
 #   --secret id=zero_release_sentry_dsn,env=ZERO_RELEASE_SENTRY_DSN
 #   --secret id=zero_release_posthog_key,env=ZERO_RELEASE_POSTHOG_KEY
 
-# In-repo Foxguard scanner, built once and copied into the toolbox.
-FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (packages/foxguard), not downloaded. The
-# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
-# image, CI and the release binaries use the same compiler.
-ENV CARGO_BUILD_JOBS=2
-WORKDIR /build
-COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
-COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
-RUN bash scripts/ensure-rust.sh
-COPY packages/foxguard packages/foxguard
-RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
-    && install -D -m 0755 target/release/foxguard /out/foxguard
-
 # Shared Node payload; the toolbox does not depend on application compilation.
 FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS node-runtime
+
+# Foxguard scanner: the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, never compiled here.
+# scripts/fetch-foxguard.sh refuses any download whose SHA-256 differs from the pin, and fails the build
+# ("no Foxguard release is pinned") while the pin names no release.
+FROM node-runtime AS foxguard-fetch
+ARG TARGETARCH
+WORKDIR /build
+COPY scripts/fetch-foxguard.sh scripts/fetch-foxguard.sh
+COPY deploy/foxguard.pin deploy/foxguard.pin
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+        amd64) asset=foxguard-linux-x64 ;; \
+        arm64) asset=foxguard-linux-arm64 ;; \
+        *) echo "Foxguard: no release asset for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    bash scripts/fetch-foxguard.sh /tmp/foxguard "$asset"; \
+    install -D -m 0755 "/tmp/foxguard/$asset" /out/foxguard; \
+    /out/foxguard --version
 
 # ---------- Stage 1: builder ----------
 FROM node-runtime AS builder
@@ -194,8 +198,8 @@ RUN set -eux; \
     chmod +x /usr/local/bin/azurehound; \
     rm -f /tmp/azurehound.zip
 
-# Foxguard — static scanner built from packages/foxguard (stage foxguard-builder).
-COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
+# Foxguard — static scanner, the pinned 0sec-labs/foxguard release (stage foxguard-fetch).
+COPY --from=foxguard-fetch /out/foxguard /usr/local/bin/foxguard
 
 # Create the non-root runtime user and a writable work directory.
 # ubuntu:26.04 ships a default ubuntu user (uid 1000).

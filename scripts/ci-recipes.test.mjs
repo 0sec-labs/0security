@@ -277,7 +277,10 @@ test("the Bitbucket token is in the publish step only and the model key in the s
   assert.ok(!JSON.stringify(publishStep).includes("OPENAI_API_KEY"));
 
   const azure = parse(read("deploy/ci/azure-pipelines.yml"));
-  const [, azureScan, azurePublish] = azure.steps;
+  // Node.js 24 is set up before anything runs the installer.
+  assert.equal(azure.steps[1].task, "UseNode@1");
+  assert.equal(azure.steps[1].inputs.version, "24.x");
+  const [, , azureScan, azurePublish] = azure.steps;
   assert.ok(azureScan.env.OPENAI_API_KEY && !azureScan.env.BITBUCKET_TOKEN);
   assert.ok(azurePublish.env.BITBUCKET_TOKEN && !azurePublish.env.OPENAI_API_KEY);
   assert.equal(azure.steps[0].persistCredentials, false);

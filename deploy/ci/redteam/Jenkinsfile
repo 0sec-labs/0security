@@ -4,6 +4,7 @@
 // Use a multibranch job, keep this file in a trusted place and trust pull requests only from users with write access. Fork pull requests are skipped.
 // The run history that `--fail-on-new` compares against is kept on the agent in ~/.cache/0security-redteam/<job>: builds of main save it,
 // pull requests read it. Run on agents that keep that folder (the label below); with an empty folder the first run is the baseline.
+// The agents need Node.js 24 or newer with npm: the installer adds 0security with npm.
 pipeline {
   agent { label 'redteam' }
   environment {
