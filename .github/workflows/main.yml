@@ -69,6 +69,7 @@ jobs:
       windows: ${{ steps.diff.outputs.windows }}
       redsandbox: ${{ steps.diff.outputs.redsandbox }}
       cirecipes: ${{ steps.diff.outputs.cirecipes }}
+      ha: ${{ steps.diff.outputs.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -493,6 +494,66 @@ jobs:
         if: failure()
         run: docker logs zero-smoke 2>&1 | sed "s|$ZERO_TEST_TOKEN|[token]|g" | tail -80 || true
 
+  ha-postgres:
+    name: replicas on PostgreSQL
+    # The HA tests skip their PostgreSQL cases unless ZERO_TEST_POSTGRES_URL is set; this job sets it, so the
+    # shared-database stores, the two-replica tests and the two-process failover test run against a real
+    # PostgreSQL 16. The database is a container started in a step (the same `docker run` the server smoke uses),
+    # bound to loopback and removed at the end.
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.ha == 'true')) }}
+    runs-on: graphide
+    timeout-minutes: 25
+    env:
+      ZERO_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:55432/postgres
+      ZERO_CHATGPT_ACCESS_TOKEN: ""
+      ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+      ZERO_CHATGPT_ACCOUNT_ID: ""
+      ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+      OPENAI_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      QWEN_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      AZURE_OPENAI_API_KEY: ""
+      KIMI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start PostgreSQL 16
+        run: |
+          set -euo pipefail
+          docker rm -f zero-ha-postgres >/dev/null 2>&1 || true
+          docker run -d --name zero-ha-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres \
+            postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+          for _ in $(seq 1 60); do
+            docker exec zero-ha-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs zero-ha-postgres 2>&1 | tail -40
+          echo "::error::PostgreSQL did not become ready"
+          exit 1
+      - uses: ./.github/actions/setup-ci
+      - name: Fetch the shared build
+        id: shared-build
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ github.run_id }}
+      - name: Rebuild when the shared build is gone
+        if: steps.shared-build.outcome != 'success'
+        run: pnpm build
+      - name: Enterprise shared-database tests
+        run: pnpm --filter @0/enterprise exec vitest run src/ha
+      - name: Replica tests in the CLI
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @0/cli exec vitest run src/ha-
+      - name: Two-process failover test
+        if: ${{ !cancelled() }}
+        run: pnpm test:ha-failover
+      - name: Remove PostgreSQL
+        if: always()
+        run: docker rm -f zero-ha-postgres >/dev/null 2>&1 || true
+
   docs:
     name: docs site build
     needs: changes
@@ -759,7 +820,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, installer, jenkins-recipes, netns-live, redteam-sandbox-live, windows-sandbox-live]
+    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, ha-postgres, docs, installer, jenkins-recipes, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -767,7 +828,7 @@ jobs:
       - name: Require every job to pass or be skipped by path
         env:
           # Every job is judged strictly.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['jenkins-recipes'].result }} ${{ needs['redteam-sandbox-live'].result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs['ha-postgres'].result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['jenkins-recipes'].result }} ${{ needs['redteam-sandbox-live'].result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do
