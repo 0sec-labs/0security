@@ -261,6 +261,7 @@ on the GitHub Release tag.
 - An experimental opt-in runtime (#1085) was added and removed again (#1322) before this release; nothing of it ships.
 - Adoption metrics script and weekly workflow (#1427), since moved out of this repository (#1474).
 - The engine and CLI unit suites pass on Windows, and two timing-sensitive tests no longer flake (#1429, #1430, #1431, #1432).
+- CI recipes: `deploy/ci/Jenkinsfile` and the packaged Jenkins library now run unchanged on a real Jenkins LTS controller in Docker, with a local copy of the pinned release, a stand-in `0security` and a fake Bitbucket Code Insights server (`pnpm test:ci-jenkins-controller`). The library's Groovy test now runs in CI with a pinned Groovy jar (`pnpm test:ci-jenkins-groovy`). Both run in the new `Jenkins recipes` Main job when `deploy/ci/` or the installer changes. The CI docs now say what ran against a live Bitbucket Cloud repository (2026-11-25 and 2026-11-26) and what is tested only with stand-ins (#688, #453, #445).
 
 ## [0.49.0] - 2026-12-10
 

@@ -10,6 +10,7 @@
 #   installer install.sh or its test changed (installer test job)
 #   netns    the sandbox / egress-netns code or its tests changed (live Linux namespace job)
 #   redsandbox the red-team agent sandbox, honeypot broker or the commands that start agents changed (hostile-agent job)
+#   cirecipes the CI recipes in deploy/ci, the installer or their Jenkins tests changed (Jenkins controller job)
 #
 # Safe by construction: on tags, for new branches (no base), when the
 # diff cannot be computed, or when the workflow itself changed, everything runs.
@@ -17,7 +18,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps installer netns windows redsandbox"
+KEYS="code engine docs docker deps installer netns windows redsandbox cirecipes"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -56,6 +57,9 @@ while IFS= read -r f; do
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;
+  esac
+  case "$f" in
+    deploy/ci/*|install.sh|scripts/ci-jenkins-controller*|scripts/ci-packaging-jenkins*|scripts/bump-docs-pins.mjs) cirecipes=true ;;
   esac
 done <<< "$files"
 for k in $KEYS; do printf '%s=%s\n' "$k" "${!k}"; done
