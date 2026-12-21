@@ -368,6 +368,7 @@ describe("lifecycle events (PostHog only)", () => {
       const cases: Array<[string | undefined, string | undefined, string]> = [
         [undefined, "npm", "npm"],
         [undefined, "script", "script"],
+        ["bundle", "npm", "bundle"],
         ["docker", "npm", "docker"],
         ["bogus", "npm", "npm"],
         ["bogus", undefined, "other"],

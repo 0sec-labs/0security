@@ -22,8 +22,9 @@ if (!(major >= 24)) {
   process.exit(1);
 }
 
-// The install script's wrapper says "script" (it updates by running the install script again); anything else is npm.
-if (process.env.ZERO_INSTALL_METHOD !== "script") process.env.ZERO_INSTALL_METHOD = "npm";
+// The install script's wrapper says "script" (it updates by running the install script again) and the offline bundle's
+// wrapper says "bundle" (it updates with a newer bundle); anything else is npm.
+if (process.env.ZERO_INSTALL_METHOD !== "script" && process.env.ZERO_INSTALL_METHOD !== "bundle") process.env.ZERO_INSTALL_METHOD = "npm";
 
 // Point the program at the packaged foxguard, unless the user already set ZERO_FOXGUARD_PATH. A machine without a
 // foxguard package (another platform, or --omit=optional) still runs; `0security scan` then says how to add one.

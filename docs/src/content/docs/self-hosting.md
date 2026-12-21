@@ -33,7 +33,7 @@ Measured on one Java repository (WebGoat, pinned, about 570 files) on one machin
 
 ### Run on EC2 with Docker Compose
 
-Source build, OIDC, teardown: [Reference deployment on AWS](/aws-reference/).
+Terraform, source build, OIDC and a teardown script: [Reference deployment on AWS](/aws-reference/).
 
 Attach a 50 GB `gp3` EBS volume to an Ubuntu 24.04 instance (untested):
 
@@ -263,21 +263,25 @@ With `DO_NOT_TRACK=1` and an in-network model endpoint, 0 makes no automatic cal
 - `verify-no-egress.mjs` covers the version, SBOM generation and a one-shot prompt only: also block outbound traffic.
 - The offline installer checks file hashes only: compare the archive hash you recorded.
 - Unavailable offline: update checks, public model prices, `sbom check` advisory lookups, `web_search`, remote extension sources.
-- The bundle and Helm install are untested on a real isolated network.
+- The bundle and Helm install are untested on a real isolated network. `pnpm test:airgap-offline` builds a bundle from a local build and installs and checks it in a container with no network.
 
-On a connected machine (needs Node.js 24 with npm and `cosign`; `docker` for `--image`), build a bundle. It holds the verified npm package, the Foxguard binary for the platform, an npm cache with every dependency, and optionally the image and chart:
+The bundle needs a release that ships the npm package `0security.tgz`, so it must be newer than v0.49.0. `build-bundle.sh` refuses v0.49.0 and older, which shipped standalone binaries.
+
+On a connected machine (needs Node.js 24 with npm and `cosign`; `docker` for `--image`), build a bundle. It holds the verified npm package, the Foxguard binary for the platform, an npm cache with every dependency, and optionally the image and chart. `--image` pulls the image for `--platform`: `linux/amd64` for `linux-x64`, `linux/arm64` for `linux-arm64`. Replace `0.50.0` with the release you bundle:
 
 ```bash
-scripts/airgap/build-bundle.sh --version 0.45.0 --out ./bundle --platform linux-x64 --image --chart
-tar cf 0-airgap-0.45.0.tar -C bundle . && shasum -a 256 0-airgap-0.45.0.tar
+scripts/airgap/build-bundle.sh --version 0.50.0 --out ./bundle --platform linux-x64 --image --chart
+tar cf 0-airgap-0.50.0.tar -C bundle . && shasum -a 256 0-airgap-0.50.0.tar
 ```
 
 On the isolated machine (needs Node.js 24 with npm), compare the hash, then install. npm installs offline from the bundled cache, and the image is loaded into docker or podman:
 
 ```bash
-mkdir 0-bundle && tar xf 0-airgap-0.45.0.tar -C 0-bundle
+mkdir 0-bundle && tar xf 0-airgap-0.50.0.tar -C 0-bundle
 sh 0-bundle/install-bundle.sh
 ```
+
+A bundle install never updates itself and never runs `install.sh`. Its update check, `config doctor upgrade` and the console's update card say to build a newer bundle instead.
 
 For a cluster, push the image to your registry and set `image.repository` and `image.tag` in the [Helm chart](#run-on-kubernetes-with-helm).
 
@@ -293,7 +297,7 @@ export ZERO_MODEL=your-internal-model
 
 The model must support tool calls.
 
-Verify that nothing leaves. From a source checkout after `pnpm --filter @0/engine build && pnpm --filter @0/cli build`, this fails on any non-loopback connection:
+Verify that nothing leaves. From a source checkout after `pnpm build`, this fails on any non-loopback connection. It runs `dist/0.js`; to check an installed copy, pass `--cli ~/.0/bin/.0security/lib/node_modules/0security/bin/0.js`:
 
 ```bash
 node scripts/airgap/verify-no-egress.mjs

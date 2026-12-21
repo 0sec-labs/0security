@@ -2,7 +2,11 @@
 # Build an offline install bundle for 0. Run it on a connected machine, then carry the
 # resulting archive into the isolated network.
 #
-#   scripts/airgap/build-bundle.sh --version 0.44.0 --out ./bundle [--platform linux-x64] [--image] [--chart]
+#   scripts/airgap/build-bundle.sh --version 0.50.0 --out ./bundle [--platform linux-x64] [--image] [--chart]
+#
+# The release must ship 0security.tgz, so it must be newer than v0.49.0. v0.49.0 and older shipped standalone
+# binaries and are refused. --image pulls the image for --platform (linux-x64: linux/amd64; linux-arm64 and
+# darwin-arm64: linux/arm64).
 #
 # The bundle holds the release's npm package (0security.tgz), the Foxguard binary for --platform, an npm
 # cache with every runtime dependency (npm-cache.tgz, so the isolated side installs with no registry), the
@@ -40,7 +44,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ -n "$VERSION" ] && [ -n "$OUT" ] || usage
-case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "--version must look like 0.44.0" ;; esac
+case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "--version must look like 0.50.0" ;; esac
 case "$PLATFORM" in linux-x64|linux-arm64|darwin-arm64) ;; *) fail "unsupported --platform $PLATFORM" ;; esac
 [ -n "$RELEASE_BASE_URL" ] || RELEASE_BASE_URL="https://github.com/${REPO}/releases/download/v${VERSION}"
 
@@ -62,7 +66,7 @@ fetch() { curl --fail --location --silent --show-error --retry 3 "${RELEASE_BASE
 printf '%s\n' "Downloading ${NAME}, ${FOXGUARD} and checksums..." >&2
 fetch checksums.txt
 listed() { awk -v asset="$1" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$OUT/checksums.txt"; }
-[ -n "$(listed "$NAME")" ] || fail "checksums.txt has no entry for ${NAME}; this release predates the npm package; bundle a later release"
+[ -n "$(listed "$NAME")" ] || fail "checksums.txt has no entry for ${NAME}; this release predates the npm package (v0.49.0 and older); bundle a later release"
 fetch "$NAME"
 [ "$(listed "$NAME")" = "$(sha256_file "$OUT/$NAME")" ] || fail "checksum mismatch for ${NAME}"
 if [ -n "$(listed "$FOXGUARD")" ]; then
@@ -105,7 +109,10 @@ if [ "$WITH_IMAGE" = 1 ]; then
       --certificate-oidc-issuer "$ISSUER" >/dev/null 2>&1 || fail "the image signature did not verify"
     printf '%s\n' "Image signature verified." >&2
   fi
-  docker pull --platform linux/amd64 "$IMAGE" >&2
+  # The image for the platform the bundle installs on: x64 hosts run linux/amd64, arm64 hosts (and a Mac's
+  # container runtime) run linux/arm64.
+  case "$PLATFORM" in linux-x64) IMAGE_PLATFORM="linux/amd64" ;; *) IMAGE_PLATFORM="linux/arm64" ;; esac
+  docker pull --platform "$IMAGE_PLATFORM" "$IMAGE" >&2
   docker save "$IMAGE" | gzip > "$OUT/image.tar.gz"
   printf '%s\n' "$IMAGE" > "$OUT/image.ref"
 fi

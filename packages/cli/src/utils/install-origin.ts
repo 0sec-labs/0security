@@ -16,6 +16,17 @@ export function scriptInstallDir(env: NodeJS.ProcessEnv = process.env): string |
   return env["ZERO_INSTALL_METHOD"] === "script" && dir ? dir : undefined;
 }
 
+/**
+ * True for an install made by scripts/airgap/install-bundle.sh. Its wrapper sets ZERO_INSTALL_METHOD=bundle: it has
+ * no network, so it never updates itself or runs install.sh; a newer bundle is built on a connected machine.
+ */
+export function isBundleInstall(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["ZERO_INSTALL_METHOD"] === "bundle";
+}
+
+/** What to do instead of a self-update on an offline bundle install. */
+export const BUNDLE_UPDATE_HINT = "This 0 was installed from an offline bundle. To update it, build a newer bundle on a connected machine (scripts/airgap/build-bundle.sh), carry it in and run its install-bundle.sh.";
+
 /** A standalone binary (releases up to v0.49.0) is installed as `0security`, with `0` as an alias (or, in older installs, the only name). */
 const BINARY_NAME = /^(0security|0)(\.exe)?$/;
 
@@ -26,7 +37,8 @@ function realBinaryPath(execPath: string): string {
 
 /** True for an install that lives under node_modules (npm, pnpm, yarn or npx), but not one made by install.sh. Needs no network. */
 export function isNpmStyleInstall(origin: Origin = { argv1: process.argv[1], execPath: process.execPath }): boolean {
-  if (scriptInstallDir(origin.env ?? process.env)) return false;
+  const env = origin.env ?? process.env;
+  if (scriptInstallDir(env) || isBundleInstall(env)) return false;
   return [origin.argv1, origin.execPath].some(p => typeof p === "string" && /[\\/]node_modules[\\/]/.test(p));
 }
 
@@ -39,6 +51,7 @@ export function defaultInstallDir(
   origin: Origin = { argv1: process.argv[1], execPath: process.execPath },
   writable: (dir: string) => boolean = dir => { try { accessSync(dir, constants.W_OK); return true; } catch { return false; } },
 ): string | undefined {
+  if (isBundleInstall(origin.env ?? process.env)) return undefined;
   const scripted = scriptInstallDir(origin.env ?? process.env);
   if (scripted) return writable(scripted) ? scripted : undefined;
   if (!origin.execPath || isNpmStyleInstall(origin)) return undefined;
@@ -48,14 +61,14 @@ export function defaultInstallDir(
   return writable(dir) ? dir : undefined;
 }
 
-export type InstallKind = "binary" | "docker" | "npm" | "source";
+export type InstallKind = "binary" | "bundle" | "docker" | "npm" | "source";
 
 export interface InstallInfo {
   /** "binary" is an install the install script manages: its Node.js wrapper, or a standalone binary from v0.49.0 or older. */
   kind: InstallKind;
   /** An install-script install whose folder this process may replace: the only kind the console can update by itself. */
   managed: boolean;
-  /** Folder of the install (binary installs only). */
+  /** Folder of the install (managed binary installs only). */
   dir?: string;
   /** What to tell the user when the console cannot update this install itself. */
   instruction?: string;
@@ -81,10 +94,12 @@ function runningInContainer(env: NodeJS.ProcessEnv = process.env): boolean {
 /**
  * What kind of install is this process? Only an install-script install (or an older standalone `0security` or `0`
  * binary) in a writable folder is managed: Docker images are replaced, never patched; npm installs update through npm;
- * source checkouts update with git.
+ * source checkouts update with git; an offline bundle install is replaced by a newer bundle. The bundle wrapper's marker
+ * wins over the container check, because a bundle can be installed inside a container.
  */
 export function detectInstallKind(probe: InstallProbe = {}): InstallInfo {
   const origin: Origin = { argv1: probe.argv1 ?? process.argv[1], execPath: probe.execPath ?? process.execPath, env: probe.env ?? process.env };
+  if (isBundleInstall(origin.env)) return { kind: "bundle", managed: false, instruction: BUNDLE_UPDATE_HINT };
   if ((probe.inContainer ?? runningInContainer)()) return { kind: "docker", managed: false, instruction: DOCKER_UPDATE_COMMAND };
   const scripted = scriptInstallDir(origin.env);
   if (scripted) {

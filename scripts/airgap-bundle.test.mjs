@@ -12,7 +12,7 @@ const build = join(airgap, "build-bundle.sh");
 const install = join(airgap, "install-bundle.sh");
 
 // A fake release served by a curl stub, and an npm stub that installs the tarball, so no network is used.
-function release({ corrupt = false, foxguard = true } = {}) {
+function release({ corrupt = false, foxguard = true, platform = "linux-x64" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "0-airgap-test-"));
   const served = join(root, "served");
   const tools = join(root, "tools");
@@ -25,8 +25,8 @@ function release({ corrupt = false, foxguard = true } = {}) {
   const sum = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const lines = [`${corrupt ? "0".repeat(64) : sum(readFileSync(join(served, "0security.tgz")))}  0security.tgz`];
   if (foxguard) {
-    writeFileSync(join(served, "foxguard-linux-x64"), "#!/bin/sh\necho foxguard\n");
-    lines.push(`${sum(readFileSync(join(served, "foxguard-linux-x64")))}  foxguard-linux-x64`);
+    writeFileSync(join(served, `foxguard-${platform}`), "#!/bin/sh\necho foxguard\n");
+    lines.push(`${sum(readFileSync(join(served, `foxguard-${platform}`)))}  foxguard-${platform}`);
   }
   writeFileSync(join(served, "checksums.txt"), `${lines.join("\n")}\n`);
   writeFileSync(join(tools, "curl"), `#!/bin/sh
@@ -48,6 +48,12 @@ if [ -z "$offline" ]; then mkdir -p "$cache" && echo dep > "$cache/dep"; exit 0;
 [ -f "$cache/dep" ] || { echo "no cached dependency" >&2; exit 1; }
 mkdir -p "$prefix/lib/node_modules/0security"
 tar xzf "$tgz" -C "$prefix/lib/node_modules/0security" --strip-components=1
+`, { mode: 0o755 });
+  // docker records its arguments and saves an empty image.
+  writeFileSync(join(tools, "docker"), `#!/bin/sh
+printf '%s\\n' "$*" >> "${join(root, "docker.log")}"
+[ "$1" = save ] && printf 'image'
+exit 0
 `, { mode: 0o755 });
   const env = { ...process.env, HOME: join(root, "home"), PATH: `${tools}:${process.env.PATH}` };
   mkdirSync(env.HOME);
@@ -111,6 +117,10 @@ test("the offline installer verifies the manifest, installs offline, puts foxgua
     assert.match(readFileSync(join(root, "npm.log"), "utf8"), /--offline/);
     assert.equal(lstatSync(join(installDir, "0")).isSymbolicLink(), true);
     assert.equal(readlinkSync(join(installDir, "0")), "0security");
+    // The wrapper marks a bundle install, so 0 never offers to update itself over the network.
+    const wrapper = readFileSync(join(installDir, "0security"), "utf8");
+    assert.match(wrapper, /^ZERO_INSTALL_METHOD=bundle$/m);
+    assert.doesNotMatch(wrapper, /ZERO_INSTALL_METHOD=script/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -138,4 +148,16 @@ test("the offline installer refuses a changed file and an extra file", () => {
 test("the offline installer contains no network command", () => {
   const text = readFileSync(install, "utf8").replace(/^\s*#.*$/gm, "");
   assert.doesNotMatch(text, /\b(curl|wget|ssh|scp|gh|nc)\b/);
+});
+
+test("--image pulls the image for --platform", () => {
+  for (const [platform, image] of [["linux-x64", "linux/amd64"], ["linux-arm64", "linux/arm64"]]) {
+    const { root, env } = release({ platform });
+    try {
+      const built = buildBundle(env, join(root, "bundle"), ["--platform", platform, "--image"]);
+      assert.equal(built.status, 0, built.stderr);
+      assert.match(readFileSync(join(root, "docker.log"), "utf8"), new RegExp(`^pull --platform ${image} ghcr\\.io/0sec-labs/0security:v0\\.44\\.0$`, "m"));
+      assert.equal(existsSync(join(root, "bundle", "image.tar.gz")), true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
 });

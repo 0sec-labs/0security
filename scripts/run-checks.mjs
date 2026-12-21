@@ -25,7 +25,7 @@ export const GROUPS = {
     "pnpm docs:check",
     "pnpm check:docs-commands",
     "pnpm test:docs-pointers",
-    "node --test scripts/install-script.test.mjs scripts/stage-release-assets.test.mjs scripts/action-contract.test.mjs scripts/ci-recipes.test.mjs scripts/ci-redteam-templates.test.mjs scripts/inspect-example.test.mjs scripts/ci-packaging.test.mjs scripts/ci-image-contract.test.mjs scripts/helm-chart.test.mjs scripts/eks-terraform.test.mjs scripts/airgap-bundle.test.mjs",
+    "node --test scripts/install-script.test.mjs scripts/stage-release-assets.test.mjs scripts/action-contract.test.mjs scripts/ci-recipes.test.mjs scripts/ci-redteam-templates.test.mjs scripts/inspect-example.test.mjs scripts/ci-packaging.test.mjs scripts/ci-image-contract.test.mjs scripts/helm-chart.test.mjs scripts/eks-terraform.test.mjs scripts/ec2-terraform.test.mjs scripts/airgap-bundle.test.mjs",
     "pnpm check:update-contract",
   ],
   // Main `browser` job (needs the shared build and Playwright's Chromium).
