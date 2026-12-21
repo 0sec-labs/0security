@@ -289,19 +289,22 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 /* Callouts use the icon and label to carry meaning independently of color. */
 .starlight-aside {
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in oklch, var(--docs-callout-accent) 28%, var(--border-2));
+  --docs-callout-accent: var(--note);
+  border: 1px solid var(--border-2);
   border-radius: var(--radius-card);
-  background: color-mix(in oklch, var(--docs-callout-accent) 8%, var(--panel));
+  background: var(--panel);
   color: var(--sl-color-text);
 }
 .starlight-aside__title {
   gap: var(--space-2); color: var(--foreground); font-size: var(--text-sm); font-weight: var(--font-weight-semibold);
 }
 .starlight-aside__icon { width: var(--icon-base); height: var(--icon-base); color: var(--docs-callout-accent); }
-.starlight-aside--note { --docs-callout-accent: var(--note); }
-.starlight-aside--tip { --docs-callout-accent: var(--tip); }
 .starlight-aside--caution { --docs-callout-accent: var(--caution); }
 .starlight-aside--danger { --docs-callout-accent: var(--danger); }
+.starlight-aside:is(.starlight-aside--caution, .starlight-aside--danger) {
+  border-color: color-mix(in oklch, var(--docs-callout-accent) 32%, var(--border-2));
+  background: color-mix(in oklch, var(--docs-callout-accent) 7%, var(--panel));
+}
 .starlight-aside__content { font-size: .9375rem; line-height: 1.55; }
 .starlight-aside__content > :first-child { margin-top: var(--space-1); }
 
@@ -325,6 +328,7 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 .sl-link-card .icon { color: var(--muted-foreground-3); width: var(--icon-base); height: var(--icon-base); transition: transform var(--duration-base) var(--ease-out-quint), color var(--duration-fast) ease; }
 .sl-link-card:is(:hover, :focus-within) .icon { color: var(--foreground); transform: translateX(2px); }
 .card .icon { border: 0; background: var(--secondary); border-radius: var(--radius-control); color: var(--foreground); }
+.quickstart-paths .card .icon { color: var(--caution); }
 .docs-journeys .card-grid, .docs-task-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
 .docs-task-grid { display: grid; gap: var(--space-3); margin-block: var(--space-5); }
 :is(.docs-task-grid, .card-grid) > * { margin: 0 !important; }

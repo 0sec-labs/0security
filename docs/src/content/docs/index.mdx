@@ -18,13 +18,13 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
 
 <div class="quickstart-paths">
 <CardGrid>
-  <Card title="AI Testing">
+  <Card title="AI Testing" icon="analytics">
     [Compare example results](/ai-testing/) without an API key.
   </Card>
-  <Card title="Code Security">
+  <Card title="Code Security" icon="code-branch">
     [Review a change](/threads/) and inspect the [findings](/findings/).
   </Card>
-  <Card title="AI Security">
+  <Card title="AI Security" icon="padlock">
     [Check model files](/ai-security/#check-model-files).
   </Card>
 </CardGrid>
@@ -38,11 +38,9 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    <Aside title="Requirements">
-      Node.js 24+ with npm. Foxguard ships for Apple Silicon macOS and x64 or ARM64 Linux.
-    </Aside>
+    **Requires Node.js 24+ with npm.** After installation, run the printed `export PATH=...` line.
 
-    Run the printed `export PATH=...` line. See [installer details](/self-hosting/#verify-a-release).
+    Foxguard ships for Apple Silicon macOS and x64 or ARM64 Linux. Other platforms install 0security without Foxguard. See [installer details](/self-hosting/#verify-a-release).
   </TabItem>
   <TabItem label="npm">
     ```bash

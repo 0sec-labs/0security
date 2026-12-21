@@ -119,9 +119,9 @@
   --code-inline-background: oklch(100% 0 0 / .07);
 
   --brand-orange: #fd802e;
-  --note: oklch(72% .11 250);
+  --note: var(--muted-foreground);
   --tip: oklch(72% .15 150);
-  --caution: oklch(82% .14 85);
+  --caution: var(--brand-orange);
   --danger: oklch(68% .17 25);
 
   --overlay: oklch(0% 0 0 / .6);
@@ -163,9 +163,9 @@
   --code-background: oklch(98.2% .0015 290);
   --code-inline-background: oklch(0% 0 0 / .055);
 
-  --note: oklch(52% .14 250);
+  --note: var(--muted-foreground);
   --tip: oklch(52% .14 150);
-  --caution: oklch(58% .13 75);
+  --caution: #a84a13;
   --danger: oklch(55% .19 27);
 
   --overlay: oklch(0% 0 0 / .32);

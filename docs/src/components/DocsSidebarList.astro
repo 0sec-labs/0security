@@ -7,6 +7,11 @@ import { hasCurrent, isExternal as external, type SidebarEntry } from './section
 interface Props { entries: SidebarEntry[]; depth?: number }
 const { entries, depth = 0 } = Astro.props;
 const onQuickstart = Astro.locals.starlightRoute.entry.id === '';
+const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-format'>> = {
+  Guides: 'open-book',
+  'Set up': 'setting',
+  Reference: 'list-format',
+};
 ---
 
 <ul class:list={['docs-nav-list', { 'docs-nav-list--root': depth === 0 }]}>
@@ -26,7 +31,10 @@ const onQuickstart = Astro.locals.starlightRoute.entry.id === '';
         </a>
       ) : depth === 0 && !entry.collapsed ? (
         <div class="docs-nav-group">
-          <p class="docs-nav-heading">{entry.label}</p>
+          <p class="docs-nav-heading">
+            {sectionIcons[entry.label] && <Icon name={sectionIcons[entry.label]!} size="0.875rem" />}
+            {entry.label}
+          </p>
           <Astro.self entries={entry.entries} depth={depth + 1} />
         </div>
       ) : (
@@ -42,3 +50,7 @@ const onQuickstart = Astro.locals.starlightRoute.entry.id === '';
     </li>
   ))}
 </ul>
+
+<style>
+  .docs-nav-heading { display: flex; align-items: center; gap: var(--space-2); }
+</style>

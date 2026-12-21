@@ -1,22 +1,19 @@
 ---
 title: Findings
 description: Review, triage, verify and export findings in the browser app or from the CLI.
+tableOfContents:
+  minHeadingLevel: 2
+  maxHeadingLevel: 2
 ---
 
-A finding is a security issue that a thread, scan or Sentinel recorded, with its evidence. The scope covers code, dependencies and SBOM, AI apps and agents, infrastructure and CI configuration, and built artifacts. 0 groups duplicates of one issue into a family by fingerprint, so a decision on one occurrence applies to all.
+Findings pair a security issue with evidence from a thread, scan or Sentinel. They cover code, dependencies and SBOMs, AI apps and agents, infrastructure, CI configuration and built artifacts. Duplicates share a fingerprint, so a decision applies to every occurrence.
 
 ## Review findings in the app
 
-Open **Findings** in the sidebar. Views: **All**, **Needs review** and **Closed**, as a list or a board. Search, or filter by severity and status. Select a finding for its evidence, severity, triage state and source thread. Each finding has a stable link at `/findings/<fingerprint>`.
-
-- **Accept** or **Dismiss**, with an optional note. **Undo** resets it.
-- **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. **Terminal command** shows the CLI equivalent.
-- Select several findings to change status, dismiss, export or add them to a thread.
-- **Export finding** (or **More actions** for the list) writes JSON, Markdown, HTML, SARIF or PDF.
-- While a finding needs review, you can only move it to **Done**, **Cancelled** or **Accepted**.
-- **Code location** shows the stored `path:line` citation and the suggested replacement. It never opens the file.
-- **Fix** lists what `0security findings fix` recorded: branch, pull request, draft state, local `--test` results and the diff when the branch is on this machine. **Code-host CI** is the status the host reported, read again with **Refresh CI**; it can be unavailable.
-- **Re-verify** opens a new verification thread. It changes no status.
+1. **Find an issue.** Open **Findings**. Switch between list and board views, choose **All**, **Needs review** or **Closed**, and search or filter by severity and status.
+2. **Read the evidence.** Open a finding to see its evidence, severity, triage state and source thread. **Code location** shows the stored `path:line` and suggested replacement without opening the file. Share a specific finding using its stable URL at `/findings/<fingerprint>`.
+3. **Triage or hand off.** Choose **Accept** or **Dismiss**, optionally add a note, or use **Undo** to reset. While a finding needs review, its available destinations are **Done**, **Cancelled** and **Accepted**. Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. **Terminal command** shows the CLI equivalent, and **Re-verify** opens a new verification thread without changing status.
+4. **Review or share the result.** The **Fix** section shows the branch recorded by `0security findings fix`, pull request, draft state, local `--test` results and the diff when the branch is local. **Refresh CI** updates **Code-host CI** when the host reports a status. Export JSON, Markdown, HTML, SARIF or PDF from the finding or the list’s **More actions**. Select multiple findings to change status, dismiss, export or add them to a thread together.
 
 ## List and inspect findings
 
