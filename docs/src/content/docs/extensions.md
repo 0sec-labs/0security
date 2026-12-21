@@ -3,16 +3,24 @@ title: Extensions
 description: Connect 0 to your tools and services with reviewed, commit-pinned extensions.
 ---
 
-An extension is a git folder pinned to one commit: it connects 0 to a service such as GitHub, starts MCP servers, or adds rules. It runs under the same approvals and sandbox as the agent and never updates on its own. Read the [security model](/configuration/#security-model) before you add third-party code.
+Use an extension to connect a service such as GitHub, start an MCP server, or add rules. An extension points to a specific Git commit and stays on that revision until you update it. It runs under the agent’s approvals and sandbox. Review the [security model](/configuration/#security-model) before you add third-party code.
 
 ## Add one
+
+Add an extension from a pinned repository or a local folder.
 
 ```sh
 0security skills add owner/repo@<full 40-character commit>
 0security skills extensions add ./my-extension
 ```
 
-For MCP servers see [below](#mcp-servers). Each command first shows the commit, licence, files and capabilities. Nothing installs until you approve. `--yes` approves only from your own terminal and is refused for a git source without a pinned commit. `--preview` shows the prompt only; `--enable` also enables it.
+Review the commit, license, files and capabilities before you approve the installation.
+
+- Use `--preview` to see the prompt without installing.
+- Use `--yes` to approve from your own terminal. A Git source needs a pinned commit.
+- Use `--enable` to enable the extension during installation.
+
+See [MCP servers](#mcp-servers) for server-specific setup.
 
 ## Manage extensions
 
@@ -54,9 +62,9 @@ Rules (all `agent-config/...`): `hidden-unicode`, `injection-phrase` (heuristic)
 0security skills extensions enable docs
 ```
 
-The server is saved turned off and, once enabled, starts when a Thread first uses it. Never type secrets on the command line: the extension declares variable names.
+The server is saved turned off and, once enabled, starts when a conversation first uses it. Never type secrets on the command line: the extension declares variable names.
 
-The browser app and headless Threads also read a JSON array in `ZERO_MCP`: local entries take `id`, `command` and optional `args`, `env`, `cwd`, `sandbox`; remote entries take `id`, `url` and optional `headers`.
+The browser app and headless threads also read a JSON array in `ZERO_MCP`: local entries take `id`, `command` and optional `args`, `env`, `cwd`, `sandbox`; remote entries take `id`, `url` and optional `headers`.
 
 Tool results are untrusted. A stdio server runs as you, so give it only the credentials and files it needs.
 
@@ -65,7 +73,7 @@ Tool results are untrusted. A stdio server runs as you, so give it only the cred
 Declare servers in `extension.json` under `"0": { "mcp": { ... } }`, or ship a Claude-style `.mcp.json`. Each has `command` and `args` (local) or `url` with `"type": "http"` or `"sse"` (remote), `env` (variable names only, never values) and an optional `description`.
 
 - **Approvals:** starting a server and connecting to a URL both go through "Ask before running commands". Local servers get only declared variables plus a small base set.
-- **Pinned tools:** 0 hashes each tool's name, description, schema and annotations. If any change, appear or disappear, the server stays blocked until you approve again in the Thread or on the Extensions page.
+- **Pinned tools:** 0 hashes each tool's name, description, schema and annotations. If any change, appear or disappear, the server stays blocked until you approve again in the conversation or on the Extensions page.
 - **Pinned packages:** `npx`, `bunx`, `pnpm dlx`, `npm exec`, `uvx`, `uv tool run`, `pipx run` and `pip install` must name an exact version or full git commit, or 0 refuses.
 - **Remote servers:** HTTPS only (plain `http` for loopback). 0 refuses private, loopback, link-local and cloud-metadata addresses and redirects.
 
@@ -150,7 +158,7 @@ GitHub is built in; other services come as connector extensions.
 
 In `0security`, open **Extensions** and press **Connect** on GitHub. Choose **Sign in with GitHub** (a one-time code at github.com/login/device) or **Use a token** (with the permissions pull requests need).
 
-GitHub cannot be removed (pull request Sentinels use it); turning it off pauses them. The credential stays in `gh`'s store and no script gets it.
+GitHub cannot be removed because pull request automations use it. Turning it off pauses them. The credential stays in `gh`'s store and no script gets it.
 
 ### Connect another service
 

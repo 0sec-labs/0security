@@ -3,9 +3,11 @@ title: Configuration
 description: Settings, environment variables, telemetry, updates and the security model.
 ---
 
-Provider keys and model routing: [Models](/models/).
+Use the configuration commands to inspect or change the settings for your installation. For provider keys and routing, see [Models](/models/).
 
 ## Quick start
+
+Inspect the effective settings, or export them to reuse on another installation.
 
 ```bash
 0security config get                              # effective settings and their source
@@ -14,7 +16,17 @@ Provider keys and model routing: [Models](/models/).
 0security config doctor upgrade                   # install the latest release
 ```
 
-Resolution order, highest first: command-line flag, environment variable, project settings, global settings, built-in default. On load, 0 drops unknown keys and resets invalid values to the default.
+When a setting appears in several places, 0 uses the first value it finds in this order.
+
+1. Command-line flag
+2. Environment variable
+3. Project settings
+4. Global settings
+5. Built-in default
+
+On load, 0 drops unknown keys and resets invalid values to the default.
+
+Set one value or reset settings with the following commands.
 
 ```bash
 0security config set <key> <value> [--project] [--yes]
@@ -72,7 +84,7 @@ The npm package and the standalone binaries of v0.49.0 and earlier both keep `0.
 
 Do not copy `0.db` or a `HOME` while a console or scan runs, delete `0.db-journal` after a crash (remove only the `0.db.lock` directory, with no 0 process running), or open the file from two builds at once or from another SQLite program. If it is damaged, 0 stops and changes nothing; to start empty, move `0.db`, `0.db-journal` and `0.db.lock` aside together (scan history is lost).
 
-Thread transcripts hold hostnames, findings and raw request and response bodies, including any cookies or tokens a tool echoed. They are not scrubbed or encrypted; file permissions (`0600` files, `0700` directory) are the only protection.
+Conversation transcripts hold hostnames, findings and raw request and response bodies, including any cookies or tokens a tool echoed. They are not scrubbed or encrypted; file permissions (`0600` files, `0700` directory) are the only protection.
 
 ## Set a budget and model per workflow
 
@@ -94,7 +106,7 @@ The budget (USD) and model become the defaults for `--budget` and `--model` of `
 
 `approvals` is `auto` (default) or `ask`. With `ask`, 0 asks before each command or change.
 
-Subagents and workers also ask, so approving the spawn does not approve what they run. An unattended Sentinel under `ask` waits on every call; use `auto` for runs nobody watches. Set it under **Settings, Helpers**, or pass `--approvals ask|auto` to `0security -p`.
+Subagents and workers also ask, so approving the spawn does not approve what they run. An unattended automation under `ask` waits on every call; use `auto` for runs nobody watches. Set it under **Settings, Helpers**, or pass `--approvals ask|auto` to `0security -p`.
 
 ### Development source updates
 

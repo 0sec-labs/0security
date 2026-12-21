@@ -3,7 +3,7 @@ title: Server mode and Docker
 description: Run one-shot prompts from the 0 container image, or run the app on a server for a team (experimental, single node).
 ---
 
-The image entry point is the `0security` CLI: arguments after the image name are `0security` arguments, and no arguments starts the web console. Images exist for `linux/amd64` and `linux/arm64`.
+Pass CLI arguments after the image name to run a command. Omit arguments to start the web console. The image supports `linux/amd64` and `linux/arm64`.
 
 ## One-shot prompts
 
@@ -24,9 +24,11 @@ Build your own with `docker build -f deploy/docker/Dockerfile -t 0:local .` (add
 
 ## Run the app on a server (experimental, single node)
 
-One node, one container, one volume, no high availability (see [Not supported](#not-supported)). For AWS or Azure, see [Self-hosting](/self-hosting/).
+Use one node, one container, and one volume for this experimental setup. Check the [single-node limits](#not-supported). For AWS or Azure deployment, see [Self-hosting](/self-hosting/).
 
 ### Start it
+
+Clone the Compose files, set your access token and a model provider in `.env`, then start the container and run the smoke test.
 
 ```bash
 git clone --depth 1 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
@@ -37,7 +39,7 @@ docker compose exec zero 0security -p "Reply with the single word ready"   # smo
 
 Without a provider block no scan runs.
 
-The console answers on `http://127.0.0.1:48123`. For remote access, point DNS at the server, open ports 80 and 443, set these in `.env` and start the Caddy proxy profile (automatic HTTPS):
+Open the console at `http://127.0.0.1:48123`. For remote access, point DNS at the server and open ports 80 and 443. Add the following values to `.env`.
 
 ```bash
 ZERO_DOMAIN=0.example.com
@@ -45,13 +47,15 @@ ZERO_PUBLIC_URL=https://0.example.com
 ZERO_ALLOWED_HOSTS=0.example.com
 ```
 
+Start the Caddy proxy profile to enable automatic HTTPS.
+
 ```bash
 docker compose --profile proxy up -d
 ```
 
 Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.49.0`.
 
-Enter the access token at the address. If `ZERO_ACCESS_TOKEN` is empty, the first start prints a generated one once in `docker compose logs zero` and stores it in `/data/.0/access-token` (mode 0600). With [team accounts](#teams) (`ZERO_TEAM_CONFIG` names the file), people sign in with those instead.
+Sign in at the console URL. If you left `ZERO_ACCESS_TOKEN` empty, read the generated token in `docker compose logs zero` after the first start. The container logs it once and saves it in `/data/.0/access-token` with mode 0600. If you configured [team accounts](#teams) using `ZERO_TEAM_CONFIG`, use your team credentials.
 
 ### Server mode flags
 
@@ -70,7 +74,7 @@ The server refuses to start with no credential, a short token, or a network bind
 
 ### Sizing
 
-At least 2 vCPU, 4 GB and an SSD volume, plus about 1 vCPU and 1 to 2 GB per concurrently running Thread. Run one replica: two containers on one volume corrupt the SQLite database.
+Use at least 2 vCPU, 4 GB RAM, and an SSD volume. Add about 1 vCPU and 1 to 2 GB RAM per concurrent conversation. Run one replica. Sharing its volume between two containers corrupts SQLite.
 
 ### Back up
 
@@ -112,7 +116,7 @@ The remote needs Linux, Node.js, an SSH account that can run `bash`, and outboun
 
 ### Pull request reviews
 
-A Sentinel with a `github-pr` trigger polls `gh pr list`. Set `GH_TOKEN` or `GITHUB_TOKEN` in `.env` to a fine-grained token limited to the reviewed repositories (read Contents, Pull requests, Metadata), or run `docker compose exec -it zero gh auth login` (kept in `/data/.config/gh`). Reviews post nothing unless you turn on comments. See [Sentinels](/sentinels/#github-pull-request-trigger).
+A profile with a `github-pr` trigger polls `gh pr list`. Set `GH_TOKEN` or `GITHUB_TOKEN` in `.env` to a fine-grained token limited to the reviewed repositories (read Contents, Pull requests, Metadata), or run `docker compose exec -it zero gh auth login` (kept in `/data/.config/gh`). Reviews post nothing unless you turn on comments. See [GitHub pull request trigger](/sentinels/#github-pull-request-trigger).
 
 With `ZERO_PUBLIC_URL` set, an optional GitHub webhook at `https://<your domain>/api/webhooks/github` reacts right after a push ([setup](/sentinels/#faster-with-a-github-webhook-server-mode)). It needs a valid `X-Hub-Signature-256`. The only other sign-in-free route is `/api/webhooks/trigger/<trigger-id>` for [webhook triggers](/sentinels/#webhook-trigger), which needs its own secret. Rotate a leaked secret (the old one works for 5 minutes):
 
@@ -172,7 +176,7 @@ ZERO_SIEM_CONFIG=/etc/0security/siem.json
 - Secrets are never written in the file. Name the environment variable that holds each one (`tokenEnv`, `apiKeyEnv`, `clientSecretEnv`, `hmacSecretEnv`) or a file (`tokenFile` and so on). An inline secret is refused.
 - `tls` adds a CA and a client certificate (mTLS) per sink. Plain `http://` works only for this machine.
 - `route` limits a sink to actions (exact or a dotted prefix) and outcomes. Without it a sink gets every event.
-- Splunk HEC gets one event per line at `/services/collector/event` with `Authorization: Splunk <token>`. Sentinel signs in with the app's client secret and posts to the Logs Ingestion API (columns `TimeGenerated`, `EventId`, `Seq`, `Actor`, `Action`, `Subject`, `Outcome`, `Detail`, `ChainHash`, `ChainPrevHash`, `Computer`, `Schema`). Datadog gets log items with `DD-API-KEY`. Elastic gets `_bulk` `create` requests in ECS, keyed by `eventId`, so a re-sent event is not stored twice. A webhook gets NDJSON, a JSON batch or CEF lines, with an optional bearer token and an `X-0security-Signature: sha256=<HMAC of timestamp.body>`.
+- Splunk HEC gets one event per line at `/services/collector/event` with `Authorization: Splunk <token>`. Microsoft Sentinel signs in with the app's client secret and posts to the Logs Ingestion API (columns `TimeGenerated`, `EventId`, `Seq`, `Actor`, `Action`, `Subject`, `Outcome`, `Detail`, `ChainHash`, `ChainPrevHash`, `Computer`, `Schema`). Datadog gets log items with `DD-API-KEY`. Elastic gets `_bulk` `create` requests in ECS, keyed by `eventId`, so a re-sent event is not stored twice. A webhook gets NDJSON, a JSON batch or CEF lines, with an optional bearer token and an `X-0security-Signature: sha256=<HMAC of timestamp.body>`.
 - Optional top-level settings: `batchSize` (200), `intervalMs` (2000), `maxQueued` (1,000,000), `downAfterAttempts` (5), `alertAfterSeconds` (900), `timeoutSeconds` (15), `maxRetryDelaySeconds` (300).
 
 Events are copied into a queue in the server database before they are sent, so a restart, a collector outage or the log's own rotation loses nothing. Each sink keeps its own place and moves it only after the collector accepts a batch; failed batches are retried with growing delays, for as long as needed. Delivery is at least once: a batch cut off by a crash is sent again, so deduplicate on `eventId`. Only when the queue reaches `maxQueued` are the oldest waiting events dropped, and the count is shown. A sink starts after the newest event. To send history again:
@@ -320,7 +324,7 @@ The role is `viewer` or `editor`. Everyone your provider lets through this clien
 
 ### Roles
 
-Without a license: owner (settings, adds teammates), editor (runs threads, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and three more exist: **triager** (read and triage, cannot run threads), **auditor** (read findings and the audit log) and **scanner** (start red-team jobs and model scans, upload runs and read results; meant for [service accounts](#service-accounts-for-ci)).
+Without a license: owner (settings, adds teammates), editor (runs conversations, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and three more exist: **triager** (read and triage, cannot run conversations), **auditor** (read findings and the audit log) and **scanner** (start red-team jobs and model scans, upload runs and read results; meant for [service accounts](#service-accounts-for-ci)).
 
 Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `redteam.run`, `runs.upload`, `audit.read`, `users.manage`, `prompts.read`, `prompts.write` (the table per role is on [Single sign-on](/sso/#roles-and-permissions)). Every API route needs exactly one; a route with no rule is refused for everyone, including the owner. `redteam.run` starts and cancels red-team jobs and starts model scans; `runs.upload` stores a run made elsewhere. A custom role with `settings.write` gets both, as before they existed. In custom roles, `workspace.read` includes `prompts.read` and `threads.run` includes `prompts.write`. A custom role can no longer be called `scanner`.
 
@@ -345,7 +349,7 @@ Add `roles` and `businessUnits` to the team file:
 }
 ```
 
-Set a per-account scope with the same PATCH request and `{"scope":{"repos":["acme/web"]}}`, or `{"scope":null}` to clear it. A scope limits findings views for scans whose target is a GitHub URL or `owner/name`; unfiltered routes (reports, exports, work history) are refused to a scoped account. It does not limit threads (give a scoped role no `workspace.read`) or findings API keys.
+Set a per-account scope with the same PATCH request and `{"scope":{"repos":["acme/web"]}}`, or `{"scope":null}` to clear it. A scope limits findings views for scans whose target is a GitHub URL or `owner/name`; unfiltered routes (reports, exports, work history) are refused to a scoped account. It does not limit conversations (give a scoped role no `workspace.read`) or findings API keys.
 
 #### Teams for red-team work
 

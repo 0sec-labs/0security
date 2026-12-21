@@ -7,7 +7,7 @@ Install 0 on Docker or Helm, connect a model, smoke-test it, then run a first au
 
 ## Size the machine
 
-Minimum 2 vCPU, 4 GB memory, 30 GB SSD; add about 1 vCPU and 1 to 2 GB per Thread running at once. One replica. Larger sizes: [Sizing](/self-hosting/#sizing).
+Minimum 2 vCPU, 4 GB memory, 30 GB SSD; add about 1 vCPU and 1 to 2 GB per concurrent conversation. One replica. Larger sizes: [Sizing](/self-hosting/#sizing).
 
 ## Allow the network traffic
 
@@ -103,7 +103,7 @@ export BITBUCKET_TOKEN=...
 - In a container, mount a read-only clone with Bitbucket as `origin`, and supply git credentials.
 - `dubious ownership` (shown by `scan --diff` as "is not a git ref"): run `git config --global --add safe.directory /path`, only for a clone you made, since it trusts `.git/config`.
 
-**GitHub.** Action checks need job permission `security-events: write`; Sentinel code scanning uploads need the `security_events` scope; comments and commit statuses need their own permissions. See [Pull request checks](/ci/) and [Sentinels](/sentinels/).
+**GitHub.** Action checks need job permission `security-events: write`; code scanning uploads from profiles need the `security_events` scope; comments and commit statuses need their own permissions. See [Pull request checks](/ci/) and [Profiles](/sentinels/).
 
 ## Trial in an afternoon
 

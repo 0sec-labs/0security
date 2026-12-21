@@ -3,28 +3,38 @@ title: Skills
 description: Give the agent reusable instructions with standard skill folders.
 ---
 
-A skill is a folder of text instructions the agent loads with `load_skill`. [Extensions](/extensions/) add tools.
+Save instructions in a skill folder so you can reuse them across conversations. The agent reads the instructions with `load_skill`. To add tools, use [Extensions](/extensions/).
 
 ## Add a skill
 
-In the console, open **Skills**. The same actions as commands:
+Open **Skills** in the console, or find and add a skill from the CLI.
 
 ```sh
 0security skills list
 0security skills catalog --search handoff
 0security skills add mattpocock~skills~handoff --yes   # --preview: review only
 0security skills add ./my-skill --yes
+```
+
+Edit, copy, import, or export workspace skills.
+
+```sh
 0security skills edit code-review --file ./SKILL.md
 0security skills copy code-review --name my-review
 0security skills import ./code-review
 0security skills export code-review -o code-review.skill.json
+```
+
+Link a shared folder or remove a skill you no longer need.
+
+```sh
 0security skills link ~/team-skills
 0security skills unlink <link-id>                      # ids: skills list --json
 0security skills remove handoff --yes                  # added from GitHub or the catalog
 0security skills delete code-review --yes              # workspace skills
 ```
 
-`skills add` takes a folder, git repository, catalog id or `owner/repo/path`; `--yes` installs and enables it. See [commands](/commands/).
+You can add a folder, Git repository, catalog ID or `owner/repo/path`. Use `--preview` to review a skill or `--yes` to install and enable it. See the [CLI reference](/commands/).
 
 ## Use a skill in a scan
 
@@ -32,7 +42,7 @@ In the console, open **Skills**. The same actions as commands:
 0security scan . --skill my-skill
 ```
 
-The default is the built-in `scan` skill. If two skills share a name, 0 stops and lists ids; use the full id (`extension/my-skill/my-skill`). A [Sentinel](/sentinels/) allow-list matches full ids only.
+The default is the built-in `scan` skill. If two skills share a name, 0 stops and lists ids; use the full id (`extension/my-skill/my-skill`). A [profile](/sentinels/) allow-list matches full ids only.
 
 Install only skills you have read: `SKILL.md` goes to the model as instructions. Bundled scripts are stored, never run on install, and run only after you approve.
 

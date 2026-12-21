@@ -1,5 +1,5 @@
 ---
-title: AI security
+title: AI Security
 description: Find the AI in your code, check model files and agent configuration, review LLM apps and MCP servers, and probe a live model endpoint.
 ---
 
@@ -23,7 +23,7 @@ Lists code-running imports (such as `os.system`) in pickle-based model files, La
 
 ### Scan models from the console
 
-**Red team > Model scans** in the web console (`/redteam/models`) runs the same scan on a file or folder inside the console's project folder (the folder the console was started in). Type the path, choose whether configs and model cards are checked, turn on weight statistics or add blocklist patterns, and press **Scan**. The result opens with every file, its verdict and its findings, dangerous files first.
+**AI Security → Model scans** in the web console (`/redteam/models`) runs the same scan on a file or folder inside the console's project folder (the folder the console was started in). Type the path, choose whether configs and model cards are checked, turn on weight statistics or add blocklist patterns, and press **Scan**. The result opens with every file, its verdict and its findings, dangerous files first.
 
 - Every scan is kept in the console's state dir (`~/.0/model-scans/`, or the team's folder in a team workspace), one file per scan written with mode 0600. The history lists the newest 100 scans of the current project folder; **Delete** removes one.
 - **Send to Findings** imports the scan's SARIF (the same as `--format sarif`) into the console's findings database. Sending the same scan again does not create duplicates. Nothing is sent anywhere else.

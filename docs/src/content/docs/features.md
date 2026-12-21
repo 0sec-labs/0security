@@ -3,13 +3,13 @@ title: What 0security can do
 description: Compare AI outputs, inspect model files, and review code in the 0security console.
 ---
 
-Open the console from your terminal.
+Choose a workspace for the task you want to run. To open the console, run this command.
 
 ```sh
 0security
 ```
 
-Use the workspace switcher in the top-left corner. Each workspace remembers your last view.
+Switch workspaces from the top-left corner. Each workspace opens to the view you last used there.
 
 ## AI Testing
 
@@ -19,7 +19,7 @@ Use the workspace switcher in the top-left corner. Each workspace remembers your
 
 ### Bring your own tests and data
 
-Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Teams with OpenTelemetry can opt in to [grading production traces](/production-traces/). Before you use real conversations, check what data goes to the judge.
+Run an evaluation with [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). If you use OpenTelemetry, you can opt in to [grading production traces](/production-traces/). Check what data goes to the judge before you use real conversations.
 
 Run prompt comparisons with `0security redteam evals`, red-team configurations with `0security redteam run`, and paired agent suites with `0security eval`. For test code, see [Python and pytest](/python/), the [Node.js API](/programmatic-api/) and [Vitest, Jest and Chai matchers](/test-matchers/).
 
@@ -56,7 +56,7 @@ After you generate a report, refresh the inventory. Check the report’s source 
 ## From review to release
 
 - **Review findings.** [Triage, export or upload results](/findings/) and [open a fix pull request](/findings/#fix-a-finding) on a separate branch.
-- **Automate checks.** Add [code checks](/ci/) and [AI tests](/redteam-ci/) to pull requests. Schedule recurring work with [Sentinels](/sentinels/) and follow investigations in [Threads](/threads/).
+- **Automate checks.** Add [code checks](/ci/) and [AI tests](/redteam-ci/) to pull requests. Schedule recurring work in [Automations](/sentinels/) and follow investigations in [Conversations](/threads/).
 - **Keep evidence.** [Bundle findings, SARIF, SBOM and fix branches](/cra-evidence/). Anyone can verify a signed bundle offline with `0security evidence verify`. Signing requires an enterprise license.
 
 ## Run and extend 0security

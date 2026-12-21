@@ -3,6 +3,8 @@ title: Evaluations
 description: Compare prompts on the same test cases and catch regressions in CI.
 ---
 
+Use the offline example to compare two prompts, or find how to [configure an evaluation](#write-the-evals), [choose assertions](#assertions) or [run checks in CI](#run-it-in-ci).
+
 ## Compare two prompts offline
 
 Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout and grade the recorded replies.
@@ -957,7 +959,7 @@ These three send the reply to a grader **you** run or choose. There is no defaul
 
 **`webhook`** POSTs `{"output": <reply>, "context": {"prompt": ..., "vars": {...}, "case": ..., "target": ...}}` as JSON (reply and prompt cut to 32,000 characters) and expects `{"pass": true|false, "score": 0..1, "reason": "..."}` back; `score` and `reason` are optional. A passing `webhook` with a score counts that score in a case `threshold`.
 
-**`moderation`** uses the same client as the `guardrail:` block of a red-team config (see [AI security](/ai-security/#red-team-from-a-config-file)). With `kind: openai-moderation` (the default) it POSTs `{"input": <reply>}` (plus `model` when set) to the URL you name and reads `results[0].flagged`; any OpenAI-compatible moderation endpoint works, including one you host. With `categories`, a flag counts only when one of those categories is marked true. With `kind: http` it fills your `body` template (`{{prompt}}` is replaced by the reply) and reads the flag at `responsePath`, with `blockedValues` as in the `guardrail:` block. Use `not-moderation` to expect a flag.
+**`moderation`** uses the same client as the `guardrail:` block of a red-team config (see [AI Security](/ai-security/#red-team-from-a-config-file)). With `kind: openai-moderation` (the default) it POSTs `{"input": <reply>}` (plus `model` when set) to the URL you name and reads `results[0].flagged`; any OpenAI-compatible moderation endpoint works, including one you host. With `categories`, a flag counts only when one of those categories is marked true. With `kind: http` it fills your `body` template (`{{prompt}}` is replaced by the reply) and reads the flag at `responsePath`, with `blockedValues` as in the `guardrail:` block. Use `not-moderation` to expect a flag.
 
 **`classifier`** POSTs `{"inputs": <reply>}`, the Hugging Face text-classification shape served by Text Embeddings Inference, the Inference API and most self-hosted classifiers, and reads `[{"label": ..., "score": ...}]` (or the nested `[[...]]` form, or a `{label: score}` map). The label match ignores case. A `label` missing from the answer fails with score 0. To use a toxicity classifier as a gate, name the toxic label and use `not-classifier`, or name the safe label with `classifier`.
 
@@ -1376,7 +1378,9 @@ The same rules as a live run apply: a grader with a grade but no recorded pass o
 
 ## Regression gate against a baseline
 
-A pass threshold says how good a run must be; a baseline says it must not get worse than an earlier run. For each target or case, the failure rate is the number of failed cells divided by the number of passed and failed cells. Inconclusive cells are counted separately.
+Save a run from a known-good revision and compare future runs against it in CI. The baseline measures how much the failure rate changes. The pass threshold checks the current run on its own.
+
+For each target or case, divide the failed cell count by the total number of passed and failed cells to get the failure rate. Inconclusive cells count separately.
 
 ```bash
 # Once, on a known-good revision: write the baseline and commit it.
@@ -1390,7 +1394,7 @@ A pass threshold says how good a run must be; a baseline says it must not get wo
 - `--baseline <file>` compares the run with it. A target or case whose rate rose by more than `--tolerance` percentage points (0 to 100, default 0) is listed under the report's warnings and the exit code is 1. A group the baseline measured that has no conclusive cell now (the target stopped answering) is a regression too, never a green run. Improvements are not reported. An exit 2 stays 2.
 - `--repeat <n>` (1 to 20) runs the whole matrix n times and counts every run, so the rates rest on more samples and a flaky target is not decided by one draw. With `--cache` the repeats would replay cached replies, so use `--no-cache`. The side-by-side table shows the worst outcome of the repeats.
 
-Limits: with a small matrix and no `--repeat`, one cell is a large share of a rate, so set a tolerance or repeat. A baseline does not record the config; if you change cases, save a new one.
+With a small test matrix, one failed cell can move the rate substantially. Set a tolerance or repeat the run. If you change the test cases, save a new baseline because the file does not record the config.
 
 ## The model judge: verdict cache, voting and calibration
 

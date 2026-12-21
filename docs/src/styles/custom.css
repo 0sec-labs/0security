@@ -23,7 +23,11 @@ body { font-family: var(--font-sans); background: var(--background); color: var(
   text-decoration: none; white-space: nowrap;
   transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
 }
-.docs-button--sm { height: var(--h-control-base); padding-inline: var(--space-3); font-size: var(--text-xs); }
+.docs-button--demo {
+  background: var(--brand-orange); color: var(--demo-foreground);
+  font-weight: var(--font-weight-semibold);
+}
+.docs-button--demo:hover { background: var(--demo-hover); color: var(--demo-foreground); }
 .docs-button--block { width: 100%; }
 .docs-button--primary { background: var(--button-primary); color: var(--button-primary-foreground); }
 .docs-button--primary:hover { background: var(--button-primary-hover); color: var(--button-primary-foreground); }
@@ -205,6 +209,19 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
   letter-spacing: var(--tracking-tight); line-height: 1.2; text-wrap: balance;
 }
 .docs-page-lead { margin: var(--space-3) 0 0; max-width: 44rem; color: var(--sl-color-text); font-size: var(--text-lg); line-height: 1.55; text-wrap: pretty; }
+
+/* Quickstart pairs a real offline result with the guide that produces it. */
+.main-pane:has(.quick-intro) { --sl-content-width: clamp(54rem, 59vw, 68rem); }
+.docs-page-head.quick-intro { display: grid; gap: var(--space-5); align-items: center; }
+.quick-intro .docs-intro-copy { display: flex; align-items: center; gap: var(--space-4); }
+.docs-aperture { flex: none; width: clamp(3.25rem, 5vw, 5rem); color: var(--foreground); }
+.quick-intro .docs-page-lead { max-width: 36ch; }
+@media (min-width: 82rem) {
+  .docs-page-head.quick-intro { grid-template-columns: 1fr 1.15fr; gap: var(--space-6); }
+}
+@media (max-width: 49.99rem) {
+  .quick-intro .docs-page-lead { margin-top: var(--space-1); }
+}
 
 /* ---------- Hero ---------- */
 .docs-hero { padding-bottom: var(--space-4); }
@@ -442,7 +459,7 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 
 /* Stretch each workspace link over its card. The separate Findings link sits above it. */
 .quickstart-paths { container-type: inline-size; }
-.quickstart-paths .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: var(--space-2) 0; }
+.quickstart-paths .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: 0; }
 .quickstart-paths .card {
   position: relative;
   isolation: isolate;
@@ -465,13 +482,38 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 .quickstart-paths .title:focus-visible { outline: none; }
 .quickstart-paths .title:focus-visible::after { outline: 2px solid var(--ring); outline-offset: 3px; }
 .quickstart-paths .card .icon {
-  background: transparent; color: var(--caution); padding: 0; flex: none;
-  width: var(--icon-lg); height: var(--icon-lg);
+  background: var(--secondary); color: var(--caution); padding: .4rem; flex: none;
+  width: 2rem; height: 2rem;
 }
 .quickstart-paths .body { margin: var(--space-2) 0 0; }
 .quickstart-paths .body a { position: relative; z-index: 1; }
+@container (min-width: 31rem) and (max-width: 38rem) {
+  .quickstart-paths .card .icon { width: var(--icon-lg); height: var(--icon-lg); padding: 0; background: transparent; }
+}
 @container (max-width: 31rem) {
   .quickstart-paths .card-grid { grid-template-columns: 1fr; }
+}
+
+.console-guides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-5);
+}
+.sl-markdown-content .console-guides a {
+  display: flex; align-items: flex-start; gap: var(--space-3);
+  margin: 0; color: var(--foreground); text-decoration: none;
+  border-radius: var(--radius-control);
+}
+.console-guides svg {
+  flex: none; width: 2.75rem; height: 2.75rem; padding: .65rem;
+  color: var(--muted-foreground); background: var(--panel);
+  border: 1px solid var(--border-1); border-radius: var(--radius-control);
+  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+.console-guides a:is(:hover, :focus-visible) svg { color: var(--caution); background: var(--card-hover); }
+.console-guides small {
+  display: block; margin-top: var(--space-1);
+  font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5;
 }
 
 .docs-journeys .card-grid, .docs-task-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
@@ -588,7 +630,8 @@ mobile-starlight-toc .dropdown a[aria-current='true'] { color: var(--foreground)
 .sl-markdown-content > :is(p, ul, ol, dl) { max-inline-size: 82ch; }
 @media (max-width: 49.99rem) {
   :root, :root[data-theme] { --sl-nav-pad-x: var(--space-4); --sl-content-pad-x: var(--space-4); }
-  .docs-header { gap: var(--space-3); }
+  .docs-header, .docs-header-actions { gap: var(--space-2); }
+  .docs-header .docs-button--demo { padding-inline: var(--space-3); font-size: var(--text-xs); }
   .docs-nav-link { min-height: 2.5rem; }
   .quickstart-paths .card-grid { grid-template-columns: 1fr; gap: var(--space-2); }
   header.header { padding-inline-end: calc(var(--sl-nav-pad-x) + var(--sl-menu-button-size) + var(--space-2)); }
@@ -603,6 +646,10 @@ mobile-starlight-toc .dropdown a[aria-current='true'] { color: var(--foreground)
   .docs-pager-next { grid-column: 1; }
   .docs-footer-links { margin-inline-start: 0; }
   .sl-markdown-content table { width: 100%; }
+}
+@media (max-width: 23rem) {
+  .site-title img { width: 5.25rem; }
+  .docs-header .docs-button--demo { padding-inline: var(--space-2); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }

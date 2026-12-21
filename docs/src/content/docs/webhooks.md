@@ -107,4 +107,4 @@ function verify(rawBody, headers, secret) {
 }
 ```
 
-`@0/engine` exports the same check as `verifyWebhookSignature`. The scheme is the one the [signed inbound webhook](/sentinels/) accepts in `X-0-Signature-256`, so one 0security instance can trigger a Sentinel on another.
+`@0/engine` exports the same check as `verifyWebhookSignature`. The scheme is the one the [signed inbound webhook](/sentinels/) accepts in `X-0-Signature-256`, so one 0security instance can trigger an automation on another.

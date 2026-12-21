@@ -3,7 +3,7 @@ title: Dependency audit
 description: Check the packages your project uses for known advisories, malicious packages, license problems and newer versions, with an SBOM.
 ---
 
-No check needs a model key. Flags: [CLI reference](/commands/#sbom).
+Run these checks without a model key. See the [CLI reference](/commands/#sbom) for flags.
 
 ## Generate an SBOM
 
@@ -11,20 +11,24 @@ No check needs a model key. Flags: [CLI reference](/commands/#sbom).
 0security sbom generate . -o sbom.cdx.json
 ```
 
-Reads lockfiles as text (npm, pnpm, yarn, Cargo, Go, Python, Ruby, PHP, .NET, Maven, Gradle, Dart, Elixir), with no network request. Writes CycloneDX 1.6.
+The command reads lockfiles locally and writes a CycloneDX 1.6 software bill of materials (SBOM) without network requests. It supports npm, pnpm, yarn, Cargo, Go, Python, Ruby, PHP, .NET, Maven, Gradle, Dart and Elixir.
 
 - `--format spdx`: SPDX 2.3 JSON.
 - `--generator syft|cdxgen|trivy`: run that installed tool instead of the lockfile reader (exit 2 if it is missing). With `syft` or `trivy`, `--image <ref-or-archive>` describes a container image.
 - `--name <name>`: the application name in the SBOM (default: the folder name).
 - `--ai`: also list model files, datasets, hosted model ids and MCP servers.
 
-Maven and Gradle, from an existing dependency report:
+For Maven or Gradle, start with an existing dependency report.
 
 ```bash
 0security sbom generate . --resolve-from tree.txt -o sbom.cdx.json
 ```
 
-Or run your build tool. This runs the project's build scripts and downloads, so use it only on a project you trust. It asks for a yes at a terminal; in CI pass `--allow-build-tools`:
+To generate the report with your build tool, run the command below. In a terminal, confirm when prompted. In CI, pass `--allow-build-tools`.
+
+:::caution[Use trusted projects]
+This option runs the project's build scripts and may download dependencies.
+:::
 
 ```bash
 0security sbom generate . --resolve --allow-build-tools -o sbom.cdx.json
@@ -38,7 +42,11 @@ With `--resolve`, `--resolve-offline` runs the tool offline (cached artifacts on
 0security sbom check sbom.cdx.json
 ```
 
-Shows severity and lowest fixing version from OSV. `MAL-` records show as critical: remove the package and treat any machine or pipeline that installed it as compromised. Exit 1: advisory found; 2: usage error. `--format sarif -o deps.sarif` writes a file [findings import](/findings/#import-findings-from-another-scanner) accepts.
+Review the severity and earliest version that fixes each advisory. This information comes from OSV. Exit code 1 indicates an advisory, and 2 indicates a usage error. Use `--format sarif -o deps.sarif` to create a file that [findings import](/findings/#import-findings-from-another-scanner) accepts.
+
+:::caution[Malicious packages]
+The check marks `MAL-` records as critical. Remove the package and treat any machine or pipeline that installed it as compromised.
+:::
 
 `--registry` also checks npm and PyPI for invented or planted names and sends package names there. Tune with `--new-days` (default 30), `--private` and `--fail-on`.
 
@@ -48,7 +56,7 @@ Shows severity and lowest fixing version from OSV. `MAL-` records show as critic
 0security sbom check other-tool.cdx.json
 ```
 
-Reads CycloneDX JSON whose components have a versioned `purl` (`pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1`). Others are skipped silently, so confirm the `resolved` count. SPDX is not read.
+Use CycloneDX JSON with a versioned `purl` on each component, such as `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1`. Check the `resolved` count to confirm coverage. The command silently skips components without a versioned package URL. Use CycloneDX for this check. You can generate an SPDX file for other tools.
 
 ## List packages with a newer version
 
@@ -106,4 +114,4 @@ Everything else sends nothing. See [Data flow](/data-flow/).
 
 - Misses vendored code and system packages unless you use syft or trivy.
 - Skips private registries and advisories OSV lacks. A clean result is not proof of safety.
-- Model files are a separate check: [AI security](/ai-security/).
+- Model files are a separate check: [AI Security](/ai-security/).

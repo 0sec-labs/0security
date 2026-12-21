@@ -3,9 +3,9 @@ title: Prompt versions
 description: Keep prompts as files in your repository, record versions, point labels such as production at them, compare versions and see which version scored what in prompt evals. Offline; nothing is hosted.
 ---
 
-`0security prompts` manages the prompts your app sends as plain files in the repository. It records versions, moves labels such as `production` and `staging`, shows what changed between two versions, and connects each version to the [prompt evals](/prompt-evals/) that tested it.
+Keep prompts in your repository so you can review changes in Git and see which version your [prompt evals](/prompt-evals/) tested. With `0security prompts`, you can record versions, compare changes and point labels such as `production` and `staging` at versions.
 
-It is part of the free core and works offline. There is no hosted prompt service: the files, the version log and git are the whole system.
+Prompt versioning is part of the free core and works offline. Your repository holds the prompt files and version log.
 
 ## Files
 
@@ -28,9 +28,11 @@ template: |
 
 A **version** is the SHA-256 hash of what is sent: the template, the variables, the model and the settings. Editing the description or tags does not make a new version. Commands show the first 12 characters, and any unique prefix of 4 or more characters is accepted.
 
-Versions and label moves are appended to `prompts/.versions/<name>.jsonl`. Commit this file with the prompt: a pull request then shows which version a label points at, and git keeps the history.
+Commit `prompts/.versions/<name>.jsonl` with the prompt. The log records versions and label changes, so reviewers can see which version each label points to.
 
 ## Commands
+
+Use these commands from the repository that holds your prompt files.
 
 ```bash
 0security prompts init                                   # example prompt in prompts/
@@ -45,7 +47,9 @@ Versions and label moves are appended to `prompts/.versions/<name>.jsonl`. Commi
 0security prompts show support-reply:production --format json
 ```
 
-A reference is `name` (the working file), `name@<version>` or `name:<label>`. `--dir` uses another folder; `--format json` prints JSON. The author recorded with a version or label move is `ZERO_PROMPTS_AUTHOR`, else `GIT_AUTHOR_NAME`, else the login name.
+Use `name` for the working file, `name@<version>` for a version, or `name:<label>` for a label. Use `--dir` to select a different folder and `--format json` to print JSON.
+
+0security records the author from `ZERO_PROMPTS_AUTHOR`, then `GIT_AUTHOR_NAME`, then the login name, using the first available value.
 
 Reading never writes: only `commit`, `label` and `rollback` add to the version log.
 
@@ -67,11 +71,11 @@ evals:
         - {type: not-contains, value: "guarantee"}
 ```
 
-The eval prints which version each reference resolved to. Every result in the results file and the saved run records `promptRef` and the full `promptVersion`, so a later run answers "which version of this prompt scored what". `redteam history compare` and the console's compare work across versions as they do for any two runs.
+The evaluation prints the version for each reference. The results file and saved run record `promptRef` and the full `promptVersion` for each result. Compare runs across versions with `redteam history compare` or in the console.
 
 ## In the console
 
-**Red team → Prompts** lists the prompts of the console's project folder. A prompt's page shows:
+**AI Testing → Evaluations → Prompt files** lists the prompts of the console's project folder. A prompt's page shows:
 
 - its recorded versions, with who recorded them and when;
 - its labels, with **Point label here** (promote) and **Roll back**;

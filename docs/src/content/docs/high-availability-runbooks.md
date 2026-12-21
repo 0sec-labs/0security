@@ -9,8 +9,8 @@ Runbooks for [replicas on a shared database](/high-availability/). Preview: they
 
 | Where | What |
 | --- | --- |
-| Shared database | Sign-in sessions and sign-in state, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and runs, automations, webhook delivery ids, the job queue, the findings record (scans, findings, verdicts, triage history) |
-| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan run files, reports, its local copy of each Thread it opened, and `ha-findings-record.db`, a read copy of the findings record. Findings API keys, webhook secrets and collaboration rooms are in the shared database. |
+| Shared database | Sign-in sessions and sign-in state, team accounts, SCIM tokens and groups, the audit log, profiles with their files, triggers and runs, automations, webhook delivery ids, the job queue, the findings record (scans, findings, verdicts, triage history) |
+| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan run files, reports, its local copy of each conversation it opened, and `ha-findings-record.db`, a read copy of the findings record. Findings API keys, webhook secrets and collaboration rooms are in the shared database. |
 
 Every table in the shared database starts with `zero_`. `zero_schema_migrations` records the schema version.
 
@@ -74,7 +74,7 @@ Deleting a pod, a node drain or a rolling update stops a replica the same way:
 
 `terminationGracePeriodSeconds` must cover the delay plus the drain; the chart refuses less than `preStopSeconds` + the drain deadline + 10.
 
-What a drain loses: Threads that run on that replica stop, and its scan timelines, reports and Threads are not visible from the other replicas until it is back. Its findings stay visible: they are in the record.
+Draining a replica stops its conversations. Its scan timelines, reports and conversations stay unavailable on other replicas until it returns. Its findings stay visible: they are in the record.
 
 A replica that is killed instead (OOM, node loss) does not drain. Its connections close, so PostgreSQL releases its scheduler lock and another replica leads within one election round. Its jobs return to the queue when their 30 second lease lapses, with the attempt counted.
 
@@ -87,7 +87,7 @@ What the replicas do while the shared database does not answer:
 - `/readyz` answers 503 on every replica within a few seconds. The first failure is printed once: `Shared database: <error>`.
 - `/healthz` stays 200, so Kubernetes does not restart the replicas.
 - Sign-in and every signed-in request answer 503 with `Retry-After: 5`, because sessions are in the database. The answer says a service the server depends on is unavailable and never carries the database error text. With all replicas unready, the load balancer has no backend and answers with its own error.
-- The scheduler role ends with the connection. No Sentinel trigger fires.
+- The scheduler role ends with the connection. No profile trigger fires.
 - Findings that scans write locally stay in each replica's outbox and are sent after the database is back.
 
 When the database answers again, the replicas recover on their own: `/readyz` returns 200, sign-in works, existing session cookies are accepted again and one replica leads. Nothing needs a restart. The replicas reconnect to the URL they were given, so for a managed failover the URL must name the service endpoint, not one database host. A managed failover itself has not been tested.
@@ -104,7 +104,7 @@ When the database answers again, the replicas recover on their own: `/readyz` re
 | Two replicas both print `this replica leads` | They use different databases. Compare the `Shared database:` line each prints at start. |
 | No replica leads | All replicas must reach the same database without an idle connection timeout in between. The election holds one connection per replica. |
 | A user is signed out when the load balancer switches replicas | The replicas do not share sign-in: every replica needs the same `ZERO_ACCESS_TOKEN`, or the same team configuration. |
-| A Thread or a live view stops updating, or a Thread is missing | It runs on another replica. Turn on cookie affinity at the load balancer (see [Kubernetes](/high-availability/#kubernetes)). |
+| A conversation or a live view stops updating, or a conversation is missing | It runs on another replica. Turn on cookie affinity at the load balancer (see [Kubernetes](/high-availability/#kubernetes)). |
 | A webhook fails its signature check on some deliveries | Webhook secrets are in the shared database and read on every delivery, so a rotation applies on the next delivery everywhere. Check that the sender uses the current secret, and that every replica runs a build with shared webhook secrets. |
 | `/readyz` is 503 on one replica only | Its own SQLite database, or its connection to the shared database, failed. Read its log. |
 | Long requests are cut off during a drain | Raise `shutdownTimeoutSeconds` and `terminationGracePeriodSeconds` together. |

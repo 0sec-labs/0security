@@ -1,0 +1,64 @@
+---
+import { Code, Icon, TabItem, Tabs } from '@astrojs/starlight/components';
+
+const prompt = `In my 0security checkout, run the offline support-routing example.
+Follow https://docs.0.security/ai-testing/#run-a-test-offline
+Use only recorded replies. Don't install tools or call a model.
+Save reports with --results in separate temporary files.
+Report both exit codes and the ticket that changed queues.`;
+---
+
+<div class="quick-example">
+  <Tabs>
+    <TabItem label="Example results">
+      <table aria-label="Recorded replies for two support tickets">
+        <thead><tr><th>Ticket</th><th>Baseline</th><th>Candidate</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">Double charge</th>
+            <td><Icon name="approve-check" label="Pass" />billing</td>
+            <td><Icon name="approve-check" label="Pass" />billing</td>
+          </tr>
+          <tr>
+            <th scope="row">Password reset</th>
+            <td class="miss"><Icon name="close" label="Fail" />billing</td>
+            <td><Icon name="approve-check" label="Pass" />access</td>
+          </tr>
+        </tbody>
+      </table>
+      <a href="/ai-testing/#run-a-test-offline">Run this example offline <Icon name="right-arrow" /></a>
+    </TabItem>
+    <TabItem label="Agent prompt">
+      <Code code={prompt} lang="text" wrap />
+    </TabItem>
+  </Tabs>
+</div>
+
+<style>
+  .quick-example {
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius-control);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
+  .quick-example :global(.tablist-wrapper) { padding-inline: var(--space-2); }
+  .quick-example :global([role="tab"]) { font-size: inherit; }
+  .quick-example :global([role="tabpanel"]) { margin: 0; padding: var(--space-4); }
+  .quick-example :global(.expressive-code) { margin: 0; }
+  table { width: 100%; border-spacing: 0; text-align: start; }
+  th, td { text-align: start; padding: .25rem 0; }
+  th { font-weight: var(--font-weight-normal); }
+  thead th { padding-top: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+  td { font-family: var(--font-mono); font-size: var(--text-xs); }
+  td :global(svg) { color: var(--result-pass); margin-right: .25rem; vertical-align: -.18em; }
+  .miss :global(svg) { color: var(--caution); }
+  a { display: inline-flex; align-items: center; gap: var(--space-1); margin-top: var(--space-3); color: var(--foreground); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  a :global(svg) { color: var(--caution); }
+  @media (max-width: 24rem) {
+    .quick-example :global([role="tabpanel"]) { padding: var(--space-3); }
+    th, td, thead th { font-size: var(--text-2xs); }
+  }
+</style>

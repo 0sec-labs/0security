@@ -224,7 +224,7 @@ export default defineConfig({
               label: "Code Security",
               collapsed: true,
               items: [
-                { label: "Chats", slug: "threads" },
+                { label: "Conversations", slug: "threads" },
                 { label: "Findings", slug: "findings" },
                 { label: "Dependency audit", slug: "dependency-audit" },
                 { label: "Pull request checks", slug: "ci" },

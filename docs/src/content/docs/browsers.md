@@ -2,7 +2,7 @@
 title: Browsers and 0security
 description: "Bring your own browser MCP server to 0security as an extension, and know what protects you when you do."
 ---
-0 has no built-in browser. Add a browser MCP server so a Thread can open pages.
+To open a page from a conversation, connect your own browser through MCP. 0security requires a separate browser server.
 
 ## Add a browser server
 
@@ -10,10 +10,10 @@ description: "Bring your own browser MCP server to 0security as an extension, an
 0security skills extensions mcp pw -- npx -y @playwright/mcp@0.0.86 --headless --isolated
 ```
 
-Nothing installs until you add `--yes`. Pin the version. It is saved turned off (`--enable` turns it on). See [MCP servers](/extensions/#mcp-servers). Not run end to end.
+The server version is pinned in the example. The command requires `--yes` to install, and installation leaves the server disabled unless you pass `--enable`. See [MCP servers](/extensions/#mcp-servers). This setup has not been tested end to end.
 
 ## Risks
 
-- It runs unsandboxed with your network access. See [Sandboxing](/extensions/#sandboxing).
-- A page can carry prompt injection. Tool results are untrusted.
-- Browse only apps you own on loopback, such as `http://127.0.0.1:3000`. Never the open web or real accounts.
+- Use the browser only with apps you own on loopback, such as `http://127.0.0.1:3000`. Keep it away from the open web and real accounts.
+- The server runs outside the sandbox and has your network access. See [Sandboxing](/extensions/#sandboxing).
+- Treat page content and tool results as untrusted. A page can contain prompt injection.

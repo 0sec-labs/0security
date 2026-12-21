@@ -1,10 +1,27 @@
 ---
-const PAGE_TITLE_ID = '_top'; // Starlight's skip-link and TOC target.
+import QuickstartExample from './QuickstartExample.astro';
 
+const PAGE_TITLE_ID = '_top'; // Starlight's skip-link and TOC target.
 const { entry } = Astro.locals.starlightRoute;
+const home = entry.id === '';
 ---
 
-<div class="docs-page-head">
-  <h1 id={PAGE_TITLE_ID} data-page-title>{entry.data.title}</h1>
-  {entry.data.description && <p class="docs-page-lead">{entry.data.description}</p>}
+<div class:list={['docs-page-head', { 'quick-intro': home }]}>
+  <div class="docs-intro-copy">
+    {home && (
+      <svg class="docs-aperture" aria-hidden="true" viewBox="0 0 80 80" fill="none">
+        <path stroke="var(--border-2)" d="M0 16h80M0 64h80M16 0v80M64 0v80M4 76 76 4"/>
+        <circle cx="40" cy="40" r="33" stroke="var(--border-1)" stroke-dasharray="2 3"/>
+        <g transform="translate(16 16) scale(2.4)">
+          <path fill="var(--brand-orange)" d="M12.5 2H17.5L7.5 18H2.5Z"/>
+          <path fill="currentColor" fill-rule="evenodd" d="M4 0H16L20 4V16L16 20H4L0 16V4ZM4 5V15L5 16H15L16 15V5L15 4H5Z"/>
+        </g>
+      </svg>
+    )}
+    <div>
+      <h1 id={PAGE_TITLE_ID} data-page-title>{entry.data.title}</h1>
+      {entry.data.description && <p class="docs-page-lead">{entry.data.description}</p>}
+    </div>
+  </div>
+  {home && <QuickstartExample />}
 </div>

@@ -107,7 +107,7 @@ In the console, **Rename** on a run page edits the description and tags, and **D
 
 The file is read as data only: at most 8 MiB, parsed as JSON, checked, and every string masked like a saved run before it is written. `--format json` prints the new id, kind, source and whether a run was replaced.
 
-In the console, **Import run** on the Red team page uploads a file and does the same; when the id is taken it asks whether to keep both or replace the saved run. It needs the triage permission, like **Rename** and **Delete**.
+In the console, **Import run** on the run list uploads a file and does the same; when the id is taken it asks whether to keep both or replace the saved run. It needs the triage permission, like **Rename** and **Delete**.
 
 ## Use it in CI
 

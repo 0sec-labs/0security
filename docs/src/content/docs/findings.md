@@ -9,21 +9,23 @@ tableOfContents:
 ## Review findings in the app
 
 1. Open **Findings → Needs review**. Filter by severity or status in the list or board.
-2. Select a finding. Check its evidence and source thread. **Code location** shows the saved `path:line` and suggested replacement.
+2. Select a finding. Check its evidence and source conversation. **Code location** shows the saved `path:line` and suggested replacement.
 3. [Triage the finding](#triage-a-finding) with **Accept** or **Dismiss**. Add a note if needed. **Undo** resets the decision.
-4. Choose **Verify in a thread**, **Fix in a thread** or **Investigate in a thread**. **Terminal command** shows the CLI equivalent.
+4. Choose **Verify in a conversation**, **Fix in a conversation** or **Investigate in a conversation**. **Terminal command** shows the CLI equivalent.
 
 <details>
 <summary>Status, fixes and bulk actions</summary>
 
-- **Status.** Switch between **All**, **Needs review** and **Closed**. Move an item from **Needs review** to **Done**, **Cancelled** or **Accepted**. **Re-verify** opens a new thread without changing its status.
+- **Status.** Switch between **All**, **Needs review** and **Closed**. Move an item from **Needs review** to **Done**, **Cancelled** or **Accepted**. **Re-verify** opens a new conversation without changing the finding’s status.
 - **Duplicates.** Findings with the same fingerprint share a triage decision and a stable URL at `/findings/<fingerprint>`.
 - **Fixes.** In **Fix**, check the branch recorded by `0security findings fix`, pull request, draft state and local `--test` results. Local branches include a diff. **Refresh CI** updates **Code-host CI** when the host reports a status.
-- **Bulk actions.** Select findings to change status, dismiss, export or add to a thread. Use **More actions** or open one finding to [export](#export-and-share) JSON, Markdown, HTML, SARIF or PDF.
+- **Bulk actions.** Select findings to change status, dismiss, export or choose **Add to conversation**. Use **More actions** or open one finding to [export](#export-and-share) JSON, Markdown, HTML, SARIF or PDF.
 
 </details>
 
 ## List and inspect findings
+
+List local findings, narrow the list by severity and triage, or open one by ID.
 
 ```bash
 0security findings
@@ -42,7 +44,7 @@ Use `findings` as shorthand for `findings list`. Add `--all` to see individual r
 | `--scope` | `in`, `out` or `all` (default) |
 | `--limit <n>` | Default 50 |
 
-To list one scan and merge its batch threads, use `--scan <scan or thread id>`. You can use the same option with `findings export --scan`. Filters narrow the entries below the header. The header still shows totals for the entire scan.
+Use `--scan <scan or thread id>` to list one scan and combine its batch threads. Use `findings export --scan` to export the same scope. Filters narrow the list, while the header shows totals for the entire scan.
 
 ## Rank findings by what matters to you
 

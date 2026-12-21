@@ -16,9 +16,9 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | --- | --- | --- |
 | Scan a repository | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
 | Audit dependencies | [sbom](#sbom) · [sbom check](#sbom-check) · [sbom licenses](#sbom-licenses) | [Dependency audit](/dependency-audit/) |
-| Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI security](/ai-security/) |
-| Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
-| Automate | [sentinels](#sentinels) · [api](#api) | [Sentinels](/sentinels/) |
+| Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI Security](/ai-security/) |
+| Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Conversations](/threads/) |
+| Automate | [automation](#automation) · [sentinels](#sentinels) · [api](#api) | [Automations](/sentinels/) |
 | Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
 | Use hosted attack generation | [login](#login) · [whoami](#whoami) · [logout](#logout) | [Data flow](/data-flow/#hosted-generation-on-by-default) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
@@ -40,7 +40,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security evidence` | Check that an evidence folder was signed with your key and is unchanged. | `verify` |
 | `0security verify` | Refutation-first formal verification, demo only: solvers search for counterexamples and replay them on example handlers shipped with 0. It cannot model your code yet. Distinct from `findings verify`. | none |
 | `0security threads` | Start, follow and stop threads. | `list`, `show`, `send`, `start`, `stop` |
-| `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
+| `0security sentinels` | Manage profiles for automations. | `list`, `run`, `set`, `bitbucket` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |
 | `0security models` | Models and provider connections. | `list`, `set`, `connect` |
 | `0security policy` | Central policy for runners: status of the signed policy a CI runner or managed machine applies. | `status`, `refresh` |
@@ -850,7 +850,7 @@ With `--pr`, the file is committed alone on the branch `0/ci-init` in a separate
 
 ### web
 
-Open the local browser workspace for threads and findings.
+Open the local console for conversations and findings.
 
 ```text
 0security web [options]
@@ -3041,7 +3041,7 @@ Moved to [logout](#logout).
 0security redteam list [options] <what>
 ```
 
-Shows what the red-team tools can do. `generators` lists the test generators: each names one weakness of an agent that holds tools, with the area, the difficulty, and whether a ready-to-run scenario ships in the open repository or only the hosted service generates it. `strategies` lists the ways a payload can be delivered or adapted, with the family, whether it needs several turns or an attacker model, and a rough cost. `kits` lists the fake-environment tool sets. Every generator and strategy shows its tier: `open` (ships here, runs offline), `both` (an open starter plus a richer hosted version) or `closed` (only the hosted service produces it). `--tier` filters either list, the JSON form carries a `tier` field, and the last line of the text output counts each tier. If you name a closed generator or strategy with `--generator` or `--strategy` (or in an `eval` suite) and the hosted service is turned off (`ZERO_OFFLINE`), has no account or token (`0security login`, a license or `ZERO_CLOUD_TOKEN`) or is not reachable, the command says so in one sentence and exits non-zero; the open ones still run without an account. See [AI security](/ai-security/).
+Shows what the red-team tools can do. `generators` lists the test generators: each names one weakness of an agent that holds tools, with the area, the difficulty, and whether a ready-to-run scenario ships in the open repository or only the hosted service generates it. `strategies` lists the ways a payload can be delivered or adapted, with the family, whether it needs several turns or an attacker model, and a rough cost. `kits` lists the fake-environment tool sets. Every generator and strategy shows its tier: `open` (ships here, runs offline), `both` (an open starter plus a richer hosted version) or `closed` (only the hosted service produces it). `--tier` filters either list, the JSON form carries a `tier` field, and the last line of the text output counts each tier. If you name a closed generator or strategy with `--generator` or `--strategy` (or in an `eval` suite) and the hosted service is turned off (`ZERO_OFFLINE`), has no account or token (`0security login`, a license or `ZERO_CLOUD_TOKEN`) or is not reachable, the command says so in one sentence and exits non-zero; the open ones still run without an account. See [AI Security](/ai-security/).
 
 ```bash
 0security redteam list generators --area Payment --difficulty intermediate
@@ -5854,7 +5854,7 @@ Remove a skill that was added from GitHub or the catalog
 
 ### automation
 
-Saved automations.
+Manage saved tasks and templates. Use [sentinels](#sentinels) for the profiles that own them.
 
 ```text
 0security automation
@@ -6013,7 +6013,7 @@ Delete a saved automation and its schedules.
 
 ### threads
 
-Inspect and control the same live threads the browser uses. Attach with `--engine`, or with `--engine-url` and `--engine-token-env`, or use the discovered local engine. These commands keep the engine's current admission grants.
+Manage live conversations from the CLI. The CLI calls them threads. Attach with `--engine`, or with `--engine-url` and `--engine-token-env`, or use the discovered local engine. These commands keep the engine's current admission grants.
 
 ```text
 0security threads
@@ -6599,7 +6599,7 @@ Export a thread transcript as JSON or Markdown.
 
 ### sentinels
 
-Create, inspect and control Sentinels.
+Manage the profiles in **Code Security → Automations → Profile settings**. The CLI calls these profiles Sentinels. Use [automation](#automation) to manage saved tasks.
 
 ```text
 0security sentinels
@@ -6609,7 +6609,7 @@ Subcommands: [list](#sentinels-list) · [run](#sentinels-run) · [set](#sentinel
 
 #### sentinels sync
 
-Make Sentinels match the YAML files in a folder. Shows what would change; --apply writes it.
+Preview profile changes from a folder of YAML files. Add `--apply` to save them.
 
 ```text
 0security sentinels sync [options] <folder>
@@ -6620,11 +6620,11 @@ Make Sentinels match the YAML files in a folder. Shows what would change; --appl
 0security sentinels sync ./sentinels --apply
 ```
 
-Each `*.yaml` file is one Sentinel: name, mission, instructions, skills, model, folder, and automations with their triggers (see [Sentinels as files](/sentinels/#sentinels-as-files)). Without `--apply` nothing is written.
+Each `*.yaml` file defines one profile with a name, `mission`, instructions, skills, model, folder, and automations with their triggers (see [Profiles in YAML](/sentinels/#sentinels-as-files)). Without `--apply` nothing is written.
 
-- A new Sentinel is created paused and a new trigger disabled.
-- A changed model or skill list sends an active Sentinel back to review.
-- A Sentinel that is not in the folder is left alone.
+- A new profile is created paused and a new trigger disabled.
+- A changed model or skill list sends an active profile back to review.
+- A profile that is not in the folder is left alone.
 
 Stop a running console on the same database first.
 
@@ -6655,7 +6655,7 @@ The review commands are part of the paid native Bitbucket integration (the `bitb
 
 #### sentinels bitbucket doctor
 
-Check that a Bitbucket Sentinel will work before a review fails halfway: token, scopes, Code Insights, clone, model key and webhook settings.
+Verify the Bitbucket token, scopes, Code Insights access, clone, model key and webhook settings before a pull request review.
 
 ```text
 0security sentinels bitbucket doctor [options]
@@ -6755,7 +6755,7 @@ The command polls the open pull requests every `--interval` seconds. With `--lis
 
 #### sentinels export
 
-Write a Sentinel as a YAML definition file, so a team can start from what it already has
+Write a profile as a YAML definition file, so a team can start from what it already has
 
 ```text
 0security sentinels export [options] <id>
@@ -6774,7 +6774,7 @@ Prints the definition, or writes `<name>.yaml` into `--out`. Syncing the exporte
 
 #### sentinels list
 
-List Sentinels.
+List profiles.
 
 ```text
 0security sentinels list [options]
@@ -6789,7 +6789,7 @@ List Sentinels.
 
 #### sentinels show
 
-Show a Sentinel (full or prefix ID).
+Show a profile (full or prefix ID).
 
 ```text
 0security sentinels show [options] <id>
@@ -6807,7 +6807,7 @@ Show a Sentinel (full or prefix ID).
 
 #### sentinels presets
 
-List Sentinel presets.
+List profile presets.
 
 ```text
 0security sentinels presets [options]
@@ -6821,7 +6821,7 @@ List Sentinel presets.
 
 #### sentinels create
 
-Create a Sentinel from a preset or a JSON definition.
+Create a profile from a preset or a JSON definition.
 
 ```text
 0security sentinels create [options]
@@ -6838,7 +6838,7 @@ Create a Sentinel from a preset or a JSON definition.
 
 #### sentinels set
 
-Change a Sentinel's settings.
+Change a profile's settings.
 
 ```text
 0security sentinels set [options] <id>
@@ -6864,7 +6864,7 @@ Change a Sentinel's settings.
 
 #### sentinels pause
 
-Pause a Sentinel.
+Pause a profile.
 
 ```text
 0security sentinels pause [options] <id>
@@ -6882,7 +6882,7 @@ Pause a Sentinel.
 
 #### sentinels resume
 
-Resume a paused Sentinel.
+Resume a paused profile.
 
 ```text
 0security sentinels resume [options] <id>
@@ -6919,7 +6919,7 @@ Mark changed model or tools as reviewed.
 
 #### sentinels archive
 
-Archive a Sentinel; its history stays.
+Archive a profile; its history stays.
 
 ```text
 0security sentinels archive [options] <id>
@@ -6937,7 +6937,7 @@ Archive a Sentinel; its history stays.
 
 #### sentinels delete
 
-Delete a Sentinel; its automations are detached, not deleted.
+Delete a profile; its automations are detached, not deleted.
 
 ```text
 0security sentinels delete [options] <id>
@@ -6956,7 +6956,7 @@ Delete a Sentinel; its automations are detached, not deleted.
 
 #### sentinels run
 
-Run a Sentinel now; starts a thread (needs a running engine).
+Start a thread for this profile. Requires a running engine.
 
 ```text
 0security sentinels run [options] <id>
@@ -6976,7 +6976,7 @@ Run a Sentinel now; starts a thread (needs a running engine).
 
 #### sentinels activations
 
-List a Sentinel's recent runs.
+List a profile's recent runs.
 
 ```text
 0security sentinels activations [options] <id>
@@ -6996,7 +6996,7 @@ List a Sentinel's recent runs.
 
 #### sentinels files
 
-Read and edit a Sentinel's instructions and notes files.
+Read and edit a profile's instructions and notes files.
 
 ```text
 0security sentinels files
@@ -7084,7 +7084,7 @@ Delete a file.
 
 #### sentinels triggers
 
-Control what starts a Sentinel's automations.
+Control what starts a profile's automations.
 
 ```text
 0security sentinels triggers
@@ -7112,7 +7112,7 @@ List triggers.
 
 #### sentinels triggers add
 
-Add a trigger for an automation the Sentinel owns; disabled unless --enable --yes.
+Add a trigger for an automation the profile owns; disabled unless --enable --yes.
 
 ```text
 0security sentinels triggers add [options] <id>
@@ -7256,7 +7256,7 @@ Delete a trigger.
 
 #### sentinels webhook
 
-GitHub webhook for pull request Sentinels (server mode). Hidden: most installs poll. See [Sentinels](/sentinels/#faster-with-a-github-webhook-server-mode).
+GitHub webhook for pull request automations (server mode). Hidden: most installs poll. See [Automations](/sentinels/#faster-with-a-github-webhook-server-mode).
 
 ```text
 0security sentinels webhook

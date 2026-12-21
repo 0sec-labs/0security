@@ -3,21 +3,21 @@ title: Self-hosting on Azure and AWS
 description: Deploy the 0security container on Azure and AWS with persistent volumes, cloud secret stores, TLS ingress, automated backups, and upgrades.
 ---
 
-Run the official image (`ghcr.io/0sec-labs/0security`) in your own cloud tenant, so scans, findings and model conversations stay inside your perimeter.
+Deploy the official image (`ghcr.io/0sec-labs/0security`) in your Azure or AWS tenant to keep scan records, findings, and conversation data on infrastructure you control.
 
 :::caution[Cloud steps are untested]
 Steps marked untested, the Helm chart and the EKS Terraform have not run on real accounts. Try them in a scratch account.
 :::
 
-Run one replica: a non-root container (uid 1000) on `127.0.0.1:48123` behind a TLS proxy, with SQLite at `/data/.0/0.db` on a persistent disk. Never mount the volume in two containers.
+For this single-replica setup, run the container as uid 1000 on `127.0.0.1:48123` behind a TLS proxy. Use a persistent disk for SQLite at `/data/.0/0.db`. Give the container exclusive access to that volume.
 
 ## Sizing
 
-Minimum 2 vCPU, 4 GB RAM, 30 GB disk. Add about 1 vCPU and 1 to 2 GB for each concurrent scan or fix Thread. 60 GB disk suits most teams.
+Start with at least 2 vCPU, 4 GB RAM, and 30 GB disk. Add about 1 vCPU and 1 to 2 GB RAM for each concurrent scan or fix conversation. For most teams, use 60 GB disk.
 
 ### Measured container sizing
 
-Measured on one Java repository (WebGoat, pinned, about 570 files) on one machine class (arm64, native, Ubuntu 24.04), from the end-to-end test of v0.48.0 (released 2026-12-03; recorded in #1068 on 2026-12-08), with the container limited to the CPU and memory shown. It is one repository on one machine class: use it as a starting point, not a guarantee, and measure your own.
+Use these results as a starting point, then measure your own repository. The v0.48.0 end-to-end test used a pinned Java repository (WebGoat, about 570 files) on native arm64 Ubuntu 24.04. The test limited the container to the CPU and memory shown. The release was dated 2026-12-03 and the results were recorded in #1068 on 2026-12-08.
 
 | Scan | Time | Memory and cost | Completes at |
 | --- | --- | --- | --- |

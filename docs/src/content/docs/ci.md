@@ -7,7 +7,7 @@ The 0 Action reviews the files a pull request changes and what they connect to, 
 
 ## Set up CI in one command
 
-In a GitHub repository (`origin` on github.com), free, no account:
+Run one of these commands in a repository with `origin` on github.com. Setup is free and requires no 0security account.
 
 ```sh
 0security ci init            # print the workflow, write nothing
@@ -15,9 +15,9 @@ In a GitHub repository (`origin` on github.com), free, no account:
 0security ci init --pr       # open a setup pull request
 ```
 
-Options: `--fail-on <severity>` (default `high`), `--key-env <name>` (default `OPENAI_API_KEY`), `--secret <name>`, `--force`, `--base <branch>`: [commands](/commands/#ci-init).
+Use `--fail-on <severity>` to set the failure threshold (default `high`) and `--key-env <name>` to select the key variable (default `OPENAI_API_KEY`). See the [CLI reference](/commands/#ci-init) for `--secret <name>`, `--force` and `--base <branch>`.
 
-Add the model key as a repository secret yourself (`gh secret set OPENAI_API_KEY --repo your-org/your-repo`); the command never reads or sets it and sends nothing to 0security. `--pr` commits only the workflow, on branch `0/ci-init`, and merges nothing.
+Add the model key as a repository secret with `gh secret set OPENAI_API_KEY --repo your-org/your-repo`. The initializer leaves secrets to you and sends nothing to 0security. If you use `--pr`, review the pull request from branch `0/ci-init`. Its only change is the workflow file, and you control when to merge.
 
 The workflow runs on `pull_request` (never `pull_request_target`), asks for `contents: read` and `security-events: write`, pins actions by commit SHA and skips fork pull requests, which get no secrets. Never use `pull_request_target` to work around that: it runs a model on untrusted changes with your key. It runs the action like this:
 
@@ -30,7 +30,7 @@ The workflow runs on `pull_request` (never `pull_request_target`), asks for `con
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-Pass your provider's key ([Models](/models/)) as `env` on the action step; `sbom`, `agent-config` and `models` modes need no key. Not on GitHub: [Bitbucket, Jenkins, Azure and GitLab](#bitbucket-jenkins-and-azure-pipelines).
+Pass your [model provider key](/models/) in the action step’s `env`. You can run `sbom`, `agent-config` and `models` without a key. For other CI platforms, see [Bitbucket, Jenkins, Azure and GitLab](#bitbucket-jenkins-and-azure-pipelines).
 
 - Keep the default checkout ref (the merge commit) and `fetch-depth: 0`.
 - Private repositories need GitHub Code Security for code scanning.
@@ -275,7 +275,7 @@ SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`:
 
 To gate on prompt evals and a regression check against the last run, with JUnit output and templates for GitLab, Bitbucket, Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild, see [Red-team CI gate](/redteam-ci/).
 
-For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
+For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI Security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
 
 ```yaml
   redteam:
@@ -637,7 +637,7 @@ Run one job at a time: concurrent runs can duplicate an issue.
 
 This is a paid feature (`bitbucket-native` enterprise license; see [Free and paid](/server-mode/#free-and-paid)): `review` and `watch` refuse without a key; `doctor`, the Pipe, the templates and the Code Insights upload stay free. If a running `watch` loses its key past the 30 days of grace it logs `reviews paused: ...` and resumes when a key is installed.
 
-You need a clone whose `origin` is the Bitbucket repository and `BITBUCKET_TOKEN` with rights to read pull requests and write comments and Code Insights reports. Data Center: `--platform dc --repo PROJECT/repo --url https://bitbucket.example.com`. From a Sentinel: [Bitbucket pull request trigger](/sentinels/#bitbucket-pull-request-trigger).
+You need a clone whose `origin` is the Bitbucket repository and `BITBUCKET_TOKEN` with rights to read pull requests and write comments and Code Insights reports. Data Center: `--platform dc --repo PROJECT/repo --url https://bitbucket.example.com`. For an automation, use the [Bitbucket pull request trigger](/sentinels/#bitbucket-pull-request-trigger).
 
 ```bash
 export BITBUCKET_TOKEN=...

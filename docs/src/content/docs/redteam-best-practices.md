@@ -3,7 +3,7 @@ title: Red-team best practices
 description: How to get red-team results you can trust. Write a detailed purpose, mix strategy families, add multi-turn conversations, turn your rules into policies, calibrate the judge and weed out false positives.
 ---
 
-The [AI security](/ai-security/#red-team-from-a-config-file) page lists every key of `redteam.yaml`. This page explains how to use them well. Everything here runs offline unless a target, judge or attacker is a model endpoint you configured yourself.
+The [AI Security](/ai-security/#red-team-from-a-config-file) page lists every key of `redteam.yaml`. This page explains how to use them well. Everything here runs offline unless a target, judge or attacker is a model endpoint you configured yourself.
 
 ## Start small, then widen
 

@@ -3,27 +3,29 @@ title: Score production traces
 description: Grade the live traffic your application already handles, read from its own OpenTelemetry traces, with the same assertions as prompt evals. Off by default, loopback by default, redacted before any judge.
 ---
 
-`redteam evals` grades the replies of requests it sends. `redteam traces` grades the requests your users send: it reads the OpenTelemetry traces your application already emits, picks a sample, and runs any [prompt eval assertion](/prompt-evals/) on each trace, from text checks and tool-call checks to span checks and model-graded quality checks. Each pass is saved as a run, so the console can list it, trend it and open the failing traces, and an [automation](/sentinels/) can alert when the pass rate drops.
+Grade real replies from the OpenTelemetry traces your app already emits. Where `redteam evals` sends test requests, `redteam traces` samples user requests and applies [prompt eval assertions](/prompt-evals/), including text, tool-call, span and model-graded checks.
 
-Nothing runs unless you run one of these commands. There is no background collector.
+Each pass saves a run. Use the console to open failures and track the pass rate, or set up an [automation](/sentinels/) to alert when it drops. Scoring runs on demand, with no background collector.
 
 ## Quick start
 
-The example in `examples/production-traces/` has a config, an OTLP/JSON export of four traces and a stand-in app that posts them.
+Score the example’s four exported OTLP/JSON traces from a local checkout. The same example includes an app that can send them to the receiver.
 
 ```bash
 cd examples/production-traces
 0security redteam traces score --config redteam.yaml --file traces.otlp.json
 ```
 
-Live, with the local receiver (in one terminal) and the app (in another):
+To receive traces live, start the receiver in one terminal and run the app in another.
 
 ```bash
 0security redteam traces score --config redteam.yaml --receive
 node app.mjs
 ```
 
-The receiver listens on `127.0.0.1:4318` for `tracing.score.receive.seconds` (default 60), or until Ctrl-C, then scores what arrived. Point your app's OTLP/HTTP exporter at it, for example `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces`. JSON and protobuf bodies are accepted, gzip too.
+Point your app’s OTLP/HTTP exporter at the receiver, for example with `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces`. The receiver accepts JSON or protobuf, including gzip-compressed bodies.
+
+It listens on `127.0.0.1:4318` for the duration set by `tracing.score.receive.seconds` (60 seconds by default). Press Ctrl-C to stop receiving early. The receiver then scores the traces it received.
 
 Then open **AI Testing → Evaluations → Production traces** in the console (`0security redteam serve`).
 
@@ -180,10 +182,14 @@ Nothing else is sent. The results file and the saved run (`.redteam/runs/`, tagg
 
 ## In the console
 
-**AI Testing → Evaluations → Production traces** (`/redteam/traces`) lists the production trace runs with their source, services, traces scored and pass rate, the failure rate over time, and the failing traces of the selected run: the checks that failed with their reasons, the reply, and the trace timeline with the application's own spans and timing. **Full report** opens the run like any eval run, and two runs compare cell by cell in the run history.
+Open **AI Testing → Evaluations → Production traces** (`/redteam/traces`). The run list shows the source, services, number of traces scored, pass rate and failure rate over time.
+
+Select a run to see its failing checks, their reasons, the replies and a trace timeline with the app’s spans and timing. Open **Full report** for the evaluation report, or use run history to compare two runs cell by cell.
 
 For a session run, expand **Sessions** to see verdicts and trace IDs in turn order. For a component run, use the span ID in the result details to find the exact step that was scored.
 
 ## Alerts with automations
 
-A Sentinel red team watch of kind **Production traces** runs `redteam traces score --pull` on its schedule and compares the run with the previous production trace run of the same config (never with an eval run). Its fail conditions include **Max pass drop**: the pass rate fell by more than this many percentage points against the previous run. `maxPassDrop` works for eval watches too.
+In [Automations](/sentinels/), open a profile and select **Add red team → Kind → Production traces (tracing.pull)**. Each scheduled `redteam traces score --pull` run compares against the previous trace run for that config. Evaluation runs are excluded.
+
+Set **Max pass drop (points)** to alert when the pass rate falls by more than that many percentage points. Evaluation watches also support `maxPassDrop`.

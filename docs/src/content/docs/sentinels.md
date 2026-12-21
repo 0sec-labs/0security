@@ -3,33 +3,50 @@ title: Automations
 description: Set up a profile, schedule recurring checks and review pull requests automatically.
 ---
 
-Open **Code Security → Automations** to manage recurring work. A profile defines where the work runs, which model and skills it uses, and the conversation it keeps. The CLI calls this profile a Sentinel. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`. The engine must be running for triggers to fire.
+A **profile** sets the folder, computer, model and skills. An **automation** defines the task. A **trigger** determines when it runs.
 
-## Create a Sentinel
+<a id="create-a-sentinel"></a>
+
+## Create a profile
 
 1. Run `0security` and open **Code Security → Automations**.
-2. Select **Create profile**. If you already have profiles, choose **New profile** under **Profile settings**.
+2. Select **Create profile**, or choose **New profile** under **Profile settings** if you already have profiles.
 3. Name the profile, check the folder, computer and model, then select **Create profile**.
 
-Creating a profile leaves schedules off. Open the profile under **Profile settings** and add a trigger under **Triggers**, or [configure a schedule from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal). Review it before enabling it.
+Schedules start disabled. Keep the engine running for triggers to fire.
 
-Presets: `0security sentinels list --presets`.
+<a id="automations"></a>
 
-## Work with a Sentinel
+## Create an automation
 
-Open a profile under **Profile settings** to see its conversation. Use the conversation menu to **Pause** or **Resume** its triggers. Changing the model or skills starts a fresh thread at the next wake-up.
+1. On **Automations**, select **New automation**. Choose the **Profile**, then select **Create**.
+2. Name the automation and enter its **Instructions**.
+3. Under **Runs in**, choose **A new conversation** for each run or **Profile conversation** to keep the history together.
+4. Select **Save**.
+
+To set when the automation runs, select the profile in **Profile settings**, then add a [trigger](#triggers) under **Triggers**. You can also [configure a schedule from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal). Review the trigger before enabling it.
+
+A proposed patch still needs your approval. See [how fixes are verified](/findings/#verified-and-not-verified).
+
+<a id="work-with-a-sentinel"></a>
+
+## Open the profile conversation
+
+Select a profile under **Profile settings** to open its conversation. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`.
+
+Use **Pause** or **Resume** in the conversation menu to control the profile's schedules and triggers. You can still send messages while it is paused. If you change the model or skills, the next wake-up starts a fresh conversation.
 
 ### Review gate
 
-Scheduled and polled turns are autonomous, so the Sentinel must be active and reviewed. The review covers a fingerprint of its model, skills and engine; if any change, it needs a new acknowledgement before its next autonomous turn. Your own messages are never blocked.
+Review and activate the profile before scheduled or polled runs. Changes to the model, skills or engine require another review. You can still send messages.
 
 ### Limits
 
-It has shell access. An optional sandbox (SmolVM or Docker) and **Settings → Helpers → Ask before running commands** (off by default) limit it: [Configuration](/configuration/#ask-before-running-commands).
+The profile has shell access. An optional sandbox (SmolVM or Docker) and **Settings → Helpers → Ask before running commands** (off by default) limit it: [Configuration](/configuration/#ask-before-running-commands).
 
 ### Spend limits
 
-A Sentinel and each trigger can have a daily and monthly USD limit (UTC). Once spent, new unattended runs are refused and recorded with the reason.
+Each profile and trigger can have a daily and monthly USD limit (UTC). Once spent, new unattended runs are refused and recorded with the reason.
 
 ```bash
 0security sentinels set SENTINEL_ID --daily-budget 5 --monthly-budget 60
@@ -73,7 +90,7 @@ A run posts nothing to GitHub by default.
 Because the pull request is untrusted and the run has shell access:
 
 - The shell gets an allowlisted environment; provider keys and tokens are removed. `ZERO_BASH_ENV_ALLOW` adds comma-separated names; `ZERO_BASH_ENV_PASSTHROUGH_ALL=1` turns the allowlist off.
-- The run uses the container sandbox if enabled; otherwise it runs on the host and the Sentinel detail says so.
+- The run uses the container sandbox if enabled; otherwise it runs on the host and the profile detail says so.
 - On a Linux KVM host, `ZERO_SANDBOX_BACKEND=smolvm` runs verification steps in an offline microVM, or fails them. See [Linux microVM profile](/linux-microvm/).
 
 #### Faster with a GitHub webhook (server mode)
@@ -168,7 +185,7 @@ On `release` or `check-completed`, `report` is `none` (default), `commit-status`
 
 ## Red team monitoring
 
-A Sentinel can run a [red team config](/redteam-ui/) on a schedule and alert on regressions. In its pane, **Add red team** (or **Add trigger → Red team**):
+A profile can run a [red team config](/redteam-ui/) on a schedule and alert on regressions. In its pane, **Add red team** (or **Add trigger → Red team**):
 
 | Field | |
 | --- | --- |
@@ -179,22 +196,18 @@ A Sentinel can run a [red team config](/redteam-ui/) on a schedule and alert on 
 | Alert URL | Optional https URL (Slack incoming webhook or your own); plain http only to localhost. |
 | Unsafe | Passes `--unsafe-no-isolation`. Agent, command and script targets need it; off by default. |
 
-- A watch is created off. It fires only while it is on and the Sentinel is active; **Pause** stops it. **Run now** starts it by hand.
+- A watch is created off. It fires only while it is on and the profile is active; **Pause** stops it. **Run now** starts it by hand.
 - Each run goes through the console's job table (at most two at once, one per config) and is compared with the previous run of the same config (`compareRuns`, as in **Compare**).
-- The Sentinel pane lists the last runs: status, pass rate, new failures by category, and a link to `/redteam/runs/<id>?config=<config>`.
-- A failed condition sends one POST: Slack-style `text` plus pass rate before and after, new failures by category, reasons and the run link. No inputs, replies or evidence. Nothing is sent on a pass, or when the Sentinel's notifications are quiet.
+- The profile lists the last runs: status, pass rate, new failures by category, and a link to `/redteam/runs/<id>?config=<config>`.
+- A failed condition sends one POST: Slack-style `text` plus pass rate before and after, new failures by category, reasons and the run link. No inputs, replies or evidence. Nothing is sent on a pass, or when the profile's notifications are quiet.
 - Changing the config, kind, unsafe option or alert URL turns the watch off. Changes need a workspace owner.
 - Watches are kept in `sentinel-redteam.json` in the 0 state folder, not the project (the alert URL is a credential), and fire only in the project folder they were made in.
 
-## Automations
+<a id="create-a-sentinel-with-a-schedule-from-the-terminal"></a>
 
-To save instructions for a profile, select **New automation**, choose the **Profile** and select **Create**. Name the automation and enter its **Instructions**. Under **Runs in**, choose **A new conversation** for separate runs or **Profile conversation** to keep the history together. Select **Save**.
+## Schedule an automation from the terminal
 
-A proposed patch still needs your approval. See [how fixes are verified](/findings/#verified-and-not-verified).
-
-## Create a Sentinel with a schedule from the terminal
-
-`sentinels set --create` makes a Sentinel with no automation, so nothing can start it. For a schedule, sync a file such as `.0/sentinels/nightly.yaml`:
+`sentinels set --create` makes a profile without a schedule. For a schedule, sync a file such as `.0/sentinels/nightly.yaml`:
 
 ```yaml
 name: Nightly dependency check
@@ -216,11 +229,13 @@ automations:
 0security sentinels set SENTINEL_ID --state active --acknowledge
 ```
 
-The Sentinel starts paused with triggers off; the last two commands review and enable them.
+New profiles start paused. Review the configuration before you enable the trigger and activate the profile.
 
-## Sentinels as files
+<a id="sentinels-as-files"></a>
 
-Each `*.yaml` file in a folder such as `.0/sentinels/` is one Sentinel, so a team can keep them in git. The schedule example above is the format; trigger settings go under `schedule`, `github`, `bitbucket`, `release`, `check` or `webhook`, and `dailyBudgetUsd` and `monthlyBudgetUsd` work on a Sentinel and a trigger. Plain YAML only; unknown fields are refused.
+## Manage profiles in YAML
+
+Each `*.yaml` file in a folder such as `.0/sentinels/` is one profile, so a team can keep them in git. The schedule example above is the format; trigger settings go under `schedule`, `github`, `bitbucket`, `release`, `check` or `webhook`, and `dailyBudgetUsd` and `monthlyBudgetUsd` work on a profile and a trigger. Plain YAML only; unknown fields are refused.
 
 ```bash
 0security sentinels sync .0/sentinels            # show what would change
@@ -228,11 +243,15 @@ Each `*.yaml` file in a folder such as `.0/sentinels/` is one Sentinel, so a tea
 0security sentinels export "PR reviewer" --out .0/sentinels
 ```
 
-- Sync deletes nothing. New Sentinels are paused with triggers disabled; the approver runs `--apply` after merge, with `--enable` for reviewed triggers.
-- A changed model or skill list sends an active Sentinel back to the [review gate](#review-gate).
+- Sync deletes nothing. New profiles are paused with triggers disabled; the approver runs `--apply` after merge, with `--enable` for reviewed triggers.
+- A changed model or skill list sends an active profile back to the [review gate](#review-gate).
 - Stop any console using the same database before you sync. In CI, `--check` exits 1 when files and database differ.
 
-## Manage Sentinels from the CLI
+<a id="manage-sentinels-from-the-cli"></a>
+
+## Manage profiles from the CLI
+
+Use `0security sentinels` for profiles and `0security automation` for saved tasks. List profile presets with `0security sentinels list --presets`.
 
 ```bash
 0security sentinels set --create --preset dependency-watcher --name "Nightly check"
@@ -242,9 +261,9 @@ Each `*.yaml` file in a folder such as `.0/sentinels/` is one Sentinel, so a tea
 
 `sentinels set --purpose "<text>"` sets the one-line purpose, next to `--name`.
 
-Deleting, running and enabling a trigger need `--yes`. To manage a browser Sentinel, attach with `--engine-url` and `--engine-token-env` ([Computers](/computers/)). All flags: [Commands](/commands/).
+Deleting, running and enabling a trigger need `--yes`. To manage a profile in the console, attach with `--engine-url` and `--engine-token-env` ([Computers](/computers/)). All flags: [Commands](/commands/).
 
 ## Next steps
 
-- [Skills](/skills/): instructions a Sentinel loads.
+- [Skills](/skills/): instructions a profile loads.
 - [Extensions](/extensions/): connect GitHub and other services.

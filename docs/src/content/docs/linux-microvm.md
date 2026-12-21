@@ -33,11 +33,11 @@ Linux x86_64 or aarch64, not root; read/write access to `/dev/kvm`; `setpriv` (u
 - No host environment: no model key or token.
 - Capped at 16 CPUs, 16384 MB, 64 GB storage, 600 seconds.
 
-Covered: the executed proof of concept (`--poc-image` or `ZERO_POC_IMAGE`), threads that declare a check, `0security findings reproduce`, and `0security findings fix --sandbox smolvm --test <command>`. The image must already hold what the tests need.
+Covered: the executed proof of concept (`--poc-image` or `ZERO_POC_IMAGE`), conversations that declare a check, `0security findings reproduce`, and `0security findings fix --sandbox smolvm --test <command>`. The image must already hold what the tests need.
 
 ## What is not isolated
 
-- Sessions, scans, `findings fix` and Sentinel agent runs use tools on the host. Under `executionProfile: smolvm` they are refused. To run them, use `0security config doctor workbench disable` and keep `ZERO_SANDBOX_BACKEND=smolvm`.
+- Sessions, scans, `findings fix` and profile agent runs use tools on the host. Under `executionProfile: smolvm` they are refused. To run them, use `0security config doctor workbench disable` and keep `ZERO_SANDBOX_BACKEND=smolvm`.
 - Guest escapes: SmolVM 1.14.6 is unqualified on Linux, and the guest root file system is a writable overlay.
 - Network egress and gateway-only access are not built.
 - macOS uses the workbench instead.

@@ -59,8 +59,9 @@ export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
 Live requests may incur charges. One endpoint answers tickets and suggests prompts by default. You can use separate models.
 :::
 
-1. Check `improvement` in `run.json`. The best qualifying prompt on development cases must also pass on held-out cases. A failing baseline can still cause exit code **1**.
-2. Copy a recommended template from `suggestedPrompts` to `candidate.txt` and test it:
+Check `improvement` in `run.json` for the result on held-out cases. The best qualifying prompt on development cases must pass on those cases too. A failing baseline can still cause exit code **1**.
+
+Copy a recommended template from `suggestedPrompts` to `candidate.txt` and test it.
 
 ```bash
 0 test --prompt candidate.txt --results candidate.json

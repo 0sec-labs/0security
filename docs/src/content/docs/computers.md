@@ -3,11 +3,13 @@ title: Computers
 description: Run 0 on a server or VM, connect to it from the browser or CLI, and keep work running on the machine that owns it.
 ---
 
-A registered computer runs work where its Threads and files live.
+Register a server or VM to run work where its conversations and workspace files live. Connect to it from the console or the CLI.
 
 ## Deploy a worker
 
-Use a Linux host with `sudo`. The first deployment installs Node 24 and a C compiler. If you’re deploying from a source checkout, run `pnpm run build:bundle` or point `ZERO_WORKER_ASSETS` at a folder containing `dist/0.js`.
+Use a Linux host with `sudo`. The first deployment installs Node 24 and a C compiler.
+
+If you deploy from a source checkout, run `pnpm run build:bundle` or point `ZERO_WORKER_ASSETS` at a directory containing `dist/0.js`.
 
 Connect over SSH with key authentication, or create a Lima VM.
 
@@ -22,7 +24,7 @@ List your computers to find the worker ID.
 0security computers list
 ```
 
-Use the ID to reconnect, stop, or remove a worker.
+Use the worker ID to reconnect its tunnel, stop the worker, or remove its registration.
 
 ```bash
 0security computers repair <id>                # reconnect the tunnel
@@ -41,6 +43,8 @@ Unknown hosts require `--trust-new-host`. Use `--forward-provider-key` only on h
 :::
 
 ## Run a computer by hand
+
+Use a local listener and an SSH tunnel to connect without deploying a worker through the CLI.
 
 1. Install 0 on the server and [connect a model](/models/).
 2. Set `ZERO_REMOTE_ENGINE_TOKEN` on both machines to the same secret. Use 32 to 4096 non-whitespace characters and keep it separate from the browser control token.
@@ -90,13 +94,15 @@ Store the environment variable name in this file. Limits are 32 computers and 64
 
 Pick the computer in the selector. Workspace paths such as `/srv/repos/app` resolve on the server. If the computer is unreachable, execution stops.
 
-### Use your local Codex model on a remote thread
+<a id="use-your-local-codex-model-on-a-remote-thread"></a>
 
-Pick the remote host and the local model source (only `chatgpt-codex`; you must be signed in to ChatGPT here). Provider tokens stay here, but prompts, tool results and responses pass through a Thread-scoped relay and can contain remote workspace data.
+### Use your local Codex model in a remote conversation
+
+Pick the remote host and the local model source (only `chatgpt-codex`; you must be signed in to ChatGPT here). Provider tokens stay here, but prompts, tool results and responses pass through a relay scoped to that conversation and can contain remote workspace data.
 
 ## Use it from the CLI
 
-List the threads on a registered engine.
+List the conversations on a registered engine.
 
 ```bash
 0security threads list --engine staging --engines-config /abs/engines.json --format json
@@ -112,13 +118,13 @@ Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSO
 
 ### Continue the same work
 
-Send a message to a live thread.
+Send a message to a live conversation.
 
 ```bash
 0security threads send <session-id> "Summarize the retained evidence" --engine staging
 ```
 
-Archived threads can’t receive messages. If a decision is pending, the command exits with status 2 and leaves the decision pending in the browser.
+Archived conversations can’t receive messages. If a decision is pending, the command exits with status 2 and leaves the decision pending in the browser.
 
 ## Hosted sandboxes (opt-in)
 
@@ -148,10 +154,10 @@ Every run needs an operator `setup` (private 0600 file) and `--allow-hosted-sand
 ## Work lifecycle
 
 - Closing a tab or the tunnel cancels nothing; reconnect and read the snapshot. Cancel on the owning computer.
-- An approval for one computer, Thread or request cannot authorize another.
+- An approval for one computer, conversation or request cannot authorize another.
 - Stopping the computer ends in-process work; saved records and files survive.
 
-Next: [Sentinels](/sentinels/#automations), [Server mode](/server-mode/).
+Next: [Automations](/sentinels/#automations), [Server mode](/server-mode/).
 
 ### Use local model credentials for an attached scan
 

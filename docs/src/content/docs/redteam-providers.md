@@ -19,7 +19,7 @@ The list reads a built-in table. It makes no network call, and no request leaves
 - `modelEnv` defaults to `<ID>_MODEL` (for example `GROQ_MODEL`); `apiKeyEnv` defaults to the key variable in the table. Name your own with either to override.
 - The URL must be `https`. The local servers (`ollama`, `lm-studio`, `vllm`, `litellm-proxy`, `llama-cpp`) default to `http://localhost`, and plain `http` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, the same rule as for `endpointEnv`. A URL with credentials, a query or a fragment is refused, and redirects are not followed.
 - `azure-openai` and `qwen-dashscope` have no fixed host. Set `AZURE_OPENAI_ENDPOINT` (your resource URL, `/openai/v1` is added) or `DASHSCOPE_ENDPOINT` (your workspace URL ending in `/compatible-mode/v1`). With Azure the model is your deployment name.
-- Replies are untrusted exactly as for any chat target: masked, stripped of control characters, clipped, and graded by the judge. See [AI security](/ai-security/) and [judging](/redteam-judging/).
+- Replies are untrusted exactly as for any chat target: masked, stripped of control characters, clipped, and graded by the judge. See [AI Security](/ai-security/) and [judging](/redteam-judging/).
 
 ## Keys in a .env file
 

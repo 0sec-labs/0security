@@ -5,6 +5,8 @@ description: Connect a model provider, choose models per role and control how 0 
 
 ## Connect
 
+Connect a provider and set the default model for your console.
+
 1. Open `0security` and go to **Settings → Models**.
 2. Pick a provider and add a key or sign in.
 3. Choose a **Default model**.
@@ -16,7 +18,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 0security scan ./your-repo
 ```
 
-Use `0security models connect` to list providers or save a connection. Add `--test` to test a saved connection.
+To save a connection for future commands, use `0security models connect`. Add `--test` to test a saved connection. Run the command without a provider name to list providers.
 
 With no model connected, `0security scan` stops before it starts a console. It prints the pattern-scanner pre-pass leads, marked as not verified, then one message with these two ways in, and exits 2. Connect a model and run it again, and the agent verifies those leads. `--prepass off` prints only the message.
 
@@ -37,7 +39,7 @@ With no model connected, `0security scan` stops before it starts a console. It p
 | GMI Cloud | `GMI_API_KEY` ([details](#gmi-cloud)) |
 | Amazon Bedrock | AWS credential chain, with `ZERO_SELECTED_PROVIDER=bedrock` ([details](#amazon-bedrock)) |
 
-Run `0security config doctor` to check each provider’s status. `configured` confirms a key is present. Other statuses are `bad` and `missing`. Test the connection separately to verify the key works.
+To see which providers have keys, run `0security config doctor`. The status is `configured`, `bad`, or `missing`. A configured key still needs a connection test.
 
 :::caution[Credentials for shared environments]
 For teams, CI, and services, use an API key, [Bedrock](#amazon-bedrock), a [gateway](#enterprise-gateway-bedrock-through-litellm), or [Entra ID](#azure-openai-with-entra-id). Reserve `codex login`, [ChatGPT Codex](#chatgpt-codex), and other consumer logins for personal, local use. Check your provider’s terms.
@@ -45,7 +47,7 @@ For teams, CI, and services, use an API key, [Bedrock](#amazon-bedrock), a [gate
 
 ## Choose a model
 
-Choose a model with tool calling. In the console, use the thread model picker while the thread is idle. In the CLI, `--model <id>` takes precedence over `ZERO_MODEL`.
+Choose a model with tool calling. In the console, choose a model under the composer while the conversation is idle. In the CLI, `--model <id>` takes precedence over `ZERO_MODEL`.
 
 ```bash
 env ZERO_SELECTED_PROVIDER=openai ZERO_MODEL=<model-id> \
@@ -54,7 +56,7 @@ env ZERO_SELECTED_PROVIDER=openai ZERO_MODEL=<model-id> \
 
 ## Custom and local providers
 
-For an OpenAI-compatible server, select **Providers → OpenAI / Custom AI Provider**. Enter the base URL (including its version path), model ID, and key. Or configure it in your shell:
+For an OpenAI-compatible server, select **Settings → Models → Add connection → OpenAI / Custom AI Provider**. Enter the base URL (including its version path), model ID, and key. Or configure it in your shell:
 
 ```bash
 export OPENAI_API_KEY="your-provider-key"
@@ -64,7 +66,7 @@ export ZERO_SELECTED_PROVIDER="openai"
 0
 ```
 
-0 appends `/chat/completions`. Set `OPENAI_WIRE_API=responses` for servers that need the Responses API. Exported values override saved settings.
+0 appends `/chat/completions` to the base URL. If your server uses the Responses API, set `OPENAI_WIRE_API=responses`. Environment variables override saved settings.
 
 ### Ollama
 
@@ -184,7 +186,7 @@ Bedrock has no API key, so `models connect` never asks for one. It saves non-sec
 - `connect` lists which credential sources it sees in the environment (names only, never values), the region, the model, and whether `ZERO_SELECTED_PROVIDER=bedrock` is set. It does not contact AWS. An EC2 instance role or `~/.aws` files cannot be detected offline.
 - `--test` sends one real minimal request with the model you would scan with. It can cost a fraction of a cent. Exit 0 means AWS answered it. On failure it names the step (no credentials, credentials rejected, not allowed to invoke the model, expired session, model ID not accepted in the region, or AWS not reachable) and says when no credential check happened because AWS could not be reached.
 
-**Connections → AWS identity → Amazon Bedrock** saves a region and model ID without verifying them. Host region and profile settings win.
+**Settings → Models → Add connection → AWS identity → Amazon Bedrock** saves a region and model ID without verifying them. Host region and profile settings win.
 
 ### Together AI
 

@@ -7,7 +7,7 @@ Choose a workspace at the top of the sidebar. The same project can have both eva
 
 | Workspace | Where to start |
 | --- | --- |
-| **AI Testing** | Open **Evaluations** to compare prompts or models. Expand it for **Prompt library** and **Production traces**. **Datasets**, **Prompt optimization** and **Reports** have their own pages. |
+| **AI Testing** | Open **Evaluations** to compare prompts or models. Expand it for **Prompt files**, **Prompt library** and **Production traces**. **Datasets**, **Prompt optimization** and **Reports** have their own pages. |
 | **AI Security** | Open **Assessments** for saved security runs, **Proofs** for evidence from individual results, **Red teaming** for setup or [**Model scans**](/ai-security/#scan-models-from-the-console) to inspect model files. |
 | **Code Security** | Open **Findings** to follow up on issues sent from a review. |
 
