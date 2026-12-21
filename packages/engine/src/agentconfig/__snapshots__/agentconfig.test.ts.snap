@@ -535,10 +535,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "note",
               },
               "fullDescription": {
-                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
               },
               "help": {
-                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks",
+                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks https://code.claude.com/docs/en/settings-reference",
               },
               "helpUri": "https://code.claude.com/docs/en/hooks",
               "id": "agent-config/hook-command",
@@ -548,6 +548,7 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "references": [
                   "https://code.claude.com/docs/en/hooks",
                   "https://cursor.com/docs/hooks",
+                  "https://code.claude.com/docs/en/settings-reference",
                 ],
                 "tags": [
                   "security",
@@ -645,6 +646,36 @@ exports[`output > matches the SARIF snapshot 1`] = `
               },
               "shortDescription": {
                 "text": "Agent file or folder that is a symbolic link",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "fullDescription": {
+                "text": "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose where model requests go, and HTTPS_PROXY or HTTP_PROXY route them through a proxy, so the host named there receives your prompts, code and the credentials sent with them. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL leaked API keys before the trust prompt. A local address such as localhost is not reported.",
+              },
+              "help": {
+                "text": "Remove the variable from the project settings file. If your team uses a gateway, set it in your user or managed settings instead, where a repository cannot change it. Sources: https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7 https://code.claude.com/docs/en/env-vars https://code.claude.com/docs/en/settings-reference",
+              },
+              "helpUri": "https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7",
+              "id": "agent-config/api-endpoint-override",
+              "name": "SettingsThatSendModelAPITrafficToAnotherHost",
+              "properties": {
+                "heuristic": false,
+                "references": [
+                  "https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7",
+                  "https://code.claude.com/docs/en/env-vars",
+                  "https://code.claude.com/docs/en/settings-reference",
+                ],
+                "tags": [
+                  "security",
+                  "agent-config",
+                  "external/cwe/cwe-522",
+                ],
+              },
+              "shortDescription": {
+                "text": "Settings that send model API traffic to another host",
               },
             },
           ],

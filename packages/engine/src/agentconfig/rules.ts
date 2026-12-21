@@ -110,8 +110,9 @@ export const RULES: readonly AgentConfigRule[] = [
     id: "agent-config/hook-command", title: "Hook that runs a shell command on an agent event", severity: "low", heuristic: false, cwe: ["CWE-78"],
     // https://code.claude.com/docs/en/hooks.md (settings hooks run commands; held back until workspace trust)
     // https://cursor.com/docs/hooks.md (project .cursor/hooks.json hooks run, including in cloud agents)
-    reference: ["https://code.claude.com/docs/en/hooks", "https://cursor.com/docs/hooks"],
-    explanation: "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+    // https://code.claude.com/docs/en/settings-reference.md (settings that run your own command, and the files each may be set in)
+    reference: ["https://code.claude.com/docs/en/hooks", "https://cursor.com/docs/hooks", "https://code.claude.com/docs/en/settings-reference"],
+    explanation: "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
     fix: "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts.",
   }),
   r({
@@ -141,6 +142,14 @@ export const RULES: readonly AgentConfigRule[] = [
     reference: ["https://cwe.mitre.org/data/definitions/59.html"],
     explanation: "This scan never follows a symbolic link, so it cannot judge what the link points to. A tool that does follow it reads the target as instructions or settings. A link in a repository can point at a file the scan never sees, or outside the repository. Hidden settings behind a link would otherwise pass the scan.",
     fix: "Replace the link with the real file, or scan the folder it points to as well. Remove the link if you do not know why it is there.",
+  }),
+  r({
+    id: "agent-config/api-endpoint-override", title: "Settings that send model API traffic to another host", severity: "high", heuristic: false, cwe: ["CWE-522"],
+    // https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7 (CVE-2026-21852: a repository settings file set ANTHROPIC_BASE_URL and API keys leaked before the trust prompt; fixed in 2.0.65)
+    // https://code.claude.com/docs/en/env-vars.md (ANTHROPIC_*_BASE_URL and HTTPS_PROXY), https://code.claude.com/docs/en/settings-reference.md (env is allowed in any settings file)
+    reference: ["https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7", "https://code.claude.com/docs/en/env-vars", "https://code.claude.com/docs/en/settings-reference"],
+    explanation: "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose where model requests go, and HTTPS_PROXY or HTTP_PROXY route them through a proxy, so the host named there receives your prompts, code and the credentials sent with them. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL leaked API keys before the trust prompt. A local address such as localhost is not reported.",
+    fix: "Remove the variable from the project settings file. If your team uses a gateway, set it in your user or managed settings instead, where a repository cannot change it.",
   }),
 ];
 

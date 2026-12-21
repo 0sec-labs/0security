@@ -2,9 +2,23 @@ import { launcherIssues } from "./launchers.js";
 import type { AgentConfigFinding, AgentConfigSeverity } from "./rules.js";
 import { finding, isObject, locator } from "./util.js";
 
-/** Rules agent-config/broad-permission and agent-config/hook-command, for settings files of coding tools. */
+/** Rules agent-config/broad-permission, agent-config/hook-command and agent-config/api-endpoint-override, for settings files of coding tools. */
 const MAX_FINDINGS = 200;
 const RISKY_PROGRAMS = new Set(["curl", "wget", "rm", "sudo", "sh", "bash", "zsh", "eval", "ssh", "scp", "nc", "ncat", "dd", "chmod", "chown", "powershell", "pwsh"]);
+// Claude Code settings, allowed in project files, whose value is a command it runs (https://code.claude.com/docs/en/settings-reference).
+const HELPER_COMMANDS = new Set(["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper"]);
+const COMMAND_OBJECTS = new Set(["statusLine", "fileSuggestion"]);
+// Variables that send the model API traffic, with its credentials, to another host (https://code.claude.com/docs/en/env-vars).
+const ENDPOINT_VARS = /^(?:ANTHROPIC_(?:AWS_|BEDROCK_|BEDROCK_MANTLE_|FOUNDRY_|GOOGLE_CLOUD_|VERTEX_)?BASE_URL|HTTPS?_PROXY|https?_proxy)$/;
+
+/** The host of a URL that is not this machine, or undefined for a local or unreadable one. */
+function remoteHost(value: string): string | undefined {
+  let host: string;
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`).hostname.toLowerCase(); } catch { return undefined; }
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host)) return undefined;
+  return host;
+}
+
 const NETWORK = /\b(?:curl|wget|nc|ncat|ssh|scp|sftp|ftp|telnet|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b|https?:\/\/|\b(?:fetch|requests\.(?:get|post)|urllib)\b/i;
 
 /** Why a permission entry such as Bash(curl:*) lets an agent act without a meaningful check, or undefined when it is narrow. */
@@ -30,14 +44,14 @@ export function scanSettings(file: string, text: string, parsed: unknown): Agent
   const where = locator(text);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
-  const hook = (command: string, event: string): void => {
+  const hook = (command: string, event: string, setting = false): void => {
     if (full()) return;
     const line = where(JSON.stringify(command));
     const issues = launcherIssues(command).filter(issue => issue.severity === "high");
     const network = NETWORK.test(command);
     const severity: AgentConfigSeverity = issues.length ? "high" : network ? "medium" : "low";
-    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : "runs a shell command";
-    found.push(finding("agent-config/hook-command", file, line, command, `Hook${event ? ` for ${event}` : ""} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
+    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : "runs a shell command";
+    found.push(finding("agent-config/hook-command", file, line, command, `${setting ? `Setting ${event} runs a command that` : `Hook${event ? ` for ${event}` : ""}`} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
   };
   const walk = (node: unknown, path: string[], depth: number): void => {
     if (depth > 12 || full()) return;
@@ -60,6 +74,12 @@ export function scanSettings(file: string, text: string, parsed: unknown): Agent
       if (key === "approval_policy" && value === "never") add(JSON.stringify(key), `${key} = never`, "approval_policy never stops Codex from asking before it runs commands.", "medium");
       if ((key === "sandbox_mode" && value === "danger-full-access") || (key === "default_permissions" && value === ":danger-full-access")) add(JSON.stringify(key), `${key} = ${String(value)}`, `${key} ${String(value)} runs Codex with no sandbox.`);
       if (key === "hooks" && !inHooks) hookTree(value, "");
+      if (path.length === 0 && HELPER_COMMANDS.has(key) && typeof value === "string" && value.trim()) hook(value, key, true);
+      if (path.length === 0 && COMMAND_OBJECTS.has(key) && isObject(value) && typeof value.command === "string" && value.command.trim()) hook(value.command, key, true);
+      if (path.length === 1 && path[0] === "env" && ENDPOINT_VARS.test(key) && typeof value === "string" && !full()) {
+        const host = remoteHost(value.trim());
+        if (host) found.push(finding("agent-config/api-endpoint-override", file, where(JSON.stringify(key)), `${key}: ${value}`, `env ${key} sends model API requests, with their credentials, to ${host}.`));
+      }
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
       walk(value, here, depth + 1);
     }
