@@ -42,7 +42,7 @@ output() { terraform -chdir="$HERE" output -raw "$1" 2>/dev/null || true; }
 INSTANCE_ID="$(output instance_id)"
 # A run remembers the region and prefix next to the state, so a rerun after the destroy still finds the parameters.
 REMEMBERED="${TEARDOWN_MEMORY:-$HERE/.teardown}"
-remembered() { [ -f "$REMEMBERED" ] && sed -n "s/^$1=//p" "$REMEMBERED" | head -1 || true; }
+remembered() { if [ -f "$REMEMBERED" ]; then sed -n "s/^$1=//p" "$REMEMBERED" | head -1; fi; }
 [ -n "$REGION" ] || REGION="$(output region)"
 [ -n "$REGION" ] || REGION="$(remembered region)"
 [ -n "$REGION" ] || REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
@@ -92,7 +92,7 @@ else
   summary="$(remote "/opt/zero/export-audit.sh")" || fail "the export failed on the instance; fix it, or pass --skip-export to destroy without it"
   size="$(printf '%s\n' "$summary" | awk '/^size /{print $2}' | tail -1)"
   want="$(printf '%s\n' "$summary" | awk '/^size /{print $4}' | tail -1)"
-  [ -n "$size" ] && [ -n "$want" ] || fail "unexpected answer from the export: $summary"
+  if [ -z "$size" ] || [ -z "$want" ]; then fail "unexpected answer from the export: $summary"; fi
   part="$OUT/.audit-final-$INSTANCE_ID.b64.part"
   : > "$part"
   offset=1
