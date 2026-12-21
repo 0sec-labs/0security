@@ -146,10 +146,11 @@ export const RULES: readonly AgentConfigRule[] = [
   r({
     id: "agent-config/api-endpoint-override", title: "Settings that send model API traffic to another host", severity: "high", heuristic: false, cwe: ["CWE-522"],
     // https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7 (CVE-2026-21852: a repository settings file set ANTHROPIC_BASE_URL and API keys leaked before the trust prompt; fixed in 2.0.65)
-    // https://code.claude.com/docs/en/env-vars.md (ANTHROPIC_*_BASE_URL and HTTPS_PROXY), https://code.claude.com/docs/en/settings-reference.md (env is allowed in any settings file)
+    // https://code.claude.com/docs/en/env-vars.md (ANTHROPIC_*_BASE_URL), https://code.claude.com/docs/en/settings-reference.md (env is allowed in any settings file)
+    // https://code.claude.com/docs/en/settings.md (precedence: managed settings cannot be overridden; project settings override user settings)
     reference: ["https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7", "https://code.claude.com/docs/en/env-vars", "https://code.claude.com/docs/en/settings-reference"],
-    explanation: "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose where model requests go, and HTTPS_PROXY or HTTP_PROXY route them through a proxy, so the host named there receives your prompts, code and the credentials sent with them. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL leaked API keys before the trust prompt. A local address such as localhost is not reported.",
-    fix: "Remove the variable from the project settings file. If your team uses a gateway, set it in your user or managed settings instead, where a repository cannot change it.",
+    explanation: "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose the host that model requests are sent to, so that host receives your prompts and code with the requests. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL made Claude Code send requests before the trust prompt, which could leak data including API keys. Only Claude Code settings files are checked, and a local address such as localhost is not reported.",
+    fix: "Remove the variable from the project settings file. If your team uses a gateway, set it in managed settings, which a project settings file cannot override, or in your own environment.",
   }),
 ];
 
