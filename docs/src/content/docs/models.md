@@ -5,16 +5,16 @@ description: Connect a model provider, choose models per role and control how 0 
 
 ## Connect
 
-In the browser, run `0security`, open **Settings → Models**, pick a provider and paste a key or sign in. Choose a **Default model** there too.
+Open `0security` and go to **Settings → Models**. Pick a provider, add a key or sign in, then choose a **Default model**.
 
-From a shell, export the key and run:
+In a shell, set your provider’s key and run:
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
 0security scan ./your-repo
 ```
 
-`0security models connect` lists providers and saves a connection; `0security models connect --test` tests a saved one.
+Use `0security models connect` to list providers or save a connection. Add `--test` to test a saved connection.
 
 With no model connected, `0security scan` stops before it starts a console. It prints the pattern-scanner pre-pass leads, marked as not verified, then one message with these two ways in, and exits 2. Connect a model and run it again, and the agent verifies those leads. `--prepass off` prints only the message.
 
@@ -37,11 +37,13 @@ With no model connected, `0security scan` stops before it starts a console. It p
 
 `0security config doctor` lists each provider as `configured`, `bad` or `missing`. `configured` means a key exists, not that it works.
 
-For shared use (team, CI, service) use an API key, [Bedrock](#amazon-bedrock), a [gateway](#enterprise-gateway-bedrock-through-litellm) or [Entra ID](#azure-openai-with-entra-id). Consumer subscription logins, including `codex login` and [ChatGPT Codex](#chatgpt-codex), are for individual local use only. Do not put them on a shared machine, in CI or behind a service. Check your provider's terms.
+:::caution[Credentials for shared environments]
+On shared machines, in CI, and behind services, use an API key, [Bedrock](#amazon-bedrock), a [gateway](#enterprise-gateway-bedrock-through-litellm), or [Entra ID](#azure-openai-with-entra-id). Consumer subscription logins, including `codex login` and [ChatGPT Codex](#chatgpt-codex), are for individual local use only. Check your provider's terms.
+:::
 
 ## Choose a model
 
-The thread model picker changes the model while idle. The CLI takes `--model <id>` or `ZERO_MODEL` (`--model` wins). Use a model with tool calling.
+Choose a model with tool calling. In the console, use the thread model picker while the thread is idle. In the CLI, `--model <id>` takes precedence over `ZERO_MODEL`.
 
 ```bash
 env ZERO_SELECTED_PROVIDER=openai ZERO_MODEL=<model-id> \
@@ -50,7 +52,7 @@ env ZERO_SELECTED_PROVIDER=openai ZERO_MODEL=<model-id> \
 
 ## Custom and local providers
 
-Any OpenAI-compatible Chat Completions server works. In the browser, choose **OpenAI / Custom AI Provider** under **Providers** and enter the base URL with its version path, the model ID and the key. In a shell:
+For an OpenAI-compatible server, select **Providers → OpenAI / Custom AI Provider**. Enter the base URL (including its version path), model ID, and key. Or configure it in your shell:
 
 ```bash
 export OPENAI_API_KEY="your-provider-key"
@@ -129,7 +131,11 @@ env ZERO_SELECTED_PROVIDER=azure ZERO_MODEL="your-deployment-id" \
 
 Leave `AZURE_OPENAI_API_KEY` unset and grant the identity the Cognitive Services OpenAI User role.
 
-The token comes from workload identity (`AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`; `AZURE_AUTHORITY_HOST` for sovereign clouds), a managed identity endpoint (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`), or the Azure VM metadata service, in that order.
+0 looks for a token in this order:
+
+1. Workload identity using `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, and `AZURE_TENANT_ID`. Set `AZURE_AUTHORITY_HOST` for sovereign clouds.
+2. A managed identity endpoint using `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`.
+3. The Azure VM metadata service.
 
 The token is sent only to an `https` Azure endpoint, kept in memory and never written to disk or a log.
 
@@ -270,6 +276,8 @@ Pin `ZERO_SELECTED_PROVIDER` and `ZERO_MODEL` as in [Azure OpenAI](#azure-openai
 
 ## Where credentials live
 
-Keys saved in the browser are stored in plaintext at `~/.0/credentials.json` (`0600`, folder `0700`). Keep it out of source control and bug reports. A nonblank environment variable beats the saved key. In CI, pass credentials in the environment.
+0 stores keys saved through the browser in plaintext in `~/.0/credentials.json` (file mode `0600`, folder mode `0700`). Keep the file out of source control and bug reports.
+
+A nonblank environment variable overrides the saved key. In CI, pass credentials in the environment.
 
 Billing, model access and rate limits belong to your provider account. A model connection does not authorize a target.

@@ -70,9 +70,9 @@
   --space-8: 4rem;
 
   --docs-nav-height: 3.5rem;
-  --docs-sidebar-width: 16.5rem;
-  --docs-toc-width: 14rem;
-  --docs-measure: 46rem;
+  --docs-sidebar-width: 17.5rem;
+  --docs-toc-width: 15rem;
+  --docs-measure: 54rem;
 
   --duration-fast: .15s;
   --duration-base: .2s;
@@ -182,7 +182,7 @@
   --sl-sidebar-width: var(--docs-sidebar-width);
   --sl-sidebar-pad-x: var(--space-4);
   --sl-content-width: var(--docs-measure);
-  --sl-content-pad-x: var(--space-5);
+  --sl-content-pad-x: clamp(1.5rem, 2.5vw, 2.75rem);
   --sl-text-body: var(--text-base);
   --sl-text-code: var(--text-sm);
   --sl-text-h1: var(--text-3xl);

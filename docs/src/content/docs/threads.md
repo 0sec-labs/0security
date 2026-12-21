@@ -15,7 +15,7 @@ Starts the app locally and opens it. No account needed. Flags: `--port` (default
 
 ## Run a thread
 
-1. In **AppSec**, select **New chat**. Pick a folder if the job involves local files.
+1. In **Code Security**, select **New chat**. Pick a folder if the job involves local files.
 2. Choose a model under the composer. If the list is empty, see [Models](/models/).
 3. Describe the job, for example "Review this repo for auth bypasses and verify anything you find".
 

@@ -3,7 +3,7 @@ title: Computers
 description: Run 0 on a server or VM, connect to it from the browser or CLI, and keep work running on the machine that owns it.
 ---
 
-A computer is a machine that owns its Threads, workspace paths and execution.
+A registered computer runs work where its Threads and files live.
 
 ## Deploy a worker
 
@@ -16,13 +16,23 @@ A computer is a machine that owns its Threads, workspace paths and execution.
 0security computers remove <id>                # remote files stay
 ```
 
-The target needs Linux and `sudo`; the first deploy installs Node 24 and a C compiler. 0 copies its own bundle: run `pnpm run build:bundle` in a source checkout, or set `ZERO_WORKER_ASSETS` to a folder containing `dist/0.js`.
+The worker needs Linux and `sudo`. The first deployment installs Node 24 and a C compiler. When deploying from a source checkout, run `pnpm run build:bundle` or point `ZERO_WORKER_ASSETS` at a folder containing `dist/0.js`.
 
-Unknown SSH hosts are refused unless you pass `--trust-new-host`. `--forward-provider-key` sends your `OPENAI_API_KEY` to the worker: only for hosts you own. `--target-git <url>` makes the server clone that HTTPS repository instead of the bundled demo target, `--ssh-config <path>` uses an OpenSSH config file (for example a Lima instance's `ssh.config`), and `--engine-port <port>` sets the engine port on the server. All flags: [CLI reference](/commands/#computers).
+- `--target-git <url>` clones an HTTPS repository in place of the bundled demo target.
+- `--ssh-config <path>` uses an OpenSSH configuration file, such as a Lima instance’s `ssh.config`.
+- `--engine-port <port>` sets the engine port on the worker.
+
+See all [worker flags](/commands/#computers).
+
+:::caution[SSH trust and credentials]
+0 refuses unknown SSH hosts unless you pass `--trust-new-host`. Use `--forward-provider-key` only on hosts you own. It sends your `OPENAI_API_KEY` to the worker.
+:::
 
 ## Run a computer by hand
 
-On the server, install 0 with its own model connection ([Models](/models/)). On both machines set `ZERO_REMOTE_ENGINE_TOKEN` to a secret of 32 to 4096 non-whitespace characters, separate from the browser control token.
+1. Install 0 on the server and [connect a model](/models/).
+2. Set `ZERO_REMOTE_ENGINE_TOKEN` on both machines to the same secret. Use 32 to 4096 non-whitespace characters and keep it separate from the browser control token.
+3. Start the listener on the server, then open the SSH tunnel from the client.
 
 ```bash
 0security --host 127.0.0.1 --port 48123 --no-open \
@@ -31,7 +41,7 @@ On the server, install 0 with its own model connection ([Models](/models/)). On 
 ssh -N -L 48124:127.0.0.1:48123 user@server
 ```
 
-Keep the listener on loopback and tunnel to it; plain HTTP is allowed only on loopback.
+Keep the listener on loopback. 0 allows plain HTTP only on loopback.
 
 | Server option | Meaning |
 | --- | --- |
@@ -60,9 +70,9 @@ Create `~/.0/engines.json`, or pass `--engines-config <path>`:
 }
 ```
 
-The file holds the variable name, never the token. Limits: 32 computers, 64 KiB. `expectedEngineId` pins identity across restarts.
+Store the environment variable name in this file. Limits are 32 computers and 64 KiB. Use `expectedEngineId` to pin the engine identity across restarts.
 
-Pick it in the selector. Paths like `/srv/repos/app` resolve on the server, and an unreachable computer never falls back to local execution.
+Pick the computer in the selector. Workspace paths such as `/srv/repos/app` resolve on the server. If the computer is unreachable, execution stops.
 
 ### Use your local Codex model on a remote thread
 
@@ -87,7 +97,11 @@ Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSO
 
 ## Hosted sandboxes (opt-in)
 
-Off by default. E2B, Vercel Sandbox or boxd runs one command on a copy of your workspace files on a third party's machine: those files go to the vendor.
+E2B, Vercel Sandbox, and boxd can each run a command on a copy of selected workspace files. Hosted sandboxes are off by default.
+
+:::caution[Third-party file upload]
+The sandbox vendor receives the files listed in the upload manifest. Review the manifest before running a command.
+:::
 
 ```bash
 0security computers sandbox setup --provider e2b          # stored in ~/.0/hosted-sandbox.json

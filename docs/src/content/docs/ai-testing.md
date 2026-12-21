@@ -3,32 +3,36 @@ title: AI Testing
 description: Test a prompt offline, compare runs and use Auto-improve to find changes that hold up on unseen cases.
 ---
 
-Can your support agent route a password reset to the right team? Would a shorter prompt still work? Start with a check for the answer your application needs.
-
 | Goal | Command |
 | --- | --- |
 | Test a prompt, model or application | `0 test` |
 | See which cases changed across runs | `0 compare previous latest` |
 | Generate and verify prompt alternatives | `0 improve` |
 
-These commands use `evaluation.yaml` by default. Pass `--config` for a different file. If your [installed CLI](/#install) predates these commands, follow the Source tab under Install and substitute `node /absolute/path/to/0security/packages/cli/dist/index.js` for `0`. The older `0security redteam evals` command also works for the offline tests.
+Defaults to `evaluation.yaml`. Override with `--config`.
+
+:::note[Older CLI releases]
+Use `0security redteam evals` for offline tests. To use the commands below, follow the Source tab in [Install](/#install) and substitute `node /absolute/path/to/0security/packages/cli/dist/index.js` for `0`.
+:::
 
 ## Run a test offline
 
-From a checkout of the [repository](https://github.com/0sec-labs/0security), grade two recorded answers. This example needs no API key.
+Use a checkout of the [repository](https://github.com/0sec-labs/0security). The example needs no API key.
 
-```bash
-cd examples/support-routing
-0 test --prompt prompts/candidate.txt --model-outputs replies/candidate.json --require-complete --no-history
-```
+1. **Test the candidate.** Both recorded replies should pass.
 
-Both answers pass. Now include the old prompt and its recorded replies.
+   ```bash
+   cd examples/support-routing
+   0 test --prompt prompts/candidate.txt --model-outputs replies/candidate.json --require-complete --no-history
+   ```
 
-```bash
-0 test --model-outputs replies/comparison.json --no-history
-```
+2. **Compare with the baseline.** Expect **3 of 4 replies to pass** and exit code **1**. The baseline routes one password reset to `billing` instead of `access`.
 
-The old prompt sends the password reset to `billing`. The queue name is valid, but the ticket requires `access`. The combined suite exits **1** because only three of four replies passed. Keep the candidate-only command in CI and refresh the recordings whenever your application changes.
+   ```bash
+   0 test --model-outputs replies/comparison.json --no-history
+   ```
+
+Use the candidate-only command in CI and refresh recordings after application changes.
 
 ## Try Auto-improve on live replies
 
@@ -41,9 +45,14 @@ export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
 0 improve --variants 2 --rounds 2 --results run.json
 ```
 
-The target answers tickets. The generation model writes prompt alternatives. The example uses the same endpoint for both roles. You can configure them independently. Live requests may incur charges.
+The example uses one endpoint to answer tickets and generate prompt alternatives. You can configure a different model for each role.
 
-Review `improvement` in `run.json`. The best qualifying prompt on development cases must also pass verification on held-out cases. A failing baseline can still cause the suite to exit **1**. To try a recommendation, copy its template from `suggestedPrompts` to `candidate.txt` and run it alone.
+:::note
+Live requests may incur charges.
+:::
+
+1. Check `improvement` in `run.json`. The best qualifying prompt on development cases must also pass on held-out cases. A failing baseline can still cause exit code **1**.
+2. Copy a recommended template from `suggestedPrompts` to `candidate.txt` and test it:
 
 ```bash
 0 test --prompt candidate.txt --results candidate.json
