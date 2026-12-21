@@ -461,6 +461,10 @@ vi.mock("@0/engine/storage", async () => {
     FileWebhookSecretBackend: actualStorage.FileWebhookSecretBackend,
     FileCollaborationRoomStore: actualStorage.FileCollaborationRoomStore,
     CollaborationStoreError: actualStorage.CollaborationStoreError,
+    // Reports are a file under the temp dir as well.
+    ENGAGEMENT_LIMIT: actualStorage.ENGAGEMENT_LIMIT,
+    EngagementStoreError: actualStorage.EngagementStoreError,
+    FileEngagementDocumentStore: actualStorage.FileEngagementDocumentStore,
     FindingsService: FakeFindingsService,
     findingStatuses: ["discovered", "verified", "confirmed", "scored", "reported", "fixed", "false-positive"],
     osecDB: FakeOsecDB,

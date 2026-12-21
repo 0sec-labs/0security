@@ -9,8 +9,8 @@ Runbooks for [replicas on a shared database](/high-availability/). Preview: they
 
 | Where | What |
 | --- | --- |
-| Shared database | Sign-in sessions and sign-in state, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and runs, automations, webhook delivery ids, the job queue, the findings record (scans, findings, verdicts, triage history) |
-| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan run files, reports, its local copy of each Thread it opened, and `ha-findings-record.db`, a read copy of the findings record. Findings API keys, webhook secrets and collaboration rooms are in the shared database. |
+| Shared database | Sign-in sessions and sign-in state, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and runs, automations, findings API keys, webhook secrets, collaboration rooms, webhook delivery ids, the job queue, the findings record (scans, findings, verdicts, triage history), Thread transcripts and leases, reports, the worker list |
+| Each replica's volume (`/data`) | Its own SQLite databases (the scans it ran), scan run files, its local copy of each Thread it opened, and `ha-findings-record.db`, a read copy of the findings record. |
 
 Every table in the shared database starts with `zero_`. `zero_schema_migrations` records the schema version.
 
@@ -74,7 +74,7 @@ Deleting a pod, a node drain or a rolling update stops a replica the same way:
 
 `terminationGracePeriodSeconds` must cover the delay plus the drain; the chart refuses less than `preStopSeconds` + the drain deadline + 10.
 
-What a drain loses: Threads that run on that replica stop, and its scan timelines, reports and Threads are not visible from the other replicas until it is back. Its findings stay visible: they are in the record.
+What a drain loses: scans running on that replica stop, and their run files are not visible from the other replicas until it is back. Its Threads are saved and released, so another replica opens them on the next request; agents inside them and pending approvals stop, as after a restart. Its findings and reports stay visible: they are in the shared database.
 
 A replica that is killed instead (OOM, node loss) does not drain. Its connections close, so PostgreSQL releases its scheduler lock and another replica leads within one election round. Its jobs return to the queue when their 30 second lease lapses, with the attempt counted.
 
@@ -104,7 +104,7 @@ When the database answers again, the replicas recover on their own: `/readyz` re
 | Two replicas both print `this replica leads` | They use different databases. Compare the `Shared database:` line each prints at start. |
 | No replica leads | All replicas must reach the same database without an idle connection timeout in between. The election holds one connection per replica. |
 | A user is signed out when the load balancer switches replicas | The replicas do not share sign-in: every replica needs the same `ZERO_ACCESS_TOKEN`, or the same team configuration. |
-| A Thread or a live view stops updating, or a Thread is missing | It runs on another replica. Turn on cookie affinity at the load balancer (see [Kubernetes](/high-availability/#kubernetes)). |
+| A Thread answers 421 (`thread_owned_elsewhere`), or a live view stops updating | The Thread runs on another replica and this one cannot forward to it. Set `ZERO_HA_REPLICA_URL` on every replica (the chart sets it), let the replicas reach each other on that port, and turn on cookie affinity at the load balancer (see [Kubernetes](/high-availability/#kubernetes)). |
 | A webhook fails its signature check on some deliveries | Webhook secrets are in the shared database and read on every delivery, so a rotation applies on the next delivery everywhere. Check that the sender uses the current secret, and that every replica runs a build with shared webhook secrets. |
 | `/readyz` is 503 on one replica only | Its own SQLite database, or its connection to the shared database, failed. Read its log. |
 | Long requests are cut off during a drain | Raise `shutdownTimeoutSeconds` and `terminationGracePeriodSeconds` together. |
@@ -117,4 +117,21 @@ When the database answers again, the replicas recover on their own: `/readyz` re
 ZERO_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/postgres pnpm test:ha-failover
 ```
 
-It creates its own database and drops it at the end. Without `ZERO_TEST_POSTGRES_URL` it is skipped. It has not been run against a Kubernetes cluster, and there is no load test yet.
+It creates its own database and drops it at the end. Without `ZERO_TEST_POSTGRES_URL` it is skipped. It also runs two replicas that forward Thread requests to each other (`ZERO_HA_REPLICA_URL`), checks the 421 answer when a replica has no address, and kills the owner of a Thread with SIGKILL to check that the other replica takes it over.
+
+## Test it on a cluster
+
+`scripts/ha-kind.e2e.sh` creates a throwaway [kind](https://kind.sigs.k8s.io/) cluster with three workers, starts PostgreSQL inside it, builds the image and installs the chart with `deploy/helm/zero/ci/ha-values.yaml`. While a pod calls `/readyz` through the Service twice a second, it checks the PodDisruptionBudget, runs a rolling upgrade, drains the node of one replica (a second eviction must be refused while that replica is down) and brings the node back. It fails if a call failed. It needs kind, kubectl, helm, Docker and a license file with the feature `ha`:
+
+```bash
+ZERO_KIND_LICENSE_FILE=./license.txt bash scripts/ha-kind.e2e.sh
+```
+
+`scripts/ha-load.mjs` is a small load test: it sends requests to a few paths for a set time and prints requests per second, latency and failed answers per path. Keep the cluster with `ZERO_KIND_KEEP=1` and point it at the Service:
+
+```bash
+kubectl -n zero port-forward svc/zero 8080:80 &
+node scripts/ha-load.mjs --url http://127.0.0.1:8080 --connections 20 --seconds 30
+```
+
+Neither runs in CI. A managed database failover has not been tested.

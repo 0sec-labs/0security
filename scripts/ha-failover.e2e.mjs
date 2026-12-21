@@ -9,7 +9,10 @@
 //   - takes over the scheduler role within the election interval.
 // Then restarts the killed replica on its volume and checks it rejoins as a follower. Last, cuts both replicas off
 // from the database: /readyz turns 503, /healthz stays 200, sign-in fails, and both recover on their own when it is back.
-// Finally a replica whose build is older than the database schema refuses to start while the others keep serving.
+// A replica whose build is older than the database schema refuses to start while the others keep serving.
+// Threads: a request for a Thread another replica owns answers 421 when that replica has no address; two more replicas
+// with ZERO_HA_REPLICA_URL (one port on two loopback addresses, as pods share one port) forward to each other, and after
+// the owner is killed with SIGKILL the other takes the Thread over once its lease lapses.
 //
 // Skipped unless ZERO_TEST_POSTGRES_URL names a PostgreSQL server (a database you may create databases on). The script
 // creates its own database, drops it at the end and never touches another one.
@@ -109,10 +112,10 @@ function freePort() {
   });
 }
 
-function call(port, path, { method = 'GET', headers = {}, body } = {}) {
+function call(port, path, { method = 'GET', headers = {}, body, host = '127.0.0.1' } = {}) {
   return new Promise((done, fail) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    const req = request({ host: '127.0.0.1', port, path, method, timeout: 15_000, headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, ...(payload ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
+    const req = request({ host, port, path, method, timeout: 15_000, headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, ...(payload ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => {
@@ -133,20 +136,22 @@ const replicas = [];
 let failed = false;
 
 /** One replica: its own HOME (the per-replica volume), the shared database, the same team config and license. */
-async function startReplica(name, { home, port, shim, license, teamConfig, assets }) {
+async function startReplica(name, { home, port, shim, license, teamConfig, assets, host = '127.0.0.1', selfUrl }) {
   await mkdir(home, { recursive: true });
   let output = '';
-  const child = spawn(process.execPath, ['--import', 'tsx', ...shim, entry, 'web', '--port', String(port), '--host', '127.0.0.1', '--server-mode', '--asset-dir', assets, '--no-open', '--team-config', teamConfig], {
+  const child = spawn(process.execPath, ['--import', 'tsx', ...shim, entry, 'web', '--port', String(port), '--host', host, '--server-mode', '--asset-dir', assets, '--no-open', '--team-config', teamConfig], {
     cwd: cliDir,
     env: {
       PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR ?? tmpdir(), DO_NOT_TRACK: '1', ZERO_0VERSE_MCP: '0',
       ZERO_ALLOWED_HOSTS: 'localhost', ZERO_LICENSE: license, ZERO_HA_DATABASE_URL: replicaUrl.href,
+      // Where the other replicas forward requests for Threads this one owns.
+      ...(selfUrl ? { ZERO_HA_REPLICA_URL: selfUrl } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', chunk => { output += String(chunk); if (process.env.E2E_TRACE) process.stdout.write(`[${name}] ${chunk}`); });
   child.stderr.on('data', chunk => { output += String(chunk); if (process.env.E2E_TRACE) process.stderr.write(`[${name}] ${chunk}`); });
-  const replica = { name, port, child, home, log: () => output, leads: () => /this replica leads/.test(lastRoleLine(output)) };
+  const replica = { name, port, host, child, home, log: () => output, leads: () => /this replica leads/.test(lastRoleLine(output)), id: () => /Shared Threads: replica (replica-[0-9a-f-]+)/.exec(output)?.[1] };
   replicas.push(replica);
   const deadline = Date.now() + 120_000;
   while (!output.includes('ZERO_DASHBOARD_READY')) {
@@ -164,18 +169,18 @@ function lastRoleLine(output) {
 }
 
 async function signIn(replica) {
-  const login = await call(replica.port, '/_access/login', { method: 'POST', body: { userId: 'owner', password: PASSWORD } });
+  const login = await call(replica.port, '/_access/login', { method: 'POST', body: { userId: 'owner', password: PASSWORD }, host: replica.host });
   assert.equal(login.status, 200, `${replica.name}: sign-in failed: ${login.status} ${login.text}`);
   return String(login.headers['set-cookie']).split(';')[0];
 }
 
 /** The control token is per replica; the session cookie is shared. */
 async function asOwner(replica, cookie) {
-  const page = await call(replica.port, '/chats', { headers: { Cookie: cookie } });
+  const page = await call(replica.port, '/chats', { headers: { Cookie: cookie }, host: replica.host });
   assert.equal(page.status, 200, `${replica.name}: the session cookie was not accepted (${page.status})`);
   const control = /name="0-control-token" content="([^"]+)"/.exec(page.text)?.[1];
   assert.ok(control, `${replica.name}: no control token in the page`);
-  return (path, init = {}) => call(replica.port, path, { ...init, headers: { Cookie: cookie, 'x-0-control-token': control } });
+  return (path, init = {}) => call(replica.port, path, { ...init, host: replica.host, headers: { Cookie: cookie, 'x-0-control-token': control } });
 }
 
 async function until(what, check, ms) {
@@ -300,6 +305,59 @@ try {
     await schema.query('DELETE FROM zero_schema_migrations WHERE version = $1', [newest + 1]);
   } finally { await schema.end(); }
   step('a replica refuses a database newer than its build; the running ones keep serving');
+
+  // Threads across processes. Without ZERO_HA_REPLICA_URL a request for another replica's live Thread answers 421
+  // with the owner's id; the console then retries or reaches the owner through the sticky cookie.
+  const onBack = await asOwner(back, cookie);
+  const onFollowerAgain = await asOwner(follower, cookie);
+  const stuck = await onBack('/api/console/sessions', { method: 'POST', body: { title: 'Owned by the restarted replica' } });
+  assert.equal(stuck.status, 201, `create a Thread: ${stuck.status} ${stuck.text}`);
+  const stuckId = stuck.json.session.id;
+  const misrouted = await onFollowerAgain(`/api/console/sessions/${stuckId}`);
+  assert.equal(misrouted.status, 421, `a request for another replica's Thread without an address must answer 421, got ${misrouted.status}: ${misrouted.text}`);
+  assert.equal(misrouted.json?.code, 'thread_owned_elsewhere');
+  assert.equal(misrouted.json?.owner, back.id());
+  assert.equal(misrouted.headers['x-0-ha-owner'], back.id());
+  assert.ok(Number(misrouted.headers['retry-after']) > 0, 'a 421 carries Retry-After');
+  // The list on the other replica shows it, marked with the replica that runs it.
+  const listed = (await onFollowerAgain('/api/console/sessions')).json.sessions.find(row => row.id === stuckId);
+  assert.equal(listed?.replica, back.id(), 'the Thread list does not show the other replica\'s live Thread');
+  step('a request for a Thread on a replica with no address answers 421 and names the owner');
+
+  // Two replicas that advertise an address forward to each other. They share one port, as pods do, on two loopback
+  // addresses: 127.0.0.2 on Linux (all of 127/8 is loopback there), ::1 elsewhere (macOS has only 127.0.0.1).
+  const sharedPort = await freePort();
+  const otherHost = process.platform === 'linux' ? '127.0.0.2' : '::1';
+  const c = await startReplica('c', { ...common, home: join(base, 'replica-c'), port: sharedPort, host: '127.0.0.1', selfUrl: `http://127.0.0.1:${sharedPort}` });
+  const d = await startReplica('d', { ...common, home: join(base, 'replica-d'), port: sharedPort, host: otherHost, selfUrl: `http://${otherHost.includes(':') ? `[${otherHost}]` : otherHost}:${sharedPort}` });
+  const onC = await asOwner(c, cookie);
+  const onD = await asOwner(d, cookie);
+  const made2 = await onC('/api/console/sessions', { method: 'POST', body: { title: 'Forwarded Thread' } });
+  assert.equal(made2.status, 201, `create a Thread on c: ${made2.status} ${made2.text}`);
+  const threadId = made2.json.session.id;
+  // A save writes the transcript to the shared database, so another replica can take the Thread over later.
+  const saved = await onC(`/api/console/sessions/${threadId}/save`, { method: 'POST', body: {} });
+  assert.equal(saved.status, 200, `save the Thread on c: ${saved.status} ${saved.text}`);
+  const forwarded = await onD(`/api/console/sessions/${threadId}`);
+  assert.equal(forwarded.status, 200, `d must forward the request to c, got ${forwarded.status}: ${forwarded.text}`);
+  assert.equal(forwarded.headers['x-0-ha-owner'], c.id(), 'the forwarded answer names the owner');
+  assert.equal(forwarded.json?.snapshot?.session?.id, threadId);
+  assert.equal((await onD('/api/console/sessions')).json.sessions.find(row => row.id === threadId)?.replica, c.id());
+  step('a request for a Thread on another replica is forwarded to the replica that owns it');
+
+  // The owner dies without a drain. Its lease lapses (15 seconds) and the next request on d takes the Thread over.
+  c.child.kill('SIGKILL');
+  await new Promise(done => c.child.once('exit', done));
+  step('killed replica c with SIGKILL');
+  let taken;
+  await until('d takes the Thread over', async () => {
+    taken = await onD(`/api/console/sessions/${threadId}`);
+    return taken.status === 200 && !taken.headers['x-0-ha-owner'];
+  }, 40_000);
+  assert.equal(taken.json?.snapshot?.session?.id, threadId, 'the Thread keeps its id after the takeover');
+  const afterTakeover = (await onD('/api/console/sessions')).json.sessions.find(row => row.id === threadId);
+  assert.ok(afterTakeover && afterTakeover.replica === undefined, 'after the takeover d lists the Thread as its own');
+  step('the surviving replica took the Thread over after its owner was killed');
   console.log('ha-failover: ok');
 } catch (error) {
   failed = true;

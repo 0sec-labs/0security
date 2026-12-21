@@ -46,7 +46,8 @@ describe.skipIf(!URL_UNDER_TEST)("PostgresChangeFeed on PostgreSQL (needs ZERO_T
     a.feed.publish({ kind: "sentinel", id: "s1" });
     a.feed.publish({ kind: "findings", id: "*" });
     expect(await until(() => got.b.length === 2 && got.c.length === 2)).toBe(true);
-    expect(got.b).toEqual([{ kind: "sentinel", id: "s1" }, { kind: "findings", id: "*" }]);
+    // Each publish may go out on its own pooled connection, so the two notices can arrive in either order.
+    expect(got.b).toEqual(expect.arrayContaining([{ kind: "sentinel", id: "s1" }, { kind: "findings", id: "*" }]));
     await new Promise(r => setTimeout(r, 100));
     expect(got.a).toEqual([]);
   });

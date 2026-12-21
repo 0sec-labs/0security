@@ -25,6 +25,7 @@ import { assertTeamConsoleMutation } from "./team-web.js";
 import { MAX_SNAPSHOT_WINDOW, MAX_EVENTS_WAIT_SECONDS, parseSnapshotWindow, parseMessagePage, summarizeConsoleWorker } from "./console-snapshot-window.js";
 import { openSharedDb, evictSharedDb } from "./shared-db.js";
 import { findingsServiceFor, mainRecordPath, refreshSharedFindings } from "./findings-service.js";
+import { sharedWorkerRows } from "./shared-workers.js";
 import { labelFamilies } from "./findings-ranking.js";
 import { handleFindingFamilyRequest } from "./finding-family-routes.js";
 import { handleOutboundWebhookRequest } from "./outbound-webhooks.js";
@@ -198,7 +199,7 @@ export async function handleWebConsoleApiRequest(
       return true;
     }
     if (path === "sessions") {
-      if (method === "GET") json(res, 200, { sessions: gateway.list() }, { conditional: true });
+      if (method === "GET") json(res, 200, { sessions: await gateway.listAcrossReplicas() }, { conditional: true });
       else if (method === "POST") {
         const session = gateway.create(input);
         // With shared Threads, the lease is in the database before the reply, so any replica can find the owner.
@@ -539,7 +540,7 @@ export async function handleApiRequest(
     // Three pollers (3-5 s) hit this; share one computation per ~1 s window.
     const body = await readThrough(`dashboard:${dbPath ?? process.env["ZERO_DB_PATH"] ?? ""}`, async () => {
       const db = await openSharedDb(dbPath);
-      // Cases and work items come from the main database; with replicas, from every replica's (workers stay per replica).
+      // Cases and work items come from the main database; with replicas, from every replica's.
       const record = await openSharedDb(await mainRecordPath(dbPath));
       try {
         // Findings live in the shared database and in one database per `0 scan` run: show them as one list.
@@ -555,7 +556,8 @@ export async function handleApiRequest(
             provenance: family.provenance, workflow: buildWorkflowSummary([latest], [], family.activeSessions, family.verdictCounts) };
         });
         const workItems = (record.listWorkItems?.({ limit: 5000 }) ?? []) as DBWorkItemRow[];
-        const workers = (db.listWorkers?.(50) ?? []) as DBWorkerRow[];
+        // With replicas, every replica's workers from the shared list, each marked with its replica.
+        const workers = ((await sharedWorkerRows(50)) ?? db.listWorkers?.(50) ?? []) as DBWorkerRow[];
         const derivedCases = buildCases(scans, groups);
         const persistedCases = (record.listCases?.(200) ?? []) as Array<{
           id: string;

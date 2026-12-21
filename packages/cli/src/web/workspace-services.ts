@@ -1,5 +1,5 @@
 import { appendRunMetric } from "../run-metrics.js";
-import { osecDB, SentinelStore, type ReplicaLiveness, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
+import { osecDB, SentinelStore, type EngagementDocumentStore, type ReplicaLiveness, type SentinelDataStore, type WorkflowDefinitionStore } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { homeStateDir, toShareSafeFindings } from "@0/engine/shared";
 import { findingFromRow } from "../state/findings-data.js";
@@ -57,7 +57,7 @@ export async function archiveIdleExceptAgentThreads(days: number, dbPath: string
   } finally { if (!shared) await store.close(); }
 }
 
-type Options = { /** Thread leases and transcripts shared by several replicas; owned by the caller. */ threads?: ThreadReplicator; mayPollSentinels?: () => boolean; /** Sentinel and workflow stores shared by several replicas; owned by the caller. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore }; /** Replica leases for the shared stores. */ lease?: ReplicaLiveness; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
+type Options = { /** Thread leases and transcripts shared by several replicas; owned by the caller. */ threads?: ThreadReplicator; mayPollSentinels?: () => boolean; /** Sentinel and workflow stores shared by several replicas; owned by the caller. */ stores?: { sentinels: SentinelDataStore; workflows: WorkflowDefinitionStore; /** Shared reports, per canonical workspace. */ engagements?: (workspace: string) => EngagementDocumentStore }; /** Replica leases for the shared stores. */ lease?: ReplicaLiveness; updates?: UpdateManager; relayEpoch?: string; auth: TeamAuth; controlToken: string; engineBearer?: string; dbPath?: string; stateDir?: string; workspace?: string; allowApply?: boolean; timeCapMs: number; costCapUsd: number; sourceReviewScanners?: string[]; sourceReviewRules?: string[] };
 export async function createWorkspaceServices(options: Options) {
   const skills = new SkillsStore({ workspace: options.workspace ?? process.cwd(), stateDir: options.stateDir ?? homeStateDir(), team: options.auth.enabled });
   const remoteProviderRelays = new RemoteProviderRelayBroker({ epoch: options.relayEpoch ?? randomUUID() });
@@ -70,7 +70,7 @@ export async function createWorkspaceServices(options: Options) {
   options.threads?.attach(gateway);
   // Opt-in sweep (archiveIdleDays; 0 = off). Deferred so it never delays startup; failures are ignored.
   setTimeout(() => { try { void archiveIdleExceptAgentThreads(getSettings().archiveIdleDays, options.dbPath, options.stateDir, options.stores?.sentinels).catch(() => undefined); } catch { /* best effort */ } }, 0).unref();
-  const engagements = new EngagementStore({ workspace: options.workspace ?? process.cwd(), dbPath: options.dbPath, ...(options.stateDir ? { stateDir: options.stateDir } : {}) });
+  const engagements = new EngagementStore({ workspace: options.workspace ?? process.cwd(), dbPath: options.dbPath, ...(options.stateDir ? { stateDir: options.stateDir } : {}), ...(options.stores?.engagements ? { store: options.stores.engagements } : {}) });
   const operator = new WebOperatorServices({ allowChatGptPlan: !options.auth.enabled, updates: options.updates });
   let workflows: WebWorkflowService | undefined;
   let engine: WorkflowEngineService | undefined;

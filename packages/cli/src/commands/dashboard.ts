@@ -28,6 +28,7 @@ import { configureSharedFindings, findingsServiceFor, localFindingsServiceFor, r
 import { FindingsRecordSync } from "../web/findings-record-sync.js";
 import { haRecordCopyPath } from "../ha-finding-edits.js";
 import { openSharedDb } from "../web/shared-db.js";
+import { WorkerPublisher, configureSharedWorkers } from "../web/shared-workers.js";
 import { retainedFindingsAcrossDatabases } from "../web/findings-export.js";
 import { handleFindingImpactOnRecord, handleFindingImpactRequest } from "../web/finding-impact.js";
 import { FindingsAccessError, FindingsAccessTokenStore, handleFindingsAccessTokenRequest } from "../web/findings-access-tokens.js";
@@ -297,6 +298,7 @@ export function registerDashboardCommand(program: Command): void {
       let changes: ChangeNotifier | undefined;
       // Threads: one replica owns each live Thread through a lease; another takes it over when the owner stops.
       let threadReplicator: ThreadReplicator | undefined;
+      let workerPublisher: WorkerPublisher | undefined;
       let threadRouter: ThreadRouter | undefined;
       if (serverMode) {
         try {
@@ -319,9 +321,20 @@ export function registerDashboardCommand(program: Command): void {
             if (haSessions) {
               const onThreadError = (error: unknown) => console.error(chalk.dim(`  Shared Threads: ${error instanceof Error ? error.message : "error"}`));
               const replicaUrl = parseReplicaUrl(process.env.ZERO_HA_REPLICA_URL);
-              threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError });
+              // Thread lists on the other replicas refresh when a Thread here opens, saves, moves or closes.
+              const notifier = changes;
+              threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError, announce: threadId => notifier.notify("conversation", threadId) });
               threadRouter = new ThreadRouter({ replicator: threadReplicator, secret: await haSessions.threads.sharedSecret("thread-forward"), ...(replicaUrl ? { self: replicaUrl } : {}), onError: onThreadError });
               threadReplicator.start();
+              // The queue panel lists every replica's workers: this one publishes its own every few seconds.
+              const workerList = haSessions.workers;
+              workerPublisher = new WorkerPublisher({
+                store: workerList, replica: ha.instanceId,
+                read: async () => ((await openSharedDb(opts.dbPath)).listWorkers?.(200) ?? []) as unknown as Array<Record<string, unknown>>,
+                onError: error => console.error(chalk.dim(`  Shared workers: ${error instanceof Error ? error.message : "error"}`)),
+              });
+              workerPublisher.start();
+              configureSharedWorkers(workerList);
               console.log(chalk.gray(`  Shared Threads: replica ${ha.instanceId}, ${replicaUrl ? `forwarded to ${replicaUrl}` : "no ZERO_HA_REPLICA_URL, so requests for another replica's Thread get 421"}`));
             }
             // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
@@ -405,7 +418,7 @@ export function registerDashboardCommand(program: Command): void {
         startupAssetCleanup = cleanupAssetDir;
         // Sentinel writes on this replica are announced to the others, so their Sentinel pages refresh.
         const sharedSentinels = haSessions && changes ? notifyingSentinelStore(haSessions.sentinels, changes) : undefined;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(threadReplicator ? { threads: threadReplicator } : {}), ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(threadReplicator ? { threads: threadReplicator } : {}), ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows, engagements: haSessions.engagements } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;
@@ -550,7 +563,7 @@ export function registerDashboardCommand(program: Command): void {
               if (serviceAccountReply) { json(res, serviceAccountReply.status, serviceAccountReply.data); return; }
               if (await handleTeamPresenceStream(req, res, requestUrl, teamAuth, collaboration)) return;
               const teamReply = await handleTeamRequest(req, requestUrl, teamAuth, collaboration, consoleGateway, () => readJson(req), async (kind, id) => {
-                if (kind === "report") { engagements.get(id); return; }
+                if (kind === "report") { await engagements.get(id); return; }
                 const definition = await workflows.handle(`/api/console/workflow-definitions/${encodeURIComponent(id)}`, "GET", undefined, new URLSearchParams());
                 if (!definition || definition.status !== 200) throw new WebRequestError("Workflow was not found.", 404);
               }, () => readForm(req));
@@ -640,17 +653,17 @@ export function registerDashboardCommand(program: Command): void {
                   if (req.method !== "GET") throw new WebRequestError("Use GET to read an engagement report.", 405);
                   const format = requestUrl.searchParams.get("format") ?? "json";
                   if (format !== "json" && format !== "markdown") throw new WebRequestError("Use json or markdown for an engagement report.", 400);
-                  const report = engagements.report(id!);
+                  const report = await engagements.report(id!);
                   if (format === "json") { res.setHeader("Content-Disposition", `attachment; filename="engagement-${id}.json"`); json(res, 200, report); }
                   else { res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="engagement-${id}.md"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(engagementMarkdown(report)); }
-                } else if (req.method === "GET") json(res, 200, id ? { engagement: engagements.get(id) } : { engagements: engagements.list() });
+                } else if (req.method === "GET") json(res, 200, id ? { engagement: await engagements.get(id) } : { engagements: await engagements.list() });
                 else if (req.method === "POST" && !id) {
-                  const engagement = engagements.create(await readJson(req), engagementActor);
+                  const engagement = await engagements.create(await readJson(req), engagementActor);
                   collaboration?.notifyChanged("report", engagement.id);
                   json(res, 201, { engagement });
                 }
                 else if (req.method === "PATCH" && id) {
-                  const engagement = engagements.update(id, await readJson(req), engagementActor);
+                  const engagement = await engagements.update(id, await readJson(req), engagementActor);
                   collaboration?.notifyChanged("report", engagement.id);
                   json(res, 200, { engagement });
                 }
@@ -923,7 +936,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => threadReplicator?.shutdown(() => consoleGateway.closeAll())).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => threadReplicator?.shutdown(() => consoleGateway.closeAll())).then(() => workerPublisher?.stop()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();

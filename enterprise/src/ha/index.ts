@@ -29,6 +29,7 @@ export { PostgresFindingsAccessKeyStore } from "./postgres-findings-access.js";
 export type { HaFindingsAccessKeyRecord, HaFindingsKeyScope } from "./postgres-findings-access.js";
 export { PostgresCollaborationRoomStore } from "./postgres-collaboration.js";
 export type { HaCollaborationRoom } from "./postgres-collaboration.js";
+export { PostgresEngagementDocumentStore } from "./postgres-engagements.js";
 export { PostgresWebhookSecretBackend } from "./postgres-webhook-secrets.js";
 export type { HaWebhookSecretFile } from "./postgres-webhook-secrets.js";
 export { FINDINGS_RECORD_LOCK_KEY, PostgresFindingsRecordStore } from "./postgres-findings-record.js";

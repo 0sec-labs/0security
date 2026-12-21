@@ -57,6 +57,19 @@ export class ConsoleGateway {
   }
   #lastWorkspacePath: string | undefined;
   list(): DesktopConsoleSession[] { return [...this.#sessions.values()].map((managed) => this.#summary(managed)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
+  /**
+   * The Thread list with shared Threads: this replica's live Threads, then the ones live on other replicas (marked
+   * with `replica`). One server, or a shared database that does not answer, lists this replica's Threads only.
+   */
+  async listAcrossReplicas(): Promise<DesktopConsoleSession[]> {
+    const local = this.list();
+    const remoteSessions = this.#options.threadReplication?.remoteSessions;
+    if (!remoteSessions) return local;
+    let remote: DesktopConsoleSession[];
+    try { remote = await remoteSessions.call(this.#options.threadReplication); } catch { return local; }
+    const seen = new Set(local.map(row => row.id));
+    return [...local, ...remote.filter(row => !seen.has(row.id))].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
   /** Threads with a turn, a start-up or background agents in progress. */
   activeThreadCount(): number {
     let count = 0;

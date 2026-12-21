@@ -57,10 +57,10 @@ function fakeEngine(name: string, started: NativeMessage[][], hang?: { turns: Se
 
 type Store = SharedThreadStore;
 
-function replica(name: string, store: Store, options: { hang?: Set<string> } = {}) {
+function replica(name: string, store: Store, options: { hang?: Set<string>; announce?: (threadId: string) => void } = {}) {
   const home = tempDir(`zero-ha-thread-${name}-`);
   const started: NativeMessage[][] = [];
-  const replicator = new ThreadReplicator({ store, owner: name, ttlMs: TTL, renewEveryMs: TTL / 4, onError: () => undefined });
+  const replicator = new ThreadReplicator({ store, owner: name, ttlMs: TTL, renewEveryMs: TTL / 4, onError: () => undefined, ...(options.announce ? { announce: options.announce } : {}) });
   const gateway = new ConsoleGateway({ homeDir: home, dbPath: join(home, "console.db"), projectPath: home, createId: randomUUID, threadReplication: replicator, createSession: fakeEngine(name, started, options.hang ? { turns: options.hang } : undefined) });
   replicator.attach(gateway);
   replicator.start();
@@ -113,6 +113,45 @@ function replicaSuite(name: string, open: (count: number) => Promise<{ stores: S
         await until(() => !a.gateway.isLive(id));
         expect((await sharedTexts(opened.stores[1]!, id)).texts).toHaveLength(4);
         expect(await a.replicator.locate(id)).toEqual({ kind: "remote", owner: "replica-b", ownerUrl: null });
+      } finally { await a.close(); await b.close(); await opened.close(); }
+    });
+
+    it("each replica lists the Threads live on the other, marked with that replica, and announces its own", async () => {
+      const opened = await open(2);
+      const announced: string[] = [];
+      const a = replica("replica-a", opened.stores[0]!, { announce: id => announced.push(id) });
+      const b = replica("replica-b", opened.stores[1]!);
+      try {
+        const id = a.gateway.create({ title: "Shared live" }).id;
+        await a.gateway.replicated(id);
+        await a.turn(id, "first question");
+        // Opened, then saved at least at turn start and end.
+        expect(announced.filter(item => item === id).length).toBeGreaterThanOrEqual(2);
+        expect(await b.gateway.listAcrossReplicas()).toEqual([expect.objectContaining({ id, replica: "replica-a", title: "Shared live", messageCount: 2, status: "ready", role: "audit" })]);
+        // A lists it as its own: no replica mark.
+        const own = await a.gateway.listAcrossReplicas();
+        expect(own.map(row => [row.id, row.replica])).toEqual([[id, undefined]]);
+
+        // A Thread on B shows on A, and both lists hold both Threads once.
+        const other = b.gateway.create({ title: "Other live" }).id;
+        await b.gateway.replicated(other);
+        expect((await a.gateway.listAcrossReplicas()).map(row => `${row.id}:${row.replica ?? "here"}`).sort()).toEqual([`${id}:here`, `${other}:replica-b`].sort());
+        expect((await b.gateway.listAcrossReplicas()).map(row => `${row.id}:${row.replica ?? "here"}`).sort()).toEqual([`${id}:replica-a`, `${other}:here`].sort());
+
+        // Closed on A: gone from B's list (it is in the saved list), and announced.
+        const before = announced.length;
+        await a.gateway.close(id);
+        await a.replicator.flush();
+        expect(announced.length).toBeGreaterThan(before);
+        expect((await b.gateway.listAcrossReplicas()).map(row => row.id)).toEqual([other]);
+
+        // A Thread whose owner stopped renewing drops from the list once its lease lapses; the next request takes it over.
+        const third = a.gateway.create().id;
+        await a.gateway.replicated(third);
+        expect((await b.gateway.listAcrossReplicas()).map(row => row.id).sort()).toEqual([other, third].sort());
+        a.replicator.stop();
+        await sleep(TTL + 150);
+        expect((await b.gateway.listAcrossReplicas()).map(row => row.id)).toEqual([other]);
       } finally { await a.close(); await b.close(); await opened.close(); }
     });
 

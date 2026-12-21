@@ -136,6 +136,10 @@ export {
   COLLABORATION_ROOM_LIMIT, COLLABORATION_STATE_MAX_BYTES,
   type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomSet, type CollaborationRoomStore,
 } from "./collaboration-store.js";
+export {
+  ENGAGEMENT_LIMIT, ENGAGEMENT_STATE_MAX_BYTES, EngagementStoreError, FileEngagementDocumentStore, MemoryEngagementDocumentStore,
+  type EngagementDocument, type EngagementDocumentStore,
+} from "./engagement-store.js";
 export { takePidLockFile } from "./stale-lock.js";
 export {
   AsyncWebhookSecretStore, FileWebhookSecretBackend, MemoryWebhookSecretBackend, WEBHOOK_ROTATION_GRACE_MS,
@@ -165,7 +169,8 @@ export { RECORD_COPY_READ_ONLY } from "./repositories/record-repository.js";
 export { SHARED_STORE_SQLITE_DDL, SqliteSharedSql, type MaybePromise, type SharedSql, type SharedSqlDatabase, type SqlRow } from "./shared-sql.js";
 export type { EitherSyncOrAsync, ReplicaOwnedWork, SentinelDataStore, WorkflowDefinitionStore, WorkflowTriggerDataStore } from "./sentinel-data-store.js";
 export { SharedWebhookDeliveryStore, type WebhookDeliveryStore } from "./webhook-delivery-store.js";
-export { SHARED_THREAD_SQLITE_DDL, SQLITE_NOW_MS_SQL, SharedThreadStore, ThreadLeaseLostError, type SharedThreadStoreOptions, type ThreadClaim, type ThreadFence, type ThreadLease, type ThreadTranscriptChange, type ThreadTranscriptRecord } from "./shared-threads.js";
+export { SHARED_WORKER_SQLITE_DDL, SharedWorkerStore, type SharedWorkerRow, type SharedWorkerStoreOptions } from "./shared-workers.js";
+export { SHARED_THREAD_SQLITE_DDL, SQLITE_NOW_MS_SQL, SharedThreadStore, ThreadLeaseLostError, type LiveThread, type SharedThreadStoreOptions, type ThreadClaim, type ThreadFence, type ThreadLease, type ThreadTranscriptChange, type ThreadTranscriptRecord } from "./shared-threads.js";
 export { BlobKeyError, FsBlobStore, type BlobStore } from "./blob-store.js";
 export { SharedSentinelStore } from "./shared-sentinels.js";
 export { ReplicaLeaseKeeper, SharedReplicaLeaseStore, lapsedReplicaReason, type ReplicaLeaseKeeperOptions, type ReplicaLeaseStore, type ReplicaLiveness } from "./replica-lease.js";

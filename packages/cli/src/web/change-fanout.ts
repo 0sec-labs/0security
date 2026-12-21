@@ -1,7 +1,7 @@
 // Live updates across server replicas (docs/design/ha-server.md, Phase 5 "Event fan-out"). With a shared database a
-// change made on one replica (a Sentinel run or turn, a findings record write, an automation or report change) is
-// sent to the other replicas as a small notice. Each replica then tells the browsers it serves, through the team event
-// stream, to read again; for findings it first pulls the record into its read copy. Clients keep polling as the
+// change made on one replica (a Sentinel run or turn, a findings record write, an automation or report change, a Thread
+// opened, saved, taken over or closed) is sent to the other replicas as a small notice. Each replica then tells the
+// browsers it serves, through the team event stream, to read again; for findings it first pulls the record into its read copy. Clients keep polling as the
 // fallback, so a lost notice costs only latency. One server does none of this.
 import type { ChangeFeed, ChangeNotice, FindingsRecordStore, SentinelDataStore } from "@0/engine/storage";
 import type { CollaborationChangeKind, CollaborationService } from "./collaboration.js";
@@ -15,7 +15,8 @@ export class ChangeNotifier {
   readonly #pending = new Map<string, ChangeNotice>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly feed: ChangeFeed, private readonly local: () => CollaborationService | undefined, private readonly windowMs = COALESCE_MS) {}
-  notify(kind: "sentinel" | "findings", id = "*"): void {
+  /** `conversation` with a Thread id: a Thread this replica runs was opened, saved, taken over or closed. */
+  notify(kind: "sentinel" | "findings" | "conversation", id = "*"): void {
     this.#pending.set(`${kind}:${id}`, { kind, id });
     this.#timer ??= setTimeout(() => this.flush(), this.windowMs);
     this.#timer.unref?.();
@@ -91,7 +92,7 @@ export function receiveChanges(feed: ChangeFeed, targets: { collaboration: () =>
   };
   return feed.subscribe(notice => {
     if (notice.kind === "findings") { pull(); return; }
-    if (notice.kind === "all") { pull(); for (const kind of ["sentinel", "workflow", "report"] as const) tell(kind, "*"); return; }
+    if (notice.kind === "all") { pull(); for (const kind of ["sentinel", "workflow", "report", "conversation"] as const) tell(kind, "*"); return; }
     tell(notice.kind, notice.id);
   });
 }

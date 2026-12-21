@@ -7,7 +7,7 @@
 import type { Pool, PoolClient } from "pg";
 
 /** Fixed advisory-lock keys, one per shared store. Arbitrary but fixed, distinct from migrations, leaders and audit. */
-export const SHARED_STORE_LOCK_KEYS = { sentinels: 7_204_061_301, workflows: 7_204_061_302, workflowTriggers: 7_204_061_303, threads: 7_204_061_304 } as const;
+export const SHARED_STORE_LOCK_KEYS = { sentinels: 7_204_061_301, workflows: 7_204_061_302, workflowTriggers: 7_204_061_303, threads: 7_204_061_304, workers: 7_204_061_305 } as const;
 
 /** PostgreSQL's clock in milliseconds since 1970, for stores that keep leases in database time. */
 export const POSTGRES_NOW_MS_SQL = "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)";

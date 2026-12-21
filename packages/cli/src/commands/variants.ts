@@ -14,8 +14,8 @@ import {
   linesWithin, normalizeAttackCategory, parseRescan, parseRootCauseReply, parseVariantReport, variantHuntPrompt, variantRescanPrompt, variantRootCausePrompt,
   type Finding, type ParsedVariant, type PromptCandidate, type RescanState, type RootCause,
 } from "@0/engine/shared";
-import { refuseReplicaLocalWrite } from "../ha-finding-edits.js";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
+import { editFinding, haFindingsReadPath, openFindingsToRead, refuseReplicaLocalWrite } from "../ha-finding-edits.js";
+import { RECORD_LOADS, listOsecRunDatabasePaths, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import { settleFromFixPullRequests, VARIANT_FIXED_PENDING_MERGE } from "../finding-variants.js";
@@ -71,15 +71,15 @@ export interface StoredVariant { id: string; title: string; status: string; path
 
 /** Where variants are read and written. The default is the findings database; tests pass an in-memory one. */
 export interface VariantStore {
-  variantsOf(parent: VariantParent): StoredVariant[];
-  saveRootCause(parent: VariantParent, rootCause: RootCause): void;
+  variantsOf(parent: VariantParent): StoredVariant[] | Promise<StoredVariant[]>;
+  saveRootCause(parent: VariantParent, rootCause: RootCause): void | Promise<void>;
   /** Store one variant as a finding linked to the parent and return its id. Saving the same site again updates it. */
-  saveVariant(parent: VariantParent, variant: ParsedVariant, rootCause: RootCause | undefined): string;
+  saveVariant(parent: VariantParent, variant: ParsedVariant, rootCause: RootCause | undefined): string | Promise<string>;
   /**
    * The variant is fixed in the fix work tree. That is not `fixed`: the branch may never merge. It is recorded as
    * `fixed-pending-merge` and flips to `fixed` only when the fix pull request is observed merged.
    */
-  markFixedPendingMerge(parent: VariantParent, variantId: string): void;
+  markFixedPendingMerge(parent: VariantParent, variantId: string): void | Promise<void>;
 }
 
 /** The tree-wide candidate list for a seed, computed in code. Tests pass a stub; the default uses the code index. */
@@ -156,7 +156,7 @@ const overlaps = (a: { path?: string; startLine?: number; endLine?: number }, b:
  * thread derives. A variant that sits on the parent's own lines, or on one already recorded, is not stored again.
  */
 export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps, "store" | "err" | "sleep" | "candidates">, folder: string, parent: VariantParent, options: VariantRunOptions, extra: { fixCommit?: string } = {}): Promise<HuntResult> {
-  const known = deps.store.variantsOf(parent);
+  const known = await deps.store.variantsOf(parent);
   let seedCause = parent.rootCause;
   let tokens: number | undefined;
   let costUsd: number | undefined;
@@ -177,7 +177,7 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
       add(derive);
       if (derive.unsettled || options.signal?.aborted) return failure(derive.error ?? "the thread was cancelled");
       seedCause = parseRootCauseReply(derive.reply);
-      if (seedCause) deps.store.saveRootCause(parent, seedCause);
+      if (seedCause) await deps.store.saveRootCause(parent, seedCause);
     }
   } catch (error) { return failure(error); }
   let source: CandidateSource | undefined;
@@ -221,14 +221,14 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
   if (!answered.length) return { ...base, created: [], skipped: 0, error: results.find(r => r.error)?.error ?? "the thread returned no answer" };
   const reports = answered.map(r => r.report!);
   const rootCause = seedCause ?? reports.find(r => r.rootCause)?.rootCause;
-  if (!seedCause && rootCause) deps.store.saveRootCause(parent, rootCause);
+  if (!seedCause && rootCause) await deps.store.saveRootCause(parent, rootCause);
   const created: string[] = [];
   const stored: string[] = [];
   const dispositions = reports.flatMap(r => r.dispositions);
   let skipped = 0;
   for (const variant of reports.flatMap(r => r.variants)) {
     if (overlaps(variant, parent) || known.some(k => overlaps(variant, k))) { skipped++; continue; }
-    const id = deps.store.saveVariant(parent, variant, rootCause);
+    const id = await deps.store.saveVariant(parent, variant, rootCause);
     if (created.includes(id)) continue;
     created.push(id);
     if (variant.candidateId) stored.push(variant.candidateId);
@@ -251,7 +251,7 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
  * nothing but a model's reading of the code backs it. A variant the thread does not answer for is "unchecked".
  */
 export async function rescanVariants(client: ConsoleClient, deps: Pick<VariantDeps, "store" | "err" | "sleep">, folder: string, parent: VariantParent, options: VariantRunOptions): Promise<RescanResult> {
-  const pending = deps.store.variantsOf(parent).filter(v => v.status !== DONE_STATUS);
+  const pending = (await deps.store.variantsOf(parent)).filter(v => v.status !== DONE_STATUS);
   if (!pending.length) return { items: [] };
   let thread: PromptThread;
   try {
@@ -264,12 +264,13 @@ export async function rescanVariants(client: ConsoleClient, deps: Pick<VariantDe
   }
   const base = { threadId: thread.id, ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}) };
   const answers = thread.reply ? parseRescan(thread.reply, pending.map(v => v.id)) : new Map();
-  const items = pending.map((v): RescanItem => {
+  const items: RescanItem[] = [];
+  for (const v of pending) {
     const answer = answers.get(v.id);
-    if (!answer) return { id: v.id, title: v.title, state: "unchecked" };
-    if (answer.state === "fixed") deps.store.markFixedPendingMerge(parent, v.id);
-    return { id: v.id, title: v.title, state: answer.state, ...(answer.reasoning ? { reasoning: answer.reasoning } : {}) };
-  });
+    if (!answer) { items.push({ id: v.id, title: v.title, state: "unchecked" }); continue; }
+    if (answer.state === "fixed") await deps.store.markFixedPendingMerge(parent, v.id);
+    items.push({ id: v.id, title: v.title, state: answer.state, ...(answer.reasoning ? { reasoning: answer.reasoning } : {}) });
+  }
   return { ...base, items, ...(!thread.reply ? { error: thread.error ?? "the thread returned no answer" } : {}) };
 }
 
@@ -307,39 +308,41 @@ function annotationOf(row: { reviewAnnotation?: unknown }): { path?: string; sta
   return { path: a.path, ...(typeof a.startLine === "number" ? { startLine: a.startLine } : {}), ...(typeof a.endLine === "number" ? { endLine: a.endLine } : {}) };
 }
 
+/**
+ * Root causes and variants stored next to the parent. On a server replica's host the parent is read from the shared
+ * record's copy, and each write goes to the record (`editFinding`), so every replica sees the variants.
+ */
 export const defaultVariantStore = (now: () => number = Date.now): VariantStore => ({
   variantsOf(parent) {
-    const db = new osecDB(parent.dbPath);
+    const db = openFindingsToRead(parent.dbPath);
     try { return db.listVariantsOf(parent.id).map(row => ({ id: row.id, title: row.title, status: row.status, ...annotationOf(row) })); } finally { db.close(); }
   },
-  saveRootCause(parent, rootCause) {
-    const db = new osecDB(parent.dbPath);
-    try { db.setFindingRootCause(parent.id, rootCause); } finally { db.close(); }
+  async saveRootCause(parent, rootCause) {
+    await editFinding(parent.dbPath, parent.id, db => db.setFindingRootCause(parent.id, rootCause));
   },
-  saveVariant(parent, variant, rootCause) {
-    const db = new osecDB(parent.dbPath);
-    try {
-      const id = idFor(parent, variant);
-      db.saveFinding(parent.scanId, variantFinding(parent, variant, rootCause, id, now()));
-      return id;
-    } finally { db.close(); }
+  async saveVariant(parent, variant, rootCause) {
+    const id = idFor(parent, variant);
+    // The parent's family and scan, and the variant's earlier row when this site was stored before.
+    await editFinding(parent.dbPath, parent.id, db => db.saveFinding(parent.scanId, variantFinding(parent, variant, rootCause, id, now())), { load: RECORD_LOADS.findings([parent.id, id]) });
+    return id;
   },
-  markFixedPendingMerge(parent, variantId) {
-    const db = new osecDB(parent.dbPath);
-    try {
+  async markFixedPendingMerge(parent, variantId) {
+    await editFinding(parent.dbPath, variantId, db => {
       // A merged fix stays fixed: only an open variant moves to pending.
       const current = db.listVariantsOf(parent.id).find(row => row.id === variantId);
       if (current?.status !== DONE_STATUS) db.updateFindingStatus(variantId, VARIANT_FIXED_PENDING_MERGE);
-    } finally { db.close(); }
+    });
   },
 });
 
 function loadParent(id: string, dbPath: string | undefined): VariantParent {
-  const paths = dbPath ? [resolveOsecDbPath(dbPath)] : [...new Set([...listOsecRunDatabasePaths(), resolveOsecDbPath()])];
+  // On a server replica's host the finding may be another replica's: read the shared record's copy.
+  const copy = haFindingsReadPath(dbPath);
+  const paths = copy ? [copy] : dbPath ? [resolveOsecDbPath(dbPath)] : [...new Set([...listOsecRunDatabasePaths(), resolveOsecDbPath()])];
   const rows: Array<{ path: string; row: Record<string, unknown> }> = [];
   for (const path of paths) {
     if (!existsSync(path)) continue;
-    const db = new osecDB(path);
+    const db = openFindingsToRead(path);
     try { for (const row of db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>) rows.push({ path, row }); } finally { db.close(); }
   }
   let found: { path: string; row: Record<string, unknown> } | undefined;
@@ -354,7 +357,7 @@ function loadParent(id: string, dbPath: string | undefined): VariantParent {
 /** A hunt seed from a stored finding row. */
 export function parentFromRow(dbPath: string, row: Record<string, unknown>): VariantParent {
   const annotation = annotationOf(row);
-  const db = new osecDB(dbPath);
+  const db = openFindingsToRead(dbPath);
   let rootCause: RootCause | undefined;
   try { rootCause = db.getFindingRootCause(String(row.id)); } finally { db.close(); }
   return {
@@ -393,7 +396,9 @@ export async function runVariants(id: string, options: VariantsOptions, deps: Va
   if (options.computer || options.engineUrl) throw new UsageError("0security findings variants reads files on this machine; run it against the local console.");
   const folder = resolve(options.folder ?? process.cwd());
   if (!deps.exists(folder)) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
-  refuseReplicaLocalWrite("A variant hunt", options.dbPath);
+  // On a replica's host the hunt reads the shared record's copy and stores on the record; without a copy yet it would
+  // write this host only.
+  if (!haFindingsReadPath(options.dbPath)) refuseReplicaLocalWrite("A variant hunt", options.dbPath);
   const parent = deps.loadParent(id, options.dbPath);
   if (parent.variantOf) throw new UsageError(`Finding ${shortFindingId(parent.id)} is itself a variant of ${shortFindingId(parent.variantOf)}; hunt from that one.`);
   const run: VariantRunOptions = { timeout: options.timeout, budget: options.budget, ...(options.model ? { model: options.model } : {}) };

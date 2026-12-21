@@ -40,7 +40,8 @@ describe.skipIf(!POSTGRES_URL)("job queue through the bridge (needs ZERO_TEST_PO
       await jobs.queue.enqueue({ kind: "ping", payload: { ok: true } });
       worker.start();
       const end = Date.now() + 5000;
-      while (seen.length === 0 && Date.now() < end) await new Promise(r => setTimeout(r, 20));
+      // The handler returns before the worker records the job as done, so wait for the record, not the handler.
+      while ((await jobs.queue.stats()).done !== 1 && Date.now() < end) await new Promise(r => setTimeout(r, 20));
       expect(await worker.stop(500)).toEqual({ finished: 0, released: 0 });
       expect(seen).toEqual([{ ok: true }]);
       expect(await jobs.queue.stats()).toMatchObject({ done: 1, queued: 0 });

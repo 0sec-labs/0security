@@ -1,17 +1,24 @@
 ---
 title: Replicas and a shared database
-description: Run several server replicas that share one PostgreSQL database for coordination (preview, enterprise license).
+description: Run several server replicas that share one PostgreSQL database (preview, enterprise license).
 ---
 
-Preview. Replicas share coordination and account data, not findings: do not use them for production availability yet. Use one replica ([Server mode](/server-mode/)).
+Preview. Replicas share sign-in, team data, findings, Threads and reports, but they have not yet run on a real cluster under load or through a managed database failover. Until they have, use one replica for production ([Server mode](/server-mode/)).
 
-Shared in the database: the scheduler role (one replica starts Sentinel triggers and sends the audit log to your SIEM), replica leases (when a replica stops, the leader marks its unfinished Sentinel runs and turns as failed and says why), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, webhook delivery ids (a delivery starts work once) and webhook rate limits. Changes on one replica reach the team views of the others within a second; polling covers anything missed.
+Shared in the database: the scheduler role (one replica starts Sentinel triggers and sends the audit log to your SIEM), replica leases (when a replica stops, the leader marks its unfinished Sentinel runs and turns as failed and says why), the job queue (nothing enqueues work yet), readiness (`/readyz` is 503 without the database), sign-in sessions, team accounts, SCIM tokens and groups, the audit log, Sentinels with their files, triggers and run history, automations, findings API keys, webhook secrets, collaboration rooms (who works on what; who is looking right now stays per replica), webhook delivery ids (a delivery starts work once), webhook rate limits, reports (a report made on one replica opens, changes and renders on all) and the queue panel's worker list. Changes on one replica reach the team views of the others within a second; polling covers anything missed.
 
-Shared findings: each replica publishes the scans, findings, verdicts, triage history, scan events, cases, work items and artifacts it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes, the dashboard's cases and queue, and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. Findings-server uploads, deletes and retention, and edits to a finding (impact assessment, and `verify` and `findings reproduce` run on a replica's host) are made on the shared record. A delete holds on every replica; a scan deleted on a replica, and a replica's reset database, leave the shared findings too.
+Shared findings: each replica publishes the scans, findings, verdicts, triage history, scan events, cases, work items and artifacts it records, within about 2 seconds. The Findings view, finding details, triage, workflow changes, the dashboard's cases and queue, and the findings API on any replica show all of them, and a triage decision made on one replica holds on all. Findings-server uploads, deletes and retention, and edits to a finding (impact assessment, and `verify`, `findings reproduce`, `findings triage` and its shortcuts such as `findings suppress`, and `variants` run on a replica's host) are made on the shared record. A delete holds on every replica; a scan deleted on a replica, and a replica's reset database, leave the shared findings too.
 
-Shared Threads: one replica owns each open Thread (a Sentinel's Thread included) and keeps its transcript in the database. If that replica stops, the next request for the Thread on another replica takes it over within about 15 seconds, with its history. A turn that was running is lost and the Thread says so; send the message again. Agents inside the Thread and pending approvals show as stopped, as after a restart. Every replica lists every saved Thread.
+Shared Threads: one replica owns each open Thread (a Sentinel's Thread included) and keeps its transcript in the database. If that replica stops, the next request for the Thread on another replica takes it over within about 15 seconds, with its history. A turn that was running is lost and the Thread says so; send the message again. Agents inside the Thread and pending approvals show as stopped, as after a restart. Every replica lists every saved Thread, and the open Threads of the other replicas, marked with the replica that runs them; the list updates when a Thread opens or closes on any replica.
 
-Not shared (each replica's volume): scan run files, reports and the worker list.
+Not shared (each replica's volume): scan run files (the run journal and its result). A report can name scans from any replica, because it reads them from the findings record.
+
+## Limits
+
+- A running scan stays on the replica that runs it. If that replica stops, the scan stops: the findings it published before it stopped are in the record, and you start the scan again. Another replica does not resume it.
+- When a replica takes a Thread over, agents inside the Thread and pending approvals stop, as after a restart. Their records stay readable.
+- A Sentinel run stays on the replica that started it (the leader, for scheduled runs). If that replica stops, the leader marks the run as failed and you run it again.
+- Learning data (suggestions and knowledge) stays on each replica.
 
 ## Requirements
 

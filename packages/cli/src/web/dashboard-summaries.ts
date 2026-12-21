@@ -108,6 +108,8 @@ export type DBWorkerRow = {
   heartbeatAt: string;
   startedAt: string;
   updatedAt: string;
+  /** Server replicas with a shared database: the replica whose database records this worker. */
+  replica?: string;
 };
 
 export type DBWorkItemRow = {
@@ -298,6 +300,7 @@ export function summarizeWorker(
     heartbeatAt: worker.heartbeatAt,
     startedAt: worker.startedAt,
     updatedAt: worker.updatedAt,
+    ...(worker.replica ? { replica: worker.replica } : {}),
     isActive: heartbeatFresh && worker.status !== "stopped",
   };
 }

@@ -9,6 +9,7 @@
 #   deps     dependency manifests changed (advisory audit)
 #   installer install.sh or its test changed (installer test job)
 #   netns    the sandbox / egress-netns code or its tests changed (live Linux namespace job)
+#   ha       server-mode replica code (enterprise, CLI, engine storage) changed (PostgreSQL replica job)
 #   redsandbox the red-team agent sandbox, honeypot broker or the commands that start agents changed (hostile-agent job)
 #   cirecipes the CI recipes in deploy/ci, the installer or their Jenkins tests changed (Jenkins controller job)
 #
@@ -18,7 +19,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps installer netns windows redsandbox cirecipes"
+KEYS="code engine docs docker deps installer netns windows redsandbox cirecipes ha"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -54,6 +55,9 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/engine/src/sandbox/*|packages/engine/src/redteam/honeypot*|packages/cli/src/commands/redteam-isolation.ts|packages/cli/src/commands/redteam-run.ts|packages/cli/src/commands/redteam-attack.ts|packages/cli/src/commands/redteam-config-run.ts|packages/cli/src/commands/eval.ts|packages/cli/src/commands/__tests__/redteam-hostile.live.test.ts) redsandbox=true ;;
+  esac
+  case "$f" in
+    enterprise/*|packages/cli/*|packages/engine/*|scripts/ha-*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml) ha=true ;;
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;

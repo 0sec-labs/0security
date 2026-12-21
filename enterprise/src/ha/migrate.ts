@@ -303,6 +303,33 @@ export const MIGRATIONS: readonly Migration[] = [
     // replica cannot drop a member another replica added between its read and its write.
     sql: `ALTER TABLE zero_ha_collaboration ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;`,
   },
+  {
+    version: 14,
+    name: "shared reports",
+    // One report list per workspace, replaced whole by a compare-and-swap on the version. JSON text, not JSONB, as in
+    // the findings record: notes may hold characters JSONB refuses.
+    sql: `CREATE TABLE zero_ha_engagements (
+      workspace TEXT PRIMARY KEY,
+      engagements TEXT NOT NULL,
+      version BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`,
+  },
+  {
+    version: 15,
+    name: "shared worker list",
+    // Each replica replaces its own rows every few seconds; a replica that stops publishing drops out of the list.
+    // Publish times are milliseconds of database time; heartbeats stay ISO text, sorted with the C collation.
+    sql: `CREATE TABLE zero_ha_workers (
+      replica TEXT NOT NULL,
+      id TEXT NOT NULL,
+      row TEXT NOT NULL,
+      heartbeat_at TEXT COLLATE "C" NOT NULL,
+      published_at BIGINT NOT NULL,
+      PRIMARY KEY (replica, id)
+    );
+    CREATE INDEX zero_ha_workers_heartbeat ON zero_ha_workers(heartbeat_at);`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */
