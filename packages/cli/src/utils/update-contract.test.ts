@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { fetchLatestTag, performAutoUpdate, resolveUpdatePolicy } from "./update-check.js";
-import { defaultInstallDir, detectInstallKind, isNpmStyleInstall } from "./install-origin.js";
+import { BUNDLE_UPDATE_HINT, defaultInstallDir, detectInstallKind, isBundleInstall, isNpmStyleInstall } from "./install-origin.js";
+import { readUpdateStatus } from "../web/update-status.js";
 import { UpdateManager } from "../web/update-manager.js";
 import { restartCommand } from "../web/self-restart.js";
 
@@ -192,6 +193,37 @@ describe("install kind", () => {
     expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env, inContainer: no, writable: no, platform: "linux" })).toMatchObject({ kind: "binary", managed: false, instruction: "0security config doctor upgrade" });
     // Without the wrapper's variables the same path is an npm install.
     expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env: {}, inContainer: no, writable: yes, platform: "linux" })).toMatchObject({ kind: "npm", managed: false });
+  });
+  it("never self-updates an offline bundle install, even in a writable folder or a container, and says to build a newer bundle", () => {
+    const env = { ZERO_INSTALL_METHOD: "bundle", ZERO_INSTALL_DIR: "/home/a/.0/bin" };
+    const argv1 = "/home/a/.0/bin/.0security/lib/node_modules/0security/bin/0.js";
+    expect(isBundleInstall(env)).toBe(true);
+    expect(isBundleInstall({ ZERO_INSTALL_METHOD: "script" })).toBe(false);
+    // Its package lives under node_modules, but it is not an npm install: npm cannot reach a registry there.
+    expect(isNpmStyleInstall({ argv1, execPath: "/usr/bin/node", env })).toBe(false);
+    expect(defaultInstallDir({ argv1, execPath: "/usr/bin/node", env }, yes)).toBeUndefined();
+    for (const inContainer of [no, yes]) {
+      expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env, inContainer, writable: yes, platform: "linux" }))
+        .toEqual({ kind: "bundle", managed: false, instruction: BUNDLE_UPDATE_HINT });
+    }
+    expect(BUNDLE_UPDATE_HINT).toContain("build-bundle.sh");
+    expect(BUNDLE_UPDATE_HINT).not.toContain("install.sh again");
+  });
+  it("refuses to run install.sh for an offline bundle install, without any network", async () => {
+    const saved = process.env["ZERO_INSTALL_METHOD"];
+    process.env["ZERO_INSTALL_METHOD"] = "bundle";
+    try {
+      const result = await performAutoUpdate({ version: "v9.9.9", quiet: true });
+      expect(result).toMatchObject({ success: false, installed: false, error: BUNDLE_UPDATE_HINT });
+      expect(hits).toEqual([]);
+    } finally {
+      if (saved === undefined) delete process.env["ZERO_INSTALL_METHOD"]; else process.env["ZERO_INSTALL_METHOD"] = saved;
+    }
+  });
+  it("never offers the console's Update and restart to a bundle install, and passes its instruction on", () => {
+    const install = { kind: "bundle" as const, managed: false, instruction: BUNDLE_UPDATE_HINT };
+    const status = readUpdateStatus({ current: "1.0.0", policy: "notify", env: {}, install, staged: "v1.1.0", restartable: true });
+    expect(status).toMatchObject({ available: true, canApply: false, install: { kind: "bundle", managed: false, instruction: BUNDLE_UPDATE_HINT } });
   });
   it("treats only a standalone binary in a writable folder as managed", () => {
     expect(detectInstallKind({ execPath: "/usr/local/bin/0", argv1: "/$bunfs/root/0", inContainer: no, writable: yes, platform: "darwin" }))

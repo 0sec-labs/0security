@@ -133,7 +133,7 @@ jobs:
           # docs:check compares pinned script digests with the files at the release tag.
           fetch-tags: true
       - uses: ./.github/actions/setup-ci
-      # Helm chart and EKS Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs).
+      # Helm chart, EKS and EC2 Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs, scripts/ec2-terraform.test.mjs).
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.16.4

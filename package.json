@@ -66,6 +66,7 @@
     "test:bundle-skills": "node --test scripts/bundle-skills-assets.test.mjs",
     "test:bundle-pi-providers": "node --test scripts/bundle-pi-providers.test.mjs",
     "test:install-e2e": "bash scripts/install-e2e.sh",
+    "test:airgap-offline": "node scripts/airgap-offline.e2e.mjs",
     "test:docs-pointers": "node --test scripts/docs-code-pointers.test.mjs",
     "test:dashboard": "node --test scripts/dashboard-*.test.mjs",
     "test:workbench-image": "node --test scripts/build-workbench-image.test.mjs",

@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 import { getRuntimeAvailability } from "../utils.js";
-import { isNpmStyleInstall, NPM_UPDATE_HINT } from "../utils/install-origin.js";
+import { BUNDLE_UPDATE_HINT, isBundleInstall, isNpmStyleInstall, NPM_UPDATE_HINT } from "../utils/install-origin.js";
 
 export function registerDoctorCommand(program: Command): void {
   program
@@ -65,7 +65,10 @@ export function registerDoctorCommand(program: Command): void {
       const foxguardChecksum = foxguard.checksum === "matches" ? "checksum matches the installer's record" : foxguard.checksum === "differs" ? "checksum differs from the installer's record" : "no installer record to compare";
       console.log(`  Foxguard      ${foxguard.installed ? chalk.green("found") : chalk.gray("missing")}  ${foxguard.installed ? `${foxguard.version ?? "version unknown"}, ${foxguardChecksum} (${foxguard.path})` : "not installed (optional pattern scanner)"}`);
       console.log("");
-      if (isNpmStyleInstall()) {
+      if (isBundleInstall()) {
+        console.log(chalk.yellow(`  ${BUNDLE_UPDATE_HINT}`));
+        console.log("");
+      } else if (isNpmStyleInstall()) {
         console.log(chalk.yellow(`  ${NPM_UPDATE_HINT}`));
         console.log("");
       }

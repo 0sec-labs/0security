@@ -6,7 +6,7 @@ import { parseFlag, type FlagParseOptions } from "@0/engine";
 import { loadLayeredSettings } from "../state/settings.js";
 import { terminalProgress } from "./terminal-progress.js";
 
-import { defaultInstallDir, isNpmStyleInstall, NPM_UPDATE_HINT } from "./install-origin.js";
+import { BUNDLE_UPDATE_HINT, defaultInstallDir, isBundleInstall, isNpmStyleInstall, NPM_UPDATE_HINT } from "./install-origin.js";
 
 const REPO = "0sec-labs/0security";
 /** The slug before the rename. GitHub redirects it today; it is only a fallback if that ever stops. */
@@ -201,6 +201,8 @@ const attemptedAutomaticTags = new Set<string>();
 /** One canonical installer, shared by explicit upgrade and startup auto-update. The automatic callers check DO_NOT_TRACK before they get here; an explicit `0 upgrade` is yours to ask for. */
 export async function performAutoUpdate(options: AutoUpdateOptions = {}): Promise<AutoUpdateResult> {
   if (process.platform === "win32") return { success: false, installed: false, error: "Automatic installation is unavailable on Windows; download a release from https://github.com/0sec-labs/0security/releases/latest." };
+  // An offline bundle install has no network to run install.sh with; it is replaced by a newer bundle.
+  if (isBundleInstall()) return { success: false, installed: false, error: BUNDLE_UPDATE_HINT };
   if (installInProgress) return { success: false, installed: false, error: "An update is already in progress." };
   installInProgress = true;
   try {
@@ -307,9 +309,10 @@ async function maybeNotifyUpdate(currentVersion: string, options: NotifyOptions 
   const tag = cache.latestVersion;
   const candidate = tag ? parseVersion(tag) : null;
   if (!tag || !candidate?.complete || candidate.prerelease.length > 0 || compareVersions(tag, currentVersion) <= 0) return;
-  if (policy !== "automatic" || isNpmStyleInstall()) {
-    // An npm install updates through npm, so the doctor command is the wrong thing to suggest there.
-    if (isNpmStyleInstall()) process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. ${NPM_UPDATE_HINT}\n`);
+  if (policy !== "automatic" || isNpmStyleInstall() || isBundleInstall()) {
+    // An npm install updates through npm and a bundle install with a newer bundle, so the doctor command is the wrong thing to suggest there.
+    if (isBundleInstall()) process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. ${BUNDLE_UPDATE_HINT}\n`);
+    else if (isNpmStyleInstall()) process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. ${NPM_UPDATE_HINT}\n`);
     else process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. Run 0security config doctor upgrade.\n`);
     return;
   }

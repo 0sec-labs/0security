@@ -87,8 +87,8 @@ quoted_install_dir="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
 quoted_node="$(command -v node | sed "s/'/'\\\\''/g")"
 cat > "${INSTALL_DIR}/.0security.wrapper.$$" <<WRAPPER
 #!/bin/sh
-# 0security, installed from an offline bundle. To update it, install a newer bundle.
-ZERO_INSTALL_METHOD=script
+# 0security, installed from an offline bundle. To update it, build and install a newer bundle; it never updates itself.
+ZERO_INSTALL_METHOD=bundle
 ZERO_INSTALL_DIR='${quoted_install_dir}'
 export ZERO_INSTALL_METHOD ZERO_INSTALL_DIR
 if [ -z "\${ZERO_FOXGUARD_PATH:-}" ] && [ -x "\$ZERO_INSTALL_DIR/foxguard" ]; then

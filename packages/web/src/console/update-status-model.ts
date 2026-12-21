@@ -1,4 +1,4 @@
-export type InstallKind = "binary" | "docker" | "npm" | "source";
+export type InstallKind = "binary" | "bundle" | "docker" | "npm" | "source";
 export type UpdatePhase = "idle" | "installing" | "staged" | "restarting";
 export interface UpdateStatus {
   current: string; latest: string; url: string;
@@ -11,7 +11,7 @@ export interface UpdateStatus {
   serverMode: boolean;
 }
 
-const KINDS: readonly InstallKind[] = ["binary", "docker", "npm", "source"];
+const KINDS: readonly InstallKind[] = ["binary", "bundle", "docker", "npm", "source"];
 const PHASES: readonly UpdatePhase[] = ["idle", "installing", "staged", "restarting"];
 
 /** Normalize GET /api/console/update-status. Anything malformed or not newer yields null (no card). An older server (no install field) is treated as one this console cannot update. */
@@ -46,10 +46,13 @@ export const UPDATE_COMMAND = "0security config doctor upgrade";
 export const DOCKER_UPDATE_COMMAND = "docker pull ghcr.io/0sec-labs/0security:latest";
 export const SOURCE_UPDATE_COMMAND = "git pull";
 export const NPM_UPDATE_COMMAND = "npm install -g 0security@latest";
+/** An offline bundle install: build the newer bundle on a connected machine, then run its install-bundle.sh inside. */
+export const bundleUpdateCommand = (version: string) => `scripts/airgap/build-bundle.sh --version ${version} --out ./bundle`;
 
-/** What a card that cannot update itself tells the person to run, per install kind. */
-export function updateCommandFor(kind: InstallKind): string {
-  return kind === "docker" ? DOCKER_UPDATE_COMMAND : kind === "source" ? SOURCE_UPDATE_COMMAND : kind === "npm" ? NPM_UPDATE_COMMAND : UPDATE_COMMAND;
+/** What a card that cannot update itself tells the person to run, per install kind. `latest` names the bundle to build. */
+export function updateCommandFor(kind: InstallKind, latest = "X.Y.Z"): string {
+  return kind === "docker" ? DOCKER_UPDATE_COMMAND : kind === "source" ? SOURCE_UPDATE_COMMAND : kind === "npm" ? NPM_UPDATE_COMMAND
+    : kind === "bundle" ? bundleUpdateCommand(latest) : UPDATE_COMMAND;
 }
 
 export interface UpdateCardUi {
@@ -79,8 +82,9 @@ export function updateCardView(status: UpdateStatus, ui: UpdateCardUi): UpdateCa
     const note = status.install.kind === "docker" ? "Docker images are replaced, not changed in place. Pull the new image and recreate the container."
       : status.install.kind === "npm" ? "Installed with npm. Update it with npm, then restart."
       : status.install.kind === "source" ? "Running from a source checkout. Pull, then rebuild."
+      : status.install.kind === "bundle" ? "Installed from an offline bundle. Build a newer bundle on a connected machine, carry it in and run its install-bundle.sh."
       : undefined;
-    return { title, detail: `You have ${status.current}`, action: { kind: "copy", label: "Copy update command", command: updateCommandFor(status.install.kind), ...(note ? { note } : {}) } };
+    return { title, detail: `You have ${status.current}`, action: { kind: "copy", label: "Copy update command", command: updateCommandFor(status.install.kind, status.latest), ...(note ? { note } : {}) } };
   }
   const detail = staged ? `${status.latest} is installed. Restart to use it.` : `You have ${status.current}`;
   if (ui.working === "restarting" || status.phase === "restarting") return { title, detail, action: { kind: "busy", label: "Restarting…" }, ...(failure ? { failure } : {}) };

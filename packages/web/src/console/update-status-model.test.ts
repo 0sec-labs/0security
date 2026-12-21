@@ -20,7 +20,7 @@ describe("normalizeUpdateStatus", () => {
     expect(normalizeUpdateStatus({ current: "0.31.0", latest: "0.33.0", available: true, url })).toMatchObject({ canApply: false, install: { kind: "binary", managed: false } });
   });
   it("never lets canApply stand for an unmanaged install", () => {
-    for (const kind of ["docker", "npm", "source"]) expect(normalizeUpdateStatus(raw({ install: { kind, managed: true }, canApply: true }))?.canApply).toBe(false);
+    for (const kind of ["bundle", "docker", "npm", "source"]) expect(normalizeUpdateStatus(raw({ install: { kind, managed: true }, canApply: true }))?.canApply).toBe(false);
     expect(normalizeUpdateStatus(raw({ install: { kind: "binary", managed: false }, canApply: true }))?.canApply).toBe(false);
   });
 });
@@ -47,18 +47,21 @@ describe("updateCardView", () => {
     expect(updateCardView(status(), { confirmThreads: 2, working: null }).action).toEqual({ kind: "confirm", message: "2 threads are running.", wait: "Update after they finish", anyway: "Update anyway" });
     expect(updateCardView(status(), { confirmThreads: 1, working: null }).action).toMatchObject({ message: "1 thread is running." });
   });
-  it("offers no button that cannot work: Docker, source, npm and read-only installs only get the right instruction", () => {
+  it("offers no button that cannot work: Docker, source, npm, bundle and read-only installs only get the right instruction", () => {
     const expected: Record<InstallKind, string> = {
       docker: "docker pull ghcr.io/0sec-labs/0security:latest",
       source: "git pull",
       npm: "npm install -g 0security@latest",
+      bundle: "scripts/airgap/build-bundle.sh --version 0.33.0 --out ./bundle",
       binary: "0security config doctor upgrade",
     };
     for (const kind of Object.keys(expected) as InstallKind[]) {
       const view = updateCardView(status({ canApply: false, install: { kind, managed: false } }), idle);
       expect(view.action).toMatchObject({ kind: "copy", label: "Copy update command", command: expected[kind] });
-      expect(updateCommandFor(kind)).toBe(expected[kind]);
+      expect(updateCommandFor(kind, "0.33.0")).toBe(expected[kind]);
     }
+    expect(normalizeUpdateStatus(raw({ install: { kind: "bundle", managed: false }, canApply: false }))?.install.kind).toBe("bundle");
+    expect(updateCardView(status({ canApply: false, install: { kind: "bundle", managed: false } }), idle).action).toMatchObject({ note: expect.stringContaining("offline bundle") });
     expect(updateCardView(status({ canApply: false, install: { kind: "docker", managed: false } }), idle).action).toMatchObject({ note: expect.stringContaining("recreate the container") });
   });
   it("shows no card at all for a source checkout, which pulls and rebuilds by hand", () => {
