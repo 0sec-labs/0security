@@ -131,18 +131,17 @@ export function parseZ3Output(output: string, timedOut: boolean): ParsedZ3Output
   if (!text) return { status: "error", detail: "empty solver output" };
 
   const lines = text.split(/\r?\n/).map((l) => l.trim().toLowerCase());
-  if (lines.some((line) => /^\(error\b/.test(line))) {
-    return { status: "error", detail: text.slice(0, 500) };
-  }
-
   const lower = text.toLowerCase();
   if (/\berror\b/.test(lower) && !/\bsat\b/.test(lower) && !/\bunsat\b/.test(lower)) {
     return { status: "error", detail: text.slice(0, 500) };
   }
 
-  // First decisive status line wins.
+  // First decisive line wins. An (error ...) line before any verdict is an error, even when its message says
+  // "sat"; one after the verdict is about a later command (z3 prints "model is not available" for the
+  // (get-model) the runner appends after an unsat check) and does not change the verdict.
   let status: FormalSolverStatus | undefined;
   for (const line of lines) {
+    if (/^\(error\b/.test(line)) return { status: "error", detail: text.slice(0, 500) };
     if (line === "sat") {
       status = "sat";
       break;

@@ -53,8 +53,14 @@ describe("parseZ3Output", () => {
     expect(satErr.status).toBe("error");
     const unsatErr = parseZ3Output('(error "expected unsat")', false);
     expect(unsatErr.status).toBe("error");
-    const afterSat = parseZ3Output('sat\n(error "failed to produce model")', false);
-    expect(afterSat.status).toBe("error");
+  });
+
+  it("keeps the verdict when an (error ...) line follows it", () => {
+    // What z3 prints for the (get-model) the runner appends after an unsat check.
+    const unsat = parseZ3Output('unsat\n(error "line 9 column 10: model is not available")', false);
+    expect(unsat.status).toBe("unsat");
+    const sat = parseZ3Output('sat\n(error "failed to produce model")', false);
+    expect(sat.status).toBe("sat");
   });
 
   it("preserves semicolons, parentheses, and escaped quotes inside string literals", () => {
