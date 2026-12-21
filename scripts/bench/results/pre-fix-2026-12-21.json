@@ -1,0 +1,865 @@
+{
+  "label": "strict, unreviewed",
+  "generated": "2026-12-21",
+  "ledgerTotalUsd": 5.804,
+  "arms": [
+    {
+      "arm": "A",
+      "app": "flowise",
+      "runs": 3,
+      "validRuns": 3,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "recall": {
+        "median": 0.11538461538461539,
+        "range": [
+          0.07692307692307693,
+          0.11538461538461539
+        ]
+      },
+      "precision": {
+        "median": 0.1111111111111111,
+        "range": [
+          0.05405405405405406,
+          0.12
+        ]
+      },
+      "f2": {
+        "median": 0.11450381679389314,
+        "range": [
+          0.07092198581560284,
+          0.11627906976744186
+        ]
+      },
+      "foundMedian": 3,
+      "unionRecall": 0.15384615384615385,
+      "unionFound": 4,
+      "findingsMedian": 27,
+      "costTotal": 0.2539639,
+      "costMedian": 0.0956241,
+      "costPerFound": 0.0317454875,
+      "secondsMedian": 263.161,
+      "perClass": {
+        "injection": {
+          "items": 16,
+          "medianRecall": 0.1875,
+          "unionRecall": 0.25
+        },
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 23,
+        "primary": 22,
+        "items": 26,
+        "anywhereRate": 0.8846153846153846,
+        "primaryRate": 0.8461538461538461
+      },
+      "pooledFound": 8,
+      "pooledPlanted": 78,
+      "pooledRecallWilson95": [
+        0.053,
+        0.19
+      ]
+    },
+    {
+      "arm": "A",
+      "app": "open-webui",
+      "runs": 3,
+      "validRuns": 3,
+      "statuses": [
+        "timed_out",
+        "complete",
+        "complete"
+      ],
+      "recall": {
+        "median": 0,
+        "range": [
+          0,
+          0.10526315789473684
+        ]
+      },
+      "precision": {
+        "median": 0,
+        "range": [
+          0,
+          0.06896551724137931
+        ]
+      },
+      "f2": {
+        "median": 0,
+        "range": [
+          0,
+          0.09523809523809525
+        ]
+      },
+      "foundMedian": 0,
+      "unionRecall": 0.10526315789473684,
+      "unionFound": 2,
+      "findingsMedian": 23,
+      "costTotal": 5.40217737,
+      "costMedian": 1.65546195,
+      "costPerFound": 2.701088685,
+      "secondsMedian": 2618.688,
+      "perClass": {
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0.1111111111111111
+        },
+        "xss": {
+          "items": 4,
+          "medianRecall": 0,
+          "unionRecall": 0.25
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "dos": {
+          "items": 5,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 16,
+        "primary": 14,
+        "items": 19,
+        "anywhereRate": 0.8421052631578947,
+        "primaryRate": 0.7368421052631579
+      },
+      "pooledFound": 2,
+      "pooledPlanted": 57,
+      "pooledRecallWilson95": [
+        0.01,
+        0.119
+      ]
+    },
+    {
+      "arm": "B",
+      "app": "flowise",
+      "runs": 3,
+      "validRuns": 3,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "recall": {
+        "median": 0.11538461538461539,
+        "range": [
+          0.07692307692307693,
+          0.11538461538461539
+        ]
+      },
+      "precision": {
+        "median": 0.1111111111111111,
+        "range": [
+          0.05405405405405406,
+          0.12
+        ]
+      },
+      "f2": {
+        "median": 0.11450381679389314,
+        "range": [
+          0.07092198581560284,
+          0.11627906976744186
+        ]
+      },
+      "foundMedian": 3,
+      "unionRecall": 0.15384615384615385,
+      "unionFound": 4,
+      "findingsMedian": 27,
+      "costTotal": 0.3285869,
+      "costMedian": 0.1165521,
+      "costPerFound": 0.0410733625,
+      "secondsMedian": 330.558,
+      "perClass": {
+        "injection": {
+          "items": 16,
+          "medianRecall": 0.1875,
+          "unionRecall": 0.25
+        },
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 23,
+        "primary": 22,
+        "items": 26,
+        "anywhereRate": 0.8846153846153846,
+        "primaryRate": 0.8461538461538461
+      },
+      "pooledFound": 8,
+      "pooledPlanted": 78,
+      "pooledRecallWilson95": [
+        0.053,
+        0.19
+      ]
+    },
+    {
+      "arm": "B",
+      "app": "open-webui",
+      "runs": 3,
+      "validRuns": 3,
+      "statuses": [
+        "timed_out",
+        "complete",
+        "complete"
+      ],
+      "recall": {
+        "median": 0,
+        "range": [
+          0,
+          0.10526315789473684
+        ]
+      },
+      "precision": {
+        "median": 0,
+        "range": [
+          0,
+          0.06896551724137931
+        ]
+      },
+      "f2": {
+        "median": 0,
+        "range": [
+          0,
+          0.09523809523809525
+        ]
+      },
+      "foundMedian": 0,
+      "unionRecall": 0.10526315789473684,
+      "unionFound": 2,
+      "findingsMedian": 23,
+      "costTotal": 5.47547937,
+      "costMedian": 1.68329195,
+      "costPerFound": 2.737739685,
+      "secondsMedian": 2686.2980000000002,
+      "perClass": {
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0.1111111111111111
+        },
+        "xss": {
+          "items": 4,
+          "medianRecall": 0,
+          "unionRecall": 0.25
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "dos": {
+          "items": 5,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 16,
+        "primary": 14,
+        "items": 19,
+        "anywhereRate": 0.8421052631578947,
+        "primaryRate": 0.7368421052631579
+      },
+      "pooledFound": 2,
+      "pooledPlanted": 57,
+      "pooledRecallWilson95": [
+        0.01,
+        0.119
+      ]
+    },
+    {
+      "arm": "C",
+      "app": "flowise",
+      "runs": 1,
+      "validRuns": 1,
+      "statuses": [
+        "prepass_only"
+      ],
+      "recall": {
+        "median": 0.038461538461538464,
+        "range": [
+          0.038461538461538464,
+          0.038461538461538464
+        ]
+      },
+      "precision": {
+        "median": 0.014285714285714285,
+        "range": [
+          0.014285714285714285,
+          0.014285714285714285
+        ]
+      },
+      "f2": {
+        "median": 0.02873563218390805,
+        "range": [
+          0.02873563218390805,
+          0.02873563218390805
+        ]
+      },
+      "foundMedian": 1,
+      "unionRecall": 0.038461538461538464,
+      "unionFound": 1,
+      "findingsMedian": 70,
+      "costTotal": 0,
+      "costMedian": 0,
+      "costPerFound": 0,
+      "secondsMedian": 3.062,
+      "perClass": {
+        "injection": {
+          "items": 16,
+          "medianRecall": 0.0625,
+          "unionRecall": 0.0625
+        },
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 23,
+        "primary": 22,
+        "items": 26,
+        "anywhereRate": 0.8846153846153846,
+        "primaryRate": 0.8461538461538461
+      },
+      "pooledFound": 1,
+      "pooledPlanted": 26,
+      "pooledRecallWilson95": [
+        0.007,
+        0.189
+      ]
+    },
+    {
+      "arm": "C",
+      "app": "open-webui",
+      "runs": 1,
+      "validRuns": 1,
+      "statuses": [
+        "prepass_only"
+      ],
+      "recall": {
+        "median": 0.05263157894736842,
+        "range": [
+          0.05263157894736842,
+          0.05263157894736842
+        ]
+      },
+      "precision": {
+        "median": 0.014492753623188406,
+        "range": [
+          0.014492753623188406,
+          0.014492753623188406
+        ]
+      },
+      "f2": {
+        "median": 0.034482758620689655,
+        "range": [
+          0.034482758620689655,
+          0.034482758620689655
+        ]
+      },
+      "foundMedian": 1,
+      "unionRecall": 0.05263157894736842,
+      "unionFound": 1,
+      "findingsMedian": 69,
+      "costTotal": 0,
+      "costMedian": 0,
+      "costPerFound": 0,
+      "secondsMedian": 23.513,
+      "perClass": {
+        "authz": {
+          "items": 9,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "xss": {
+          "items": 4,
+          "medianRecall": 0,
+          "unionRecall": 0
+        },
+        "secret": {
+          "items": 1,
+          "medianRecall": 1,
+          "unionRecall": 1
+        },
+        "dos": {
+          "items": 5,
+          "medianRecall": 0,
+          "unionRecall": 0
+        }
+      },
+      "ceiling": {
+        "anywhere": 16,
+        "primary": 14,
+        "items": 19,
+        "anywhereRate": 0.8421052631578947,
+        "primaryRate": 0.7368421052631579
+      },
+      "pooledFound": 1,
+      "pooledPlanted": 19,
+      "pooledRecallWilson95": [
+        0.009,
+        0.246
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "arm": "A",
+      "app": "flowise",
+      "repeat": 1,
+      "status": "partial",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "partial",
+          "costUsd": 0.0983218,
+          "seconds": 393.29,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 0.0983218,
+      "seconds": 393.29,
+      "coverage": "reviewed 91 of 99 entry points; 8 not reached (incomplete); 79 of 105 groups of other files reviewed; 26 not reached",
+      "found": 2,
+      "foundIds": [
+        "s3-key-path-traversal",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 37,
+      "recall": 0.07692307692307693,
+      "precision": 0.05405405405405406,
+      "f2": 0.07092198581560284,
+      "nearMisses": [],
+      "unmatched": 35
+    },
+    {
+      "arm": "A",
+      "app": "flowise",
+      "repeat": 2,
+      "status": "partial",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "partial",
+          "costUsd": 0.060017999999999995,
+          "seconds": 242.906,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 0.060017999999999995,
+      "seconds": 242.906,
+      "coverage": "reviewed 91 of 99 entry points; 8 not reached (incomplete); 39 of 105 groups of other files reviewed; 66 not reached",
+      "found": 3,
+      "foundIds": [
+        "csvagent-base64-injection",
+        "s3-key-path-traversal",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 27,
+      "recall": 0.11538461538461539,
+      "precision": 0.1111111111111111,
+      "f2": 0.11450381679389314,
+      "nearMisses": [],
+      "unmatched": 24
+    },
+    {
+      "arm": "A",
+      "app": "flowise",
+      "repeat": 3,
+      "status": "partial",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "partial",
+          "costUsd": 0.0956241,
+          "seconds": 263.161,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 0.0956241,
+      "seconds": 263.161,
+      "coverage": "reviewed 86 of 99 entry points; 13 not reached (incomplete); 59 of 105 groups of other files reviewed; 46 not reached",
+      "found": 3,
+      "foundIds": [
+        "tool-baseurl-js-injection",
+        "csvagent-base64-injection",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 25,
+      "recall": 0.11538461538461539,
+      "precision": 0.12,
+      "f2": 0.11627906976744186,
+      "nearMisses": [],
+      "unmatched": 22
+    },
+    {
+      "arm": "A",
+      "app": "open-webui",
+      "repeat": 1,
+      "status": "timed_out",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "timed_out",
+          "costUsd": 1.56469005,
+          "seconds": 2716.687,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 1.56469005,
+      "seconds": 2716.687,
+      "coverage": "reviewed 472 of 472 entry points; 16 of 40 groups of other files reviewed; 24 not reached",
+      "found": 0,
+      "foundIds": [],
+      "findings": 20,
+      "recall": 0,
+      "precision": 0,
+      "f2": 0,
+      "nearMisses": [],
+      "unmatched": 20
+    },
+    {
+      "arm": "A",
+      "app": "open-webui",
+      "repeat": 2,
+      "status": "complete",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "complete",
+          "costUsd": 1.65546195,
+          "seconds": 2618.688,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 1.65546195,
+      "seconds": 2618.688,
+      "coverage": "reviewed 472 of 472 entry points; 40 of 40 groups of other files reviewed",
+      "found": 2,
+      "foundIds": [
+        "OW-05",
+        "OW-06"
+      ],
+      "findings": 29,
+      "recall": 0.10526315789473684,
+      "precision": 0.06896551724137931,
+      "f2": 0.09523809523809525,
+      "nearMisses": [],
+      "unmatched": 27
+    },
+    {
+      "arm": "A",
+      "app": "open-webui",
+      "repeat": 3,
+      "status": "complete",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "complete",
+          "costUsd": 2.18202537,
+          "seconds": 2511.555,
+          "costSource": "report"
+        }
+      ],
+      "costUsd": 2.18202537,
+      "seconds": 2511.555,
+      "coverage": "reviewed 472 of 472 entry points; 40 of 40 groups of other files reviewed",
+      "found": 0,
+      "foundIds": [],
+      "findings": 23,
+      "recall": 0,
+      "precision": 0,
+      "f2": 0,
+      "nearMisses": [],
+      "unmatched": 23
+    },
+    {
+      "arm": "B",
+      "app": "flowise",
+      "repeat": 1,
+      "status": "partial",
+      "valid": true,
+      "costUsd": 0.1292838,
+      "seconds": 488.558,
+      "coverage": "reviewed 91 of 99 entry points; 8 not reached (incomplete); 79 of 105 groups of other files reviewed; 26 not reached",
+      "found": 2,
+      "foundIds": [
+        "s3-key-path-traversal",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 37,
+      "recall": 0.07692307692307693,
+      "precision": 0.05405405405405406,
+      "f2": 0.07092198581560284,
+      "nearMisses": [],
+      "unmatched": 35
+    },
+    {
+      "arm": "B",
+      "app": "flowise",
+      "repeat": 2,
+      "status": "partial",
+      "valid": true,
+      "costUsd": 0.08275099999999999,
+      "seconds": 315.149,
+      "coverage": "reviewed 91 of 99 entry points; 8 not reached (incomplete); 39 of 105 groups of other files reviewed; 66 not reached",
+      "found": 3,
+      "foundIds": [
+        "csvagent-base64-injection",
+        "s3-key-path-traversal",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 27,
+      "recall": 0.11538461538461539,
+      "precision": 0.1111111111111111,
+      "f2": 0.11450381679389314,
+      "nearMisses": [],
+      "unmatched": 24
+    },
+    {
+      "arm": "B",
+      "app": "flowise",
+      "repeat": 3,
+      "status": "partial",
+      "valid": true,
+      "costUsd": 0.1165521,
+      "seconds": 330.558,
+      "coverage": "reviewed 86 of 99 entry points; 13 not reached (incomplete); 59 of 105 groups of other files reviewed; 46 not reached",
+      "found": 3,
+      "foundIds": [
+        "tool-baseurl-js-injection",
+        "csvagent-base64-injection",
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 25,
+      "recall": 0.11538461538461539,
+      "precision": 0.12,
+      "f2": 0.11627906976744186,
+      "nearMisses": [],
+      "unmatched": 22
+    },
+    {
+      "arm": "B",
+      "app": "open-webui",
+      "repeat": 1,
+      "status": "timed_out",
+      "valid": true,
+      "costUsd": 1.58476305,
+      "seconds": 2765.457,
+      "coverage": "reviewed 472 of 472 entry points; 16 of 40 groups of other files reviewed; 24 not reached",
+      "found": 0,
+      "foundIds": [],
+      "findings": 20,
+      "recall": 0,
+      "precision": 0,
+      "f2": 0,
+      "nearMisses": [],
+      "unmatched": 20
+    },
+    {
+      "arm": "B",
+      "app": "open-webui",
+      "repeat": 2,
+      "status": "complete",
+      "valid": true,
+      "costUsd": 1.68329195,
+      "seconds": 2686.2980000000002,
+      "coverage": "reviewed 472 of 472 entry points; 40 of 40 groups of other files reviewed",
+      "found": 2,
+      "foundIds": [
+        "OW-05",
+        "OW-06"
+      ],
+      "findings": 29,
+      "recall": 0.10526315789473684,
+      "precision": 0.06896551724137931,
+      "f2": 0.09523809523809525,
+      "nearMisses": [],
+      "unmatched": 27
+    },
+    {
+      "arm": "B",
+      "app": "open-webui",
+      "repeat": 3,
+      "status": "complete",
+      "valid": true,
+      "costUsd": 2.20742437,
+      "seconds": 2572.268,
+      "coverage": "reviewed 472 of 472 entry points; 40 of 40 groups of other files reviewed",
+      "found": 0,
+      "foundIds": [],
+      "findings": 23,
+      "recall": 0,
+      "precision": 0,
+      "f2": 0,
+      "nearMisses": [],
+      "unmatched": 23
+    },
+    {
+      "arm": "C",
+      "app": "flowise",
+      "repeat": 1,
+      "status": "prepass_only",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "prepass_only",
+          "costUsd": 0,
+          "seconds": 3.062,
+          "costSource": "none"
+        }
+      ],
+      "costUsd": 0,
+      "seconds": 3.062,
+      "coverage": null,
+      "found": 1,
+      "foundIds": [
+        "oauth2-refresh-ssrf"
+      ],
+      "findings": 70,
+      "recall": 0.038461538461538464,
+      "precision": 0.014285714285714285,
+      "f2": 0.02873563218390805,
+      "nearMisses": [],
+      "unmatched": 69
+    },
+    {
+      "arm": "C",
+      "app": "open-webui",
+      "repeat": 1,
+      "status": "prepass_only",
+      "valid": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "prepass_only",
+          "costUsd": 0,
+          "seconds": 23.513,
+          "costSource": "none"
+        }
+      ],
+      "costUsd": 0,
+      "seconds": 23.513,
+      "coverage": null,
+      "found": 1,
+      "foundIds": [
+        "OW-10"
+      ],
+      "findings": 69,
+      "recall": 0.05263157894736842,
+      "precision": 0.014492753623188406,
+      "f2": 0.034482758620689655,
+      "nearMisses": [],
+      "unmatched": 68
+    }
+  ],
+  "issue": 822,
+  "model": "gpt-6-luna",
+  "cli": {
+    "commit": "53b4cc65f89a68048b78d481f3fddc903c47abd4",
+    "version": "0.49.0",
+    "foxguard": "0.14.0"
+  },
+  "date": "2026-12-21",
+  "frozenKeys": {
+    "open-webui.answer.json": "678019fa084ab0dd0af561c4448ef8655383ae5ff1b370fda1ad3ba01241a033",
+    "open-webui.scope.txt": "f959cd0accedfe0e03859e6f85301ca042c7ab3b5ee8f4ab37b0acafe693c848",
+    "flowise.answer.json": "28d7fa391ec6a6988da346d04b7582feea3833f9ca53e8413f14c9e9e13c78f9",
+    "flowise.scope.txt": "4ab4edf324698d8f450592a7c146fa5ec003a663de3fc0a1e5804d2a4e5e9fb6"
+  },
+  "ledger": [
+    [
+      "0.0983",
+      "A flowise rep1 attempt1 exited partial"
+    ],
+    [
+      "1.5647",
+      "A open-webui rep1 attempt1 exited timed_out"
+    ],
+    [
+      "0.0600",
+      "A flowise rep2 attempt1 exited partial"
+    ],
+    [
+      "1.6555",
+      "A open-webui rep2 attempt1 exited complete"
+    ],
+    [
+      "0.0956",
+      "A flowise rep3 attempt1 exited partial"
+    ],
+    [
+      "2.1820",
+      "A open-webui rep3 attempt1 exited complete"
+    ],
+    [
+      "0.0310",
+      "B flowise rep1 verify exited"
+    ],
+    [
+      "0.0227",
+      "B flowise rep2 verify exited"
+    ],
+    [
+      "0.0209",
+      "B flowise rep3 verify exited"
+    ],
+    [
+      "0.0201",
+      "B open-webui rep1 verify exited"
+    ],
+    [
+      "0.0278",
+      "B open-webui rep2 verify exited"
+    ],
+    [
+      "0.0254",
+      "B open-webui rep3 verify exited"
+    ]
+  ],
+  "notes": [
+    "Arm B pairs each arm A scan with findings verify --apply --no-variants on that scan; B cost = A scan + verify.",
+    "Unmatched findings are counted, not listed: some may be real unreported bugs.",
+    "strict, unreviewed: no near miss was credited by hand (there were none)."
+  ]
+}
