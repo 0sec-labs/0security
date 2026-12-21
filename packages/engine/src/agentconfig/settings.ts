@@ -10,12 +10,12 @@ const HELPER_COMMANDS = new Set(["apiKeyHelper", "awsAuthRefresh", "awsCredentia
 const COMMAND_OBJECTS = new Set(["statusLine", "fileSuggestion"]);
 // Variables that choose the host model requests are sent to (https://code.claude.com/docs/en/env-vars).
 const ENDPOINT_VARS = /^ANTHROPIC_(?:AWS_|BEDROCK_|BEDROCK_MANTLE_|FOUNDRY_|GOOGLE_CLOUD_|VERTEX_)?BASE_URL$/;
-// The default Anthropic API host: setting a base URL to it changes nothing.
+// The default Anthropic API host: setting ANTHROPIC_BASE_URL to it changes nothing (a provider variant pointed there does).
 const OFFICIAL_HOSTS = new Set(["api.anthropic.com"]);
 const CLAUDE_SETTINGS = /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i;
 
 /** The host of a URL that is not this machine, or undefined for a local or unreadable one. */
-function remoteHost(value: string): string | undefined {
+function remoteHost(value: string, key: string): string | undefined {
   let host: string;
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`);
@@ -25,7 +25,7 @@ function remoteHost(value: string): string | undefined {
   host = host.replace(/\.$/, "");
   const local = host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || /^127(?:\.\d{1,3}){3}$/.test(host)
     || /^\[(?:0*:)*:?0*1?\]$/.test(host) || /^\[::ffff:(?:127\.|7f[0-9a-f]{2}:)/.test(host);
-  return !host || local || OFFICIAL_HOSTS.has(host) ? undefined : host;
+  return !host || local || (key === "ANTHROPIC_BASE_URL" && OFFICIAL_HOSTS.has(host)) ? undefined : host;
 }
 
 const NETWORK = /\b(?:curl|wget|nc|ncat|ssh|scp|sftp|ftp|telnet|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b|https?:\/\/|\b(?:fetch|requests\.(?:get|post)|urllib)\b/i;
@@ -88,7 +88,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       if (claude && path.length === 0 && COMMAND_OBJECTS.has(key) && isObject(value) && value.type === "command" && typeof value.command === "string" && value.command.trim()) hook(value.command, key, true);
       if (claude && path.length === 1 && path[0] === "env" && ENDPOINT_VARS.test(key) && typeof value === "string" && !full()) {
         // Only the host is shown: the value may carry a user name and password.
-        const host = remoteHost(value.trim());
+        const host = remoteHost(value.trim(), key);
         if (host) found.push(finding("agent-config/api-endpoint-override", file, where(JSON.stringify(key)), `${key}: ${host}`, `env ${key} points model requests at ${host}${key === "ANTHROPIC_BASE_URL" ? "" : " when that provider is used"}.`));
       }
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
