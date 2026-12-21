@@ -151,8 +151,8 @@ export default defineConfig({
       expressiveCode: {
         themes: ["github-dark-default", "github-light-default"],
         styleOverrides: {
-          borderRadius: "var(--radius-card)",
-          borderColor: "var(--border-1)",
+          borderRadius: "var(--radius-control)",
+          borderColor: "transparent",
           borderWidth: "1px",
           codeBackground: "var(--code-background)",
           codeFontFamily: "var(--font-mono)",

@@ -85,14 +85,14 @@
 /* Dark is the default: the product's neutral charcoal ladder. */
 :root, :root[data-theme='dark'] {
   color-scheme: dark;
-  --background: oklch(14.03% .0022 286.1);
-  --panel: oklch(18.26% .002 286.2);
+  --background: oklch(19% .002 286.1);
+  --panel: oklch(21% .002 286.2);
   --card: oklch(21.82% .0019 286.2);
   --card-hover: oklch(23.97% .0019 286.3);
   --popover: oklch(25.24% .0019 286.3);
   --foreground: oklch(94.04% .0013 286.4);
-  --muted-foreground: color-mix(in oklch, var(--foreground) 68%, var(--background));
-  --muted-foreground-2: color-mix(in oklch, var(--foreground) 52%, var(--background));
+  --muted-foreground: color-mix(in oklch, var(--foreground) 76%, var(--background));
+  --muted-foreground-2: color-mix(in oklch, var(--foreground) 62%, var(--background));
   --muted-foreground-3: color-mix(in oklch, var(--foreground) 38%, var(--background));
   --border-1: oklch(100% 0 0 / .08);
   --border-2: oklch(100% 0 0 / .12);
@@ -115,8 +115,8 @@
   --link-decoration-hover: var(--foreground);
   --ring: oklch(100% 0 0 / .9);
   --selection: oklch(100% 0 0 / .18);
-  --code-background: oklch(16.5% .002 286.2);
-  --code-inline-background: oklch(100% 0 0 / .07);
+  --code-background: oklch(22.5% .002 286.2);
+  --code-inline-background: oklch(100% 0 0 / .055);
 
   --brand-orange: #fd802e;
   --note: var(--muted-foreground);
@@ -138,7 +138,7 @@
   --popover: oklch(100% 0 0);
   --foreground: oklch(17% .002 286);
   --muted-foreground: color-mix(in oklch, var(--foreground) 64%, var(--background));
-  --muted-foreground-2: color-mix(in oklch, var(--foreground) 50%, var(--background));
+  --muted-foreground-2: color-mix(in oklch, var(--foreground) 58%, var(--background));
   --muted-foreground-3: color-mix(in oklch, var(--foreground) 36%, var(--background));
   --border-1: oklch(0% 0 0 / .08);
   --border-2: oklch(0% 0 0 / .11);
@@ -160,7 +160,7 @@
   --link-decoration-hover: var(--foreground);
   --ring: oklch(17% .002 286 / .85);
   --selection: oklch(0% 0 0 / .12);
-  --code-background: oklch(98.2% .0015 290);
+  --code-background: oklch(96% .0015 290);
   --code-inline-background: oklch(0% 0 0 / .055);
 
   --note: var(--muted-foreground);
@@ -186,8 +186,8 @@
   --sl-text-body: var(--text-base);
   --sl-text-code: var(--text-sm);
   --sl-text-h1: var(--text-3xl);
-  --sl-text-h2: var(--text-2xl);
-  --sl-text-h3: var(--text-xl);
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.25rem;
   --sl-text-h4: var(--text-lg);
   --sl-text-h5: var(--text-base);
   --sl-line-height: 1.7;
