@@ -9,12 +9,12 @@ vi.mock("../../policy/egress-proxy.js", async (importOriginal) => {
     ...actual,
     startEgressProxy: async (opts: { scope: string[]; onDecision: (d: EgressDecision) => void; onUpstreamFailure: (f: { host: string; port: number; code?: string }) => void }) => {
       hooks.set(opts.scope[0] ?? "default", { onDecision: opts.onDecision, onUpstreamFailure: opts.onUpstreamFailure });
-      return { url: "http://127.0.0.1:12345", port: 12345, close: async () => undefined };
+      return { url: "http://127.0.0.1:12345", port: 12345, stop: async () => undefined };
     },
   };
 });
 
-import { guardBedrockCall } from "./bedrock-egress.js";
+import { guardBedrockCall, resetBedrockEgressForTests } from "./bedrock-egress.js";
 
 describe("guardBedrockCall listener scoping", () => {
   it("routes deny and upstream events only to listeners on the same guard proxy", async () => {
@@ -57,6 +57,8 @@ describe("guardBedrockCall listener scoping", () => {
       callA.release();
       callB.release();
     } finally {
+      await resetBedrockEgressForTests();
+      hooks.clear();
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;

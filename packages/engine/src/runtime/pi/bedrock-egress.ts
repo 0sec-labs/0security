@@ -203,7 +203,7 @@ export async function applyBedrockEgress(
 export async function resetBedrockEgressForTests(): Promise<void> {
   const running = [...guards.values()];
   guards.clear();
-  listeners.clear();
+  for (const entry of running) entry.listeners.clear();
   reported.clear();
-  await Promise.all(running.map((guard) => guard.then((proxy) => proxy.stop(), () => undefined)));
+  await Promise.all(running.map((entry) => entry.proxy.then((proxy) => proxy.stop(), () => undefined)));
 }
