@@ -9,6 +9,7 @@ import {
   PostgresCollaborationRoomStore,
   PostgresCounterStore,
   PostgresCursorStore,
+  PostgresEngagementDocumentStore,
   PostgresFindingsAccessKeyStore,
   PostgresFindingsRecordStore,
   PostgresJobQueue,
@@ -41,6 +42,7 @@ import {
   type BlobStore,
   type CollaborationRoomStore,
   type CounterStore,
+  type EngagementDocumentStore,
   type FindingsAccessKeyStore,
   type FindingsRecordStore,
   type ReplicaLiveness,
@@ -118,6 +120,8 @@ export interface HaSessionStoreHandle {
   findingsAccess(workspaceId: string): FindingsAccessKeyStore;
   /** Collaboration rooms for one workspace. */
   collaboration(workspaceId: string): CollaborationRoomStore;
+  /** Shared reports ("engagements") for one canonical workspace. */
+  engagements(workspace: string): EngagementDocumentStore;
   /** Webhook secrets (GitHub and signed triggers). */
   webhookSecrets: WebhookSecretBackend;
   /** Sentinels, their files, triggers, activations and turns. */
@@ -156,6 +160,7 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   const audit: AuditLogStore = new PostgresAuditLogStore(opened.pool, AUDIT_CHAIN_KIT);
   const findingsAccess = (workspaceId: string): FindingsAccessKeyStore => new PostgresFindingsAccessKeyStore(opened.pool, workspaceId);
   const collaboration = (workspaceId: string): CollaborationRoomStore => new PostgresCollaborationRoomStore(opened.pool, workspaceId);
+  const engagements = (workspace: string): EngagementDocumentStore => new PostgresEngagementDocumentStore(opened.pool, workspace);
   const webhookSecrets: WebhookSecretBackend = new PostgresWebhookSecretBackend(opened.pool);
   // The engine's shared stores hold the logic; the enterprise side runs their SQL on the pool, one write lock per store.
   const sql = (lockKey: number): SharedSqlDatabase => new PostgresSharedSql(opened.pool, { lockKey });
@@ -168,7 +173,7 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   try { blobs = haBlobStore(env); } catch (error) { await opened.pool.end().catch(() => undefined); throw error; }
   const threads = new SharedThreadStore(sql(SHARED_STORE_LOCK_KEYS.threads), { nowSql: POSTGRES_NOW_MS_SQL, ...(blobs ? { blobs } : {}) });
   return {
-    store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, webhookSecrets,
+    store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, engagements, webhookSecrets,
     sentinels, workflows, workflowTriggers, webhookDeliveries, cursors: new PostgresCursorStore(opened.pool), threads,
     label: opened.label, migrated: opened.migrated,
   };

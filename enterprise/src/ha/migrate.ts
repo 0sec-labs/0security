@@ -303,6 +303,18 @@ export const MIGRATIONS: readonly Migration[] = [
     // replica cannot drop a member another replica added between its read and its write.
     sql: `ALTER TABLE zero_ha_collaboration ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;`,
   },
+  {
+    version: 14,
+    name: "shared reports",
+    // One report list per workspace, replaced whole by a compare-and-swap on the version. JSON text, not JSONB, as in
+    // the findings record: notes may hold characters JSONB refuses.
+    sql: `CREATE TABLE zero_ha_engagements (
+      workspace TEXT PRIMARY KEY,
+      engagements TEXT NOT NULL,
+      version BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */

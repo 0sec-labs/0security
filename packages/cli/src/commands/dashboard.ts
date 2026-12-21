@@ -405,7 +405,7 @@ export function registerDashboardCommand(program: Command): void {
         startupAssetCleanup = cleanupAssetDir;
         // Sentinel writes on this replica are announced to the others, so their Sentinel pages refresh.
         const sharedSentinels = haSessions && changes ? notifyingSentinelStore(haSessions.sentinels, changes) : undefined;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(threadReplicator ? { threads: threadReplicator } : {}), ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(threadReplicator ? { threads: threadReplicator } : {}), ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), ...(haSessions ? { stores: { sentinels: sharedSentinels ?? haSessions.sentinels, workflows: haSessions.workflows, engagements: haSessions.engagements } } : {}), ...(ha ? { lease: replicaLiveness(ha) } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners, sourceReviewRules });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;
@@ -550,7 +550,7 @@ export function registerDashboardCommand(program: Command): void {
               if (serviceAccountReply) { json(res, serviceAccountReply.status, serviceAccountReply.data); return; }
               if (await handleTeamPresenceStream(req, res, requestUrl, teamAuth, collaboration)) return;
               const teamReply = await handleTeamRequest(req, requestUrl, teamAuth, collaboration, consoleGateway, () => readJson(req), async (kind, id) => {
-                if (kind === "report") { engagements.get(id); return; }
+                if (kind === "report") { await engagements.get(id); return; }
                 const definition = await workflows.handle(`/api/console/workflow-definitions/${encodeURIComponent(id)}`, "GET", undefined, new URLSearchParams());
                 if (!definition || definition.status !== 200) throw new WebRequestError("Workflow was not found.", 404);
               }, () => readForm(req));
@@ -640,17 +640,17 @@ export function registerDashboardCommand(program: Command): void {
                   if (req.method !== "GET") throw new WebRequestError("Use GET to read an engagement report.", 405);
                   const format = requestUrl.searchParams.get("format") ?? "json";
                   if (format !== "json" && format !== "markdown") throw new WebRequestError("Use json or markdown for an engagement report.", 400);
-                  const report = engagements.report(id!);
+                  const report = await engagements.report(id!);
                   if (format === "json") { res.setHeader("Content-Disposition", `attachment; filename="engagement-${id}.json"`); json(res, 200, report); }
                   else { res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="engagement-${id}.md"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(engagementMarkdown(report)); }
-                } else if (req.method === "GET") json(res, 200, id ? { engagement: engagements.get(id) } : { engagements: engagements.list() });
+                } else if (req.method === "GET") json(res, 200, id ? { engagement: await engagements.get(id) } : { engagements: await engagements.list() });
                 else if (req.method === "POST" && !id) {
-                  const engagement = engagements.create(await readJson(req), engagementActor);
+                  const engagement = await engagements.create(await readJson(req), engagementActor);
                   collaboration?.notifyChanged("report", engagement.id);
                   json(res, 201, { engagement });
                 }
                 else if (req.method === "PATCH" && id) {
-                  const engagement = engagements.update(id, await readJson(req), engagementActor);
+                  const engagement = await engagements.update(id, await readJson(req), engagementActor);
                   collaboration?.notifyChanged("report", engagement.id);
                   json(res, 200, { engagement });
                 }

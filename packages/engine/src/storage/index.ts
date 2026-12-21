@@ -136,6 +136,10 @@ export {
   COLLABORATION_ROOM_LIMIT, COLLABORATION_STATE_MAX_BYTES,
   type CollaborationRoom, type CollaborationRoomKind, type CollaborationRoomSet, type CollaborationRoomStore,
 } from "./collaboration-store.js";
+export {
+  ENGAGEMENT_LIMIT, ENGAGEMENT_STATE_MAX_BYTES, EngagementStoreError, FileEngagementDocumentStore, MemoryEngagementDocumentStore,
+  type EngagementDocument, type EngagementDocumentStore,
+} from "./engagement-store.js";
 export { takePidLockFile } from "./stale-lock.js";
 export {
   AsyncWebhookSecretStore, FileWebhookSecretBackend, MemoryWebhookSecretBackend, WEBHOOK_ROTATION_GRACE_MS,
