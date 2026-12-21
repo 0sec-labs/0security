@@ -523,8 +523,10 @@ jobs:
         run: |
           set -euo pipefail
           docker rm -f zero-ha-postgres >/dev/null 2>&1 || true
+          # Test files run in parallel and each opens pools of its own; the default of 100 connections is too few.
           docker run -d --name zero-ha-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres \
-            postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+            postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea \
+            -c max_connections=500
           for _ in $(seq 1 60); do
             docker exec zero-ha-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && exit 0
             sleep 1
