@@ -66,6 +66,11 @@ export interface DesktopConsoleSession {
   skillAllowList?: string[];
   /** Original durable conversation, when this engine resumes saved work. */
   savedId?: string;
+  /**
+   * Server replicas with a shared database: the replica that runs this Thread, when it is live on another replica.
+   * Requests for it are forwarded there (or answered 421); the row carries only what the stored transcript says.
+   */
+  replica?: string;
   id: string;
   role: DesktopConsoleRole;
   autonomyMode: DesktopConsoleAutonomyMode;

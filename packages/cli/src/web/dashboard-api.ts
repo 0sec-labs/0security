@@ -198,7 +198,7 @@ export async function handleWebConsoleApiRequest(
       return true;
     }
     if (path === "sessions") {
-      if (method === "GET") json(res, 200, { sessions: gateway.list() }, { conditional: true });
+      if (method === "GET") json(res, 200, { sessions: await gateway.listAcrossReplicas() }, { conditional: true });
       else if (method === "POST") {
         const session = gateway.create(input);
         // With shared Threads, the lease is in the database before the reply, so any replica can find the owner.

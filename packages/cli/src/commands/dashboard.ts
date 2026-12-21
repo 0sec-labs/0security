@@ -319,7 +319,9 @@ export function registerDashboardCommand(program: Command): void {
             if (haSessions) {
               const onThreadError = (error: unknown) => console.error(chalk.dim(`  Shared Threads: ${error instanceof Error ? error.message : "error"}`));
               const replicaUrl = parseReplicaUrl(process.env.ZERO_HA_REPLICA_URL);
-              threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError });
+              // Thread lists on the other replicas refresh when a Thread here opens, saves, moves or closes.
+              const notifier = changes;
+              threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError, announce: threadId => notifier.notify("conversation", threadId) });
               threadRouter = new ThreadRouter({ replicator: threadReplicator, secret: await haSessions.threads.sharedSecret("thread-forward"), ...(replicaUrl ? { self: replicaUrl } : {}), onError: onThreadError });
               threadReplicator.start();
               console.log(chalk.gray(`  Shared Threads: replica ${ha.instanceId}, ${replicaUrl ? `forwarded to ${replicaUrl}` : "no ZERO_HA_REPLICA_URL, so requests for another replica's Thread get 421"}`));
