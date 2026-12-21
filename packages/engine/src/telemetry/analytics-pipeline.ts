@@ -430,7 +430,7 @@ function cappedInt(value: unknown, max: number): number | undefined {
 }
 
 /** Finite error labels a lifecycle `error_exit` may carry. */
-const FINITE_EXIT_CATEGORIES: ReadonlySet<string> = new Set([...FINITE_ERROR_CATEGORIES, "crash", "other"]);
+const FINITE_EXIT_CATEGORIES: ReadonlySet<string> = new Set([...FINITE_ERROR_CATEGORIES, "crash", "usage", "other"]);
 
 type CountMap = Record<string, number>;
 

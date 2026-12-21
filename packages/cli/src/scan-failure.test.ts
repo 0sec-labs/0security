@@ -68,6 +68,15 @@ describe("classifyFailure", () => {
     expect(classifyFailure("model gpt-x not found").cause).toBe("provider_invalid_request");
   });
 
+  it("never names OpenAI for an OpenAI-compatible provider, and names the provider's key variable", () => {
+    const compat = classifyFailure('OpenAI-compatible API error: 401: {"message":"Authentication Fails, Your api key: ****0000 is invalid"}');
+    expect(compat.cause).toBe("provider_auth");
+    expect(compat.message).not.toMatch(/OpenAI/);
+    const deepseek = classifyFailure("DeepSeek API error: 401: Authentication Fails");
+    expect(deepseek.message).toMatch(/^DeepSeek refused the API key or credentials \(HTTP 401\)/);
+    expect(deepseek.message).toMatch(/\(DEEPSEEK_API_KEY\)/);
+  });
+
   it("says what happened in plain words, without the engine's retry policy text", () => {
     const failure = classifyFailure("OpenAI API error: OpenAI transport failure [UND_ERR_SOCKET]: The connection closed. Request outcome may be unknown. Automatic replay is disabled");
     expect(failure.message).toBe("The model provider dropped the connection: OpenAI transport failure [UND_ERR_SOCKET]: The connection closed");

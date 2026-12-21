@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { normalizeFindingFilters, OPEN_STATUS, statusMatches } from "./findings-filter-values.js";
 import chalk from "chalk";
 import { executedPocLine, acceptanceExpiresWithin, describeAttackerImpact, compareFindingsBySeverity, effectiveTriageStatus } from "@0/engine/shared";
 import type { FindingTriageStatus, LayerVerdict } from "@0/engine/shared";
@@ -257,11 +258,8 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
   if (!Number.isSafeInteger(limit) || limit < 0 || limit > 5000) throw new Error("Finding limit must be an integer between 0 and 5000.");
   // Read the context before any database is opened: a bad file changes nothing.
   const context = await loadContextFor(opts);
-  const choice = (name: string, value: string | undefined, allowed: readonly string[]): void => { if (value !== undefined && !allowed.includes(value)) throw new Error(`Unknown ${name} "${value}". Use one of: ${allowed.join(", ")}.`); };
-  choice("severity", opts.severity, ["critical", "high", "medium", "low", "info"]);
-  choice("status", opts.status, ["discovered", "verified", "confirmed", "scored", "reported", "fixed", "fixed-pending-merge", "false-positive"]);
-  choice("triage", opts.triage, ["new", "accepted", "suppressed"]);
-  choice("scope", opts.scope, ["in", "out", "all"]);
+  // "High", "open", "informational": case is ignored and common words are read as what they mean; anything else exits 2.
+  opts = normalizeFindingFilters(opts);
   let expiringDays: number | undefined;
   if (opts.expiring !== undefined) {
     expiringDays = Number(opts.expiring);
@@ -275,9 +273,10 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
   }
   // The stored status of a lapsed acceptance is still "accepted", so "new" and "expiring" are decided here, on the effective status.
   const scopeWanted = (row: FindingRow): boolean => opts.scope === undefined || opts.scope === "all" || (opts.scope === "out") === (row.scope === "out-of-scope");
-  const wanted = (row: FindingRow): boolean => scopeWanted(row) && (!opts.rejected || findingRejection(row) !== undefined) && (!opts.triage || effectiveTriageStatus(row) === opts.triage) && (expiringDays === undefined || acceptanceExpiresWithin(row, expiringDays));
-  const filterLater = opts.rejected === true || opts.triage === "new" || expiringDays !== undefined || opts.scope === "in" || opts.scope === "out";
-  const filters = { scanId: opts.scan, severity: opts.severity, category: opts.category, status: opts.status, triageStatus: filterLater ? undefined : opts.triage };
+  const statusOpen = opts.status === OPEN_STATUS;
+  const wanted = (row: FindingRow): boolean => scopeWanted(row) && (!statusOpen || statusMatches(OPEN_STATUS, row.status)) && (!opts.rejected || findingRejection(row) !== undefined) && (!opts.triage || effectiveTriageStatus(row) === opts.triage) && (expiringDays === undefined || acceptanceExpiresWithin(row, expiringDays));
+  const filterLater = statusOpen || opts.rejected === true || opts.triage === "new" || expiringDays !== undefined || opts.scope === "in" || opts.scope === "out";
+  const filters = { scanId: opts.scan, severity: opts.severity, category: opts.category, status: statusOpen ? undefined : opts.status, triageStatus: filterLater ? undefined : opts.triage };
   const queryLimit = filterLater || context ? 5000 : limit;
   const rows: FindingRow[] = [];
   const groups: Array<{ fingerprint: string; latest: FindingRow; count: number; scans: number; similar?: number }> = [];
@@ -286,7 +285,7 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
     const merged = await new FindingsService({ sharedDbPath: resolveOsecDbPath(), listPaths: listOsecRunDatabasePaths }).list();
     const selected = merged.families.filter(({ latest }) =>
       (!opts.severity || latest.severity === opts.severity) && (!opts.category || latest.category === opts.category)
-      && (!opts.status || latest.status === opts.status) && wanted(latest as FindingRow)).slice(0, context ? undefined : limit);
+      && statusMatches(opts.status, latest.status) && wanted(latest as FindingRow)).slice(0, context ? undefined : limit);
     for (const family of selected) groups.push({ fingerprint: family.key, latest: family.latest as FindingRow, count: family.count, scans: family.scanCount });
   } else {
     for (const dbPath of dbPaths) {

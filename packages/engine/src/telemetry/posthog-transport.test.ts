@@ -467,8 +467,9 @@ describe("lifecycle events (PostHog only)", () => {
     analyticsPipeline.recordLifecycle({ event: "error_exit", error: new Error("something odd at victim.example") });
     analyticsPipeline.recordLifecycle({ event: "error_exit", category: "crash" });
     analyticsPipeline.recordLifecycle({ event: "error_exit", category: "free text category" });
+    analyticsPipeline.recordLifecycle({ event: "error_exit", category: "usage", error: new Error('Unknown status "open-ish" at victim.example') });
     await analyticsPipeline.flushNow();
-    expect(allEvents().map((e) => e.properties.error_category)).toEqual(["timeout", "other", "crash", "other"]);
+    expect(allEvents().map((e) => e.properties.error_category)).toEqual(["timeout", "other", "crash", "other", "usage"]);
     const body = posts.map((p) => p.body).join("");
     for (const planted of ["10.1.2.3", "alice", "hunter2", "victim.example", "free text"]) expect(body).not.toContain(planted);
   });

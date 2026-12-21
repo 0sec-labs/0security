@@ -37,3 +37,16 @@ export async function noModelAndNoConsole(options: ScanOptions, deps: ScanDeps):
   try { const client = await deps.open(options); try { await client.dispose(); } catch { /* a probe */ } return false; }
   catch (error) { return NO_CONSOLE.test(error instanceof Error ? error.message : String(error)); }
 }
+
+/**
+ * A person at a terminal is offered to connect a model now (see ../scan-connect-model.ts). True when one was connected
+ * and can be reached, so the scan goes on; a report read by a program (non-markdown format on stdout) is never held up.
+ */
+export async function connectedInline(options: ScanOptions, deps: ScanDeps): Promise<boolean> {
+  if (!deps.connectModel) return false;
+  const jsonToStdout = options.format !== "md" && options.format !== "markdown" && !options.output;
+  try {
+    if (!await deps.connectModel({ provider: options.provider, jsonToStdout })) return false;
+    return deps.modelUsable ? await deps.modelUsable(options) : true;
+  } catch { return false; }
+}

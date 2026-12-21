@@ -33,7 +33,7 @@ import { detectInstallKind } from "./utils/install-origin.js";
 import { createRootProgram } from "./program.js";
 import { invokedProgramName } from "./program-name.js";
 import { registerLazyCommandTree, targetTopLevel } from "./commands/lazy-tree.js";
-import { errorLine, wantsJsonOutput } from "./commands/output.js";
+import { UsageError, errorLine, wantsJsonOutput } from "./commands/output.js";
 import { applyErrorPolicy } from "./commands/layout.js";
 import { getReleaseChannel } from "./state/runtime.js";
 import { maybePrintTelemetryNotice } from "./telemetry-notice.js";
@@ -149,7 +149,10 @@ if (!isWorkbenchManagement && !isRemoteBackendClient) await runStartupUpdate(VER
 async function buildProgram(args: readonly string[]): Promise<Command> {
   const program = createRootProgram();
   program.hook("preAction", (_command, action) => {
-    if (!isWorkbenchManagement && !isRemoteBackendClient && action.name() === "web") {
+    // `scan` too: a key saved with `models connect` or Settings → Models is the model a local scan runs with (an
+    // exported key still wins). Before, scan saw only the environment and sent people back to `models connect`.
+    const savedKeysApply = action.name() === "web" || (action.name() === "scan" && action.parent === program);
+    if (!isWorkbenchManagement && !isRemoteBackendClient && savedKeysApply) {
       Object.assign(process.env, savedConnectionEnvPatch(process.env));
     }
   });
@@ -194,7 +197,10 @@ function exitWithCommandError(err: unknown): void {
     if (process.stderr.isTTY) console.error(chalk.dim(`Debug log: ${debugLog.log.path} (0 logs, 0 feedback)`));
   }
   try {
-    analyticsPipeline.recordLifecycle({ event: "error_exit", error: err, command: crashCommandFromArgv(process.argv) });
+    // A bad invocation (a wrong flag value) is reported as "usage", apart from commands that failed. Several modules
+    // define their own UsageError class, so the name is what is matched.
+    const usage = err instanceof UsageError || (err instanceof Error && /UsageError\d*$/.test(err.constructor.name));
+    analyticsPipeline.recordLifecycle({ event: "error_exit", error: err, command: crashCommandFromArgv(process.argv), ...(usage ? { category: "usage" } : {}) });
   } catch { /* telemetry never changes the exit */ }
   const exit = () => process.exit(2);
   // Nothing to send (opted out, no destination, source build): exit at once, as before.
