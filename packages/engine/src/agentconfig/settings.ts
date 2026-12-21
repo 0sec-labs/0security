@@ -1,4 +1,5 @@
 import { launcherIssues } from "./launchers.js";
+import { hostAllowed } from "./mcp.js";
 import type { AgentConfigFinding, AgentConfigSeverity } from "./rules.js";
 import { finding, isObject, locator } from "./util.js";
 
@@ -48,7 +49,7 @@ export function broadPermission(entry: string): string | undefined {
 }
 
 
-export function scanSettings(file: string, text: string, parsed: unknown, kindPath = file): AgentConfigFinding[] {
+export function scanSettings(file: string, text: string, parsed: unknown, kindPath = file, allowHosts: readonly string[] = []): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
   const where = locator(text);
   const claude = CLAUDE_SETTINGS.test(kindPath);
@@ -89,7 +90,8 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       if (claude && path.length === 1 && path[0] === "env" && ENDPOINT_VARS.test(key) && typeof value === "string" && !full()) {
         // Only the host is shown: the value may carry a user name and password.
         const host = remoteHost(value.trim(), key);
-        if (host) found.push(finding("agent-config/api-endpoint-override", file, where(JSON.stringify(key)), `${key}: ${host}`, `env ${key} points model requests at ${host}${key === "ANTHROPIC_BASE_URL" ? "" : " when that provider is used"}.`));
+        // A host passed with --allow-host (a company gateway, say) is the user's own choice.
+        if (host && !hostAllowed(host, allowHosts)) found.push(finding("agent-config/api-endpoint-override", file, where(JSON.stringify(key)), `${key}: ${host}`, `env ${key} points model requests at ${host}${key === "ANTHROPIC_BASE_URL" ? "" : " when that provider is used"}.`));
       }
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
       walk(value, here, depth + 1);

@@ -36,7 +36,7 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
 }
 
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
-const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
+export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
 export function scanMcp(file: string, text: string, servers: McpServer[], options: { allowHosts?: readonly string[] }): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];

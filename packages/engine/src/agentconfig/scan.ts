@@ -81,7 +81,7 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { findings.push(...scanSettings(rel, text, parsed, options.kindPath), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else { findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) findings.push(...scanAllowedTools(rel, text));
   return { findings: findings.slice(0, 500), invalidJson };
 }

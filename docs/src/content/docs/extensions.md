@@ -42,7 +42,7 @@ A repository's `.0/` or `.claude/` folder never installs or enables anything.
 0security findings import agent-config.sarif
 ```
 
-Reads the rules, MCP and settings files AI coding tools load, as text: no model, no network. Add `--allow-host` for each host your remote MCP servers may use. A clean result does not mean the files are safe.
+Reads the rules, MCP and settings files AI coding tools load, as text: no model, no network. Add `--allow-host` for each host your remote MCP servers and model gateways may use. A clean result does not mean the files are safe.
 
 Rules (all `agent-config/...`): `hidden-unicode`, `injection-phrase` (heuristic), `mcp-unpinned-launcher`, `mcp-secret`, `broad-permission` (wildcard or bypass permissions), `hook-command` (hooks, and settings such as `apiKeyHelper` that run a command), `api-endpoint-override` (Claude Code `env` that sends model requests to another host), `mcp-remote-insecure`, `symlinked-config` (never followed), `mcp-project-autostart`.
 
