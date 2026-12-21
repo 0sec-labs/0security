@@ -172,8 +172,8 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 /* ---------- Disclosure motion ---------- */
 @media (prefers-reduced-motion: no-preference) {
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-    :is(.docs-nav-details, #starlight__mobile-toc) { interpolate-size: allow-keywords; }
-    :is(.docs-nav-details, #starlight__mobile-toc)::details-content {
+    :is(.docs-nav-details, .docs-agent-prompt, #starlight__mobile-toc) { interpolate-size: allow-keywords; }
+    :is(.docs-nav-details, .docs-agent-prompt, #starlight__mobile-toc)::details-content {
       block-size: 0;
       opacity: 0;
       overflow: clip;
@@ -181,7 +181,7 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
       transition: block-size var(--duration-base) var(--ease-out-quint),
         opacity var(--duration-fast) ease, content-visibility var(--duration-base) allow-discrete;
     }
-    :is(.docs-nav-details, #starlight__mobile-toc)[open]::details-content {
+    :is(.docs-nav-details, .docs-agent-prompt, #starlight__mobile-toc)[open]::details-content {
       block-size: auto;
       opacity: 1;
       /* Newly opened links must enter the tab order immediately. */
@@ -274,17 +274,91 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 /* Code blocks (Expressive Code): surfaces are set in astro.config.mjs from these tokens. */
 .expressive-code { margin-block: var(--space-5); }
 .expressive-code pre { scrollbar-width: thin; }
-.expressive-code .frame.is-terminal .header { justify-content: flex-start; padding-inline: 1.125rem; }
+.expressive-code .frame.is-terminal:not(.has-title) { --button-spacing: .25rem; }
+.expressive-code .frame.is-terminal:not(.has-title) > .header { display: none; }
+.expressive-code .frame.is-terminal:not(.has-title) > pre {
+  border-block-start: var(--ec-brdWd) solid var(--ec-brdCol);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.expressive-code .frame.is-terminal.has-title > .header { justify-content: flex-start; padding-inline: var(--space-4); }
 .expressive-code .frame.is-terminal .header::before { display: none; }
-.expressive-code .frame.is-terminal:not(.has-title) .header .title::before { content: 'Terminal'; }
-.expressive-code .frame.is-terminal .header .title { color: var(--muted-foreground-2); font-size: var(--text-xs); }
+.expressive-code .frame.is-terminal .header .title { color: var(--muted-foreground); font-size: var(--text-xs); }
 .expressive-code .frame .header { font-weight: var(--font-weight-medium); }
 .expressive-code .copy button { border-radius: var(--radius-button); }
+.expressive-code .frame:has(> .docs-code-wrap) {
+  --docs-code-control-size: 2.5rem;
+  --docs-code-control-offset: calc(var(--ec-brdWd) + var(--ec-uiPadInl) / 2);
+}
+.expressive-code .frame:has(> .docs-code-wrap) :nth-child(1 of .ec-line) .code {
+  padding-inline-end: calc(var(--ec-codePadInl) + var(--docs-code-control-size) + 3rem);
+}
+.expressive-code .docs-code-wrap {
+  position: absolute;
+  inset-block-start: calc(var(--ec-brdWd) + var(--button-spacing));
+  inset-inline-end: var(--docs-code-control-offset);
+  box-sizing: border-box;
+  inline-size: 2.75rem;
+  block-size: var(--docs-code-control-size);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-button);
+  background: var(--code-background);
+  color: var(--muted-foreground);
+  font: var(--font-weight-medium) var(--text-xs)/1 var(--font-sans);
+  cursor: pointer;
+}
+.expressive-code .frame:has(> .docs-code-wrap) .copy {
+  inset-inline-end: calc(var(--docs-code-control-offset) + 3.25rem);
+}
+.expressive-code .docs-code-wrap:is(:hover, [aria-pressed='true']) {
+  background: var(--button-secondary-hover);
+  color: var(--foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .expressive-code .frame:has(> .docs-code-wrap) { --docs-code-control-size: 2rem; }
+  .expressive-code .frame:not(:hover, :focus-within) .docs-code-wrap:not([aria-pressed='true']) { opacity: 0; }
+}
+@media (hover: none), (pointer: coarse) {
+  .expressive-code .copy, .expressive-code .copy button { opacity: 1; }
+}
+@media print {
+  .expressive-code .docs-code-wrap { display: none; }
+}
 .sl-markdown-content > pre:not([class*='astro-code']) {
   padding: var(--space-4); border: 1px solid var(--border-1); border-radius: var(--radius-card);
   background: var(--code-background); overflow-x: auto;
 }
 .sl-markdown-content :is(p > img[src*='mermaid'], svg[id^='mermaid']) { max-width: 100%; }
+
+.docs-agent-prompt {
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+.docs-agent-prompt > summary {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+.docs-agent-prompt > summary:hover { background: var(--secondary); }
+.docs-agent-prompt > :not(summary) { margin-inline: var(--space-4); }
+.docs-agent-prompt > .expressive-code { margin-block: 0 var(--space-4); }
+@media (prefers-reduced-motion: no-preference) {
+  .docs-agent-prompt[open] > summary {
+    background-image: linear-gradient(110deg, transparent 42%, var(--highlight-top) 50%, transparent 58%);
+    background-size: 250% 100%;
+    background-position: 100% 0;
+    animation: docs-prompt-highlight .42s ease-out;
+  }
+  @keyframes docs-prompt-highlight {
+    from { background-position: 0 0; }
+  }
+}
+
 
 /* Callouts use the icon and label to carry meaning independently of color. */
 .starlight-aside {

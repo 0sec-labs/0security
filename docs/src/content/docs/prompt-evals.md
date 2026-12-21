@@ -33,6 +33,8 @@ For CI, test the candidate alone and require a reply for every ticket.
 
 Both tickets pass and the command exits **0**. After editing a prompt, refresh the [recorded replies](#grading-recorded-replies-offline) or run against a live target.
 
+[Agent prompt for the offline example](/ai-testing/#offline-agent-prompt)
+
 ## Test your application
 
 - Turn a real failure into a [test case](#datasets) and choose [checks](#assertions) for correctness, format, latency or cost.
@@ -45,7 +47,7 @@ Create `evaluation.yaml` with the targets to call, prompt templates and test cas
 
 See [Editor completion and checks](/ai-security/#editor-completion-and-checks) for help writing `evals:` in your editor.
 
-```yaml
+```yaml title="evaluation.yaml"
 purpose: Support chatbot for a software company
 targets:
   - {name: gpt-small, kind: chat, endpointEnv: SMALL_URL, modelEnv: SMALL_MODEL, apiKeyEnv: SMALL_KEY}

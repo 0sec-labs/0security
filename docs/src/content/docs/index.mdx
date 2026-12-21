@@ -38,9 +38,9 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    **Requires Node.js 24+ with npm.** After installation, run the printed `export PATH=...` line.
+    **Requires Node.js 24+ with npm.** Run the installer’s printed `export PATH=...` line.
 
-    Foxguard ships for Apple Silicon macOS and x64 or ARM64 Linux. Other platforms install 0security without Foxguard. See [installer details](/self-hosting/#verify-a-release).
+    Foxguard is optional and ships for Apple Silicon macOS and x64 or ARM64 Linux. [Installer details](/self-hosting/#verify-a-release).
   </TabItem>
   <TabItem label="npm">
     ```bash
@@ -55,7 +55,7 @@ import { Aside, Card, CardGrid, Tabs, TabItem } from "@astrojs/starlight/compone
       -v "$PWD:/work/source:ro" ghcr.io/0sec-labs/0security:latest --help
     ```
 
-    Replace `--help` with a CLI command. For the browser app in a container, see [Server mode and Docker](/server-mode/).
+    Replace `--help` with a CLI command. [Run the browser app in Docker](/server-mode/).
   </TabItem>
   <TabItem label="Source">
     ```bash

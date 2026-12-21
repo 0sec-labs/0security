@@ -34,6 +34,22 @@ Use a checkout of the [repository](https://github.com/0sec-labs/0security). The 
 
 Use the candidate-only command in CI and refresh recordings after application changes.
 
+<details class="docs-agent-prompt" id="offline-agent-prompt">
+<summary>Agent prompt for the offline example</summary>
+
+```text wrap
+Use the existing 0security checkout and installed CLI to run the offline support-routing example.
+Follow the two commands in https://docs.0.security/ai-testing/#run-a-test-offline.
+
+Report both exit codes, the pass counts, and which reply differs. The candidate should pass
+both replies. The comparison should pass 3 of 4 and exit 1.
+
+Use only the supplied recorded replies. Do not install software, use credentials, call a live
+model, or edit files. If the checkout or the 0 test command is missing, tell me what is missing.
+```
+
+</details>
+
 ## Try Auto-improve on live replies
 
 The [live example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live) uses a separate suite with 36 synthetic tickets. Start an OpenAI-compatible endpoint using the instructions in that example. From the offline example directory, run the following.
