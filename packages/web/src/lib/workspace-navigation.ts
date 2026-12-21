@@ -16,7 +16,7 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/redteam/proofs", label: "Proofs", icon: FlaskConical },
   { to: "/redteam/models", label: "Model scans", icon: ScanLine },
   { to: "/redteam/setup", label: "Red teaming", icon: ShieldCheck },
-  { to: "/reports", label: "AppSec reports", icon: FileText },
+  { to: "/reports", label: "Code Security reports", icon: FileText },
   { to: "/redteam/reports", label: "AI reports", icon: FileText },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },

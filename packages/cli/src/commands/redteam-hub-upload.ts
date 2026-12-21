@@ -101,8 +101,7 @@ export async function uploadRedteamResults(results: RedteamResults, runId: strin
       return false;
     }
     const raw = await response.text().catch(() => "");
-    let parsed: Record<string, unknown> = {};
-    try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { /* not JSON */ }
+    const parsed = parseJsonObject(raw);
     if (id) {
       const receipt = receiptSchema.safeParse(parsed);
       if (response.status !== 200 || !receipt.success || receipt.data.workspaceId !== id || receipt.data.stored + receipt.data.duplicates !== body.events.length) {
@@ -124,6 +123,14 @@ export async function uploadRedteamResults(results: RedteamResults, runId: strin
 
 // eslint-disable-next-line no-control-regex
 const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 200);
+function parseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Sends the signed DSSE envelope of a red-team report folder (`redteam compliance --sign`, evidence.dsse.json) to the hub with the run id the
@@ -145,14 +152,13 @@ export async function countersignRedteamEvidence(envelopeText: string, runId: st
     return undefined;
   }
   const raw = await response.text().catch(() => "");
-  let parsed: Record<string, unknown> = {};
-  try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { /* not JSON */ }
+  const parsed = parseJsonObject(raw);
   if (!response.ok) {
     deps.err(`countersign: the hub refused (${response.status}): ${clean(typeof parsed.error === "string" ? parsed.error : `HTTP ${response.status}`)}`);
     return undefined;
   }
   const bundle = parsed.bundle as { payload?: unknown; signatures?: unknown; timestamp?: unknown } | undefined;
-  if (!bundle || typeof bundle.payload !== "string" || !Array.isArray(bundle.signatures) || typeof bundle.timestamp !== "object") {
+  if (!bundle || typeof bundle.payload !== "string" || !Array.isArray(bundle.signatures) || bundle.timestamp === null || typeof bundle.timestamp !== "object" || Array.isArray(bundle.timestamp)) {
     deps.err("countersign: the hub answered without a countersigned envelope.");
     return undefined;
   }

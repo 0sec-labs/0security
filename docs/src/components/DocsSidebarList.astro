@@ -2,12 +2,16 @@
 // Honor collapsed groups at every depth and reveal the current page.
 import { Badge, Icon } from '@astrojs/starlight/components';
 import SidebarRestorePoint from '@astrojs/starlight/components/SidebarRestorePoint.astro';
-import { isExternal as external, type SidebarEntry } from './sections';
+import { hasCurrent, isExternal as external, type SidebarEntry } from './sections';
 
 interface Props { entries: SidebarEntry[]; depth?: number }
 const { entries, depth = 0 } = Astro.props;
-const hasCurrent = (entry: SidebarEntry): boolean =>
-  entry.type === 'link' ? entry.isCurrent : entry.entries.some(hasCurrent);
+const onQuickstart = Astro.locals.starlightRoute.entry.id === '';
+const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-format'>> = {
+  Guides: 'open-book',
+  'Set up': 'setting',
+  Reference: 'list-format',
+};
 ---
 
 <ul class:list={['docs-nav-list', { 'docs-nav-list--root': depth === 0 }]}>
@@ -27,11 +31,14 @@ const hasCurrent = (entry: SidebarEntry): boolean =>
         </a>
       ) : depth === 0 && !entry.collapsed ? (
         <div class="docs-nav-group">
-          <p class="docs-nav-heading">{entry.label}</p>
+          <p class="docs-nav-heading">
+            {sectionIcons[entry.label] && <Icon name={sectionIcons[entry.label]!} size="0.875rem" />}
+            {entry.label}
+          </p>
           <Astro.self entries={entry.entries} depth={depth + 1} />
         </div>
       ) : (
-        <details class="docs-nav-details" open={hasCurrent(entry) || !entry.collapsed}>
+        <details class="docs-nav-details" open={hasCurrent(entry) || !entry.collapsed || (onQuickstart && entry.label === 'AI Testing')}>
           <summary class="docs-nav-link">
             <span>{entry.label}</span>
             <Icon name="right-caret" class="docs-nav-caret" size="1rem" />
@@ -43,3 +50,7 @@ const hasCurrent = (entry: SidebarEntry): boolean =>
     </li>
   ))}
 </ul>
+
+<style>
+  .docs-nav-heading { display: flex; align-items: center; gap: var(--space-2); }
+</style>

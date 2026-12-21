@@ -22,7 +22,7 @@ const { chromium } = createRequire(join(root, 'packages/engine/package.json'))('
 // Every user-facing route in packages/web/src/pages/operations-app.tsx that does
 // not need an id. Keep in sync when routes are added.
 const WORKSPACES = {
-  AppSec: ['/', '/chats', '/findings', '/supply-chain', '/cryptography', '/reports', '/runs', '/sentinels'],
+  'Code Security': ['/', '/chats', '/findings', '/supply-chain', '/cryptography', '/reports', '/runs', '/sentinels'],
   'AI Testing': ['/redteam', '/redteam/datasets', '/redteam/reports', '/redteam/prompts', '/redteam/traces', '/prompts', '/optimization'],
   'AI Security': ['/redteam/security', '/redteam/models', '/redteam/setup'],
 };

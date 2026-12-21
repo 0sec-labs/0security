@@ -441,10 +441,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "warning",
               },
               "fullDescription": {
-                "text": "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx or docker run downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
+                "text": "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx, docker run, dnx or go run package@version downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
               },
               "help": {
-                "text": "Pin an exact version (package@1.2.3 or package==1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/nrwl/nx/security/advisories/GHSA-cxm3-wv7p-598c https://cwe.mitre.org/data/definitions/494.html",
+                "text": "Pin an exact version (package@1.2.3, package==1.2.3 or module@v1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/nrwl/nx/security/advisories/GHSA-cxm3-wv7p-598c https://cwe.mitre.org/data/definitions/494.html",
               },
               "helpUri": "https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395",
               "id": "agent-config/mcp-unpinned-launcher",
@@ -535,10 +535,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "note",
               },
               "fullDescription": {
-                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
               },
               "help": {
-                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks",
+                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks https://code.claude.com/docs/en/settings-reference",
               },
               "helpUri": "https://code.claude.com/docs/en/hooks",
               "id": "agent-config/hook-command",
@@ -548,6 +548,7 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "references": [
                   "https://code.claude.com/docs/en/hooks",
                   "https://cursor.com/docs/hooks",
+                  "https://code.claude.com/docs/en/settings-reference",
                 ],
                 "tags": [
                   "security",
@@ -645,6 +646,36 @@ exports[`output > matches the SARIF snapshot 1`] = `
               },
               "shortDescription": {
                 "text": "Agent file or folder that is a symbolic link",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "fullDescription": {
+                "text": "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose the host that model requests are sent to (each provider variant when that provider is in use), so that host receives your prompts and code with the requests. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL made Claude Code send requests before the trust prompt, which could leak data including API keys. Only Claude Code settings files are checked, and a local address, such as localhost, or ANTHROPIC_BASE_URL set to api.anthropic.com is not reported.",
+              },
+              "help": {
+                "text": "Remove the variable from the project settings file. If your team uses a gateway, set it in managed settings, which a project settings file cannot override, or in your own environment. Sources: https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7 https://code.claude.com/docs/en/env-vars https://code.claude.com/docs/en/settings-reference",
+              },
+              "helpUri": "https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7",
+              "id": "agent-config/api-endpoint-override",
+              "name": "SettingsThatSendModelAPITrafficToAnotherHost",
+              "properties": {
+                "heuristic": false,
+                "references": [
+                  "https://github.com/anthropics/claude-code/security/advisories/GHSA-jh7p-qr78-84p7",
+                  "https://code.claude.com/docs/en/env-vars",
+                  "https://code.claude.com/docs/en/settings-reference",
+                ],
+                "tags": [
+                  "security",
+                  "agent-config",
+                  "external/cwe/cwe-522",
+                ],
+              },
+              "shortDescription": {
+                "text": "Settings that send model API traffic to another host",
               },
             },
           ],

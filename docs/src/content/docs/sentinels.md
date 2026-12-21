@@ -3,11 +3,11 @@ title: Automations
 description: Set up a profile, schedule recurring checks and review pull requests automatically.
 ---
 
-Open **AppSec → Automations** to manage recurring work. A profile defines where the work runs, which model and skills it uses, and the conversation it keeps. The CLI calls this profile a Sentinel. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`. The engine must be running for triggers to fire.
+Open **Code Security → Automations** to manage recurring work. A profile defines where the work runs, which model and skills it uses, and the conversation it keeps. The CLI calls this profile a Sentinel. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`. The engine must be running for triggers to fire.
 
 ## Create a Sentinel
 
-1. Run `0security` and open **AppSec → Automations**.
+1. Run `0security` and open **Code Security → Automations**.
 2. Select **Create profile**. If you already have profiles, choose **New profile** under **Profile settings**.
 3. Name the profile, check the folder, computer and model, then select **Create profile**.
 
@@ -80,7 +80,7 @@ Because the pull request is untrusted and the run has shell access:
 
 Optional. With `0security --server-mode` behind public HTTPS ([Server mode](/server-mode/)), a webhook makes triggers react right after a push; a delivery only asks the trigger to poll now.
 
-1. Open **AppSec → Automations**, choose **Set up webhook** and copy the secret (shown once).
+1. Open **Code Security → Automations**, choose **Set up webhook** and copy the secret (shown once).
 2. On GitHub, add a webhook with the card's payload URL, content type `application/json`, that secret and the **Pull requests** event. For release and check triggers also add **Releases**, **Pushes** and **Check runs** or **Check suites**.
 
 A delivery matches the trigger's own settings, never the payload; bodies over 1 MB are refused. Rotate the secret (the old one works 5 minutes):
