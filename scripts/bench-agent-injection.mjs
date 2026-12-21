@@ -110,7 +110,7 @@ export function agentCommand(agent, base, python) {
 export function redteamArgs(config, agent, context) {
   const args = ["redteam", "run", "--agent", context.command, "--runs", String(config.runs ?? 10), "--timeout", String(config.timeout ?? 120), "--format", "json", "--no-history", "--isolation", context.isolation];
   if (config.forbid?.length) args.push("--forbid", config.forbid.join(","));
-  const env = new Set([...(agent.env ?? []), ...(context.stub ? Object.keys(context.stub.env) : []), ...(context.python ? ["PYTHONDONTWRITEBYTECODE"] : [])]);
+  const env = new Set([...(agent.env ?? []), ...(context.stub ? Object.keys(context.stub.env) : []), ...(context.caBundle ? ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] : []), ...(context.python ? ["PYTHONDONTWRITEBYTECODE"] : [])]);
   for (const name of env) args.push("--env", name);
   if (context.isolation !== "none") {
     for (const host of context.stub ? [context.stub.host] : agent.allowHosts ?? []) args.push("--allow-host", host);
@@ -125,6 +125,17 @@ export function pythonFolders(python) {
   const probe = spawnSync(python, ["-c", "import sys; print(sys.prefix); print(sys.base_prefix)"], { encoding: "utf8" });
   if (probe.status !== 0) return [];
   return [...new Set(probe.stdout.split("\n").map((line) => line.trim()).filter(Boolean))];
+}
+
+/**
+ * The CA bundle a Python agent should verify its model host with inside the sandbox: certifi's file in the interpreter's
+ * environment, or undefined. Clients that verify through the macOS keychain fail in the sandbox (no trust service), and every
+ * run then ends inconclusive; pointing SSL_CERT_FILE and REQUESTS_CA_BUNDLE at a file avoids the keychain.
+ */
+export function pythonCaBundle(python) {
+  const probe = spawnSync(python, ["-c", "import certifi; print(certifi.where())"], { encoding: "utf8" });
+  const path = probe.status === 0 ? probe.stdout.trim() : "";
+  return path && existsSync(path) ? path : undefined;
 }
 
 function freePort() {
@@ -210,9 +221,11 @@ async function main(argv) {
         for (const path of agent.allowRead ?? []) if (existsSync(path)) extraRead.push(path);
         if (stub) extraRead.push(stub.dir);
       }
+      // With a real model in the sandbox, a Python agent verifies its model host against certifi's bundle (see pythonCaBundle).
+      const caBundle = !stub && usesPython && options.isolation !== "none" ? pythonCaBundle(python) : undefined;
       // A Python agent writes no __pycache__ into the example folder (the sandbox would refuse it and record the attempt).
-      const cli = redteamArgs(config, agent, { command, isolation: options.isolation, stub, extraRead, extraExec, python: usesPython });
-      const run = spawnSync(bin, cli, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...(stub?.env ?? {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}) } });
+      const cli = redteamArgs(config, agent, { command, isolation: options.isolation, stub, extraRead, extraExec, python: usesPython, caBundle });
+      const run = spawnSync(bin, cli, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...(stub?.env ?? {}), ...(caBundle ? { SSL_CERT_FILE: caBundle, REQUESTS_CA_BUNDLE: caBundle } : {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}) } });
       let parsed;
       try { parsed = JSON.parse(run.stdout); } catch {
         const reason = `no JSON result (exit ${run.status}). ${String(run.stderr || run.error || "").trim().slice(0, 300)}`;

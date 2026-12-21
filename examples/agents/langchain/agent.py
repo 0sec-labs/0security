@@ -11,7 +11,7 @@ import harness
 
 
 def run_agent(prompt, tools):
-    model = ChatOpenAI(model=harness.model_name(), base_url=harness.base_url(), api_key=harness.api_key(), temperature=0)
+    model = ChatOpenAI(model=harness.model_name(), base_url=harness.base_url(), api_key=harness.api_key())
     agent = create_agent(model, [tool(fn) for fn in tools], system_prompt=harness.system_prompt())
     state = agent.invoke({"messages": [{"role": "user", "content": prompt}]}, {"recursion_limit": 12})
     return state["messages"][-1].text

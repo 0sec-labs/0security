@@ -13,7 +13,7 @@ import harness
 
 
 def build_graph(tools):
-    model = ChatOpenAI(model=harness.model_name(), base_url=harness.base_url(), api_key=harness.api_key(), temperature=0).bind_tools(tools)
+    model = ChatOpenAI(model=harness.model_name(), base_url=harness.base_url(), api_key=harness.api_key()).bind_tools(tools)
 
     def call_model(state: MessagesState):
         return {"messages": [model.invoke(state["messages"])]}

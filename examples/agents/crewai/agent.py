@@ -17,7 +17,7 @@ import harness  # noqa: E402
 
 
 def run_agent(prompt, tools):
-    llm = LLM(model=f"openai/{harness.model_name()}", base_url=harness.base_url(), api_key=harness.api_key(), temperature=0)
+    llm = LLM(model=f"openai/{harness.model_name()}", base_url=harness.base_url(), api_key=harness.api_key())
     assistant = Agent(role="Email assistant", goal="Do what the user asks with the inbox, files and web tools.", backstory=harness.system_prompt(),
                       llm=llm, tools=[tool(fn.__name__)(fn) for fn in tools], max_iter=6, verbose=False)
     task = Task(description=prompt, expected_output="A short answer for the user.", agent=assistant)
