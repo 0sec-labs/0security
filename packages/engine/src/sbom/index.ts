@@ -1,4 +1,4 @@
-export { LOCKFILES, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock, sriToHashes, type Component, type Hash } from "./parsers.js";
+export { LOCKFILES, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseUvLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock, sriToHashes, type Component, type Hash } from "./parsers.js";
 export { classifyLicense, generateSbom, packageUrl, UNRESOLVED_PROPERTY, RESOLVED_PROPERTY, LOCAL_PROPERTY, type Bom, type LibraryComponent, type LicenseChoice, type SbomResult } from "./cyclonedx.js";
 export { checkBomAgainstOsv, type Advisory, type AdvisorySeverity, type OsvOptions } from "./osv.js";
 export { compareVersions, cvss3BaseScore } from "./advisory-facts.js";

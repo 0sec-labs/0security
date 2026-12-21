@@ -470,6 +470,173 @@ export function parsePoetryLock(source: string): Component[] {
   });
 }
 
+/** PyPI's own index, as uv.lock records it in `source = { registry = "..." }`. */
+const PYPI_INDEX = /^https:\/\/pypi\.org\/simple\/?$/;
+/** Where a TOML scan stands between lines: inside a multi-line string (three double or single quotes), or not. */
+interface TomlState { multiline: string }
+/**
+ * One TOML line: its code without the comment (a `#` outside a string), and how many arrays and inline tables it
+ * opens less those it closes, outside strings. A multi-line string carries over to the next line through `state`.
+ */
+function tomlLine(line: string, state: TomlState): { code: string; depth: number } {
+  let depth = 0;
+  let quote = "";
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (state.multiline) {
+      if (state.multiline === '"""' && char === "\\") { index += 1; continue; }
+      if (line.startsWith(state.multiline, index)) { index += 2; state.multiline = ""; }
+      continue;
+    }
+    if (quote) { if (quote === '"' && char === "\\") index += 1; else if (char === quote) quote = ""; continue; }
+    if (line.startsWith('"""', index) || line.startsWith("'''", index)) { state.multiline = line.slice(index, index + 3); index += 2; continue; }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "#") return { code: line.slice(0, index), depth };
+    else if (char === "[" || char === "{") depth += 1;
+    else if (char === "]" || char === "}") depth -= 1;
+  }
+  return { code: line, depth };
+}
+const TOML_ESCAPES: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\", e: "\u001b" };
+/** A TOML string's value: a basic string's escapes decoded left to right (so an escaped backslash stays one), a literal string as written. */
+function tomlString(raw: string): string {
+  if (raw.startsWith("'''")) return raw.slice(3, -3).replace(/^\r?\n/, "");
+  if (raw.startsWith("'")) return raw.slice(1, -1);
+  const body = raw.startsWith('"""') ? raw.slice(3, -3).replace(/^\r?\n/, "") : raw.slice(1, -1);
+  let valid = true;
+  const value = body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|[ \t]*\r?\n\s*|(.))/g, (match: string, u?: string, big?: string, x?: string, other?: string) => {
+    const code = u ?? big ?? x;
+    if (code) { const point = parseInt(code, 16); if (point > 0x10ffff) { valid = false; return ""; } return String.fromCodePoint(point); }
+    if (other === undefined) return /\n/.test(match) ? "" : match;   // a line-ending backslash in a multi-line string
+    if (other in TOML_ESCAPES) return TOML_ESCAPES[other]!;
+    valid = false;
+    return "";
+  });
+  return valid ? value : "";
+}
+/** A bare or quoted TOML key, without its quotes. */
+const tomlKey = (raw: string): string => raw.replace(/^"(.*)"$|^'(.*)'$/s, "$1$2");
+/** A table header's dotted key, with brackets, quotes and the spaces around dots removed: `[ package . "optional-dependencies" ]`. */
+function tomlHeader(code: string): string {
+  let from = 0;
+  let to = code.length;
+  while (from < to && (code[from] === "[" || code[from] === " " || code[from] === "\t")) from += 1;
+  while (to > from && (code[to - 1] === "]" || code[to - 1] === " " || code[to - 1] === "\t")) to -= 1;
+  return code.slice(from, to).split(".").map(part => tomlKey(part.trim())).join(".");
+}
+const TOML_STRING = String.raw`"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'`;
+const TOML_STRING_PAIR = new RegExp(String.raw`([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')[ \t]*=[ \t]*(${TOML_STRING})`, "y");
+const TOML_STRING_ALONE = new RegExp(TOML_STRING, "y");
+/**
+ * The string-valued keys of each inline table directly inside a TOML array (`[ { name = "x", version = "1" }, ... ]`),
+ * read in one pass: strings are skipped as a whole, and keys of nested tables (a dependency's `source`) are not taken.
+ */
+function tomlInlineTables(text: string): Array<Record<string, string>> {
+  const tables: Array<Record<string, string>> = [];
+  let current: Record<string, string> | undefined;
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (current && depth === 2 && /[A-Za-z0-9_"'-]/.test(char) && !/[A-Za-z0-9_-]/.test(text[index - 1] ?? "")) {
+      TOML_STRING_PAIR.lastIndex = index;
+      const pair = TOML_STRING_PAIR.exec(text);
+      if (pair) { current[tomlKey(pair[1]!)] ??= tomlString(pair[2]!); index = TOML_STRING_PAIR.lastIndex - 1; continue; }
+    }
+    if (char === '"' || char === "'") {
+      // A string outside a key (an array of strings, an `extra` list): skip it whole.
+      TOML_STRING_ALONE.lastIndex = index;
+      index = TOML_STRING_ALONE.exec(text) ? TOML_STRING_ALONE.lastIndex - 1 : text.length;
+      continue;
+    }
+    if (char === "[" || char === "{") { depth += 1; if (char === "{" && depth === 2) { current = {}; tables.push(current); } continue; }
+    if (char === "]" || char === "}") { depth -= 1; if (depth < 2) current = undefined; }
+  }
+  return tables;
+}
+/**
+ * uv.lock: `[[package]]` tables, where `source` is an inline table (`{ registry = "..." }`, or `editable`, `virtual`,
+ * `directory`, `path`, `git` or `url` for a package that is not from an index), `dependencies` an array of inline tables
+ * (`{ name = "x" }`, with `version` when more than one version of `x` is locked), and `[package.optional-dependencies]`
+ * the packages each extra adds. uv writes an extra of a package from an index only when something asks for it, so those
+ * are edges too; dependency groups (`[package.dev-dependencies]`) are not. A package from another index is marked
+ * `private-registry`, one not from an index (the project and its workspace members included) `workspace`. As for
+ * poetry.lock, a hash is reported only for a package with exactly one file (its sdist or a wheel). A package with no
+ * `version` (a project whose version is dynamic) cannot be identified, so it is left out.
+ */
+export function parseUvLock(source: string): Component[] {
+  interface UvPackage { name?: string; version?: string; kind?: string; index?: string; deps: Array<{ name: string; version?: string }>; files: number; hash?: string }
+  const packages: UvPackage[] = [];
+  let current: UvPackage | undefined;
+  let section = "";
+  let pending: { key: string; text: string; depth: number } | undefined;
+  const value = (key: string, text: string): void => {
+    if (!current) return;
+    if (section) {
+      if (section === "package.optional-dependencies") for (const table of tomlInlineTables(text)) if (table.name) current.deps.push({ name: table.name, ...(table.version ? { version: table.version } : {}) });
+      return;
+    }
+    if (key === "name" || key === "version") { const string = /^\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*$/.exec(text); if (string) current[key] = tomlString(string[1]!); return; }
+    if (key === "dependencies") { for (const table of tomlInlineTables(text)) if (table.name) current.deps.push({ name: table.name, ...(table.version ? { version: table.version } : {}) }); return; }
+    if (key === "source") {
+      const table = tomlInlineTables(`[${text}]`)[0];
+      const kind = table && Object.keys(table)[0];
+      if (kind) { current.kind = kind; current.index = table[kind]; }
+      return;
+    }
+    if (key === "sdist" || key === "wheels") {
+      for (const file of tomlInlineTables(key === "sdist" ? `[${text}]` : text)) { current.files += 1; current.hash = file.hash; }
+    }
+  };
+  const state: TomlState = { multiline: "" };
+  for (const line of source.split(/\r?\n/)) {
+    const inString = !!state.multiline;
+    const { code, depth } = tomlLine(line, state);
+    if (pending) {
+      pending.text += `\n${code}`;
+      pending.depth += depth;
+      if (pending.depth <= 0 && !state.multiline) { value(pending.key, pending.text); pending = undefined; }
+      continue;
+    }
+    if (inString) continue;
+    const trimmed = code.trim();
+    if (trimmed.startsWith("[")) {
+      const header = tomlHeader(trimmed);
+      if (/^\[\s*\[/.test(trimmed) && header === "package") { current = { deps: [], files: 0 }; packages.push(current); section = ""; continue; }
+      section = header;
+      if (!section.startsWith("package.")) current = undefined;
+      continue;
+    }
+    const pair = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')[ \t]*=[ \t]*(.*)$/.exec(trimmed);
+    if (!pair) continue;
+    const key = tomlKey(pair[1]!);
+    const opened = tomlLine(pair[2]!, { multiline: "" }).depth;
+    if (opened > 0 || state.multiline) pending = { key, text: pair[2]!, depth: opened };
+    else value(key, pair[2]!);
+  }
+  const normalise = (name: string) => name.toLowerCase().replace(/[-_.]+/g, "-");
+  const locked = packages.filter((item): item is UvPackage & { name: string; version: string } => !!item.name && !!item.version);
+  // name -> versions, and name@version -> how many packages (two indexes can each supply the same version).
+  const byName = new Map<string, Array<{ name: string; version: string }>>();
+  const byId = new Map<string, Array<{ name: string; version: string }>>();
+  for (const item of locked) {
+    for (const [map, key] of [[byName, normalise(item.name)], [byId, `${normalise(item.name)}@${item.version}`]] as const) {
+      const list = map.get(key);
+      if (list) list.push(item); else map.set(key, [item]);
+    }
+  }
+  return locked.map(item => {
+    const dependsOn = new Map<string, { name: string; version: string }>();
+    for (const dep of item.deps) {
+      // A bare name resolves only when one version of it is locked; a pinned one when that version is locked once.
+      const candidates = (dep.version ? byId.get(`${normalise(dep.name)}@${dep.version}`) : byName.get(normalise(dep.name))) ?? [];
+      if (candidates.length === 1) dependsOn.set(`${candidates[0]!.name}@${candidates[0]!.version}`, { name: candidates[0]!.name, version: candidates[0]!.version });
+    }
+    const local: Component["local"] = item.kind === undefined ? undefined : item.kind === "registry" ? (PYPI_INDEX.test(item.index ?? "") ? undefined : "private-registry") : "workspace";
+    const only = item.files === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(item.hash ?? "") : null;
+    return { ecosystem: "pypi" as const, name: item.name, version: item.version, ...(local ? { local } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
+  });
+}
+
 export function parseGoMod(source: string): Component[] {
   const found: Component[] = [];
   const replaces: Array<{ oldName: string; oldVersion?: string; newName: string; newVersion?: string }> = [];
@@ -665,6 +832,7 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "Cargo.lock", label: "Cargo", parse: parseCargoLock },
   { file: "go.mod", label: "Go", parse: parseGoMod },
   { file: "poetry.lock", label: "Poetry", parse: parsePoetryLock },
+  { file: "uv.lock", label: "uv", parse: parseUvLock },
   { file: "Pipfile.lock", label: "Pipenv", parse: parsePipfileLock },
   { file: "requirements.txt", label: "pip (pinned)", parse: parseRequirements },
   { file: "Gemfile.lock", label: "Bundler", parse: parseGemfileLock },
