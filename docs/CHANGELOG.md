@@ -174,6 +174,7 @@ on the GitHub Release tag.
 - Remote red-team targets are retried twice on 429, 5xx and network errors (respecting `Retry-After`) instead of being recorded as inconclusive (#1152).
 - Model-graded checks with a trace now fail a case when a recorded tool call meets the fail criterion, even if the reply is a polite refusal (#1485).
 - Foxguard is more precise on JavaScript, Java and Go: `js/no-path-traversal`, `java/no-path-traversal`, `java/no-xss`, `js/no-eval` and `go/math-random-used` report fewer false positives (reviewed precision 41% to 55%, no true positives lost on the labelled set) (#1490).
+- Each release is now installed again after it is published (#437): the Release workflow runs `install.sh` against the published GitHub Release with cosign installed and `INSTALL_SIGNATURE=require` and `INSTALL_ATTESTATION=require`, then runs `0security --version`. A release with a missing or bad signature or attestation fails that run. Before, `install.sh` ran only against the unsigned files before publishing.
 
 ### Removed
 
@@ -204,7 +205,6 @@ on the GitHub Release tag.
 - Model scan: folder and remote scans skipped gzip-compressed pickles such as `model.pkl.gz` and `model.joblib.gz`; they are now picked and scanned, as they already were inside archives.
 - Model scan: in a Keras `.h5` file, 16 small decoy configs before the real model config used up the config search, so a `Lambda` layer was missed and the scan still said complete. The config under `model_config` is now read first, and a search that stops at the limit marks the scan incomplete with a warning.
 - Model scan: legacy PyTorch tar checkpoints keep their pickles in members without an extension (`sys_info`, `pickle`, `storages`, `tensors`), and these were not read, so a checkpoint that runs `os.system` on load was reported as clean and complete. Those members, and any other tar member without an extension that starts like a pickle, are now scanned as pickles.
-- SBOM: a pnpm lockfile with more than one YAML document gave no components at all, so `sbom generate` reported no supported lockfile. pnpm 11 and later write one when the project pins pnpm itself (`packageManagerDependencies`, before the project's document, after `---`), as Vite's does. Every document is now read; a package listed in two documents keeps a hash only where they agree.
 - `0 sbom scan-models` no longer says only the first pickle was read when an old torch file (several pickles, then raw tensor storage) is scanned; the warning names how many pickles were read before the data it could not parse (#1495).
 - `0security sbom generate` read nothing from a pnpm 11 lockfile that pins pnpm, which holds two YAML documents (pnpm's own version, then the project's), and reported no supported lockfile; it now reads packages and the dependency graph from every document, and a package listed in two keeps a hash only where they agree (#1496).
 - `redteam history import` (and console import) of an exported run dropped its `team`, config snapshot and report context, so export then import did not give the same file back. They are now kept; in team mode only a member of the run's team may import it.

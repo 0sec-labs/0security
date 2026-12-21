@@ -66,6 +66,7 @@ export const GROUPS = {
     "node --test scripts/bench-agent-injection.test.mjs",
     "node --test scripts/bench-redteam-lift.test.mjs",
     "node --test scripts/bench/cost-hillclimb.test.mjs",
+    "node --test scripts/bench/glitch-token-id/glitch-token-id.test.mjs",
     "node --test scripts/docker-telemetry-embed.test.mjs",
     "pnpm test:docs-pointers",
     "pnpm test:docs-commands",

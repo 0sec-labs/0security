@@ -442,6 +442,45 @@ jobs:
               --verify-tag
           fi
 
+  verify-published:
+    name: install the published release with signature checks
+    # The build job runs install.sh against file:// assets before anything is signed, so it skips the signature
+    # check. This job runs README's install command against the release just published, with cosign installed and
+    # INSTALL_SIGNATURE=require (and INSTALL_ATTESTATION=require): a missing or bad checksums.txt signature or
+    # attestation fails the release run. Real releases only; a dry run publishes nothing to check.
+    needs: [release]
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # install.sh installs the npm package, which needs Node 24 or newer.
+          node-version: 24
+          package-manager-cache: false
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install from the published release with install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+          DO_NOT_TRACK: "1"
+        run: |
+          set -euo pipefail
+          base="https://github.com/$REPO/releases/download/$TAG"
+          home="$RUNNER_TEMP/published-home"
+          mkdir -p "$home"
+          curl --fail --location --silent --show-error --retry 5 --retry-delay 5 "$base/install.sh" -o "$RUNNER_TEMP/install.sh"
+          HOME="$home" INSTALL_DIR="$home/bin" INSTALL_SIGNATURE=require INSTALL_ATTESTATION=require \
+            RELEASE_BASE_URL="$base" bash "$RUNNER_TEMP/install.sh"
+          reported="$("$home/bin/0security" --version)"
+          echo "0security --version: $reported"
+          case "$reported" in *"${TAG#v}"*) ;; *) echo "::error::the published $TAG installed a CLI that reports '$reported'"; exit 1 ;; esac
+
   npm-publish:
     name: publish npm packages
     # Publishes 0security (the 0security.tgz the `release` job just published, byte for byte), the four
