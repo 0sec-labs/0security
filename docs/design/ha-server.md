@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: preview. Phases 1 to 6 are built, with the gaps listed under each phase; phase 7 has the chart, runbooks and a local failover test, and still needs a cluster test and a load test. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: preview. Phases 1 to 6 are built, with the gaps listed under each phase; phase 7 has the chart, runbooks, a local failover test, PostgreSQL tests in CI, and an opt-in cluster test and load test that have not been run on a real cluster yet. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -175,10 +175,10 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 1 | `SessionStore` interface, SQLite store, Postgres store, migrations, license gate, contract tests | Not wired to the server yet. Proves the approach. | 1 week, done |
 | 2 | Wire sessions into team and access-token sign-in (async resolve, about 15 call sites). Move OIDC and SAML in-flight state, replay cache and login counters to Postgres. | A server can run 2 replicas for sign-in. Everything else is still single-node, so not yet supported. | 2 weeks |
 | 3 | Team users, SCIM, API keys, collaboration and webhook secrets to stores. Audit log with the single-writer chain. Sentinel and workflow stores. | All account and audit data in Postgres | 3 to 4 weeks (accounts, SCIM, audit, Sentinel and workflow stores wired; findings keys, collaboration and webhook secret stores wired into the dashboard server) |
-| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history, scan events, cases, work items and artifacts; uploads, deletes, retention and finding edits through the record; local deletes as tombstones. Learning reads and curation, and CLI triage and variant commands on a replica host, still open) |
+| 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history, scan events, cases, work items and artifacts; uploads, deletes, retention and finding edits through the record; local deletes as tombstones; CLI triage and variant commands on a replica host; reports and the worker list shared. Learning reads and curation still open) |
 | 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue, webhook delivery dedupe, replica leases, leader-only audit push, shared webhook rate windows and fan-out built; Sentinel runs and turns on the queue wait for phase 6) |
-| 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks (Thread leases, takeover, fenced transcripts in Postgres, a filesystem blob store, forwarding and Sentinel Threads built; scan run files, live event streams across replicas and the agents inside a Thread still open) |
-| 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks (chart, runbooks and a local failure test built; a cluster test and a load test open) |
+| 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks (Thread leases, takeover, fenced transcripts in Postgres, a filesystem blob store, forwarding, Sentinel Threads, the Thread list across replicas and Thread notices on the change feed built; scan run files and the agents inside a Thread still open) |
+| 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks (chart, runbooks, a local failure test with two-process forwarding and Thread takeover, and PostgreSQL tests in CI built; the cluster test and the load test are written and wait for a run on a real cluster) |
 
 Total: about 5 to 7 engineer-months. Phases 2 and 5 first give the best return: a team can then survive a replica restart without everyone signing in again.
 
@@ -215,7 +215,7 @@ Why sessions first: they are the first thing a second replica breaks, they have 
 
 ## Delivery steps after phase 1
 
-The remaining work shipped as small steps in this order: durable job queue, leader election, health and readiness, graceful drain, Helm and compose wiring, docs. They are numbered 2 to 7 in issue #476 and are separate from the storage phases in the table above. The storage phases (accounts, audit, findings, Threads) are not done, so a second replica still cannot share findings.
+The remaining work shipped as small steps in this order: durable job queue, leader election, health and readiness, graceful drain, Helm and compose wiring, docs. They are numbered 2 to 7 in issue #476 and are separate from the storage phases in the table above. The storage phases (accounts, audit, findings, Threads) followed; see the sections below.
 
 ### Job queue as built
 
@@ -278,7 +278,7 @@ Tests: a fake pool for resignation and repeated calls; real PostgreSQL for a dra
 
 ### Docs as built
 
-The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness, sign-in, accounts, audit, Sentinels, workflows, findings API keys, collaboration rooms, webhook secrets and the findings record) and what stays on each replica (scan timelines, reports, Threads). It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
+The page `high-availability.md` says what the replicas share (scheduler role, job queue, readiness, sign-in, accounts, audit, Sentinels, workflows, findings API keys, collaboration rooms, webhook secrets and the findings record) and what stays on each replica. That list has since shrunk to scan run files; see "Limits" below. It covers setup, rolling upgrades, drain, backup, database outage and troubleshooting. `server-mode.md` keeps its single-node claims and links to the preview.
 
 ### Shared findings record as built (phase 4)
 
@@ -291,8 +291,6 @@ The page `high-availability.md` says what the replicas share (scheduler role, jo
 Left in phase 4:
 
 - Learning reads and curation. A finished run's learning events are written with the run (phase 3); nothing in the server reads them yet.
-- CLI commands on a replica host that triage, mark variants or record root causes (`findings triage`, `variants`) still write that host's databases. Triage columns belong to the record, so such a triage is not shared; use the console or the findings API.
-- Workers (the queue panel's worker list and heartbeats) stay per replica; the queue counts come from the shared work items.
 - Source verification and remediation receipts of a console session are scans in the replica's main database and are published, but a Thread stays on its replica (phase 6), so only that replica reads them.
 - A table this design does not share (agent sessions, attack results, trust graph edges) stays on the replica that wrote it, and a delete through the record does not reach it.
 
@@ -345,7 +343,7 @@ Left in phase 4:
 
 - Sentinel runs and queued turns on the job queue. A turn is delivered into the Sentinel's standing Thread, which lives in the process of one replica (phase 6). A replica that took the job from the queue would not have that Thread and would start a fresh one. These move onto the queue with Thread leases and routing in phase 6. Workflow executions have nothing to move: the server no longer executes workflow graphs.
 - Scan run status: scan event timelines stay on each replica's volume (phase 4 and 6), so there is nothing shared to announce yet.
-- Presence: collaboration state is still per replica, so presence is not announced.
+- Presence: collaboration rooms are shared, but presence (who has a room open right now) is per replica by design, so it is not announced.
 
 ## Phase 7 as built
 
@@ -357,7 +355,7 @@ Left in phase 4:
 - Failure test: `scripts/ha-failover.e2e.mjs` (`pnpm test:ha-failover`), skipped without `ZERO_TEST_POSTGRES_URL`. It runs two replicas from source with a throwaway license against a database it creates, kills the leader with SIGKILL and checks the survivor: ready, the old session cookie and a new sign-in work, the SCIM token, team account and audit event written on the killed replica are there, and it takes the scheduler role within 20 seconds. It then restarts the killed replica (it joins as a follower), refuses connections to the database (`/readyz` 503, `/healthz` 200, sign-in 500, recovery without a restart) and starts a replica on a database one schema version newer (refused, the others keep serving). Checked by hand: pointing one replica at another database makes it fail (both replicas lead).
 Fixed after phase 7: when a database the server needs cannot be reached, a request answers 503 with `Retry-After: 5` and a fixed message (`code: "service_unavailable"`), never the driver's text. `pnpm test:ha-failover` checks that sign-in and a signed-in request answer 503 without naming the database.
 
-Left in phase 7: an install on a real cluster (rolling upgrade, node drain and PodDisruptionBudget under load), a managed database failover, and a load test.
+Left in phase 7: a run of the cluster test and the load test on a real cluster (see "Cluster and load tests" below), and a managed database failover.
 
 ## Phase 6 as built: Thread leases and takeover
 
@@ -382,9 +380,62 @@ Left in phase 7: an install on a real cluster (rolling upgrade, node drain and P
 
 ### Left in phase 6
 
-- Scan run files (`runs/<scanId>/journal.jsonl`, `final.json`), reports and engagement folders stay on the replica that ran the scan. A Thread taken over keeps its conversation, not a scan it was running; the blob store is the place for them.
-- Live event streams across replicas: a console watching a Thread through a forward gets the owner's events; the phase 5 fan-out does not carry Thread events yet.
+- Scan run files (`runs/<scanId>/journal.jsonl`, `final.json`) stay on the replica that ran the scan. A Thread taken over keeps its conversation, not a scan it was running; the blob store is the place for them. Reports moved to the shared database (see "Shared reports as built").
 - Agents inside a Thread (workers) and pending approvals do not move: like a restart on one server, their records stay readable and they show as stopped.
-- The Thread list (`GET /api/console/sessions`) shows only the Threads live on this replica; the others appear in the saved list.
-- Collaboration state is still per replica, so the first writer after a takeover registers as the Thread's writer.
-- The Helm chart sets `ZERO_HA_REPLICA_URL` to `http://<pod IP>:48123` in high-availability mode, and its network policy lets the replicas reach each other on that port (IPv4 pod addresses only; on an IPv6 cluster set it with `extraEnv`). No test runs two full server processes; the server wiring is covered by type checks and the gateway, replicator and router tests.
+- Presence is per replica, so after a takeover the new owner's presence list starts empty; room membership is shared.
+- The Helm chart sets `ZERO_HA_REPLICA_URL` to `http://<pod IP>:48123` in high-availability mode, and its network policy lets the replicas reach each other on that port (IPv4 pod addresses only; on an IPv6 cluster set it with `extraEnv`). `scripts/ha-failover.e2e.mjs` now runs two full server processes that forward to each other (see "Thread list, Thread notices and two-process tests as built").
+
+## Shared reports as built
+
+- A workspace's reports (engagements: name, scope, the scans they name, status) are one document, as on one server, behind `EngagementDocumentStore` in `packages/engine/src/storage/engagement-store.ts`. One server keeps the file (`engagements/<sha256 of workspace>.json`) with a version field and a lock file; with a shared database the document is a row in `zero_ha_engagements` (migration 14), `PostgresEngagementDocumentStore` in `enterprise/src/ha/postgres-engagements.ts`.
+- A write is a compare-and-swap on the version, like collaboration rooms. `EngagementStore` in `web/engagements.ts` re-reads and applies its change again when it loses, up to 8 times, then answers 409. A PATCH that names an older revision of a report still answers 409, as on one server. Limits are unchanged: 200 reports and 8 MiB per workspace.
+- Scans a report names are checked and read from the main read copy of the findings record when the replica has one, so a report on one replica can name a scan another replica ran or received.
+- The bridge hands out `engagements(workspace)`; the server passes it to the workspace services. Without a shared database nothing changes.
+- Tests: `ha-engagements.contract.test.ts` runs one contract on the memory, file and PostgreSQL stores (version rules, two first writers, workspace isolation, the limit, NUL characters) and two `EngagementStore`s on one PostgreSQL that create at once. `ha-phase3-dashboard.test.ts` runs two real replicas: an upload on A, a report made on A that names it, changed on B, rendered on A with the finding, a stale change refused, and creates on both replicas at once all kept. Reading scans from the replica's own database instead of the copy fails it.
+
+## CLI triage and variants on a replica host as built
+
+- On a replica's host (a shared database named, no `--db-path`), `findings triage` and its shortcuts (`accept`, `suppress`, `reopen`) and `variants` used to write the host's own databases, so the change never reached the record. They now read from the read copy and write through `editFinding` (the same path as `verify` and `findings reproduce`): the change runs on a scratch database seeded with the rows it reads (`RECORD_LOADS.findings`: the findings, their families and their scans), inside the record's lock.
+- A triage changes the whole family, with its history rows, as in the console. The audit event goes to the shared audit log (`recordSharedAudit`), not the host's file.
+- A variant hunt stores the root cause, each variant (severity capped as on one server, the same id on a repeated save) and "fixed pending merge" on the record.
+- Without a read copy (no shared database named) the commands behave as before; with a shared database but no copy yet they refuse rather than write a change no replica sees.
+- Tests: `ha-finding-edits.test.ts`, on the in-memory record and on PostgreSQL: `findings suppress` on B's host suppresses both members of a family on the record and logs to the shared audit log, without creating B's own database; the variant store on B's host stores a root cause, a variant and the fixed state on the record.
+
+## Thread list, Thread notices and two-process tests as built
+
+- `SharedThreadStore.liveThreads` lists Threads with a live lease and their stored transcript. `ThreadReplicator.remoteSessions` turns those owned by other replicas into list rows (title, message count, folder, working or ready) marked with the owning replica, cached per transcript revision. `GET /api/console/sessions` merges them after this replica's own Threads; if the shared store fails, the list shows the local Threads only.
+- The replicator announces a `conversation` change on the change feed when it claims a Thread, after each fenced transcript write, on release and after a takeover. Other replicas pass it to their browsers on the team event stream, so the Thread list refreshes without polling.
+- `scripts/ha-failover.e2e.mjs` now also starts two replicas on loopback addresses with `ZERO_HA_REPLICA_URL`: a Thread made on one is read through the other (forwarded, with the owner header), listed on both, and taken over by the survivor within the lease after SIGKILL. A replica without an address answers 421 with `thread_owned_elsewhere`, the owner and `Retry-After`.
+- Tests: `ha-threads.test.ts` (each replica lists the other's live Threads with the replica, its own announcements, and the row drops when the lease ends) and `ha-change-fanout.test.ts` (a Thread opened and closed on A reaches B's event stream).
+
+## Shared worker list as built
+
+- The queue panel's worker list was per replica. `SharedWorkerStore` (`packages/engine/src/storage/shared-workers.ts`, migration 15: `zero_ha_workers`) holds each replica's rows: a replica publishes its local workers every 5 seconds (`web/shared-workers.ts`, `WorkerPublisher`), replacing its earlier rows in one transaction, and withdraws them on a clean stop. The list shows rows of replicas that published within 30 seconds, each marked with its replica, so a killed replica's workers drop off on their own.
+- Nothing in the current product writes the local `workers` table (`upsertWorker` has no callers), so in practice the list is empty on one server and on several; the sharing keeps it correct once something does.
+- Tests: `ha-workers.test.ts` on SQLite and PostgreSQL: rows from two replicas, a republish replaces, a stop withdraws, a stale replica drops.
+
+## PostgreSQL in CI
+
+The job `ha-postgres` in `.github/workflows/main.yml` starts `postgres:16` (pinned by digest) on the runner and runs the enterprise HA tests, every `packages/cli/src/ha-*` test and `pnpm test:ha-failover` with `ZERO_TEST_POSTGRES_URL`. It runs when `scripts/ci-changed.sh` reports `ha` (changes under `enterprise/`, `packages/cli/`, `packages/engine/`, `scripts/ha-*` or the workspace and lock files) and on tags, and `verify` waits for it. Until then these tests ran only where a developer set the variable.
+
+## Cluster and load tests
+
+- `scripts/ha-kind.e2e.sh` (opt-in, not in CI): a kind cluster with three workers, PostgreSQL 16 inside it, the image built from `deploy/docker/Dockerfile` and the chart installed with `ci/ha-values.yaml` (three replicas, hard anti-affinity). A prober pod calls `/readyz` through the Service twice a second throughout. It checks the PodDisruptionBudget (`maxUnavailable` 1, one disruption allowed with all replicas ready), runs a rolling upgrade, drains the node of one replica, checks that a second eviction is refused while that replica is down, uncordons the node and fails if any probe failed. It needs a real license file with the feature `ha`, because the image trusts only real keys.
+- `scripts/ha-load.mjs`: autocannon (through npx) against a few paths, printing requests per second, latency and failed answers per path. A port-forward reaches one pod; an ingress spreads the load.
+- Neither has run on a real cluster yet, so there are no load numbers.
+
+## Limits
+
+These are by design for now, and the user page says so:
+
+- A running scan stays on the replica that runs it. If that replica stops, the scan stops; another replica does not resume it.
+- Agents inside a Thread and pending approvals stop on a takeover, as after a restart.
+- A Sentinel run stays on the replica that started it; the leader marks it failed when that replica's lease lapses.
+- Learning data (suggestions, knowledge, curation) stays on each replica.
+
+## Open questions
+
+- Sentinel runs and queued turns on the job queue: with Thread takeover in place, a queued turn could move to whichever replica owns the standing Thread. Not built.
+- Learning store sharing: nothing in the server reads learning yet, so there is no user-visible gap; decide when a reader arrives.
+- Resuming a scan run on another replica: needs the run journal in shared storage (the blob store) and a resume path in the scan loop.
+- When to drop "preview": after the cluster test and the load test have run on a real cluster and a managed database failover has been tested.
