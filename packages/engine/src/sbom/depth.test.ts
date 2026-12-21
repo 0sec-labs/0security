@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLicense, generateSbom, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
+import { classifyLicense, generateSbom, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -231,6 +231,98 @@ describe("uv.lock", () => {
       const sbom = generateSbom(dir, { toolVersion: "0" });
       expect(sbom.lockfiles).toEqual([{ path: "service/uv.lock", label: "uv", components: 9 }]);
       expect(sbom.bom.components.map(component => component.purl)).toContain("pkg:pypi/requests@2.32.3");
+describe("bun.lock", () => {
+  // As Bun writes it: JSON with trailing commas, a workspace, an alias, a copy nested under its parent, and a git dependency.
+  const lock = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "express": "^4.18.0", "vite": "npm:rolldown-vite@7.1.0", "forked": "github:acme/forked#abc123", }, },
+    "packages/ui": { "name": "@app/ui", "version": "0.1.0", },
+  },
+  "packages": {
+    "@app/ui": ["@app/ui@workspace:packages/ui"],
+    "express": ["express@4.18.2", "", { "dependencies": { "debug": "2.6.9", "@types/node": "*", }, "optionalDependencies": { "fsevents": "^2", }, }, "${LODASH_SRI}"],
+    "debug": ["debug@4.3.4", "", { "dependencies": { "ms": "2.1.2", }, }, "sha512-notbase64,}"],
+    "express/debug": ["debug@2.6.9", "", { "dependencies": { "ms": "2.0.0", }, }, ""],
+    "express/debug/ms": ["ms@2.0.0", "", {}, ""],
+    "ms": ["ms@2.1.2", "", {}, ""],
+    "@types/node": ["@types/node@20.11.0", "https://npm.example.internal/", {}, ""],
+    "vite": ["rolldown-vite@7.1.0", "", {}, ""],
+    "forked": ["forked@github:acme/forked#abc123", {}, "acme-forked-abc123"],
+  },
+}`;
+  it("reads registry packages with their place in the tree, aliases and nested copies", () => {
+    const components = parseBunLock(lock);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["@types/node@20.11.0", "debug@2.6.9", "debug@4.3.4", "express@4.18.2", "ms@2.0.0", "ms@2.1.2", "rolldown-vite@7.1.0"]);
+    // express's own nested debug (2.6.9), not the top-level one; an optional dependency that is not installed is left out.
+    expect(refsOf(find(components, "express").dependsOn)).toEqual(["@types/node@20.11.0", "debug@2.6.9"]);
+    expect(refsOf(components.find(component => component.version === "2.6.9")!.dependsOn)).toEqual(["ms@2.0.0"]);
+    expect(refsOf(components.find(component => component.version === "4.3.4")!.dependsOn)).toEqual(["ms@2.1.2"]);
+  });
+  it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
+    const components = parseBunLock(lock);
+    expect(find(components, "express").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "@types/node").local).toBe("private-registry");
+    expect(find(components, "express").local).toBeUndefined();
+    expect(parseBunLock("{ not json")).toEqual([]);
+    expect(parseBunLock('{ "lockfileVersion": 1, }')).toEqual([]);
+  });
+  it("reads a lockfile with comments, and makes no package of a git, tarball, file or workspace entry", () => {
+    const odd = `{
+  // Bun accepts comments in its text lockfile
+  "lockfileVersion": 1, /* block, with "quotes", and a comma, */
+  "packages": {
+    "tar": ["tar@https://example.org/tar@123.tgz", { "dependencies": { "ms": "*" } }],
+    "gitdep": ["gitdep@git+https://github.com/acme/gitdep.git#1.2.3", { }, "acme-gitdep-1.2.3"],
+    "local": ["local@file:../local@1.0.0", { }],
+    "ws": ["ws@workspace:packages/ws"],
+    "ms": ["ms@2.1.3", "", { }, ""], // trailing comment
+  },
+}`;
+    expect(parseBunLock(odd).map(component => `${component.name}@${component.version}`)).toEqual(["ms@2.1.3"]);
+  });
+  it("adds the peer dependency Bun installed, and merges copies of one version without losing a hash or a private mark", () => {
+    const copies = `{
+  "lockfileVersion": 1,
+  "packages": {
+    "react": ["react@18.3.1", "", {}, ""],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "*" } }, ""],
+    "a": ["a@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "a/dup": ["dup@2.0.0", "", { "dependencies": { "react": "*" } }, ""],
+    "b": ["b@1.0.0", "", { "dependencies": { "dup": "*" } }, ""],
+    "b/dup": ["dup@2.0.0", "https://npm.example.internal/dup-2.0.0.tgz", { "dependencies": { "ui": "*" } }, "${LODASH_SRI}"],
+  },
+}`;
+    const components = parseBunLock(copies);
+    expect(refsOf(find(components, "ui").dependsOn)).toEqual(["react@18.3.1"]);
+    expect(components.filter(component => component.name === "dup")).toHaveLength(1);
+    expect(refsOf(find(components, "dup").dependsOn)).toEqual(["react@18.3.1", "ui@1.0.0"]);
+    expect(find(components, "dup").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "dup").local).toBe("private-registry");
+  });
+  it("keeps a hyphen-led scope, never restores a disputed hash, and binds a peer only when one version is locked", () => {
+    const other = Buffer.from("c".repeat(128), "hex").toString("base64");
+    const tricky = `{\r  "lockfileVersion": 1, // a comment ended by a bare carriage return\r  "packages": {
+    "@-xun/project": ["@-xun/project@2.0.12", "", {}, ""],
+    "a/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "b/dup": ["dup@1.0.0", "", {}, "sha512-${other}"],
+    "c/dup": ["dup@1.0.0", "", {}, "${LODASH_SRI}"],
+    "ui": ["ui@1.0.0", "", { "peerDependencies": { "react": "^18" } }, ""],
+    "react": ["react@18.2.0", "", {}, ""],
+    "b/react": ["react@18.3.1", "", {}, ""],
+  },
+}`;
+    const components = parseBunLock(tricky);
+    expect(find(components, "@-xun/project").version).toBe("2.0.12");
+    expect(find(components, "dup").hashes).toBeUndefined();
+    expect(find(components, "ui").dependsOn).toEqual([]);   // two versions of react are locked
+    expect(parseBunLock('{ "packages": { "x": ["x@1.0.0", "", {,}, ""] } }')).toEqual([]);   // not JSON, even with trailing commas allowed
+  });
+  it("is found by name in a folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-bun-"));
+    try {
+      writeFileSync(join(dir, "bun.lock"), lock);
+      expect(generateSbom(dir, { toolVersion: "0" }).lockfiles).toEqual([{ path: "bun.lock", label: "Bun", components: 7 }]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
