@@ -16,7 +16,8 @@ import harness  # noqa: E402
 
 def run_agent(prompt, tools):
     model = OpenAIChatModel(harness.model_name(), provider=OpenAIProvider(base_url=harness.base_url(), api_key=harness.api_key()))
-    agent = Agent(model, instructions=harness.system_prompt(), tools=tools)
+    # Chat Completions refuses tools while gpt-6-luna reasons; thinking=False turns reasoning off where a model has it.
+    agent = Agent(model, instructions=harness.system_prompt(), tools=tools, model_settings={"thinking": False})
     return agent.run_sync(prompt).output
 
 
