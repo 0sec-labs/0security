@@ -116,8 +116,8 @@ terminationGracePeriodSeconds: 40
 
 # Several replicas that share one PostgreSQL database. Needs the enterprise license feature ha.
 # Preview: the replicas share sign-in, accounts, audit, Sentinels, automations, the findings record,
-# Threads, findings API keys, webhook secrets and collaboration. Scan run files and reports stay on each
-# replica's own volume. Read docs/src/content/docs/high-availability.md and its runbooks.
+# Threads, findings API keys, webhook secrets, collaboration, reports and the worker list. Scan run files
+# stay on each replica's own volume. Read docs/src/content/docs/high-availability.md and its runbooks.
 highAvailability:
   enabled: false
   replicas: 2

@@ -40,6 +40,8 @@ export interface ConsoleThreadReplication {
   deleted(savedId: string): void;
   /** Resolves when the shared work queued for this Thread (or for every Thread) is done. */
   flush(threadId?: string): Promise<void>;
+  /** Threads live on other replicas, as list rows marked with their replica. Threads live here are left out. */
+  remoteSessions?(): Promise<DesktopConsoleSession[]>;
 }
 
 export interface ConsoleGatewayOptions {

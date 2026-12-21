@@ -353,10 +353,11 @@ test("launcher: runs the bundle in the same process, with the arguments and the 
   for (const code of [0, 1, 2, 42]) assert.equal(runLauncher(tree, ["--exit", String(code)]).status, code);
 });
 
-test("launcher: marks the install as npm, except for the install script's wrapper", launcherTest, () => {
+test("launcher: marks the install as npm, except for the install script's and the offline bundle's wrappers", launcherTest, () => {
   const tree = launcherTree();
   assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "docker" } }).stdout.trim(), "npm");
   assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "script" } }).stdout.trim(), "script");
+  assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "bundle" } }).stdout.trim(), "bundle");
 });
 
 test("launcher: tells 0 where the packaged foxguard is and makes it executable, unless the user set ZERO_FOXGUARD_PATH", launcherTest, () => {

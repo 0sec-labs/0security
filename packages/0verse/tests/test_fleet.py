@@ -96,6 +96,19 @@ def test_detect_variants_flags_cmdi_sink_not_literal() -> None:
     assert "safe" not in funcs
 
 
+def test_detect_variants_runs_toctou_lens() -> None:
+    # toctou is a registered bug class, so seed_from_archetype accepts it; the
+    # fleet must then have its lens rather than KeyError on the lookup.
+    seed = fleet.seed_from_archetype("toctou")
+    member = _member({
+        "racy": 'void racy(char *p){ if (access(p, 2) == 0) { fopen(p, "w"); } }',
+        "safe": "void safe(char *p){ int fd = open(p, 1); fstat(fd, &st); }",
+    })
+    cands = fleet.detect_variants(seed, member)
+    assert {c.function for c in cands} == {"racy"}
+    assert cands[0].detector == "lens:toctou"
+
+
 def test_detect_variants_ranks_by_reference_similarity() -> None:
     ref_code = 'void h(char *q){ char c[256]; snprintf(c,256,"ntpdate %s",q); system(c); }'
     seed = fleet.seed_from_archetype("cmdi").with_reference(

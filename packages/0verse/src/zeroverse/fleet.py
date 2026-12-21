@@ -75,6 +75,7 @@ _LENS_BY_CLASS = {
     "uaf": bugclasses.uaf_lens,
     "cmdi": bugclasses.cmdi_lens,
     "logic": bugclasses.logic_lens,
+    "toctou": bugclasses.toctou_lens,
 }
 
 # Surviving sink / source symbol vocabularies for the *cheap symbol pass* (the

@@ -468,7 +468,7 @@ Enterprise help and dedicated deployments are arranged by contract at [0.securit
 
 Free: scans, fixes, findings, SBOMs, the web console, the local audit log, self-hosting, a team server of up to 5 accounts, and verifying a compliance bundle or audit log.
 
-Paid features live in the [`enterprise/` folder](https://github.com/0sec-labs/0security/tree/main/enterprise): a shared findings server, more than 5 accounts with finer roles, SCIM and SAML, signed evidence bundles, tamper-evident audit log with retention, audit export and SIEM push, and native Bitbucket review and fix pull requests (the Bitbucket Pipe, `0 scan` in Pipelines and Code Insights upload stay free).
+Paid features live in the [`enterprise/` folder](https://github.com/0sec-labs/0security/tree/main/enterprise): a shared findings server, more than 5 accounts with finer roles, SCIM and SAML, signed evidence bundles, tamper-evident audit log with retention, audit export and SIEM push, and native Bitbucket review and fix pull requests (`0 scan` in Bitbucket Pipelines and the Code Insights upload stay free).
 
 Without a key, paid features refuse with a message naming the feature; the server still starts. The code is source-available under the [0security Enterprise License](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE): production use needs a key, development and testing do not. Features in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json) stay free.
 

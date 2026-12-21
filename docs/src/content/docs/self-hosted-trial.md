@@ -158,7 +158,7 @@ More: [Plan the cost of a large estate](/cost/).
 ## Limits
 
 - Real Amazon Bedrock calls are not qualified: tested against a local stand-in only.
-- Bitbucket, Jenkins and Azure Pipelines integrations are tested with stand-ins, not live instances.
+- The Bitbucket Pipelines, Jenkins and Azure Pipelines templates have not run in a live pipeline. The Code Insights upload and the pull request review ran on one Bitbucket Cloud test repository; Data Center is untested. See [What ran live](/ci/#what-ran-live).
 - The Terraform and Helm files have not been applied to a real AWS account or cluster.
 - The stock image has no Docker, JDK or Maven, which `findings fix --sandbox docker` and `sbom generate --resolve` need.
 - One node, one volume.

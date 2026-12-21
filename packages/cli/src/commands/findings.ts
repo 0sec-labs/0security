@@ -14,8 +14,8 @@ import { resolveFindingId, shortFindingId, shortFingerprint } from "../finding-i
 import { livePhrase, rowLive, rowVerification, verificationJudgment, verificationPhrase } from "../finding-verification.js";
 import { readVariantLinks, VARIANT_FIXED_PENDING_MERGE, rowRootCause, rowVariantOf, variantLines, type VariantLink } from "../finding-variants.js";
 import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhrase, rowReproduction } from "../finding-reproduction.js";
-import { refuseReplicaLocalWrite } from "../ha-finding-edits.js";
-import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
+import { editFinding, haFindingsReadPath, openFindingsToRead, recordSharedAudit, refuseReplicaLocalWrite } from "../ha-finding-edits.js";
+import { auditTriage, buildTriageRequest, triageAuditEvent, triageLabel, type TriageFlags } from "./findings-triage.js";
 import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
 import { findingRejection, rejectionPhrase } from "../finding-rejection.js";
@@ -342,6 +342,25 @@ async function mutateTriage(
 ): Promise<void> {
   // Validate before opening a database: a bad flag changes nothing.
   const request = buildTriageRequest(triageStatus, flags);
+  // On a server replica's host the finding may be another replica's: read the shared record's copy and make the
+  // decision on the record, so every replica sees it. Without a copy yet, a write here would reach this host only.
+  const copy = haFindingsReadPath(dbPath);
+  if (copy) {
+    const reader = openFindingsToRead(copy);
+    let finding: FindingRow | undefined;
+    try { finding = resolveFindingByPrefix(reader.listFindings({ limit: 5000 }) as FindingRow[], id); } finally { reader.close(); }
+    if (!finding) throw new Error(`Finding '${id}' not found.`);
+    const found = finding;
+    const related = await editFinding(copy, found.id, db => {
+      db.updateFindingTriage(found.id, request.status, request.note, request.details);
+      return found.fingerprint ? (db.getRelatedFindings(found.fingerprint) as FindingRow[]).length : 1;
+    }, { family: true });
+    await recordSharedAudit(triageAuditEvent({ findingId: found.id, fingerprint: found.fingerprint ?? found.id, from: String(found.triageStatus ?? "new"), request }));
+    console.log(
+      `${chalk.green("Updated")} ${chalk.white(related.toString())} ${chalk.gray("findings in family")} ${chalk.gray(`fp:${shortFingerprint(found.fingerprint ?? found.id)}`)} ${chalk.gray(`→ ${triageStatus}${request.details.expiresAt ? ` until ${request.details.expiresAt.slice(0, 10)}` : ""}`)}`
+    );
+    return;
+  }
   refuseReplicaLocalWrite("Triage from the CLI", dbPath);
   const { db } = await openDatabaseHolding(id, dbPath);
   try {

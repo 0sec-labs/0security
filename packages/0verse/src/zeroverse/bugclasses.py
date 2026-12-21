@@ -32,6 +32,15 @@ The five classes:
     off-by-one shapes. **Hypothesis-only** — surfaced as high-value funnel leads,
     NEVER confirmed without a PoV (no generic binary oracle exists).
 
+A later addition follows the same contract:
+
+  * **toctou** — lens: a path checked by name (access/stat/lstat) and later
+    used by name (open/fopen/chmod/unlink/rename/exec*) on the same operand
+    (CWE-367), over libc/POSIX and the MSVC CRT; a stat/lstat check redone with
+    ``fstat`` on the opened object is not flagged. Win32/NT file APIs stay with
+    the CWE-59 link-following lens in ``windows_variant``. **Hypothesis-only** —
+    confirming it needs a scheduled race, not a generic oracle.
+
 Each lens tags its findings with ``origin = "bugclass:<id>"`` so the pipeline
 funnel ranks them alongside the #2 slice + #3 foxguard + seed hypotheses, and the
 confirmable ones route to their oracle → PoV → report.
@@ -202,8 +211,23 @@ LOOP_OOB = BugClass(
         "input-controlled count driving a write cursor over a sibling buffer"
     ),
 )
+TOCTOU = BugClass(
+    id="toctou",
+    label="TOCTOU race on a file path (hypothesis-only)",
+    cwe="CWE-367",
+    confirmable=False,
+    framing=(
+        "time-of-check/time-of-use race: a file path is checked by name "
+        "(access/stat/lstat) and later used by name (open/fopen/chmod/unlink/"
+        "rename/exec*), so another process can swap the file in between — "
+        "classically a symlink planted in a shared directory — look for the same "
+        "check-then-use on that path through another call; this class has no "
+        "generic binary oracle (it needs a scheduled race), so it stays a "
+        "HYPOTHESIS until a PoV proves it"
+    ),
+)
 BUG_CLASSES: tuple[BugClass, ...] = (
-    OVERFLOW, LOOP_OOB, INTOVERFLOW, FMTSTRING, UAF, CMDI, LOGIC,
+    OVERFLOW, LOOP_OOB, INTOVERFLOW, FMTSTRING, UAF, CMDI, LOGIC, TOCTOU,
 )
 _BY_ID = {bc.id: bc for bc in BUG_CLASSES}
 CONFIRMABLE_ORIGINS: frozenset[str] = frozenset(
@@ -768,6 +792,133 @@ def _hyp(
     )
 
 
+# TOCTOU (CWE-367): the check and the use each resolve the path by NAME, so the
+# file can be swapped between them. Per call, the index of its path argument.
+# Scope is libc/POSIX plus the MSVC CRT's POSIX-style calls. Win32/NT file APIs
+# (GetFileAttributesW, CreateFileW, MoveFileExW, ...) are left to the CWE-59
+# link-following lens in ``windows_variant``, which already ranks their
+# double-resolution window and treats a reparse-point query as a guard.
+# Two kinds of check: a PERMISSION check asks "may the real user do this?"
+# (access(2) in a setuid program), an IDENTITY check asks "what is this file?"
+# (stat/lstat). Only an identity check can be redone on the opened descriptor.
+_TOCTOU_PERM_CHECKS: dict[str, int] = {
+    "access": 0, "euidaccess": 0, "eaccess": 0, "faccessat": 1,
+    "_access": 0, "_waccess": 0, "_access_s": 0, "_waccess_s": 0,
+}
+_TOCTOU_STAT_CHECKS: dict[str, int] = {
+    "stat": 0, "lstat": 0, "stat64": 0, "lstat64": 0,
+    "fstatat": 1, "fstatat64": 1, "statx": 1,
+    # versioned glibc entry points: what binaries built against glibc < 2.33
+    # call, so what the decompiler shows instead of ``stat``.
+    "__xstat": 1, "__lxstat": 1, "__xstat64": 1, "__lxstat64": 1,
+    "__fxstatat": 2, "__fxstatat64": 2,
+    # MSVC CRT
+    "_stat": 0, "_wstat": 0, "_stat64": 0, "_wstat64": 0,
+    "_stati64": 0, "_wstati64": 0,
+}
+_TOCTOU_CHECKS: dict[str, int] = {**_TOCTOU_PERM_CHECKS, **_TOCTOU_STAT_CHECKS}
+_TOCTOU_USES: dict[str, tuple[int, ...]] = {
+    "open": (0,), "open64": (0,), "openat": (1,), "openat64": (1,),
+    # _FORTIFY_SOURCE builds call these when the flags are not a constant.
+    "__open_2": (0,), "__open64_2": (0,), "__openat_2": (1,), "__openat64_2": (1,),
+    "fopen": (0,), "fopen64": (0,), "freopen": (0,), "freopen64": (0,),
+    "creat": (0,), "creat64": (0,), "truncate": (0,), "truncate64": (0,),
+    "chmod": (0,), "chown": (0,), "lchown": (0,),
+    "unlink": (0,), "remove": (0,), "rename": (0, 1), "link": (0, 1),
+    "execve": (0,), "execv": (0,), "execvp": (0,), "execl": (0,),
+    "execlp": (0,), "execle": (0,), "posix_spawn": (1,),
+    # MSVC CRT
+    "_open": (0,), "_wopen": (0,), "_wfopen": (0,), "fopen_s": (1,),
+    "_wfopen_s": (1,), "_sopen_s": (1,), "_wsopen_s": (1,),
+}
+# A descriptor-based stat AFTER the use is the race-free idiom for an identity
+# check (lstat → open → fstat, then compare st_dev/st_ino): the check is redone
+# on the opened object. It does NOT redo a permission check — fstat says nothing
+# about what the real uid may do — so access(2) leads are kept.
+_TOCTOU_FD_RECHECK = re.compile(
+    r"(?<![\w.>])(?:fstat|fstat64|__fxstat|__fxstat64|_fstat|_fstat64|_fstati64)\s*\("
+)
+
+
+def _path_operand(arg: str | None) -> str:
+    """Normalise a path argument for same-object comparison: drop casts, a
+    leading ``&`` (the decompiler's address-of a stack path buffer) and
+    whitespace. Returns ``""`` when there is no usable operand."""
+    if arg is None:
+        return ""
+    a = arg.strip()
+    while True:
+        stripped = _CAST_PREFIX.sub("", a, count=1).strip()
+        if stripped == a or not stripped:
+            break
+        a = stripped
+    if a.startswith("&"):
+        a = a[1:].lstrip()
+    return re.sub(r"\s+", "", a)
+
+
+def _path_calls(
+    code: str, name: str, idxs: tuple[int, ...]
+) -> list[tuple[int, int, frozenset[str]]]:
+    """Every ``name(...)`` call in ``code`` as ``(start, end, path operands)``.
+    The lookbehind keeps ``stat`` from matching ``fstat`` and ``open`` from
+    matching ``fopen`` or a ``->open`` member call."""
+    calls: list[tuple[int, int, frozenset[str]]] = []
+    for m in re.finditer(rf"(?<![\w.>]){re.escape(name)}\s*\(", code):
+        args = _balanced_args(code, m.end() - 1)
+        if args is None:
+            continue
+        ops = frozenset(_path_operand(_arg_at(args, i)) for i in idxs) - {""}
+        if ops:
+            # m.end() - 1 is the "(", so the closing ")" ends the call here.
+            calls.append((m.start(), m.end() + len(args) + 1, ops))
+    return calls
+
+
+def toctou_lens(decompiled_c: dict[str, str]) -> list[Finding]:
+    """Surface TOCTOU *hypotheses* (CWE-367, never confirmed): a path checked by
+    name (access/stat/lstat, incl. the glibc ``__xstat`` and MSVC CRT forms) and
+    later used by name (open/fopen/chmod/unlink/rename/exec*, incl. the
+    ``_FORTIFY_SOURCE`` ``__open_2`` family) on the same operand. An identity
+    check (stat/lstat) followed by an ``fstat`` of the opened object is the
+    race-free idiom and is not flagged; a permission check (access) is flagged
+    either way. One lead per function (the earliest use)."""
+    out: list[Finding] = []
+    items, presence = _presence(decompiled_c, tuple(_TOCTOU_CHECKS))
+    for (func, code), present in zip(items, presence, strict=True):
+        if not code or not any(present.values()):
+            continue
+        checks = [
+            (end, name, ops)
+            for name, idx in _TOCTOU_CHECKS.items()
+            if present[name]
+            for _, end, ops in _path_calls(code, name, (idx,))
+        ]
+        if not checks:
+            continue
+        best: tuple[int, str, str] | None = None
+        for use, idxs in _TOCTOU_USES.items():
+            if use not in code:
+                continue  # use name absent — the call regex cannot match
+            for start, end, ops in _path_calls(code, use, idxs):
+                if best is not None and start >= best[0]:
+                    continue
+                rechecked = _TOCTOU_FD_RECHECK.search(code, end) is not None
+                for check_end, check, check_ops in checks:
+                    if check_end > start or not check_ops & ops:
+                        continue
+                    if rechecked and check in _TOCTOU_STAT_CHECKS:
+                        continue  # identity redone on the opened object
+                    best = (start, check, use)
+                    break
+        if best is not None:
+            _, check, use = best
+            out.append(
+                _hyp(TOCTOU, _input_source(code), use, func, detail=f"after-{check}")
+            )
+    return out
+
+
 # Unbounded string sinks the M1 taint slice can miss in a stripped binary.
 _STPCPY_LIKE = ("stpcpy", "strcpy", "strcat")
 _STRLCAT_LIKE = ("strlcat", "strlcpy", "strlcat_pad")
@@ -1268,7 +1419,7 @@ def loop_oob_lens(
 
 _LENSES = (
     overflow_lens, loop_oob_lens, intoverflow_lens, fmtstring_lens, uaf_lens,
-    cmdi_lens, logic_lens,
+    cmdi_lens, logic_lens, toctou_lens,
 )
 
 

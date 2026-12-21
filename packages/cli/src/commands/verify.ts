@@ -650,7 +650,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     // The root cause of a real finding seeds the variant hunt; it is stored whether or not a hunt follows.
     const rootCause = verdict === "true-positive" ? got?.rootCause : undefined;
     if (rootCause && deps.variants) {
-      try { deps.variants.saveRootCause(toParent(c, rootCause), rootCause); c.rootCause = rootCause; }
+      try { await deps.variants.saveRootCause(toParent(c, rootCause), rootCause); c.rootCause = rootCause; }
       catch (error) { deps.err(`warning: could not store the root cause (${error instanceof Error ? error.message.split("\n")[0] : "unknown error"})`); }
     }
     return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...source, ...(folderFor(c) !== folder ? { sourceFolder: folderFor(c) } : {}), ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };

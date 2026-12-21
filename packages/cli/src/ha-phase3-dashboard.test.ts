@@ -135,7 +135,7 @@ describe.skipIf(!POSTGRES_URL)("HA phase 3 stores across two replicas (needs ZER
       { id: "owner", name: "Owner", role: "owner", passwordHash: hash },
       { id: "editor", name: "Editor", role: "editor", passwordHash: hash },
     ] }), { mode: 0o600 });
-    const license = makeTestLicense(["ha"]);
+    const license = makeTestLicense(["ha", "findings-server"]);
     // Create the schema and apply every migration once, the way the first replica to start would.
     const env = () => ({ ...process.env, ZERO_HA_DATABASE_URL: POSTGRES_URL! });
     const restore = applyTestLicense(["ha"]);
@@ -173,6 +173,55 @@ describe.skipIf(!POSTGRES_URL)("HA phase 3 stores across two replicas (needs ZER
       const afterRevoke = await call(a.port, "/api/v1/findings", { headers: { Authorization: `Bearer ${token}` } });
       expect(afterRevoke.status).toBe(401);
       expect(afterRevoke.text).toContain("Invalid or expired");
+    });
+  });
+
+  describe("shared reports", () => {
+    it("lists a report made on one replica on the other, keeps reports made on both at once, and checks scans against the shared findings", async () => {
+      // An upload through the findings server is stored in the shared findings record, not in either replica's own
+      // database, so a report on B can select its scan only if B checks scans against the read copy of the record.
+      const mint = async (scope: string) => {
+        const key = await ownerA("/api/findings-access", { method: "POST", body: { name: `report-${scope}`, scopes: [scope] } });
+        expect(key.status, key.text).toBe(201);
+        return (key.json() as { token: string }).token;
+      };
+      const [writeToken, token] = [await mint("write:findings"), await mint("read:findings")];
+      const sent = await call(a.port, "/api/v1/findings/ingest?repo=acme/report&source=ci", { method: "POST", headers: { Authorization: `Bearer ${writeToken}` },
+        body: { findings: [{ title: "Report finding", severity: "high", templateId: "rule", evidence: { request: "src/report.ts:1" } }] } });
+      expect(sent.status, sent.text).toBe(201);
+      const read = await call(b.port, "/api/v1/findings?repo=acme/report", { headers: { Authorization: `Bearer ${token}` } });
+      expect(read.status, read.text).toBe(200);
+      const scanId = (read.json() as { findings: Array<{ scanId: string }> }).findings[0]?.scanId;
+      expect(scanId).toMatch(/^fx-/);
+      const local = new osecDB(join(shared, "data.db"));
+      try { expect(local.getScan(scanId!)).toBeFalsy(); } finally { local.close(); }
+
+      const made = await ownerA("/api/engagements", { method: "POST", body: { name: "Made on A" } });
+      expect(made.status, made.text).toBe(201);
+      const first = (made.json() as { engagement: { id: string; revision: number } }).engagement;
+      const onB = await ownerB(`/api/engagements/${first.id}`);
+      expect(onB.status, onB.text).toBe(200);
+
+      // B selects the uploaded scan; the report on A lists its finding.
+      const selected = await ownerB(`/api/engagements/${first.id}`, { method: "PATCH", body: { scanIds: [scanId], expectedRevision: first.revision } });
+      expect(selected.status, selected.text).toBe(200);
+      const report = await ownerA(`/api/engagements/${first.id}/report`);
+      expect(report.status, report.text).toBe(200);
+      expect((report.json() as { summary: { findingCount: number } }).summary.findingCount).toBe(1);
+      // A stale edit on A is refused: B saved revision 2 first.
+      const stale = await ownerA(`/api/engagements/${first.id}`, { method: "PATCH", body: { notes: "stale", expectedRevision: first.revision } });
+      expect(stale.status, stale.text).toBe(409);
+
+      // Reports created on both replicas at once all survive the compare-and-swap.
+      const created = await Promise.all([0, 1, 2].flatMap(i => [
+        ownerA("/api/engagements", { method: "POST", body: { name: `A ${i}` } }),
+        ownerB("/api/engagements", { method: "POST", body: { name: `B ${i}` } }),
+      ]));
+      expect(created.map(reply => reply.status)).toEqual([201, 201, 201, 201, 201, 201]);
+      for (const replica of [ownerA, ownerB]) {
+        const names = ((await replica("/api/engagements")).json() as { engagements: Array<{ name: string }> }).engagements.map(row => row.name).sort();
+        expect(names).toEqual(["A 0", "A 1", "A 2", "B 0", "B 1", "B 2", "Made on A"]);
+      }
     });
   });
 

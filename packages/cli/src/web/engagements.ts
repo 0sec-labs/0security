@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { z } from "zod";
-import { osecDB } from "@0/engine/storage";
+import { EngagementStoreError, ENGAGEMENT_LIMIT, FileEngagementDocumentStore, osecDB, type EngagementDocumentStore } from "@0/engine/storage";
 import { homeStateDir, type Finding, type ScanReport } from "@0/engine/shared";
 import { retainedScanSnapshot } from "./report-artifacts.js";
+import { mainRecordPath } from "./findings-service.js";
 
 class EngagementError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "EngagementError"; }
@@ -15,107 +15,80 @@ const actorSchema = z.object({ userId: z.string().trim().min(1).max(256), displa
 type EngagementActor = z.infer<typeof actorSchema>;
 const recordSchema = fieldsSchema.extend({ id: z.string().uuid(), revision: z.number().int().positive().default(1), createdAt: z.string().datetime(), updatedAt: z.string().datetime(), createdBy: actorSchema.optional(), updatedBy: actorSchema.optional() });
 const updateSchema = fieldsSchema.partial().extend({ expectedRevision: z.number().int().positive().optional() }).strict();
-const stateSchema = z.object({ schemaVersion: z.literal(1), workspace: z.string(), engagements: z.array(recordSchema).max(200) }).strict();
+const rowsSchema = z.array(recordSchema).max(ENGAGEMENT_LIMIT);
 export type EngagementRecord = z.infer<typeof recordSchema>;
-type EngagementInput = z.input<typeof fieldsSchema>;
-type EngagementPatch = z.input<typeof updateSchema>;
-const MAX_STATE_BYTES = 8 * 1024 * 1024;
+/** A save that keeps losing the compare-and-swap to other replicas answers 409 instead of overwriting. */
+const SAVE_ATTEMPTS = 8;
 function parse<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);
   if (!result.success) throw new EngagementError(result.error.issues.map(issue => issue.message).join(" "));
   return result.data;
 }
+const fromStore = (cause: unknown): unknown => cause instanceof EngagementStoreError ? new EngagementError(cause.message, cause.statusCode) : cause;
 
-/** Operator-local collections, isolated by canonical workspace. Not a tenancy boundary. */
+/**
+ * Operator-local collections, isolated by canonical workspace. Not a tenancy boundary. The reports are kept in an
+ * `EngagementDocumentStore`: a file on one server, the shared database on several replicas. Scans are read from the
+ * main database, or with a shared database from the read copy of every replica's main databases.
+ */
 export class EngagementStore {
   readonly workspace: string;
-  readonly #path: string;
-  readonly #directory: string;
+  readonly #store: EngagementDocumentStore;
   readonly #dbPath?: string;
-  constructor(options: { workspace: string; stateDir?: string; dbPath?: string }) {
+  constructor(options: { workspace: string; stateDir?: string; dbPath?: string; /** Shared reports; default is the file under `stateDir`. */ store?: (workspace: string) => EngagementDocumentStore }) {
     this.workspace = realpathSync(options.workspace);
-    this.#directory = join(options.stateDir ?? homeStateDir(), "engagements");
-    this.#path = join(this.#directory, `${createHash("sha256").update(this.workspace).digest("hex")}.json`);
+    this.#store = options.store ? options.store(this.workspace) : new FileEngagementDocumentStore({ workspace: this.workspace, stateDir: options.stateDir ?? homeStateDir() });
+    if (this.#store.workspace !== this.workspace) throw new EngagementError("Engagement storage belongs to another workspace.", 500);
     this.#dbPath = options.dbPath;
   }
-  #read(): EngagementRecord[] {
-    let fd: number;
-    try { fd = openSync(this.#path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-    catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []; throw new EngagementError("Engagement storage could not be read.", 500); }
-    try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.size > MAX_STATE_BYTES) throw new EngagementError("Invalid engagement storage.", 500);
-      const source = readFileSync(fd);
-      if (source.byteLength > MAX_STATE_BYTES) throw new EngagementError("Engagement storage exceeds its size limit.", 500);
-      const state = stateSchema.safeParse(JSON.parse(source.toString("utf8")));
-      if (!state.success || state.data.workspace !== this.workspace || new Set(state.data.engagements.map(row => row.id)).size !== state.data.engagements.length) throw new EngagementError("Invalid engagement storage.", 500);
-      return state.data.engagements;
-    } catch (cause) { if (cause instanceof EngagementError) throw cause; throw new EngagementError("Invalid engagement storage.", 500); }
-    finally { closeSync(fd); }
+  async #read(): Promise<{ rows: EngagementRecord[]; version: number }> {
+    let document;
+    try { document = await this.#store.load(); } catch (cause) { throw fromStore(cause); }
+    const rows = rowsSchema.safeParse(document.engagements);
+    if (!rows.success || new Set(rows.data.map(row => row.id)).size !== rows.data.length) throw new EngagementError("Invalid engagement storage.", 500);
+    return { rows: rows.data, version: document.version };
   }
-  #write(engagements: EngagementRecord[]): void {
-    const body = JSON.stringify({ schemaVersion: 1, workspace: this.workspace, engagements });
-    if (Buffer.byteLength(body) > MAX_STATE_BYTES) throw new EngagementError("Engagement storage limit reached.", 409);
-    mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
-    const temporary = `${this.#path}.${randomUUID()}.tmp`;
-    try { writeFileSync(temporary, body, { flag: "wx", mode: 0o600 }); renameSync(temporary, this.#path); }
-    finally { try { unlinkSync(temporary); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause; } }
-  }
-  #validateScans(ids: string[]): void {
+  /** The database scans are read from: the main database, or the up-to-date read copy of the shared findings record. */
+  async #scanDbPath(): Promise<string | undefined> { return mainRecordPath(this.#dbPath); }
+  async #validateScans(ids: string[]): Promise<void> {
     if (!ids.length) return;
-    const db = new osecDB(this.#dbPath);
+    const db = new osecDB(await this.#scanDbPath());
     try { for (const id of ids) if (!db.getScan(id)) throw new EngagementError(`Selected scan was not found: ${id}`, 404); }
     finally { db.close(); }
   }
-  #transaction<T>(apply: (rows: EngagementRecord[]) => T): T {
-    mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
-    const lock = `${this.#path}.lock`;
-    let fd: number;
-    try { fd = openSync(lock, "wx", 0o600); }
-    catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw new EngagementError("Report storage is unavailable.", 500);
-      const recoveryPath = `${lock}.recovery`;
-      let recovery: number;
-      try { recovery = openSync(recoveryPath, "wx", 0o600); }
-      catch { throw new EngagementError("Another report edit is in progress. Retry after it finishes.", 409); }
-      try {
-        let pid: number;
-        try { pid = Number(readFileSync(lock, "utf8")); if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("pid"); }
-        catch { throw new EngagementError("Report lock needs operator recovery.", 503); }
-        try { process.kill(pid, 0); }
-        catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-            try { unlinkSync(lock); } catch { throw new EngagementError("Another report edit is in progress. Retry after it finishes.", 409); }
-            return this.#transaction(apply);
-          }
-        }
-        throw new EngagementError("Another report edit is in progress. Retry after it finishes.", 409);
-      } finally { closeSync(recovery); unlinkSync(recoveryPath); }
+  /** Read, apply and save as one compare-and-swap; a lost swap re-reads and applies the change again. */
+  async #transaction<T>(apply: (rows: EngagementRecord[]) => T): Promise<T> {
+    for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+      const { rows, version } = await this.#read();
+      const result = apply(rows);
+      let saved: boolean;
+      try { saved = await this.#store.save(rows, version); } catch (cause) { throw fromStore(cause); }
+      if (saved) return result;
     }
-    try { writeFileSync(fd, String(process.pid)); const rows = this.#read(); const result = apply(rows); this.#write(rows); return result; }
-    finally { closeSync(fd); unlinkSync(lock); }
+    throw new EngagementError("Another report edit is in progress. Retry after it finishes.", 409);
   }
-  list(): EngagementRecord[] { return this.#read().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
-  get(id: string): EngagementRecord {
-    const row = this.#read().find(item => item.id === id);
+  async list(): Promise<EngagementRecord[]> { return (await this.#read()).rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
+  async get(id: string): Promise<EngagementRecord> {
+    const row = (await this.#read()).rows.find(item => item.id === id);
     if (!row) throw new EngagementError("Engagement not found in this workspace.", 404);
     return row;
   }
-  create(input: unknown, actor?: EngagementActor): EngagementRecord {
+  async create(input: unknown, actor?: EngagementActor): Promise<EngagementRecord> {
     const fields = parse(fieldsSchema, input);
     const attribution = actor ? parse(actorSchema, actor) : undefined;
-    this.#validateScans(fields.scanIds);
+    await this.#validateScans(fields.scanIds);
+    const id = randomUUID();
     return this.#transaction(rows => {
-      if (rows.length >= 200) throw new EngagementError("Engagement limit reached.", 409);
+      if (rows.length >= ENGAGEMENT_LIMIT) throw new EngagementError("Engagement limit reached.", 409);
       const now = new Date().toISOString();
-      const row: EngagementRecord = { ...fields, id: randomUUID(), revision: 1, createdAt: now, updatedAt: now, ...(attribution ? { createdBy: attribution, updatedBy: attribution } : {}) };
+      const row: EngagementRecord = { ...fields, id, revision: 1, createdAt: now, updatedAt: now, ...(attribution ? { createdBy: attribution, updatedBy: attribution } : {}) };
       rows.push(row); return structuredClone(row);
     });
   }
-  update(id: string, input: unknown, actor?: EngagementActor): EngagementRecord {
+  async update(id: string, input: unknown, actor?: EngagementActor): Promise<EngagementRecord> {
     const { expectedRevision, ...patch } = parse(updateSchema, input);
     const attribution = actor ? parse(actorSchema, actor) : undefined;
-    if (patch.scanIds) this.#validateScans(patch.scanIds);
+    if (patch.scanIds) await this.#validateScans(patch.scanIds);
     return this.#transaction(rows => {
       const index = rows.findIndex(row => row.id === id);
       if (index < 0) throw new EngagementError("Engagement not found in this workspace.", 404);
@@ -125,14 +98,15 @@ export class EngagementStore {
       rows[index] = row; return structuredClone(row);
     });
   }
-  report(id: string): EngagementReport {
-    const engagement = this.get(id);
-    const db = new osecDB(this.#dbPath);
+  async report(id: string): Promise<EngagementReport> {
+    const engagement = await this.get(id);
+    const dbPath = await this.#scanDbPath();
+    const db = new osecDB(dbPath);
     try {
       const sources = engagement.scanIds.map(scanId => {
         const scan = db.getScan(scanId);
         if (!scan) throw new EngagementError(`Selected scan was not found: ${scanId}`, 404);
-        return { scan: { id: scan.id, target: scan.target, status: scan.status, startedAt: scan.startedAt, completedAt: scan.completedAt, durationMs: scan.durationMs }, report: retainedScanSnapshot(scanId, this.#dbPath) };
+        return { scan: { id: scan.id, target: scan.target, status: scan.status, startedAt: scan.startedAt, completedAt: scan.completedAt, durationMs: scan.durationMs }, report: retainedScanSnapshot(scanId, dbPath) };
       });
       return assembleEngagementReport(engagement, sources);
     } finally { db.close(); }

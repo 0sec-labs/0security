@@ -2,7 +2,7 @@
 /**
  * Checks that 0 makes no automatic outbound connection with DO_NOT_TRACK=1, by running the real CLI.
  *
- *   node scripts/airgap/verify-no-egress.mjs [--cli packages/cli/dist/index.js] [--json]
+ *   node scripts/airgap/verify-no-egress.mjs [--cli dist/0.js] [--json]
  *
  * A recorder is preloaded into every run (scripts/airgap/egress-recorder.cjs). It records and
  * refuses any socket, name lookup, fetch or network launcher that is not loopback. The model
@@ -18,7 +18,10 @@
  *  - a command does not complete as expected;
  *  - the control run (DO_NOT_TRACK unset) records no attempt, which would mean the recorder sees nothing.
  *
- * It needs the Node build of the CLI. The compiled standalone binary does not read NODE_OPTIONS.
+ * --cli is a JavaScript entry point that Node.js runs, because the recorder rides on NODE_OPTIONS. The default is the
+ * bundle `pnpm build` writes to dist/0.js (the program the npm package ships), else packages/cli/dist/index.js. For an
+ * installed copy, pass the package's launcher: <install dir>/.0security/lib/node_modules/0security/bin/0.js for the
+ * install script and the offline bundle, /app/dist/0.js in the container image.
  * For the strongest check, also run it in a container with no network: see docs, "Air-gapped".
  */
 import { spawn } from "node:child_process";
@@ -32,12 +35,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const cli = resolve(option("--cli", join(here, "..", "..", "packages", "cli", "dist", "index.js")));
+const defaultCli = [join(here, "..", "..", "dist", "0.js"), join(here, "..", "..", "packages", "cli", "dist", "index.js")].find((path) => existsSync(path))
+  ?? join(here, "..", "..", "dist", "0.js");
+const cli = resolve(option("--cli", defaultCli));
 const recorder = join(here, "egress-recorder.cjs");
 const TIMEOUT_MS = Number(option("--timeout", "90000"));
 
 if (!existsSync(cli)) {
-  console.error(`CLI not found at ${cli}. Build it first: pnpm --filter @0/engine build && pnpm --filter @0/cli build`);
+  console.error(`CLI not found at ${cli}. Build it first with pnpm build, or pass --cli <entry point>.`);
   process.exit(2);
 }
 

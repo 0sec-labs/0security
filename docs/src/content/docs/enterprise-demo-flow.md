@@ -64,7 +64,7 @@ Free and key-gated: this whole flow is free and keyless. The scan uses the patte
 
 - Model-driven accuracy. Every finding is a pattern-scanner lead, and WebGoat is vulnerable on purpose, so none are true positives.
 - Fix quality. See [Java verification](/java-verification/).
-- A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger. The payload is built to a file and never posted. `deploy/ci/rehearsal/bitbucket-cloud.sh` covers Bitbucket and has not run against a live workspace.
+- A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger in this flow. The payload is built to a file and never posted. Separately, `deploy/ci/rehearsal/bitbucket-cloud.sh` uploaded a fixture report to one Bitbucket Cloud test repository on 2026-11-25 and all its checks passed. Bitbucket Data Center and a live Jenkins or Bitbucket Pipelines run are still untested; see [What ran live](/ci/#what-ran-live).
 - AWS or an identity provider. `--approver` is a label, not a login.
 - Bedrock or any other model provider, and the paid review path. No model is called.
 - Scale. Measured on one repository only.

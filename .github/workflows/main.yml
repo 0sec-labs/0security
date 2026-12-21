@@ -68,6 +68,8 @@ jobs:
       netns: ${{ steps.diff.outputs.netns }}
       windows: ${{ steps.diff.outputs.windows }}
       redsandbox: ${{ steps.diff.outputs.redsandbox }}
+      cirecipes: ${{ steps.diff.outputs.cirecipes }}
+      ha: ${{ steps.diff.outputs.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,7 +134,7 @@ jobs:
           # docs:check compares pinned script digests with the files at the release tag.
           fetch-tags: true
       - uses: ./.github/actions/setup-ci
-      # Helm chart and EKS Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs).
+      # Helm chart, EKS and EC2 Terraform smoke tests (scripts/helm-chart.test.mjs, scripts/eks-terraform.test.mjs, scripts/ec2-terraform.test.mjs).
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.16.4
@@ -492,6 +494,68 @@ jobs:
         if: failure()
         run: docker logs zero-smoke 2>&1 | sed "s|$ZERO_TEST_TOKEN|[token]|g" | tail -80 || true
 
+  ha-postgres:
+    name: replicas on PostgreSQL
+    # The HA tests skip their PostgreSQL cases unless ZERO_TEST_POSTGRES_URL is set; this job sets it, so the
+    # shared-database stores, the two-replica tests and the two-process failover test run against a real
+    # PostgreSQL 16. The database is a container started in a step (the same `docker run` the server smoke uses),
+    # bound to loopback and removed at the end.
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.ha == 'true')) }}
+    runs-on: graphide
+    timeout-minutes: 25
+    env:
+      ZERO_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:55432/postgres
+      ZERO_CHATGPT_ACCESS_TOKEN: ""
+      ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+      ZERO_CHATGPT_ACCOUNT_ID: ""
+      ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+      OPENAI_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      QWEN_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      AZURE_OPENAI_API_KEY: ""
+      KIMI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start PostgreSQL 16
+        run: |
+          set -euo pipefail
+          docker rm -f zero-ha-postgres >/dev/null 2>&1 || true
+          # Test files run in parallel and each opens pools of its own; the default of 100 connections is too few.
+          docker run -d --name zero-ha-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres \
+            postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea \
+            -c max_connections=500
+          for _ in $(seq 1 60); do
+            docker exec zero-ha-postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs zero-ha-postgres 2>&1 | tail -40
+          echo "::error::PostgreSQL did not become ready"
+          exit 1
+      - uses: ./.github/actions/setup-ci
+      - name: Fetch the shared build
+        id: shared-build
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ github.run_id }}
+      - name: Rebuild when the shared build is gone
+        if: steps.shared-build.outcome != 'success'
+        run: pnpm build
+      - name: Enterprise shared-database tests
+        run: pnpm --filter @0/enterprise exec vitest run src/ha
+      - name: Replica tests in the CLI
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @0/cli exec vitest run src/ha-
+      - name: Two-process failover test
+        if: ${{ !cancelled() }}
+        run: pnpm test:ha-failover
+      - name: Remove PostgreSQL
+        if: always()
+        run: docker rm -f zero-ha-postgres >/dev/null 2>&1 || true
+
   docs:
     name: docs site build
     needs: changes
@@ -560,6 +624,44 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: node --test scripts/install-script.test.mjs
+
+  jenkins-recipes:
+    name: Jenkins recipes
+    # The Jenkins CI recipes on a real Jenkins LTS controller in Docker (#688, #453, #445): deploy/ci/Jenkinsfile and the
+    # exported shared library run unchanged, with an offline release mirror, a stand-in 0security and a fake Bitbucket
+    # Code Insights server (scripts/ci-jenkins-controller.e2e.mjs). Then the library's Groovy control-flow test with a
+    # pinned Groovy jar. No secrets. Gated by path (scripts/ci-changed.sh `cirecipes`), and always on tags.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.cirecipes == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Maven Central answers runners with 429 often enough to fail the job; keep the pinned jar between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/groovy
+          key: groovy-${{ hashFiles('scripts/ci-packaging-jenkins-groovy.sh') }}
+      - name: Shared library control flow (Groovy)
+        env:
+          ZERO_GROOVY_CACHE: ${{ runner.temp }}/groovy
+        run: sh scripts/ci-packaging-jenkins-groovy.sh
+      - name: Jenkins controller
+        env:
+          ZERO_TEST_REQUIRE_DOCKER: "1"
+        run: node scripts/ci-jenkins-controller.e2e.mjs
 
   netns-live:
     name: live egress netns
@@ -725,7 +827,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, docs, installer, netns-live, redteam-sandbox-live, windows-sandbox-live]
+    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, ha-postgres, docs, installer, jenkins-recipes, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -733,7 +835,7 @@ jobs:
       - name: Require every job to pass or be skipped by path
         env:
           # Every job is judged strictly.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['redteam-sandbox-live'].result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs['python-sdk'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs['ha-postgres'].result }} ${{ needs.docs.result }} ${{ needs.installer.result }} ${{ needs['jenkins-recipes'].result }} ${{ needs['redteam-sandbox-live'].result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do

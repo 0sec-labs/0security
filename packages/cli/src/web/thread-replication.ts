@@ -7,7 +7,8 @@
 //
 // Every shared write for one Thread runs in order on its own queue, so a claim comes before the first write and the
 // last write before the release. The gateway's calls return at once; one server never builds this object.
-import { ThreadLeaseLostError, type SharedThreadStore, type ThreadLease } from "@0/engine/storage";
+import { ThreadLeaseLostError, type LiveThread, type SharedThreadStore, type ThreadLease } from "@0/engine/storage";
+import type { DesktopConsoleSession } from "@0/engine/shared";
 import { parseStoredSession, type StoredSession } from "../state/session-store.js";
 import type { ConsoleThreadReplication } from "./console-gateway-types.js";
 
@@ -36,7 +37,7 @@ export interface ReplicatedGateway {
   forgetSaved(id: string): boolean;
 }
 
-export type ThreadStorePort = Pick<SharedThreadStore, "claim" | "renew" | "release" | "lease" | "liveForSaved" | "putTranscript" | "getTranscript" | "transcriptRevision" | "deleteTranscript" | "changesSince">;
+export type ThreadStorePort = Pick<SharedThreadStore, "claim" | "renew" | "release" | "lease" | "liveForSaved" | "putTranscript" | "getTranscript" | "transcriptRevision" | "deleteTranscript" | "changesSince"> & Partial<Pick<SharedThreadStore, "liveThreads">>;
 
 export interface ThreadReplicatorOptions {
   store: ThreadStorePort;
@@ -48,6 +49,11 @@ export interface ThreadReplicatorOptions {
   ttlMs?: number;
   renewEveryMs?: number;
   onError?: (error: unknown) => void;
+  /**
+   * Called when a Thread this replica runs changed for other replicas' lists: it was opened, taken over, saved
+   * (turns start and end with a save) or closed. The server sends it to the other replicas on the change feed.
+   */
+  announce?: (threadId: string) => void;
   /** Local clock, for the self-fence. */
   now?: () => number;
 }
@@ -65,7 +71,10 @@ export class ThreadReplicator implements ConsoleThreadReplication {
   readonly #store: ThreadStorePort;
   readonly #renewEveryMs: number;
   readonly #onError: (error: unknown) => void;
+  readonly #announce: (threadId: string) => void;
   readonly #now: () => number;
+  /** List rows of other replicas' Threads, by saved transcript and its revision, so a list does not re-read them. */
+  readonly #remoteRows = new Map<string, { revision: number; row: Omit<DesktopConsoleSession, "id" | "replica" | "status"> }>();
   #gateway: ReplicatedGateway | undefined;
   /** Threads opened here that this replica holds or is claiming. */
   readonly #known = new Set<string>();
@@ -90,6 +99,7 @@ export class ThreadReplicator implements ConsoleThreadReplication {
     this.#renewEveryMs = options.renewEveryMs ?? Math.max(10, Math.floor(this.ttlMs / 3));
     if (this.#renewEveryMs >= this.ttlMs) throw new Error("Thread leases must be renewed more often than they last.");
     this.#onError = options.onError ?? (() => undefined);
+    this.#announce = options.announce ?? (() => undefined);
     this.#now = options.now ?? Date.now;
   }
 
@@ -127,7 +137,7 @@ export class ThreadReplicator implements ConsoleThreadReplication {
       if (!this.#known.has(threadId)) return;
       const claimedAt = this.#now();
       const claim = await this.#store.claim({ threadId, savedId, owner: this.owner, ownerUrl: this.ownerUrl, ttlMs: this.ttlMs });
-      if (claim.ok) { this.#held.set(threadId, { savedId, epoch: claim.epoch, claimedAt }); return; }
+      if (claim.ok) { this.#held.set(threadId, { savedId, epoch: claim.epoch, claimedAt }); this.#announce(threadId); return; }
       // A fresh id another replica already holds cannot happen with random ids; never run two copies if it does.
       this.#onError(new ThreadOwnedElsewhereError(threadId, claim.lease.owner ?? "unknown"));
       await this.#lose(threadId);
@@ -156,6 +166,7 @@ export class ThreadReplicator implements ConsoleThreadReplication {
       try {
         const { revision } = await this.#store.putTranscript({ savedId: write.transcript.id, body, turnInFlight: write.turnInFlight, fence: { threadId: write.threadId, owner: this.owner, epoch: held.epoch } });
         this.#mirrored.set(write.transcript.id, revision);
+        this.#announce(write.threadId);
       } catch (error) {
         if (error instanceof ThreadLeaseLostError) { await this.#lose(write.threadId); return; }
         throw error;
@@ -169,7 +180,7 @@ export class ThreadReplicator implements ConsoleThreadReplication {
       this.#known.delete(threadId);
       const held = this.#held.get(threadId);
       this.#held.delete(threadId);
-      if (held) await this.#store.release(threadId, this.owner);
+      if (held) { await this.#store.release(threadId, this.owner); this.#announce(threadId); }
     });
   }
 
@@ -271,6 +282,7 @@ export class ThreadReplicator implements ConsoleThreadReplication {
             }
             this.#onError(error);
           }
+          this.#announce(threadId);
           resolve({ kind: "local" });
         } catch (error) { reject(error); }
       });
@@ -323,6 +335,51 @@ export class ThreadReplicator implements ConsoleThreadReplication {
       } finally { this.#pulledAt = this.#now(); this.#pulling = undefined; }
     })();
     return this.#pulling;
+  }
+
+  /**
+   * Threads live on other replicas, as rows for the Thread list, newest first. A row says what the stored transcript
+   * says (title, messages, when it was saved) and which replica runs it; `working` means a turn was running at the
+   * last save. Threads live here, and leases this replica holds, are left out.
+   */
+  async remoteSessions(): Promise<DesktopConsoleSession[]> {
+    if (!this.#store.liveThreads) return [];
+    const gateway = this.#gateway;
+    const live = await this.#store.liveThreads();
+    const rows: DesktopConsoleSession[] = [];
+    const listed = new Set<string>();
+    for (const thread of live) {
+      if (!thread.owner || thread.owner === this.owner || gateway?.isLive(thread.threadId) || thread.transcript?.deleted) continue;
+      listed.add(thread.savedId);
+      rows.push({ id: thread.threadId, replica: thread.owner, status: thread.transcript?.turnInFlight ? "working" : "ready", ...await this.#remoteRow(thread) });
+    }
+    for (const savedId of [...this.#remoteRows.keys()]) if (!listed.has(savedId)) this.#remoteRows.delete(savedId);
+    return rows;
+  }
+
+  async #remoteRow(thread: LiveThread): Promise<Omit<DesktopConsoleSession, "id" | "replica" | "status">> {
+    const savedId = thread.savedId !== thread.threadId ? { savedId: thread.savedId } : {};
+    const fallback = { ...savedId, role: "audit" as const, autonomyMode: "changes" as const, createdAt: new Date(thread.transcript?.updatedAt ?? 0).toISOString(), updatedAt: new Date(thread.transcript?.updatedAt ?? 0).toISOString() };
+    if (!thread.transcript) return fallback;
+    const cached = this.#remoteRows.get(thread.savedId);
+    if (cached?.revision === thread.transcript.revision) return cached.row;
+    try {
+      const record = await this.#store.getTranscript(thread.savedId);
+      const stored = record && !record.deleted ? parseStoredSession(thread.savedId, record.body) : null;
+      if (!record || !stored) return fallback;
+      const state = stored.consoleState;
+      const configuration = state?.configuration;
+      const row: Omit<DesktopConsoleSession, "id" | "replica" | "status"> = {
+        ...savedId, role: configuration?.role ?? "audit", autonomyMode: "changes",
+        ...(configuration?.workflowId ? { workflowId: configuration.workflowId } : {}), ...(configuration?.skillId ? { skillId: configuration.skillId } : {}),
+        ...(configuration?.parentSessionId ? { parentSessionId: configuration.parentSessionId } : {}),
+        createdAt: new Date(stored.savedAt).toISOString(), updatedAt: new Date(record.updatedAt).toISOString(),
+        ...(state?.title ? { title: state.title } : stored.preview ? { title: stored.preview } : {}), ...(state?.titleSource ? { titleSource: state.titleSource } : {}),
+        messageCount: stored.messageCount, ...(stored.cwd ? { workspacePath: stored.cwd } : {}),
+      };
+      this.#remoteRows.set(thread.savedId, { revision: record.revision, row });
+      return row;
+    } catch (error) { this.#onError(error); return fallback; }
   }
 
   #requireGateway(): ReplicatedGateway {

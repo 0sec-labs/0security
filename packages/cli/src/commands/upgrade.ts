@@ -12,7 +12,7 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 import { performAutoUpdate } from "../utils/update-check.js";
-import { isNpmStyleInstall, NPM_UPDATE_COMMAND, NPM_UPDATE_HINT } from "../utils/install-origin.js";
+import { BUNDLE_UPDATE_HINT, isBundleInstall, isNpmStyleInstall, NPM_UPDATE_COMMAND, NPM_UPDATE_HINT } from "../utils/install-origin.js";
 
 interface UpgradeOptions {
   version?: string;
@@ -32,6 +32,12 @@ export function registerUpgradeCommand(program: Command): void {
         console.log("");
         console.log(`  Update with npm (Node.js 24 or newer):`);
         console.log(`    ${chalk.cyan(NPM_UPDATE_COMMAND)}`);
+        console.log("");
+        process.exit(1);
+      }
+      if (isBundleInstall()) {
+        console.log("");
+        console.log(chalk.yellow(`  ${BUNDLE_UPDATE_HINT}`));
         console.log("");
         process.exit(1);
       }

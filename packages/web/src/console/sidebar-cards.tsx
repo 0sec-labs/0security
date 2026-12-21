@@ -45,7 +45,7 @@ function UpdateCard() {
   const status = query.data ?? null;
   if (!showUpdateCard(status, dismissed)) return null;
   const view = updateCardView(status, ui);
-  const command = status.canApply ? "" : updateCommandFor(status.install.kind);
+  const command = status.canApply ? "" : updateCommandFor(status.install.kind, status.latest);
   const copy = () => { void navigator.clipboard.writeText(command).then(() => { setCopied(true); setTimeout(() => setCopied(false), 3000); }).catch(() => undefined); };
   const apply = async (confirm: boolean) => {
     setUi({ confirmThreads: null, working: "updating" });

@@ -4,8 +4,8 @@
 // database named explicitly, commands read and write that database as before.
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { RECORD_LOADS, osecDB, resolveOsecDbPath, runOnRecord } from "@0/engine/storage";
-import { haDatabaseNamed, openHaFindingsRecord } from "./ha-bridge.js";
+import { RECORD_LOADS, osecDB, resolveOsecDbPath, runOnRecord, type AuditInput, type RecordLoad } from "@0/engine/storage";
+import { haDatabaseNamed, openHaFindingsRecord, openHaSessionStore } from "./ha-bridge.js";
 
 /** The replica's read copy of the shared findings record, next to its main database. */
 export function haRecordCopyPath(dbPath?: string): string {
@@ -22,23 +22,46 @@ export function haFindingsReadPath(dbPath: string | undefined, env: NodeJS.Proce
   return existsSync(copy) ? copy : undefined;
 }
 
+/** Whether `path` is this host's read copy of the shared record, so a write must go to the record. */
+export function isHaRecordCopy(path: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  return path !== undefined && path === haRecordCopyPath() && haDatabaseNamed(env);
+}
+
+/** Open a findings database to read. The read copy opens read-only: it refuses every write but the server's pull. */
+export function openFindingsToRead(path: string, env: NodeJS.ProcessEnv = process.env): osecDB {
+  return new osecDB(path, isHaRecordCopy(path, env) ? { readOnly: true } : {});
+}
+
 /**
  * Edit one finding held in the database at `path`. When `path` is the replica's read copy, the edit runs on the shared
- * record as one writer (`family` loads the finding's whole family for edits that read it). The copy itself refuses writes.
+ * record as one writer (`family` loads the finding's whole family for edits that read it; `load` names the rows
+ * itself). The copy itself refuses writes.
  */
-export async function editFinding<T>(path: string, findingId: string, op: (db: osecDB) => T, options: { family?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<T> {
+export async function editFinding<T>(path: string, findingId: string, op: (db: osecDB) => T, options: { family?: boolean; load?: RecordLoad; env?: NodeJS.ProcessEnv } = {}): Promise<T> {
   const env = options.env ?? process.env;
-  if (path === haRecordCopyPath() && haDatabaseNamed(env)) {
+  if (isHaRecordCopy(path, env)) {
     const handle = await openHaFindingsRecord(env);
     if (!handle) throw new Error("The shared database named in the environment could not be opened.");
     try {
-      return await runOnRecord(handle.store, options.family ? RECORD_LOADS.family(findingId) : RECORD_LOADS.finding(findingId), op);
+      return await runOnRecord(handle.store, options.load ?? (options.family ? RECORD_LOADS.family(findingId) : RECORD_LOADS.finding(findingId)), op);
     } finally {
       await handle.close();
     }
   }
   const db = new osecDB(path);
   try { return op(db); } finally { db.close(); }
+}
+
+/**
+ * Append one event to the shared audit log, for a command on a replica's host whose change went to the shared record:
+ * the event belongs next to the change, where every replica's audit view reads it. Never throws, like `recordAudit`.
+ */
+export async function recordSharedAudit(input: AuditInput, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  try {
+    const handle = await openHaSessionStore(env);
+    if (!handle) return;
+    try { await handle.audit.append(input); } finally { await handle.store.close(); }
+  } catch { /* auditing must not break the action it records */ }
 }
 
 /**
