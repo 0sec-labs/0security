@@ -649,6 +649,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # Maven Central answers runners with 429 often enough to fail the job; keep the pinned jar between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/groovy
+          key: groovy-${{ hashFiles('scripts/ci-packaging-jenkins-groovy.sh') }}
       - name: Shared library control flow (Groovy)
         env:
           ZERO_GROOVY_CACHE: ${{ runner.temp }}/groovy
