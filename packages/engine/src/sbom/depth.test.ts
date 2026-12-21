@@ -231,6 +231,10 @@ describe("uv.lock", () => {
       const sbom = generateSbom(dir, { toolVersion: "0" });
       expect(sbom.lockfiles).toEqual([{ path: "service/uv.lock", label: "uv", components: 9 }]);
       expect(sbom.bom.components.map(component => component.purl)).toContain("pkg:pypi/requests@2.32.3");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe("bun.lock", () => {
   // As Bun writes it: JSON with trailing commas, a workspace, an alias, a copy nested under its parent, and a git dependency.
   const lock = `{
