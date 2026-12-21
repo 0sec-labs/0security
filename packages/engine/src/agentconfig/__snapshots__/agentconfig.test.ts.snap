@@ -441,10 +441,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "warning",
               },
               "fullDescription": {
-                "text": "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx or docker run downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
+                "text": "A launcher such as npx, uvx, bunx, pipx run, pnpm dlx, yarn dlx, docker run, dnx or go run package@version downloads and runs whatever the package or tag points to at that moment. A version that is not exact, or the tag latest, lets a later publish change what runs on your machine. In August 2025 malicious versions of Nx were published to npm (GHSA-cxm3-wv7p-598c). CVE-2025-54136 is a Cursor flaw where an approved MCP configuration could be changed to a different command without a new prompt. Piping curl into a shell runs a script nobody reviewed.",
               },
               "help": {
-                "text": "Pin an exact version (package@1.2.3 or package==1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/nrwl/nx/security/advisories/GHSA-cxm3-wv7p-598c https://cwe.mitre.org/data/definitions/494.html",
+                "text": "Pin an exact version (package@1.2.3, package==1.2.3 or module@v1.2.3) or an image digest (image@sha256:...). Download scripts, review them and run them from a file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/nrwl/nx/security/advisories/GHSA-cxm3-wv7p-598c https://cwe.mitre.org/data/definitions/494.html",
               },
               "helpUri": "https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395",
               "id": "agent-config/mcp-unpinned-launcher",

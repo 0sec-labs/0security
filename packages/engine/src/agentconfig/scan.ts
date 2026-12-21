@@ -19,16 +19,20 @@ export const MAX_FILES = 1500;
 export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
-const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules)$/i;
+const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
 const AGENT_FILES: RegExp[] = [
-  /(?:^|\/)(?:claude|agents|gemini)\.md$/, /(?:^|\/)claude\.local\.md$/, /(?:^|\/)\.cursorrules$/, /(?:^|\/)\.clinerules(?:\/.+)?$/, /(?:^|\/)opencode\.jsonc?$/,
+  /(?:^|\/)(?:claude|agents?|gemini)\.md$/, /(?:^|\/)claude\.local\.md$/, /(?:^|\/)\.cursorrules$/, /(?:^|\/)\.clinerules(?:\/.+)?$/, /(?:^|\/)opencode\.jsonc?$/,
   /(?:^|\/)\.cursor\/(?:rules\/.+|mcp\.json|cli\.json|hooks\.json)$/,
   /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/.+|prompts\/.+|agents\/.+)$/,
   /(?:^|\/)\.claude\/(?:settings(?:\.local)?\.json|commands\/.+|agents\/.+|skills\/.+)$/,
   /(?:^|\/)\.(?:gemini|codex|windsurf|continue)\/.+/,
+  // Devin Desktop (formerly Windsurf) reads .devin/rules/ and imports the legacy root .windsurfrules; Roo Code reads
+  // .roo/rules*/, .roomodes, the fallback .roorules and .roorules-{mode} files and a root AGENT.md; Kiro reads .kiro/;
+  // Amazon Q reads .amazonq/ (each the project location its own documentation gives).
+  /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.devin\/rules\/.+/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.roorules(?:-[^/]+)?$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
   /(?:^|\/)\.vscode\/(?:mcp|settings)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));

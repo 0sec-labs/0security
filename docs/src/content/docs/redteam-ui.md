@@ -9,7 +9,7 @@ Choose a workspace at the top of the sidebar. The same project can have both eva
 | --- | --- |
 | **AI Testing** | Open **Evaluations** to compare prompts or models. Expand it for **Prompt library** and **Production traces**. **Datasets**, **Prompt optimization** and **Reports** have their own pages. |
 | **AI Security** | Open **Assessments** for saved security runs, **Proofs** for evidence from individual results, **Red teaming** for setup or [**Model scans**](/ai-security/#scan-models-from-the-console) to inspect model files. |
-| **AppSec** | Open **Findings** to follow up on issues sent from a review. |
+| **Code Security** | Open **Findings** to follow up on issues sent from a review. |
 
 To open **Evaluations** from the project folder, run
 
@@ -115,8 +115,8 @@ Choose **Add case**. The dataset stores the original reply separately with the s
 
 ### Follow up on a failure
 
-- **Send to Findings** imports one failure or all confirmed failures into **AppSec → Findings** as unverified SARIF results. You can send them to Jira or another tracker from there. A result must still fail after review and cannot be marked **False positive**. Sending the same result again skips duplicates, even if the comments or status changed.
-- **Ask the agent** opens a new AppSec chat with the input, reply and judge reason in the composer. Review the draft before sending it.
+- **Send to Findings** imports one failure or all confirmed failures into **Code Security → Findings** as unverified SARIF results. You can send them to Jira or another tracker from there. A result must still fail after review and cannot be marked **False positive**. Sending the same result again skips duplicates, even if the comments or status changed.
+- **Ask the agent** opens a new Code Security chat with the input, reply and judge reason in the composer. Review the draft before sending it.
 
 ## Setup
 

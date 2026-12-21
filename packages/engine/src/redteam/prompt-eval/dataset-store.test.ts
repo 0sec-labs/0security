@@ -43,9 +43,11 @@ describe("dataset cases", () => {
     expect(importCases("json", JSON.stringify([refusal]))).toEqual([refusal]);
     expect(importCases("jsonl", serializeCases([refusal]))).toEqual([refusal]);
     expect(() => importCases("exe", "x")).toThrow(/import format/);
-    const exported = exportCases([refusal, { vars: { question: "=1+1" } }], "csv");
+    const exported = exportCases([refusal, { vars: { question: "=1+1" } }, { vars: { question: " =CMD|' /C calc'!A0" } }, { vars: { question: "\u00a0+1+1" } }], "csv");
     expect(exported.split("\r\n")[0]).toBe("question,context,expected,__description,__tags,__assert");
     expect(exported).toContain("'=1+1");
+    expect(exported).toContain("' =CMD|' /C calc'!A0");
+    expect(exported).toContain("'\u00a0+1+1");
     // In CSV the expected column is also a variable, as the loader reads it; the case runs the same.
     const { expected, ...rest } = refusal;
     expect(importCases("csv", exported)[0]).toEqual({ ...rest, vars: { ...refusal.vars, expected } });
@@ -111,6 +113,9 @@ describe("DatasetStore", () => {
       expect(() => store.read("linked")).toThrow(/not a regular file/);
       expect(() => store.save("linked", [refusal])).toThrow(/not a regular file/);
       expect(readFileSync(join(root, "outside.jsonl"), "utf8")).toBe(serializeCases([refusal]));
+      const danglingDir = join(root, "dangling-datasets");
+      symlinkSync(join(root, "does-not-exist"), danglingDir);
+      expect(() => new DatasetStore(danglingDir).save("ok", [refusal])).toThrow(/symbolic link/);
     }
   });
 

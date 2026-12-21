@@ -1,0 +1,18 @@
+<script>
+  for (const frame of document.querySelectorAll('.expressive-code .frame')) {
+    const pre = frame.querySelector('pre');
+    if (!pre) continue;
+
+    const wrap = document.createElement('button');
+    wrap.type = 'button';
+    wrap.className = 'docs-code-wrap';
+    wrap.textContent = 'Wrap';
+    wrap.setAttribute('aria-label', 'Wrap long lines');
+    wrap.setAttribute('aria-pressed', String(pre.classList.contains('wrap')));
+    wrap.addEventListener('click', () => {
+      const wrapped = pre.classList.toggle('wrap');
+      wrap.setAttribute('aria-pressed', String(wrapped));
+    });
+    frame.append(wrap);
+  }
+</script>
