@@ -1,9 +1,8 @@
 # Plan: public, reproducible benchmark on pre-fix commits with known CVEs (issue #822)
 
-> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+> The harness, the frozen keys, the scope lists, the draft labels with the adjudication sheet and the first results are in this repository under `scripts/bench/` (decision of 2026-12-16: published together after the funded run). Paths such as `bench/...` below mean `scripts/bench/...`. The keys stay frozen and are never used for tuning.
 
-Status: design plus model-free preparation (selection scripts, scope lists, matcher families, frozen answer keys; see
-sections 12 and 13). Keys and scope lists were frozen on 2026-12-04. No model calls made, nothing scanned. The numbers below came from `gh api` on 2026-11-30 and were re-verified the same day
+Status: keys and scope lists frozen on 2026-12-04 (sections 12 and 13); first scored run on 2026-12-21 (section 14). The numbers below came from `gh api` on 2026-11-30 and were re-verified the same day
 (section 12.1: two corrections, no change of targets). The labelers re-check them once more before the key is frozen.
 
 ## 1. Reused formats (in this repository)
@@ -346,3 +345,19 @@ Both are under 90%. Items outside the scope count as misses for every arm, so ev
   when one of the four files changes without that note changing. Later corrections go to `mismatches` with a reason.
 - The dry-run synthetic findings now know the new families (`resource-exhaustion`, `sandbox-escape`, `session-revocation`,
   `cors-origin`, `path-traversal`), so `--dry-run` credits every item.
+
+## 14. First scored run (2026-12-21)
+
+Full write-up: `scripts/bench/results/pre-fix-2026-12-21.md`; numbers: `pre-fix-2026-12-21.json`. Model `gpt-6-luna`, CLI at
+`53b4cc65f` (0.49.0), 3 runs per arm, frozen hashes checked before the run. Total spend $5.80 against the $60 cap.
+
+| arm | Flowise pooled recall (95% Wilson) | Open WebUI pooled recall (95% Wilson) | in-scope ceiling |
+|---|---|---|---|
+| A scan | 10.3% (5.3-19.0%), found 2, 3, 3 of 26 | 3.5% (1.0-11.9%), found 0, 2, 0 of 19 | 88.5% / 84.2% |
+| B scan + `findings verify --apply` (paired with A) | same as A: no finding was suppressed | same as A | |
+| C pre-pass only | 1 of 26 | 1 of 19 | |
+
+Arm B is A's scans plus verification, so it can only remove findings. Verification gave 57 true-positive and 100 uncertain verdicts
+and no false-positive verdict, so nothing was removed. Every Flowise run was partial (8 to 18 of 44 batches failed with
+"Pi returned invalid source finding" or "review did not complete"), and one Open WebUI run hit its timeout. Precision is strict
+(unmatched findings not reviewed, not published) and the blind review of section 6 is still open. Arm D was not run.

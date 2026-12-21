@@ -67,6 +67,7 @@ export const GROUPS = {
     "node --test scripts/bench-redteam-lift.test.mjs",
     "node --test scripts/bench/cost-hillclimb.test.mjs",
     "node --test scripts/bench/glitch-token-id/glitch-token-id.test.mjs",
+    "node --test scripts/bench/match.test.mjs scripts/bench/match-strict.test.mjs scripts/bench/real-apps.test.mjs scripts/bench/compare-labels.test.mjs scripts/bench/supervise.test.mjs scripts/bench/pre-fix-run.test.mjs scripts/bench/pre-fix-verify.test.mjs scripts/bench/hard-sets-batch.test.mjs",
     "node --test scripts/docker-telemetry-embed.test.mjs",
     "pnpm test:docs-pointers",
     "pnpm test:docs-commands",

@@ -49,6 +49,14 @@ Per run (tokens are input plus output, in millions):
 
 The default stays at 8. The data shows a cost saving at larger sizes on one small, easy corpus, and no recall change on it. That is not enough to move a default, because the recall side of the trade is untested on code where recall is below 1. The next step is the same script on the private hard sets from `hill-climb-log.md` (java-ledger, ts-workspace), where recall is not saturated.
 
+## Follow-up on the hard sets (2026-12-21)
+
+The funded run on the private hard sets (java-ledger, ts-workspace) with `gpt-6-luna` is in
+`scripts/bench/results/hard-sets-batch-2026-12-21.md`: 10 repeats per arm, 50 runs. Batch size 16 and `--other-group-size 40`
+did not change recall against the defaults (all differences under one planted bug, intervals include zero). Batch size 16 used
+6 to 11% fewer tokens. Both defaults stay. The "fewer groups" arm could only be tested on ts-workspace, and there it barely
+changed the plan.
+
 ## Not done
 
 - **Fewer groups of "other files".** `0security scan --other-group-size <n>` (5 to 40, default 25) sets the group size (`otherChunk` in `buildInventory`). It is a flag because `inventory-options.ts` takes inventory settings from flags only. The cap is 40 because a batch prompt lists at most 40 files of one unit. A larger group changes the number of batches only when a folder has more than 25 non-entry files. A run needs a corpus with that many such files, and a model run on it did not fit the budget. The script's `other40` setting passes `--other-group-size 40`. It has not been run against the model.

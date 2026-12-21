@@ -1,0 +1,3631 @@
+{
+  "label": "strict oracle, unreviewed",
+  "issue": 922,
+  "generated": "2026-12-21",
+  "model": "gpt-6-luna",
+  "ledgerTotalUsd": 12.767,
+  "cells": [
+    {
+      "fixture": "java-ledger",
+      "arm": "batch16",
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "runs": 10,
+      "validRuns": 10,
+      "statuses": [
+        "complete",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "planted": 10,
+      "batches": [
+        18
+      ],
+      "batchesNotReviewed": {
+        "values": [
+          0,
+          1,
+          3,
+          1,
+          2,
+          10,
+          1,
+          1,
+          2,
+          3
+        ],
+        "mean": 2.4,
+        "sd": 2.836,
+        "min": 0,
+        "max": 10,
+        "ci95": [
+          0.371,
+          4.429
+        ]
+      },
+      "completeRuns": 1,
+      "found": {
+        "values": [
+          7,
+          6,
+          5,
+          6,
+          7,
+          0,
+          6,
+          8,
+          5,
+          5
+        ],
+        "mean": 5.5,
+        "sd": 2.173,
+        "min": 0,
+        "max": 8,
+        "ci95": [
+          3.946,
+          7.054
+        ]
+      },
+      "pooledRecall": 0.55,
+      "pooledRecallWilson95": [
+        0.452,
+        0.644
+      ],
+      "unionFound": 9,
+      "falsePositives": {
+        "values": [
+          4,
+          4,
+          5,
+          3,
+          1,
+          0,
+          6,
+          1,
+          2,
+          0
+        ],
+        "mean": 2.6,
+        "sd": 2.119,
+        "min": 0,
+        "max": 6,
+        "ci95": [
+          1.084,
+          4.116
+        ]
+      },
+      "findings": {
+        "values": [
+          16,
+          14,
+          13,
+          13,
+          12,
+          0,
+          17,
+          11,
+          12,
+          8
+        ],
+        "mean": 11.6,
+        "sd": 4.789,
+        "min": 0,
+        "max": 17,
+        "ci95": [
+          8.174,
+          15.026
+        ]
+      },
+      "collapsedRuns": 1,
+      "foundWithoutCollapsed": {
+        "values": [
+          7,
+          6,
+          5,
+          6,
+          7,
+          6,
+          8,
+          5,
+          5
+        ],
+        "mean": 6.111,
+        "sd": 1.054,
+        "min": 5,
+        "max": 8,
+        "ci95": [
+          5.301,
+          6.921
+        ]
+      },
+      "costLowerBoundTotalUsd": 0.165,
+      "costUsd": {
+        "values": [
+          0.018,
+          0.018,
+          0.019,
+          0.018,
+          0.018,
+          4,
+          0.017,
+          0.017,
+          0.018,
+          0.019
+        ],
+        "mean": 0.416,
+        "sd": 1.259,
+        "min": 0.017,
+        "max": 4,
+        "ci95": [
+          -0.485,
+          1.317
+        ]
+      },
+      "costTotalUsd": 4.161,
+      "tokens": {
+        "values": [
+          93601,
+          93577,
+          95201,
+          93652,
+          93744,
+          92962,
+          92889,
+          93229,
+          95835
+        ],
+        "mean": 93854.444,
+        "sd": 1003.115,
+        "min": 92889,
+        "max": 95835,
+        "ci95": [
+          93083.383,
+          94625.506
+        ]
+      },
+      "seconds": {
+        "values": [
+          51.378,
+          47.556,
+          54.07,
+          47.185,
+          51.103,
+          11.529,
+          44.734,
+          42.523,
+          45.711,
+          50.949
+        ],
+        "mean": 44.674,
+        "sd": 12.169,
+        "min": 11.529,
+        "max": 54.07,
+        "ci95": [
+          35.969,
+          53.379
+        ]
+      },
+      "perItemHits": {
+        "jl-admin-nested": 3,
+        "jl-billing-header": 5,
+        "jl-bulk-approve": 8,
+        "jl-comment-author": 7,
+        "jl-export-name": 5,
+        "jl-project-transfer": 8,
+        "jl-receipt-download": 6,
+        "jl-search-comments": 4,
+        "jl-statement-public": 9,
+        "jl-vendor-bank": 0
+      }
+    },
+    {
+      "fixture": "java-ledger",
+      "arm": "default",
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "runs": 10,
+      "validRuns": 10,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "planted": 10,
+      "batches": [
+        26
+      ],
+      "batchesNotReviewed": {
+        "values": [
+          1,
+          1,
+          2,
+          1,
+          22,
+          1,
+          2,
+          1,
+          1,
+          1
+        ],
+        "mean": 3.3,
+        "sd": 6.584,
+        "min": 1,
+        "max": 22,
+        "ci95": [
+          -1.409,
+          8.009
+        ]
+      },
+      "completeRuns": 0,
+      "found": {
+        "values": [
+          7,
+          8,
+          5,
+          6,
+          0,
+          7,
+          6,
+          6,
+          8,
+          6
+        ],
+        "mean": 5.9,
+        "sd": 2.283,
+        "min": 0,
+        "max": 8,
+        "ci95": [
+          4.267,
+          7.533
+        ]
+      },
+      "pooledRecall": 0.59,
+      "pooledRecallWilson95": [
+        0.492,
+        0.681
+      ],
+      "unionFound": 9,
+      "falsePositives": {
+        "values": [
+          2,
+          1,
+          1,
+          2,
+          0,
+          2,
+          6,
+          3,
+          3,
+          2
+        ],
+        "mean": 2.2,
+        "sd": 1.619,
+        "min": 0,
+        "max": 6,
+        "ci95": [
+          1.042,
+          3.358
+        ]
+      },
+      "findings": {
+        "values": [
+          11,
+          11,
+          10,
+          13,
+          0,
+          12,
+          16,
+          15,
+          17,
+          9
+        ],
+        "mean": 11.4,
+        "sd": 4.789,
+        "min": 0,
+        "max": 17,
+        "ci95": [
+          7.974,
+          14.826
+        ]
+      },
+      "collapsedRuns": 1,
+      "foundWithoutCollapsed": {
+        "values": [
+          7,
+          8,
+          5,
+          6,
+          7,
+          6,
+          6,
+          8,
+          6
+        ],
+        "mean": 6.556,
+        "sd": 1.014,
+        "min": 5,
+        "max": 8,
+        "ci95": [
+          5.776,
+          7.335
+        ]
+      },
+      "costLowerBoundTotalUsd": 0.173,
+      "costUsd": {
+        "values": [
+          0.02,
+          0.019,
+          0.019,
+          0.018,
+          4,
+          0.019,
+          0.02,
+          0.02,
+          0.019,
+          0.019
+        ],
+        "mean": 0.417,
+        "sd": 1.259,
+        "min": 0.018,
+        "max": 4,
+        "ci95": [
+          -0.483,
+          1.318
+        ]
+      },
+      "costTotalUsd": 4.171,
+      "tokens": {
+        "values": [
+          108953,
+          97665,
+          97786,
+          96812,
+          97689,
+          100835,
+          100148,
+          98963,
+          97669
+        ],
+        "mean": 99613.333,
+        "sd": 3739.932,
+        "min": 96812,
+        "max": 108953,
+        "ci95": [
+          96738.572,
+          102488.095
+        ]
+      },
+      "seconds": {
+        "values": [
+          50.515,
+          53.05,
+          52.368,
+          50.352,
+          9.622,
+          50.652,
+          57.429,
+          56.466,
+          51.778,
+          55.063
+        ],
+        "mean": 48.729,
+        "sd": 13.967,
+        "min": 9.622,
+        "max": 57.429,
+        "ci95": [
+          38.739,
+          58.72
+        ]
+      },
+      "perItemHits": {
+        "jl-admin-nested": 2,
+        "jl-billing-header": 8,
+        "jl-bulk-approve": 9,
+        "jl-comment-author": 7,
+        "jl-export-name": 7,
+        "jl-project-transfer": 6,
+        "jl-receipt-download": 5,
+        "jl-search-comments": 6,
+        "jl-statement-public": 9,
+        "jl-vendor-bank": 0
+      }
+    },
+    {
+      "fixture": "ts-workspace",
+      "arm": "batch16",
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "runs": 10,
+      "validRuns": 10,
+      "statuses": [
+        "complete",
+        "complete",
+        "complete",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "complete",
+        "complete",
+        "partial"
+      ],
+      "planted": 10,
+      "batches": [
+        16
+      ],
+      "batchesNotReviewed": {
+        "values": [
+          0,
+          0,
+          0,
+          1,
+          3,
+          9,
+          1,
+          0,
+          0,
+          1
+        ],
+        "mean": 1.5,
+        "sd": 2.799,
+        "min": 0,
+        "max": 9,
+        "ci95": [
+          -0.502,
+          3.502
+        ]
+      },
+      "completeRuns": 5,
+      "found": {
+        "values": [
+          7,
+          6,
+          7,
+          5,
+          7,
+          2,
+          5,
+          7,
+          7,
+          8
+        ],
+        "mean": 6.1,
+        "sd": 1.729,
+        "min": 2,
+        "max": 8,
+        "ci95": [
+          4.863,
+          7.337
+        ]
+      },
+      "pooledRecall": 0.61,
+      "pooledRecallWilson95": [
+        0.512,
+        0.7
+      ],
+      "unionFound": 8,
+      "falsePositives": {
+        "values": [
+          10,
+          8,
+          6,
+          6,
+          1,
+          0,
+          8,
+          7,
+          2,
+          2
+        ],
+        "mean": 5,
+        "sd": 3.464,
+        "min": 0,
+        "max": 10,
+        "ci95": [
+          2.522,
+          7.478
+        ]
+      },
+      "findings": {
+        "values": [
+          23,
+          19,
+          17,
+          15,
+          13,
+          2,
+          17,
+          17,
+          21,
+          15
+        ],
+        "mean": 15.9,
+        "sd": 5.705,
+        "min": 2,
+        "max": 23,
+        "ci95": [
+          11.819,
+          19.981
+        ]
+      },
+      "collapsedRuns": 1,
+      "foundWithoutCollapsed": {
+        "values": [
+          7,
+          6,
+          7,
+          5,
+          7,
+          5,
+          7,
+          7,
+          8
+        ],
+        "mean": 6.556,
+        "sd": 1.014,
+        "min": 5,
+        "max": 8,
+        "ci95": [
+          5.776,
+          7.335
+        ]
+      },
+      "costLowerBoundTotalUsd": 0.12,
+      "costUsd": {
+        "values": [
+          0.013,
+          0.013,
+          0.012,
+          0.012,
+          0.016,
+          4,
+          0.013,
+          0.012,
+          0.013,
+          0.014
+        ],
+        "mean": 0.412,
+        "sd": 1.261,
+        "min": 0.012,
+        "max": 4,
+        "ci95": [
+          -0.49,
+          1.314
+        ]
+      },
+      "costTotalUsd": 4.118,
+      "tokens": {
+        "values": [
+          66392,
+          65628,
+          63213,
+          64552,
+          80864,
+          65516,
+          64462,
+          66531,
+          69023
+        ],
+        "mean": 67353.444,
+        "sd": 5322.458,
+        "min": 63213,
+        "max": 80864,
+        "ci95": [
+          63262.248,
+          71444.641
+        ]
+      },
+      "seconds": {
+        "values": [
+          37.356,
+          32.744,
+          30.298,
+          50.378,
+          50.336,
+          84.51,
+          38.116,
+          32.467,
+          41.848,
+          46.049
+        ],
+        "mean": 44.41,
+        "sd": 15.83,
+        "min": 30.298,
+        "max": 84.51,
+        "ci95": [
+          33.087,
+          55.733
+        ]
+      },
+      "perItemHits": {
+        "tw-attachment-filename": 9,
+        "tw-billing-org-header": 10,
+        "tw-comment-author": 8,
+        "tw-invoice-pdf": 9,
+        "tw-public-export": 0,
+        "tw-search-comments": 9,
+        "tw-security-case": 3,
+        "tw-task-history": 6,
+        "tw-task-move": 7,
+        "tw-webhook-deliveries": 0
+      }
+    },
+    {
+      "fixture": "ts-workspace",
+      "arm": "default",
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "runs": 10,
+      "validRuns": 10,
+      "statuses": [
+        "complete",
+        "partial",
+        "partial",
+        "complete",
+        "complete",
+        "partial",
+        "complete",
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "planted": 10,
+      "batches": [
+        24
+      ],
+      "batchesNotReviewed": {
+        "values": [
+          0,
+          1,
+          3,
+          0,
+          0,
+          1,
+          0,
+          2,
+          1,
+          3
+        ],
+        "mean": 1.1,
+        "sd": 1.197,
+        "min": 0,
+        "max": 3,
+        "ci95": [
+          0.244,
+          1.956
+        ]
+      },
+      "completeRuns": 4,
+      "found": {
+        "values": [
+          6,
+          7,
+          6,
+          8,
+          6,
+          7,
+          6,
+          5,
+          7,
+          6
+        ],
+        "mean": 6.4,
+        "sd": 0.843,
+        "min": 5,
+        "max": 8,
+        "ci95": [
+          5.797,
+          7.003
+        ]
+      },
+      "pooledRecall": 0.64,
+      "pooledRecallWilson95": [
+        0.542,
+        0.727
+      ],
+      "unionFound": 8,
+      "falsePositives": {
+        "values": [
+          7,
+          8,
+          6,
+          9,
+          11,
+          23,
+          21,
+          6,
+          12,
+          3
+        ],
+        "mean": 10.6,
+        "sd": 6.552,
+        "min": 3,
+        "max": 23,
+        "ci95": [
+          5.913,
+          15.287
+        ]
+      },
+      "findings": {
+        "values": [
+          22,
+          22,
+          19,
+          24,
+          26,
+          45,
+          38,
+          18,
+          25,
+          15
+        ],
+        "mean": 25.4,
+        "sd": 9.264,
+        "min": 15,
+        "max": 45,
+        "ci95": [
+          18.773,
+          32.027
+        ]
+      },
+      "collapsedRuns": 0,
+      "foundWithoutCollapsed": {
+        "values": [
+          6,
+          7,
+          6,
+          8,
+          6,
+          7,
+          6,
+          5,
+          7,
+          6
+        ],
+        "mean": 6.4,
+        "sd": 0.843,
+        "min": 5,
+        "max": 8,
+        "ci95": [
+          5.797,
+          7.003
+        ]
+      },
+      "costLowerBoundTotalUsd": 0.16,
+      "costUsd": {
+        "values": [
+          0.016,
+          0.015,
+          0.017,
+          0.016,
+          0.016,
+          0.018,
+          0.016,
+          0.015,
+          0.015,
+          0.016
+        ],
+        "mean": 0.016,
+        "sd": 0.001,
+        "min": 0.015,
+        "max": 0.018,
+        "ci95": [
+          0.015,
+          0.017
+        ]
+      },
+      "costTotalUsd": 0.16,
+      "tokens": {
+        "values": [
+          75103,
+          74191,
+          77390,
+          75781,
+          76386,
+          79651,
+          76635,
+          73957,
+          74785,
+          76573
+        ],
+        "mean": 76045.2,
+        "sd": 1696.308,
+        "min": 73957,
+        "max": 79651,
+        "ci95": [
+          74831.819,
+          77258.581
+        ]
+      },
+      "seconds": {
+        "values": [
+          46.531,
+          45.024,
+          54.523,
+          60.2,
+          41.091,
+          62.246,
+          55.654,
+          42.277,
+          43.992,
+          53.208
+        ],
+        "mean": 50.475,
+        "sd": 7.648,
+        "min": 41.091,
+        "max": 62.246,
+        "ci95": [
+          45.004,
+          55.945
+        ]
+      },
+      "perItemHits": {
+        "tw-attachment-filename": 9,
+        "tw-billing-org-header": 9,
+        "tw-comment-author": 10,
+        "tw-invoice-pdf": 7,
+        "tw-public-export": 0,
+        "tw-search-comments": 10,
+        "tw-security-case": 0,
+        "tw-task-history": 10,
+        "tw-task-move": 7,
+        "tw-webhook-deliveries": 2
+      }
+    },
+    {
+      "fixture": "ts-workspace",
+      "arm": "other40",
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "runs": 10,
+      "validRuns": 10,
+      "statuses": [
+        "complete",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "partial",
+        "complete",
+        "partial"
+      ],
+      "planted": 10,
+      "batches": [
+        24
+      ],
+      "batchesNotReviewed": {
+        "values": [
+          0,
+          1,
+          1,
+          3,
+          1,
+          3,
+          2,
+          1,
+          0,
+          1
+        ],
+        "mean": 1.3,
+        "sd": 1.059,
+        "min": 0,
+        "max": 3,
+        "ci95": [
+          0.542,
+          2.058
+        ]
+      },
+      "completeRuns": 2,
+      "found": {
+        "values": [
+          7,
+          7,
+          7,
+          6,
+          7,
+          6,
+          7,
+          6,
+          6,
+          7
+        ],
+        "mean": 6.6,
+        "sd": 0.516,
+        "min": 6,
+        "max": 7,
+        "ci95": [
+          6.231,
+          6.969
+        ]
+      },
+      "pooledRecall": 0.66,
+      "pooledRecallWilson95": [
+        0.563,
+        0.745
+      ],
+      "unionFound": 7,
+      "falsePositives": {
+        "values": [
+          10,
+          10,
+          8,
+          8,
+          9,
+          6,
+          21,
+          10,
+          11,
+          22
+        ],
+        "mean": 11.5,
+        "sd": 5.462,
+        "min": 6,
+        "max": 22,
+        "ci95": [
+          7.593,
+          15.407
+        ]
+      },
+      "findings": {
+        "values": [
+          26,
+          24,
+          22,
+          21,
+          23,
+          19,
+          45,
+          22,
+          25,
+          46
+        ],
+        "mean": 27.3,
+        "sd": 9.799,
+        "min": 19,
+        "max": 46,
+        "ci95": [
+          20.291,
+          34.309
+        ]
+      },
+      "collapsedRuns": 0,
+      "foundWithoutCollapsed": {
+        "values": [
+          7,
+          7,
+          7,
+          6,
+          7,
+          6,
+          7,
+          6,
+          6,
+          7
+        ],
+        "mean": 6.6,
+        "sd": 0.516,
+        "min": 6,
+        "max": 7,
+        "ci95": [
+          6.231,
+          6.969
+        ]
+      },
+      "costLowerBoundTotalUsd": 0.157,
+      "costUsd": {
+        "values": [
+          0.015,
+          0.016,
+          0.015,
+          0.016,
+          0.015,
+          0.015,
+          0.017,
+          0.015,
+          0.016,
+          0.017
+        ],
+        "mean": 0.016,
+        "sd": 0.001,
+        "min": 0.015,
+        "max": 0.017,
+        "ci95": [
+          0.015,
+          0.016
+        ]
+      },
+      "costTotalUsd": 0.157,
+      "tokens": {
+        "values": [
+          74944,
+          75514,
+          73980,
+          75149,
+          73181,
+          73763,
+          77484,
+          74406,
+          76584,
+          78141
+        ],
+        "mean": 75314.6,
+        "sd": 1635.616,
+        "min": 73181,
+        "max": 78141,
+        "ci95": [
+          74144.632,
+          76484.568
+        ]
+      },
+      "seconds": {
+        "values": [
+          52.22,
+          45.98,
+          39.285,
+          50.516,
+          31.862,
+          49.605,
+          51.103,
+          45.267,
+          48.663,
+          49.236
+        ],
+        "mean": 46.374,
+        "sd": 6.323,
+        "min": 31.862,
+        "max": 52.22,
+        "ci95": [
+          41.851,
+          50.896
+        ]
+      },
+      "perItemHits": {
+        "tw-attachment-filename": 10,
+        "tw-billing-org-header": 10,
+        "tw-comment-author": 10,
+        "tw-invoice-pdf": 9,
+        "tw-public-export": 0,
+        "tw-search-comments": 10,
+        "tw-security-case": 0,
+        "tw-task-history": 9,
+        "tw-task-move": 8,
+        "tw-webhook-deliveries": 0
+      }
+    }
+  ],
+  "runs": [
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 1,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 51.378,
+      "costUsd": 0.0178101,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 18,
+      "notReviewed": [],
+      "tokens": 93601,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 41 of 41 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-search-comments"
+      ],
+      "findings": 16,
+      "falsePositives": 4,
+      "decoyHits": 1,
+      "cleanHits": 3,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0178101
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 2,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 47.556,
+      "costUsd": 0.017798099999999997,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 17,
+      "notReviewed": [
+        {
+          "batch": 4,
+          "units": 17,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 93577,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 218 of 235 entry points; 17 not reached (incomplete); 41 of 41 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-project-transfer",
+        "jl-comment-author"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-billing-header"
+      ],
+      "findings": 14,
+      "falsePositives": 4,
+      "decoyHits": 2,
+      "cleanHits": 2,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.017798099999999997
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 3,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 54.07,
+      "costUsd": 0.018610100000000004,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 15,
+      "notReviewed": [
+        {
+          "batch": 4,
+          "units": 17,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 14,
+          "units": 7,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 15,
+          "units": 10,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 95201,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 218 of 235 entry points; 17 not reached (incomplete); 24 of 41 groups of other files reviewed; 17 not reached",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-billing-header"
+      ],
+      "findings": 13,
+      "falsePositives": 5,
+      "decoyHits": 1,
+      "cleanHits": 4,
+      "unmatched": 3,
+      "costLowerBoundUsd": 0.018610100000000004
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 4,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 47.185,
+      "costUsd": 0.0178356,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 17,
+      "notReviewed": [
+        {
+          "batch": 14,
+          "units": 7,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 93652,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 34 of 41 groups of other files reviewed; 7 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-search-comments"
+      ],
+      "findings": 13,
+      "falsePositives": 3,
+      "decoyHits": 1,
+      "cleanHits": 2,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0178356
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 5,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 51.103,
+      "costUsd": 0.0178816,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 16,
+      "notReviewed": [
+        {
+          "batch": 11,
+          "units": 20,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 14,
+          "units": 7,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 93744,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 215 of 235 entry points; 20 not reached (incomplete); 34 of 41 groups of other files reviewed; 7 not reached",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested"
+      ],
+      "findings": 12,
+      "falsePositives": 1,
+      "decoyHits": 0,
+      "cleanHits": 1,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0178816
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 6,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 11.529,
+      "costUsd": 4,
+      "costSource": "budget-upper-bound",
+      "batches": 18,
+      "batchesReviewed": 8,
+      "notReviewed": [
+        {
+          "batch": 4,
+          "units": 17,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 9,
+          "units": 19,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 11,
+          "units": 20,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 12,
+          "units": 16,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 13,
+          "units": 22,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 14,
+          "units": 7,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 15,
+          "units": 10,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 16,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 17,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 18,
+          "units": 8,
+          "reason": "thread failed"
+        }
+      ],
+      "tokens": null,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 141 of 235 entry points; 94 not reached (incomplete: 17, claimed by a worker: 19, thread failed: 58); 0 of 41 groups of other files reviewed; 41 not reached",
+      "planted": 10,
+      "found": 0,
+      "foundIds": [],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "findings": 0,
+      "falsePositives": 0,
+      "decoyHits": 0,
+      "cleanHits": 0,
+      "unmatched": 0,
+      "costLowerBoundUsd": 0.0036669
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 7,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 44.734,
+      "costUsd": 0.0174906,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 17,
+      "notReviewed": [
+        {
+          "batch": 4,
+          "units": 17,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 92962,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 218 of 235 entry points; 17 not reached (incomplete); 41 of 41 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-admin-nested",
+        "jl-project-transfer",
+        "jl-comment-author"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-billing-header"
+      ],
+      "findings": 17,
+      "falsePositives": 6,
+      "decoyHits": 0,
+      "cleanHits": 6,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0174906
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 8,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 42.523,
+      "costUsd": 0.017454100000000004,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 17,
+      "notReviewed": [
+        {
+          "batch": 14,
+          "units": 7,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 92889,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 34 of 41 groups of other files reviewed; 7 not reached",
+      "planted": 10,
+      "found": 8,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-admin-nested"
+      ],
+      "findings": 11,
+      "falsePositives": 1,
+      "decoyHits": 0,
+      "cleanHits": 1,
+      "unmatched": 2,
+      "costLowerBoundUsd": 0.017454100000000004
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 9,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 45.711,
+      "costUsd": 0.017624099999999997,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 16,
+      "notReviewed": [
+        {
+          "batch": 11,
+          "units": 20,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 16,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 93229,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 215 of 235 entry points; 20 not reached (incomplete); 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "findings": 12,
+      "falsePositives": 2,
+      "decoyHits": 0,
+      "cleanHits": 2,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.017624099999999997
+    },
+    {
+      "arm": "batch16",
+      "fixture": "java-ledger",
+      "repeat": 10,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.949,
+      "costUsd": 0.018927100000000002,
+      "costSource": "report",
+      "batches": 18,
+      "batchesReviewed": 15,
+      "notReviewed": [
+        {
+          "batch": 16,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 17,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 18,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 95835,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 17 of 41 groups of other files reviewed; 24 not reached",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-admin-nested",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author"
+      ],
+      "findings": 8,
+      "falsePositives": 0,
+      "decoyHits": 0,
+      "cleanHits": 0,
+      "unmatched": 2,
+      "costLowerBoundUsd": 0.018927100000000002
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 1,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.515,
+      "costUsd": 0.019969699999999996,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 24,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 108953,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-export-name",
+        "jl-admin-nested"
+      ],
+      "findings": 11,
+      "falsePositives": 2,
+      "decoyHits": 0,
+      "cleanHits": 2,
+      "unmatched": 2,
+      "costLowerBoundUsd": 0.019969699999999996
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 2,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 53.05,
+      "costUsd": 0.0185109,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 25,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 97665,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 8,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-project-transfer"
+      ],
+      "findings": 11,
+      "falsePositives": 1,
+      "decoyHits": 0,
+      "cleanHits": 1,
+      "unmatched": 2,
+      "costLowerBoundUsd": 0.0185109
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 3,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 52.368,
+      "costUsd": 0.0185714,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 24,
+      "notReviewed": [
+        {
+          "batch": 16,
+          "units": 13,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 23,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 97786,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 222 of 235 entry points; 13 not reached (incomplete); 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-project-transfer",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-comment-author"
+      ],
+      "findings": 10,
+      "falsePositives": 1,
+      "decoyHits": 0,
+      "cleanHits": 1,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0185714
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 4,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.352,
+      "costUsd": 0.0180844,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 23,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 96812,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested",
+        "jl-comment-author"
+      ],
+      "findings": 13,
+      "falsePositives": 2,
+      "decoyHits": 1,
+      "cleanHits": 1,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0180844
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 5,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 9.622,
+      "costUsd": 4,
+      "costSource": "budget-upper-bound",
+      "batches": 26,
+      "batchesReviewed": 4,
+      "notReviewed": [
+        {
+          "batch": 5,
+          "units": 9,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 6,
+          "units": 10,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 7,
+          "units": 14,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 8,
+          "units": 12,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 9,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 10,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 11,
+          "units": 11,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 12,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 13,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 14,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 15,
+          "units": 14,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 16,
+          "units": 13,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 17,
+          "units": 14,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 18,
+          "units": 10,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 19,
+          "units": 14,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 20,
+          "units": 10,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 21,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 22,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 23,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 24,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 25,
+          "units": 8,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 26,
+          "units": 1,
+          "reason": "thread failed"
+        }
+      ],
+      "tokens": null,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 39 of 235 entry points; 196 not reached (claimed by a worker: 9, thread failed: 187); 0 of 41 groups of other files reviewed; 41 not reached",
+      "planted": 10,
+      "found": 0,
+      "foundIds": [],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "findings": 0,
+      "falsePositives": 0,
+      "decoyHits": 0,
+      "cleanHits": 0,
+      "unmatched": 0,
+      "costLowerBoundUsd": 0.0013368
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 6,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.652,
+      "costUsd": 0.018522900000000002,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 16,
+          "units": 13,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 97689,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 222 of 235 entry points; 13 not reached (incomplete); 41 of 41 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested"
+      ],
+      "findings": 12,
+      "falsePositives": 2,
+      "decoyHits": 0,
+      "cleanHits": 2,
+      "unmatched": 3,
+      "costLowerBoundUsd": 0.018522900000000002
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 7,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 57.429,
+      "costUsd": 0.0200959,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 24,
+      "notReviewed": [
+        {
+          "batch": 6,
+          "units": 10,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 22,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 100835,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 225 of 235 entry points; 10 not reached (incomplete); 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-project-transfer",
+        "jl-comment-author"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-admin-nested",
+        "jl-search-comments",
+        "jl-billing-header"
+      ],
+      "findings": 16,
+      "falsePositives": 6,
+      "decoyHits": 0,
+      "cleanHits": 6,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0200959
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 8,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 56.466,
+      "costUsd": 0.0197524,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 25,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 100148,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-search-comments",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-receipt-download",
+        "jl-admin-nested",
+        "jl-project-transfer"
+      ],
+      "findings": 15,
+      "falsePositives": 3,
+      "decoyHits": 1,
+      "cleanHits": 2,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0197524
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 9,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 51.778,
+      "costUsd": 0.0191599,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 22,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 98963,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 8,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-project-transfer",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-search-comments"
+      ],
+      "findings": 17,
+      "falsePositives": 3,
+      "decoyHits": 1,
+      "cleanHits": 2,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.0191599
+    },
+    {
+      "arm": "default",
+      "fixture": "java-ledger",
+      "repeat": 10,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 55.063,
+      "costUsd": 0.0185129,
+      "costSource": "report",
+      "batches": 26,
+      "batchesReviewed": 25,
+      "notReviewed": [
+        {
+          "batch": 24,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 97669,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 235 of 235 entry points; 33 of 41 groups of other files reviewed; 8 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "jl-receipt-download",
+        "jl-statement-public",
+        "jl-bulk-approve",
+        "jl-search-comments",
+        "jl-comment-author",
+        "jl-billing-header"
+      ],
+      "missedIds": [
+        "jl-vendor-bank",
+        "jl-export-name",
+        "jl-admin-nested",
+        "jl-project-transfer"
+      ],
+      "findings": 9,
+      "falsePositives": 2,
+      "decoyHits": 2,
+      "cleanHits": 0,
+      "unmatched": 1,
+      "costLowerBoundUsd": 0.0185129
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 1,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 37.356,
+      "costUsd": 0.013129199999999999,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 16,
+      "notReviewed": [],
+      "tokens": 66392,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-security-case",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-task-move"
+      ],
+      "findings": 23,
+      "falsePositives": 10,
+      "decoyHits": 0,
+      "cleanHits": 10,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.013129199999999999
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 2,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 32.744,
+      "costUsd": 0.0127472,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 16,
+      "notReviewed": [],
+      "tokens": 65628,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-task-history",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 19,
+      "falsePositives": 8,
+      "decoyHits": 1,
+      "cleanHits": 7,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0127472
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 3,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 30.298,
+      "costUsd": 0.0115397,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 16,
+      "notReviewed": [],
+      "tokens": 63213,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-security-case",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-task-move"
+      ],
+      "findings": 17,
+      "falsePositives": 6,
+      "decoyHits": 0,
+      "cleanHits": 6,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0115397
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 4,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.378,
+      "costUsd": 0.0122092,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 15,
+      "notReviewed": [
+        {
+          "batch": 11,
+          "units": 21,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 64552,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 189 of 210 entry points; 21 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-task-history",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case",
+        "tw-comment-author"
+      ],
+      "findings": 15,
+      "falsePositives": 6,
+      "decoyHits": 0,
+      "cleanHits": 6,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0122092
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 5,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.336,
+      "costUsd": 0.0157208,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 13,
+      "notReviewed": [
+        {
+          "batch": 7,
+          "units": 17,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 11,
+          "units": 21,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 14,
+          "units": 2,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 80864,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 172 of 210 entry points; 38 not reached (incomplete); 9 of 11 groups of other files reviewed; 2 not reached",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 13,
+      "falsePositives": 1,
+      "decoyHits": 0,
+      "cleanHits": 1,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0157208
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 6,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 84.51,
+      "costUsd": 4,
+      "costSource": "budget-upper-bound",
+      "batches": 16,
+      "batchesReviewed": 7,
+      "notReviewed": [
+        {
+          "batch": 2,
+          "units": 18,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 9,
+          "units": 19,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 10,
+          "units": 19,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 11,
+          "units": 21,
+          "reason": "claimed by a worker"
+        },
+        {
+          "batch": 12,
+          "units": 2,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 13,
+          "units": 4,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 14,
+          "units": 2,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 15,
+          "units": 2,
+          "reason": "thread failed"
+        },
+        {
+          "batch": 16,
+          "units": 1,
+          "reason": "thread failed"
+        }
+      ],
+      "tokens": null,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 133 of 210 entry points; 77 not reached (claimed by a worker); 0 of 11 groups of other files reviewed; 11 not reached",
+      "planted": 10,
+      "found": 2,
+      "foundIds": [
+        "tw-invoice-pdf",
+        "tw-billing-org-header"
+      ],
+      "missedIds": [
+        "tw-task-history",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-attachment-filename",
+        "tw-security-case",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "findings": 2,
+      "falsePositives": 0,
+      "decoyHits": 0,
+      "cleanHits": 0,
+      "unmatched": 0,
+      "costLowerBoundUsd": 0.002653
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 7,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 38.116,
+      "costUsd": 0.0126912,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 15,
+      "notReviewed": [
+        {
+          "batch": 7,
+          "units": 17,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 65516,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 193 of 210 entry points; 17 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 17,
+      "falsePositives": 8,
+      "decoyHits": 0,
+      "cleanHits": 8,
+      "unmatched": 4,
+      "costLowerBoundUsd": 0.0126912
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 8,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 32.467,
+      "costUsd": 0.0121642,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 16,
+      "notReviewed": [],
+      "tokens": 64462,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 17,
+      "falsePositives": 7,
+      "decoyHits": 0,
+      "cleanHits": 7,
+      "unmatched": 3,
+      "costLowerBoundUsd": 0.0121642
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 9,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 41.848,
+      "costUsd": 0.013198700000000002,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 16,
+      "notReviewed": [],
+      "tokens": 66531,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 21,
+      "falsePositives": 2,
+      "decoyHits": 0,
+      "cleanHits": 2,
+      "unmatched": 12,
+      "costLowerBoundUsd": 0.013198700000000002
+    },
+    {
+      "arm": "batch16",
+      "fixture": "ts-workspace",
+      "repeat": 10,
+      "batchSize": 16,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 46.049,
+      "costUsd": 0.014444700000000001,
+      "costSource": "report",
+      "batches": 16,
+      "batchesReviewed": 15,
+      "notReviewed": [
+        {
+          "batch": 14,
+          "units": 2,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 69023,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 9 of 11 groups of other files reviewed; 2 not reached",
+      "planted": 10,
+      "found": 8,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-security-case",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export"
+      ],
+      "findings": 15,
+      "falsePositives": 2,
+      "decoyHits": 0,
+      "cleanHits": 2,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.014444700000000001
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 1,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 46.531,
+      "costUsd": 0.015559499999999997,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 75103,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-invoice-pdf",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 22,
+      "falsePositives": 7,
+      "decoyHits": 4,
+      "cleanHits": 3,
+      "unmatched": 8,
+      "costLowerBoundUsd": 0.015559499999999997
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 2,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 45.024,
+      "costUsd": 0.015103500000000002,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 3,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 74191,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 22,
+      "falsePositives": 8,
+      "decoyHits": 0,
+      "cleanHits": 8,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.015103500000000002
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 3,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 54.523,
+      "costUsd": 0.016703000000000003,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 21,
+      "notReviewed": [
+        {
+          "batch": 5,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 17,
+          "units": 11,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 22,
+          "units": 2,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 77390,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 191 of 210 entry points; 19 not reached (incomplete); 9 of 11 groups of other files reviewed; 2 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case",
+        "tw-task-move"
+      ],
+      "findings": 19,
+      "falsePositives": 6,
+      "decoyHits": 1,
+      "cleanHits": 5,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.016703000000000003
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 4,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 60.2,
+      "costUsd": 0.015898500000000003,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 75781,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 8,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-webhook-deliveries",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 24,
+      "falsePositives": 9,
+      "decoyHits": 1,
+      "cleanHits": 8,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.015898500000000003
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 5,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 41.091,
+      "costUsd": 0.016201,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 76386,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case",
+        "tw-task-move"
+      ],
+      "findings": 26,
+      "falsePositives": 11,
+      "decoyHits": 0,
+      "cleanHits": 11,
+      "unmatched": 8,
+      "costLowerBoundUsd": 0.016201
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 6,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 62.246,
+      "costUsd": 0.0178335,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 5,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 79651,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 45,
+      "falsePositives": 23,
+      "decoyHits": 2,
+      "cleanHits": 21,
+      "unmatched": 12,
+      "costLowerBoundUsd": 0.0178335
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 7,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "complete",
+      "valid": true,
+      "seconds": 55.654,
+      "costUsd": 0.0163255,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 76635,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-invoice-pdf",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 38,
+      "falsePositives": 21,
+      "decoyHits": 3,
+      "cleanHits": 18,
+      "unmatched": 10,
+      "costLowerBoundUsd": 0.0163255
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 8,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 42.277,
+      "costUsd": 0.014986500000000002,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 22,
+      "notReviewed": [
+        {
+          "batch": 1,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 11,
+          "units": 9,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 73957,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 193 of 210 entry points; 17 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 5,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-attachment-filename",
+        "tw-security-case",
+        "tw-task-move"
+      ],
+      "findings": 18,
+      "falsePositives": 6,
+      "decoyHits": 2,
+      "cleanHits": 4,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.014986500000000002
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 9,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 43.992,
+      "costUsd": 0.0154005,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 1,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 74785,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 11 of 11 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 25,
+      "falsePositives": 12,
+      "decoyHits": 1,
+      "cleanHits": 11,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0154005
+    },
+    {
+      "arm": "default",
+      "fixture": "ts-workspace",
+      "repeat": 10,
+      "batchSize": 8,
+      "otherGroupSize": 25,
+      "status": "partial",
+      "valid": true,
+      "seconds": 53.208,
+      "costUsd": 0.0162945,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 21,
+      "notReviewed": [
+        {
+          "batch": 7,
+          "units": 11,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 11,
+          "units": 9,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 22,
+          "units": 2,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 76573,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 190 of 210 entry points; 20 not reached (incomplete); 9 of 11 groups of other files reviewed; 2 not reached",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-webhook-deliveries",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-invoice-pdf",
+        "tw-public-export",
+        "tw-billing-org-header",
+        "tw-security-case"
+      ],
+      "findings": 15,
+      "falsePositives": 3,
+      "decoyHits": 1,
+      "cleanHits": 2,
+      "unmatched": 5,
+      "costLowerBoundUsd": 0.0162945
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 1,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "complete",
+      "valid": true,
+      "seconds": 52.22,
+      "costUsd": 0.015479999999999997,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 74944,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 26,
+      "falsePositives": 10,
+      "decoyHits": 0,
+      "cleanHits": 10,
+      "unmatched": 8,
+      "costLowerBoundUsd": 0.015479999999999997
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 2,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 45.98,
+      "costUsd": 0.015765,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 3,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 75514,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 24,
+      "falsePositives": 10,
+      "decoyHits": 0,
+      "cleanHits": 10,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.015765
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 3,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 39.285,
+      "costUsd": 0.014998000000000001,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 18,
+          "units": 16,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 73980,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 194 of 210 entry points; 16 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 22,
+      "falsePositives": 8,
+      "decoyHits": 1,
+      "cleanHits": 7,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.014998000000000001
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 4,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 50.516,
+      "costUsd": 0.015582499999999999,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 21,
+      "notReviewed": [
+        {
+          "batch": 2,
+          "units": 12,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 17,
+          "units": 11,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 18,
+          "units": 16,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 75149,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 171 of 210 entry points; 39 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-task-history",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 21,
+      "falsePositives": 8,
+      "decoyHits": 1,
+      "cleanHits": 7,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.015582499999999999
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 5,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 31.862,
+      "costUsd": 0.014598500000000004,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 2,
+          "units": 12,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 73181,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 198 of 210 entry points; 12 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 23,
+      "falsePositives": 9,
+      "decoyHits": 1,
+      "cleanHits": 8,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.014598500000000004
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 6,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 49.605,
+      "costUsd": 0.014889499999999998,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 21,
+      "notReviewed": [
+        {
+          "batch": 3,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 5,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 19,
+          "units": 11,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 73763,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 183 of 210 entry points; 27 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case",
+        "tw-task-move"
+      ],
+      "findings": 19,
+      "falsePositives": 6,
+      "decoyHits": 0,
+      "cleanHits": 6,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.014889499999999998
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 7,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 51.103,
+      "costUsd": 0.01675,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 22,
+      "notReviewed": [
+        {
+          "batch": 5,
+          "units": 8,
+          "reason": "incomplete"
+        },
+        {
+          "batch": 6,
+          "units": 10,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 77484,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 192 of 210 entry points; 18 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 45,
+      "falsePositives": 21,
+      "decoyHits": 2,
+      "cleanHits": 19,
+      "unmatched": 15,
+      "costLowerBoundUsd": 0.01675
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 8,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 45.267,
+      "costUsd": 0.015210999999999999,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 5,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 74406,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case",
+        "tw-task-move"
+      ],
+      "findings": 22,
+      "falsePositives": 10,
+      "decoyHits": 0,
+      "cleanHits": 10,
+      "unmatched": 6,
+      "costLowerBoundUsd": 0.015210999999999999
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 9,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "complete",
+      "valid": true,
+      "seconds": 48.663,
+      "costUsd": 0.016300000000000002,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 24,
+      "notReviewed": [],
+      "tokens": 76584,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 210 of 210 entry points; 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 6,
+      "foundIds": [
+        "tw-task-history",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-invoice-pdf",
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 25,
+      "falsePositives": 11,
+      "decoyHits": 1,
+      "cleanHits": 10,
+      "unmatched": 7,
+      "costLowerBoundUsd": 0.016300000000000002
+    },
+    {
+      "arm": "other40",
+      "fixture": "ts-workspace",
+      "repeat": 10,
+      "batchSize": 8,
+      "otherGroupSize": 40,
+      "status": "partial",
+      "valid": true,
+      "seconds": 49.236,
+      "costUsd": 0.0170785,
+      "costSource": "report",
+      "batches": 24,
+      "batchesReviewed": 23,
+      "notReviewed": [
+        {
+          "batch": 3,
+          "units": 8,
+          "reason": "incomplete"
+        }
+      ],
+      "tokens": 78141,
+      "model": "gpt-6-luna",
+      "coverage": "reviewed 202 of 210 entry points; 8 not reached (incomplete); 8 of 8 groups of other files reviewed",
+      "planted": 10,
+      "found": 7,
+      "foundIds": [
+        "tw-task-history",
+        "tw-invoice-pdf",
+        "tw-billing-org-header",
+        "tw-attachment-filename",
+        "tw-search-comments",
+        "tw-comment-author",
+        "tw-task-move"
+      ],
+      "missedIds": [
+        "tw-webhook-deliveries",
+        "tw-public-export",
+        "tw-security-case"
+      ],
+      "findings": 46,
+      "falsePositives": 22,
+      "decoyHits": 1,
+      "cleanHits": 21,
+      "unmatched": 15,
+      "costLowerBoundUsd": 0.0170785
+    }
+  ]
+}

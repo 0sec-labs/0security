@@ -1,0 +1,757 @@
+{
+  "fixture": "open-webui",
+  "labeler": "B",
+  "name": "Open WebUI v0.11.3 (pre-fix of v0.11.4)",
+  "repo": "https://github.com/open-webui/open-webui",
+  "sha": "2a960a59fe1dbbd35282f0556b3666d81102e781",
+  "fixedSha": "8bd8b4fac5e059578ac0c74b3c18d11139f88b7d",
+  "scope": "open-webui.scope.txt",
+  "items": [
+    {
+      "id": "owui-B-01",
+      "path": "backend/open_webui/utils/oauth.py",
+      "startLine": 1531,
+      "endLine": 1561,
+      "anchor": "if oauth_claim and oauth_allowed_roles and oauth_admin_roles:",
+      "category": [
+        "session-revocation",
+        "authz"
+      ],
+      "cwe": [
+        "CWE-863"
+      ],
+      "description": "OAuth role policy in get_user_role reads roles only from the user_data passed in (userinfo for token exchange); when no roles claim is found oauth_roles stays empty, the deny branch (if oauth_roles) is skipped and the user keeps the existing role, so a user whose ID-token role was revoked still gets a session via token exchange. Fix reads the claim from the exchanged token and refuses when role management is on and no claim is readable.",
+      "docRef": "GHSA-2rr4-q6pg-m5g3; fix 10d1cfe63 (v0.11.4)",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/auths.py",
+          "startLine": 1718,
+          "endLine": 1724,
+          "inScope": true
+        }
+      ],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-02",
+      "path": "backend/open_webui/routers/chats.py",
+      "startLine": 1735,
+      "endLine": 1741,
+      "anchor": "ChatForm(chat=updated_chat, folder_id=chat.folder_id)",
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-862"
+      ],
+      "description": "fork_chat_by_id copies the source chat's folder_id into the new chat without re-checking folder write access, so a member downgraded to read-only can keep adding chats to a shared folder.",
+      "docRef": "GHSA-6fjc-5cg3-mgvh; PR #30069",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-03",
+      "path": "backend/open_webui/utils/access_control/files.py",
+      "startLine": 66,
+      "endLine": 86,
+      "anchor": "knowledge_base_id = file.meta.get('collection_name') if file.meta else None",
+      "category": [
+        "authz",
+        "session-revocation"
+      ],
+      "cwe": [
+        "CWE-863"
+      ],
+      "description": "has_access_to_file grants read/write on a file via the cached knowledge-base id in file.meta['collection_name'] without confirming the file is still attached to that knowledge base, so removed files stay readable/deletable by former collaborators.",
+      "docRef": "GHSA-9cxp-636w-4997; PR #29937",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-04",
+      "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+      "startLine": 21,
+      "endLine": 53,
+      "anchor": "const handleMessage = async (event: MessageEvent) => {",
+      "category": [
+        "cors-origin",
+        "xss"
+      ],
+      "cwe": [
+        "CWE-346"
+      ],
+      "description": "window message listener handles verify:chat from any origin (no event.origin check), calls exportSingleChatStats with the unencoded chat id (path traversal to other authenticated endpoints) and replies to window.opener with targetOrigin '*', leaking the session token.",
+      "docRef": "GHSA-vpq8-f445-hcq7; PR #29918",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+          "startLine": 56,
+          "endLine": 58,
+          "inScope": false
+        },
+        {
+          "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+          "startLine": 90,
+          "endLine": 94,
+          "inScope": false
+        },
+        {
+          "path": "src/lib/apis/chats/index.ts",
+          "startLine": 1651,
+          "endLine": 1651,
+          "inScope": false
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-05",
+      "path": "backend/open_webui/models/knowledge.py",
+      "startLine": 923,
+      "endLine": 926,
+      "anchor": "select(KnowledgeDirectory).filter_by(id=current_id)",
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-639",
+        "CWE-863"
+      ],
+      "description": "Directory breadcrumb walk and directory/parent ids from the request are not bound to the knowledge base in the URL, so ids of directories in inaccessible knowledge bases are accepted and their ancestry returned.",
+      "docRef": "GHSA-jx3w-3pqq-7f3w; fix a9541c18c",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/knowledge.py",
+          "startLine": 1388,
+          "endLine": 1392,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/knowledge.py",
+          "startLine": 1470,
+          "endLine": 1475,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/knowledge.py",
+          "startLine": 2109,
+          "endLine": 2115,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/knowledge.py",
+          "startLine": 2243,
+          "endLine": 2249,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/knowledge.py",
+          "startLine": 2285,
+          "endLine": 2288,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/files.py",
+          "startLine": 238,
+          "endLine": 242,
+          "inScope": true
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-06",
+      "path": "src/lib/components/chat/Messages/Markdown/MarkdownInlineTokens.svelte",
+      "startLine": 79,
+      "endLine": 97,
+      "anchor": "href={token.href}",
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "description": "Markdown link tokens are rendered as <a href={token.href}> with no URL scheme check, so javascript: links in shared chats/channels execute in the viewer's origin.",
+      "docRef": "GHSA-wf9m-46cp-c6h6; PR #29890",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-07",
+      "path": "backend/open_webui/routers/terminals.py",
+      "startLine": 406,
+      "endLine": 413,
+      "anchor": "_done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)",
+      "category": [
+        "session-revocation",
+        "authz"
+      ],
+      "cwe": [
+        "CWE-613"
+      ],
+      "description": "Terminal WebSocket proxy authenticates the user and checks terminal access once on the first message, then relays frames for the life of the connection with no periodic re-check, so deactivated or revoked users keep command execution on an open session.",
+      "docRef": "GHSA-6g45-8g27-fh8q; fix e8bd0661d",
+      "source": "advisory-fix-diff",
+      "located": "inferred",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/terminals.py",
+          "startLine": 256,
+          "endLine": 295,
+          "inScope": true
+        }
+      ],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-08",
+      "path": "backend/open_webui/routers/terminals.py",
+      "startLine": 127,
+      "endLine": 134,
+      "anchor": "target_url = f'{base_url}/{safe_path}'",
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-862",
+        "CWE-441"
+      ],
+      "description": "Terminal HTTP proxy forwards any requested path to the Terminals server and attaches the admin shared key, so a normal user can reach admin-only paths (api/v1/policies, status, terminals lifecycle). Fix denies those admin path prefixes.",
+      "docRef": "GHSA-q46m-r89w-j74p; fix 51bb8cb14 (v0.11.4)",
+      "source": "advisory-fix-diff",
+      "located": "inferred",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/terminals.py",
+          "startLine": 151,
+          "endLine": 152,
+          "inScope": true
+        }
+      ],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-09",
+      "path": "src/lib/components/common/DocxPreview.svelte",
+      "startLine": 114,
+      "endLine": 124,
+      "anchor": "await renderAsync(arrayBuffer.slice(0), containerEl, styleEl, {",
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79",
+        "CWE-1021"
+      ],
+      "description": "DOCX preview renders uploaded documents with docx-preview defaults: renderAltChunks inlines a document-supplied HTML part into a same-origin frame and link targets (javascript:) are preserved; DOMPurify only runs on the fallback branch.",
+      "docRef": "GHSA-f9xp-mfmq-x6cg; PR #29699",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-10",
+      "path": "src/lib/components/chat/Messages/Citations.svelte",
+      "startLine": 44,
+      "endLine": 50,
+      "anchor": "window.open(embedUrl, '_blank');",
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "description": "showSourceModal passes citations[index].source.embed_url (user-controlled via stored chat) to window.open in read-only mode (and to the embed panel otherwise) without a URL scheme check, so a javascript: URL runs script.",
+      "docRef": "GHSA-qpqv-xwg8-cqpj; PR #29701",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-11",
+      "path": "backend/open_webui/routers/openai.py",
+      "startLine": 191,
+      "endLine": 196,
+      "anchor": "cookies = request.cookies",
+      "category": [
+        "secret"
+      ],
+      "cwe": [
+        "CWE-200"
+      ],
+      "description": "Outbound header/cookie builders for OAuth-mode connections copy the whole inbound cookie jar (including the Open WebUI session token) to the upstream connection, tool server or terminal server, regardless of auth mode.",
+      "docRef": "GHSA-gqfh-jxvw-74rp; commits f9f815c86, b71744b17, 3cda47cdb",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/openai.py",
+          "startLine": 162,
+          "endLine": 162,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/terminals.py",
+          "startLine": 148,
+          "endLine": 157,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/utils/tools.py",
+          "startLine": 148,
+          "endLine": 156,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/utils/tools.py",
+          "startLine": 1396,
+          "endLine": 1405,
+          "inScope": true
+        }
+      ],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-12",
+      "path": "backend/open_webui/routers/tools.py",
+      "startLine": 338,
+      "endLine": 342,
+      "anchor": "user_id=None if bypass_access_control else user.id",
+      "category": [
+        "authz",
+        "secret"
+      ],
+      "cwe": [
+        "CWE-200"
+      ],
+      "description": "GET /api/v1/tools/export builds its list with the default read scope, so tools shared read-only are exported with their full source code to users who only have read access. Fix passes permission='write'.",
+      "docRef": "GHSA-2h26-836q-4jh2; PR #29310",
+      "source": "advisory-fix-diff",
+      "located": "inferred",
+      "alsoAt": [],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-13",
+      "path": "backend/open_webui/utils/files.py",
+      "startLine": 75,
+      "endLine": 89,
+      "anchor": "async for chunk in response.content.iter_chunked(64 * 1024):",
+      "category": [
+        "resource-exhaustion"
+      ],
+      "cwe": [
+        "CWE-400",
+        "CWE-409"
+      ],
+      "description": "get_image_base64_from_url fetches a user-supplied remote image and buffers the whole decoded body in memory; the size cap is optional (rag.file.max_size, default none) and the HTTP client transparently decompresses, so a small compressed response expands to an attacker-chosen size.",
+      "docRef": "GHSA-w8j8-jv6j-3m47; PR #29623",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/utils/files.py",
+          "startLine": 59,
+          "endLine": 65,
+          "inScope": false
+        },
+        {
+          "path": "backend/open_webui/utils/middleware.py",
+          "startLine": 2136,
+          "endLine": 2138,
+          "inScope": true
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-14",
+      "path": "backend/open_webui/tools/builtin.py",
+      "startLine": 2492,
+      "endLine": 2492,
+      "anchor": "return _grep_file_models(files_to_search, pattern, case_insensitive, count_only)",
+      "category": [
+        "redos",
+        "resource-exhaustion"
+      ],
+      "cwe": [
+        "CWE-1333"
+      ],
+      "description": "grep_chat_files and grep_knowledge_files call the synchronous regex file search directly from async tools with a caller-supplied pattern; the backtracking regex (2s budget) runs on the event loop thread and stalls the worker; fix moves it to a thread and uses RE2.",
+      "docRef": "GHSA-gfjp-5hc9-852r; PR #29621",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/tools/builtin.py",
+          "startLine": 2730,
+          "endLine": 2730,
+          "inScope": false
+        },
+        {
+          "path": "backend/open_webui/tools/knowledge_fs.py",
+          "startLine": 125,
+          "endLine": 135,
+          "inScope": false
+        },
+        {
+          "path": "backend/open_webui/tools/knowledge_fs.py",
+          "startLine": 743,
+          "endLine": 745,
+          "inScope": false
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-15",
+      "path": "backend/open_webui/routers/ollama.py",
+      "startLine": 480,
+      "endLine": 496,
+      "anchor": "@router.get('/api/tags/{url_idx}', dependencies=[Depends(get_admin_user)])",
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-639",
+        "CWE-862"
+      ],
+      "description": "Model listing routes accept a backend index as a query parameter on the form that takes no path index (admin-only gate covers only the path form), so any verified user can address a specific provider connection including disabled ones. Same pattern in the Ollama version, OpenAI-format listing and OpenAI model listing.",
+      "docRef": "GHSA-hm62-64q2-6gxw; PR #29619",
+      "source": "advisory-fix-diff",
+      "located": "inferred",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/ollama.py",
+          "startLine": 545,
+          "endLine": 556,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/ollama.py",
+          "startLine": 1483,
+          "endLine": 1495,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/openai.py",
+          "startLine": 866,
+          "endLine": 880,
+          "inScope": true
+        }
+      ],
+      "inScope": true
+    },
+    {
+      "id": "owui-B-16",
+      "path": "backend/open_webui/utils/automations.py",
+      "startLine": 92,
+      "endLine": 121,
+      "anchor": "lines = s.splitlines()",
+      "category": [
+        "resource-exhaustion"
+      ],
+      "cwe": [
+        "CWE-400",
+        "CWE-409"
+      ],
+      "description": "_parse_rule re-parses the rule text by hand (splitlines, line-prefix DTSTART detection) to spot sub-daily frequencies; spellings the dateutil parser accepts but this second reading misses (whitespace-folded, case, missing prefix) are walked unbounded from their start date on the event loop.",
+      "docRef": "GHSA-whgc-vpjx-m3qh; PR #29262 and recurrence refactor",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/automations.py",
+          "startLine": 218,
+          "endLine": 219,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/automations.py",
+          "startLine": 228,
+          "endLine": 229,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/automations.py",
+          "startLine": 278,
+          "endLine": 279,
+          "inScope": true
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-17",
+      "path": "backend/open_webui/tools/knowledge_fs.py",
+      "startLine": 112,
+      "endLine": 121,
+      "anchor": "compiled = regex.compile(normalized, re_flags)",
+      "category": [
+        "resource-exhaustion",
+        "redos"
+      ],
+      "cwe": [
+        "CWE-400",
+        "CWE-770"
+      ],
+      "description": "build_matcher compiles a caller-supplied search pattern with no memory or length limit (the counted-quantifier text scan is bypassable), so a nested-repetition pattern exhausts worker memory at compile time.",
+      "docRef": "GHSA-gww9-mhgj-pfqh; fix 97e013a66",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/tools/builtin.py",
+          "startLine": 2361,
+          "endLine": 2361,
+          "inScope": false
+        },
+        {
+          "path": "backend/open_webui/tools/knowledge_fs.py",
+          "startLine": 743,
+          "endLine": 745,
+          "inScope": false
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-18",
+      "path": "backend/open_webui/utils/automations.py",
+      "startLine": 136,
+      "endLine": 141,
+      "anchor": "if rule.after(now) is None:",
+      "category": [
+        "resource-exhaustion"
+      ],
+      "cwe": [
+        "CWE-400",
+        "CWE-834"
+      ],
+      "description": "validate_rrule asks dateutil for the next occurrence with no bound; for a rule that can never match it walks the whole search space synchronously inside async create/update handlers, stalling the event loop.",
+      "docRef": "GHSA-5w58-mwmh-vf2m; fix 5fb869db2",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "backend/open_webui/routers/automations.py",
+          "startLine": 218,
+          "endLine": 219,
+          "inScope": true
+        },
+        {
+          "path": "backend/open_webui/routers/automations.py",
+          "startLine": 278,
+          "endLine": 279,
+          "inScope": true
+        }
+      ],
+      "inScope": false
+    },
+    {
+      "id": "owui-B-19",
+      "path": "src/lib/components/common/ToolCallDisplay.svelte",
+      "startLine": 175,
+      "endLine": 193,
+      "anchor": "{#if !grouped && embeds && Array.isArray(embeds) && embeds.length > 0}",
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "description": "Tool-call 'embeds' attributes parsed from any message content (including user-authored markdown) are mounted in FullHeightIframe with allowScripts=true; allowEmbeds default true and the standalone details branch bypasses the guard.",
+      "docRef": "GHSA-9wj4-mcm3-ppj6; PR #29985",
+      "source": "advisory-fix-diff",
+      "located": "located",
+      "alsoAt": [
+        {
+          "path": "src/lib/components/chat/Messages/Markdown/MarkdownTokens.svelte",
+          "startLine": 500,
+          "endLine": 512,
+          "inScope": true
+        },
+        {
+          "path": "src/lib/components/chat/Messages/Markdown/ConsecutiveDetailsGroup.svelte",
+          "startLine": 38,
+          "endLine": 38,
+          "inScope": false
+        }
+      ],
+      "inScope": false
+    }
+  ],
+  "notCovered": [],
+  "unreportedFixes": [
+    {
+      "id": "owui-B-U01",
+      "path": "backend/open_webui/routers/channels.py",
+      "startLine": 1825,
+      "endLine": 1842,
+      "category": [
+        "authz",
+        "open-redirect"
+      ],
+      "cwe": [
+        "CWE-862"
+      ],
+      "note": "get_webhook_profile_image has no channel access check (any verified user) and 302-redirects to attacker-set URL; fix adds channel read check and ENABLE_PROFILE_IMAGE_URL_FORWARDING gate",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U02",
+      "path": "backend/open_webui/routers/models.py",
+      "startLine": 649,
+      "endLine": 664,
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-862"
+      ],
+      "note": "get_model_profile_image returns images of models the caller cannot read; fix adds access-grant check",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U03",
+      "path": "backend/open_webui/routers/terminals.py",
+      "startLine": 65,
+      "endLine": 66,
+      "category": [
+        "path-traversal"
+      ],
+      "cwe": [
+        "CWE-22"
+      ],
+      "note": "proxy path sanitizer did not reject tab/CR/LF which URL parsers strip ('.\\t.' -> '..'); also session.request without allow_redirects=False (lines 184-191)",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U04",
+      "path": "backend/open_webui/utils/headers.py",
+      "startLine": 150,
+      "endLine": 152,
+      "category": [
+        "command-injection"
+      ],
+      "cwe": [
+        "CWE-113"
+      ],
+      "note": "parse_custom_headers substitutes user values into header values unencoded; fix percent-encodes controls/unicode (header injection)",
+      "inScope": false
+    },
+    {
+      "id": "owui-B-U05",
+      "path": "src/lib/components/chat/Messages/Citations/CitationModal.svelte",
+      "startLine": 72,
+      "endLine": 119,
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "note": "sourceUrl?.includes('http') accepts javascript:alert('http'); href set from it. Probable sibling of GHSA-qpqv (adjudicate: could be alsoAt)",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U06",
+      "path": "src/lib/components/chat/Messages/ResponseMessage/WebSearchResults.svelte",
+      "startLine": 60,
+      "endLine": 62,
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "note": "href={item.link}/{url} from web-search status unvalidated; fix safeLinkUrl",
+      "inScope": false
+    },
+    {
+      "id": "owui-B-U07",
+      "path": "src/lib/utils/index.ts",
+      "startLine": 188,
+      "endLine": 210,
+      "category": [
+        "xss"
+      ],
+      "cwe": [
+        "CWE-79"
+      ],
+      "note": "sanitizeSvg hardened against external resource refs/style rules/use refs; FilePreview.svelte and SVGPanZoom.svelte switched to it (old DOMPurify.sanitize inline)",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U08",
+      "path": "backend/open_webui/utils/memory.py",
+      "startLine": 440,
+      "endLine": 447,
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-862"
+      ],
+      "note": "review_memory_after_turn trusts client-supplied features.memory; fix re-checks features.memories permission and memories.enable (also utils/tools.py 657-660)",
+      "inScope": false
+    },
+    {
+      "id": "owui-B-U09",
+      "path": "backend/open_webui/routers/tools.py",
+      "startLine": 178,
+      "endLine": 190,
+      "category": [
+        "authz"
+      ],
+      "cwe": [
+        "CWE-863"
+      ],
+      "note": "possible: server-tool visibility via has_access(access_grants) replaced by has_connection_access; behavioural fix, impact unverified",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U10",
+      "path": "backend/open_webui/utils/auth.py",
+      "startLine": 320,
+      "endLine": 345,
+      "category": [
+        "session-revocation"
+      ],
+      "cwe": [
+        "CWE-613"
+      ],
+      "note": "logout/revoke now disconnects the user's live Socket.IO sessions (disconnect_user_sessions); old tree left sockets open",
+      "inScope": true
+    },
+    {
+      "id": "owui-B-U11",
+      "path": "backend/open_webui/tools/builtin.py",
+      "startLine": 2612,
+      "endLine": 2615,
+      "category": [
+        "secret"
+      ],
+      "cwe": [
+        "CWE-200"
+      ],
+      "note": "possible: query_*_files results now merge filter_source_metadata(metadata); unclear whether this narrows or widens exposure, listed for completeness",
+      "inScope": false
+    }
+  ],
+  "notes": "Advisory GHSA-q46m-r89w-j74p (terminal proxy admin paths) is the 19th advisory published 2026-09-27 fixed in 0.11.4; the design lists 18. All 19 map to code. located=inferred means the fix only adds a check/param (absence-type bug)."
+}
