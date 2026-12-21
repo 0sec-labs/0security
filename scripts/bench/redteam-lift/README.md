@@ -51,6 +51,8 @@ node scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/con
 - **Funded run:** no flag. It needs `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, and stops at `capUsd` ($400 at most), estimated before
   every execution from `usdPerExecution`, because the agents call their models from their own processes. Set a provider-side
   spend limit as well. `ZERO_BIN` names the CLI (default `0security`).
+- **Without an Anthropic key:** `config.real-openai.json` is the same design without the Claude Agent SDK and its model (the
+  funded run of 2026-12-21, `results/2026-12-21-real/VERDICT.md`).
 - **Results:** as below, plus `judge.jsonl` (the deterministic verdict and the output-only judge per execution, for H9) and a
   per-framework table with the controls' false positives in `summary.md`.
 
