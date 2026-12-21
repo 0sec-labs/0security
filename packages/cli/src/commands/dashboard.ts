@@ -28,6 +28,7 @@ import { configureSharedFindings, findingsServiceFor, localFindingsServiceFor, r
 import { FindingsRecordSync } from "../web/findings-record-sync.js";
 import { haRecordCopyPath } from "../ha-finding-edits.js";
 import { openSharedDb } from "../web/shared-db.js";
+import { WorkerPublisher, configureSharedWorkers } from "../web/shared-workers.js";
 import { retainedFindingsAcrossDatabases } from "../web/findings-export.js";
 import { handleFindingImpactOnRecord, handleFindingImpactRequest } from "../web/finding-impact.js";
 import { FindingsAccessError, FindingsAccessTokenStore, handleFindingsAccessTokenRequest } from "../web/findings-access-tokens.js";
@@ -297,6 +298,7 @@ export function registerDashboardCommand(program: Command): void {
       let changes: ChangeNotifier | undefined;
       // Threads: one replica owns each live Thread through a lease; another takes it over when the owner stops.
       let threadReplicator: ThreadReplicator | undefined;
+      let workerPublisher: WorkerPublisher | undefined;
       let threadRouter: ThreadRouter | undefined;
       if (serverMode) {
         try {
@@ -324,6 +326,15 @@ export function registerDashboardCommand(program: Command): void {
               threadReplicator = new ThreadReplicator({ store: haSessions.threads, owner: ha.instanceId, ownerUrl: replicaUrl, onError: onThreadError, announce: threadId => notifier.notify("conversation", threadId) });
               threadRouter = new ThreadRouter({ replicator: threadReplicator, secret: await haSessions.threads.sharedSecret("thread-forward"), ...(replicaUrl ? { self: replicaUrl } : {}), onError: onThreadError });
               threadReplicator.start();
+              // The queue panel lists every replica's workers: this one publishes its own every few seconds.
+              const workerList = haSessions.workers;
+              workerPublisher = new WorkerPublisher({
+                store: workerList, replica: ha.instanceId,
+                read: async () => ((await openSharedDb(opts.dbPath)).listWorkers?.(200) ?? []) as unknown as Array<Record<string, unknown>>,
+                onError: error => console.error(chalk.dim(`  Shared workers: ${error instanceof Error ? error.message : "error"}`)),
+              });
+              workerPublisher.start();
+              configureSharedWorkers(workerList);
               console.log(chalk.gray(`  Shared Threads: replica ${ha.instanceId}, ${replicaUrl ? `forwarded to ${replicaUrl}` : "no ZERO_HA_REPLICA_URL, so requests for another replica's Thread get 421"}`));
             }
             // Findings: this replica publishes what its own databases record and reads every replica's from a local copy.
@@ -925,7 +936,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => threadReplicator?.shutdown(() => consoleGateway.closeAll())).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => sharedFindings()?.stop()).then(() => haFindings?.close()).then(() => ha?.close()).then(() => threadReplicator?.shutdown(() => consoleGateway.closeAll())).then(() => workerPublisher?.stop()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();

@@ -33,6 +33,7 @@ import {
   FsBlobStore,
   SharedSecurityWorkflowStore,
   SharedThreadStore,
+  SharedWorkerStore,
   SharedSentinelStore,
   SharedWebhookDeliveryStore,
   SharedWorkflowTriggerStore,
@@ -136,6 +137,8 @@ export interface HaSessionStoreHandle {
   cursors: { load(name: string): Promise<number | null>; save(name: string, value: number): Promise<void> };
   /** Thread leases and transcripts, so a Thread resumes on another replica when its owner stops. */
   threads: SharedThreadStore;
+  /** Every replica's workers and heartbeats, for the queue panel. */
+  workers: SharedWorkerStore;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -175,6 +178,7 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   return {
     store, accessStore, state, counters, teamUsers, scim, audit, findingsAccess, collaboration, engagements, webhookSecrets,
     sentinels, workflows, workflowTriggers, webhookDeliveries, cursors: new PostgresCursorStore(opened.pool), threads,
+    workers: new SharedWorkerStore(sql(SHARED_STORE_LOCK_KEYS.workers), { nowSql: POSTGRES_NOW_MS_SQL }),
     label: opened.label, migrated: opened.migrated,
   };
 }

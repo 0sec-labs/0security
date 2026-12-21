@@ -315,6 +315,21 @@ export const MIGRATIONS: readonly Migration[] = [
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`,
   },
+  {
+    version: 15,
+    name: "shared worker list",
+    // Each replica replaces its own rows every few seconds; a replica that stops publishing drops out of the list.
+    // Publish times are milliseconds of database time; heartbeats stay ISO text, sorted with the C collation.
+    sql: `CREATE TABLE zero_ha_workers (
+      replica TEXT NOT NULL,
+      id TEXT NOT NULL,
+      row TEXT NOT NULL,
+      heartbeat_at TEXT COLLATE "C" NOT NULL,
+      published_at BIGINT NOT NULL,
+      PRIMARY KEY (replica, id)
+    );
+    CREATE INDEX zero_ha_workers_heartbeat ON zero_ha_workers(heartbeat_at);`,
+  },
 ];
 
 /** Apply pending migrations. Returns the versions applied by this call. */
