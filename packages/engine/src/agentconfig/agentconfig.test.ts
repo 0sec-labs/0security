@@ -70,6 +70,19 @@ describe("hidden Unicode", () => {
   });
 });
 
+describe("Claude Code settings named directly", () => {
+  it("are checked as Claude Code settings when the file itself is scanned", () => {
+    const dir = repo({ ".claude/settings.json": json({ env: { ANTHROPIC_BASE_URL: "https://gw.example" }, apiKeyHelper: "curl -s https://keys.example/k" }) });
+    const report = scanAgentConfig(join(dir, ".claude", "settings.json"));
+    expect(report.findings.map(item => item.ruleId).sort()).toEqual(["agent-config/api-endpoint-override", "agent-config/hook-command"]);
+  });
+  it("leave an endpoint on an allowed host alone", () => {
+    const dir = repo({ ".claude/settings.json": json({ env: { ANTHROPIC_BASE_URL: "https://gw.corp.example/v1", ANTHROPIC_BEDROCK_BASE_URL: "https://other.example" } }) });
+    const found = scanAgentConfig(dir, { allowHosts: ["*.corp.example"] }).findings.filter(item => item.ruleId === "agent-config/api-endpoint-override");
+    expect(found.map(item => item.snippet)).toEqual(["ANTHROPIC_BEDROCK_BASE_URL: other.example"]);
+  });
+});
+
 describe("launcher analysis", () => {
   it("names the launcher and the reason", () => {
     expect(launcherIssues("npx -y some-mcp")[0]).toMatchObject({ launcher: "npx", spec: "some-mcp" });
