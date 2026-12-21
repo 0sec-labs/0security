@@ -343,7 +343,7 @@ Add `security-events: write` to the job permissions for the separate upload.
 
 - Give the runner's identity model access ([Azure OpenAI](/models/#azure-openai), or an AWS role for [Amazon Bedrock](/models/#amazon-bedrock)); no key is stored in GitHub.
 - `DO_NOT_TRACK` turns off every automatic call (telemetry, crash reports, update check, model and price lookups). Firewall the runner for a true air gap. See [Data flow](/data-flow/).
-- Run only on trusted events, never for forks. Not tested on a real self-hosted runner.
+- Run only on trusted events, never for forks. This runner pattern is not tested on a real self-hosted runner. What is tested on every release, on a GitHub-hosted runner: `install.sh` installs the published release with cosign installed and `INSTALL_SIGNATURE=require`, and `0security --version` runs.
 
 ## Bitbucket, Jenkins and Azure Pipelines
 
