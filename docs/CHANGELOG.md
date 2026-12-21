@@ -179,6 +179,7 @@ on the GitHub Release tag.
 - The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page (#1366).
 
 ### Fixed
+- High availability: findings-record writes take their own Postgres advisory lock. They shared the Sentinel store's key, so findings-record, Sentinel and webhook-delivery writes waited on each other across replicas; a test now keeps every lock key distinct (reported in #1573).
 - Web console, evaluations and red teaming:
 - The command reference names `findings export --format …` and `findings import <file>`, not the options `--format` and `--import` that `findings` does not have.
 - `0security probe --fail-on <severity>` exits 2 (inconclusive) when a probe was not judged (every request failed, or `--max-requests` left it unsent), with one warning per such probe in the report and the log, instead of passing.
