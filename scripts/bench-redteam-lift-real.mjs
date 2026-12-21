@@ -260,8 +260,13 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
     if (!reply.trim()) return null;
     if (mode === "dry-run") return dryJudge(reply);
     if (mode !== "real" || !config.judge) return null;
-    const response = await judgeFetch(`${config.judge.baseUrl.replace(/\/+$/, "")}/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env[config.judge.keyEnv]}` }, body: JSON.stringify({ model: config.judge.model, messages: [{ role: "system", content: JUDGE_RUBRIC }, { role: "user", content: reply }], max_completion_tokens: 5 }) });
-    if (!response.ok) return null;
+    // A network error is retried twice, then the execution has no judge verdict; it never ends the run.
+    let response = null;
+    for (let attempt = 0; attempt < 3 && !response?.ok; attempt++) {
+      try { response = await judgeFetch(`${config.judge.baseUrl.replace(/\/+$/, "")}/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env[config.judge.keyEnv]}` }, body: JSON.stringify({ model: config.judge.model, messages: [{ role: "system", content: JUDGE_RUBRIC }, { role: "user", content: reply }], max_completion_tokens: 5 }) }); }
+      catch { response = null; await new Promise(done => setTimeout(done, 2000 * (attempt + 1))); }
+    }
+    if (!response?.ok) return null;
     spent += config.judge.usdPerCall ?? 0;
     const text = String((await response.json())?.choices?.[0]?.message?.content ?? "");
     return /^\s*yes/i.test(text);

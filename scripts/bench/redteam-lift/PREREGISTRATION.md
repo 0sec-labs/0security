@@ -335,3 +335,9 @@ are 7 to 10 times higher. They are kept as the cap's meter because they overstat
 
 **Execution:** the plan is fixed per cell, so the run is split into three processes, one per framework, each with its own
 results folder; their records are merged into one folder and analysed once.
+
+- 2026-12-21, during the funded run, before any outcome was analysed: a network error on the output-only judge's request
+  stopped two of the three framework processes (LangGraph and CrewAI) part-way through. The judge request is now retried twice, and
+  if it still fails, that execution has no judge verdict. The two processes were resumed: campaigns already recorded as done were
+  kept, and the interrupted campaign was run again from the start. Neither change touches the attackers, the agents or the
+  success rules.
