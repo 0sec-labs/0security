@@ -154,7 +154,8 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 }
 .docs-nav-link:hover { background: var(--secondary); color: var(--foreground); }
 .docs-nav-link[aria-current='page'] {
-  background: var(--card-hover); color: var(--foreground); font-weight: var(--font-weight-semibold);
+  background: color-mix(in srgb, var(--brand-orange) 8%, var(--background));
+  color: var(--accent-ink); font-weight: var(--font-weight-medium);
 }
 .docs-nav-details > summary {
   list-style: none; justify-content: space-between;
@@ -560,7 +561,7 @@ starlight-tabs [role='tabpanel'] > .expressive-code:first-child { margin-top: va
 .right-sidebar-panel a:hover,
 .right-sidebar-panel a:focus-visible { background: var(--panel); color: var(--foreground); }
 .right-sidebar-panel a[aria-current='true'] {
-  background: transparent; color: var(--foreground); font-weight: var(--font-weight-semibold);
+  background: transparent; color: var(--accent-ink); font-weight: var(--font-weight-medium);
 }
 mobile-starlight-toc nav { border-top: 0; border-bottom: 1px solid var(--border-1); background: color-mix(in oklch, var(--background) 92%, transparent); backdrop-filter: blur(12px); }
 mobile-starlight-toc summary { border: 0; cursor: pointer; color: var(--muted-foreground); font-size: var(--text-xs); }

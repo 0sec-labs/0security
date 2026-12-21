@@ -82,18 +82,18 @@
   --z-top-bar: 10;
 }
 
-/* Dark is the default: the product's neutral charcoal ladder. */
+/* Keep a trace of the brand hue in the dark neutrals. */
 :root, :root[data-theme='dark'] {
   color-scheme: dark;
-  --background: oklch(19% .002 286.1);
-  --panel: oklch(21% .002 286.2);
-  --card: oklch(21.82% .0019 286.2);
-  --card-hover: oklch(23.97% .0019 286.3);
-  --popover: oklch(25.24% .0019 286.3);
-  --foreground: oklch(94.04% .0013 286.4);
-  --muted-foreground: color-mix(in oklch, var(--foreground) 76%, var(--background));
-  --muted-foreground-2: color-mix(in oklch, var(--foreground) 62%, var(--background));
-  --muted-foreground-3: color-mix(in oklch, var(--foreground) 38%, var(--background));
+  --background: oklch(19% .0025 50);
+  --panel: oklch(21.5% .0025 50);
+  --card: var(--panel);
+  --card-hover: oklch(24% .003 50);
+  --popover: oklch(25% .003 50);
+  --foreground: oklch(95% .00275 50);
+  --muted-foreground: oklch(79.8% .00275 50);
+  --muted-foreground-2: oklch(68.4% .00275 50);
+  --muted-foreground-3: oklch(48% .00275 50);
   --border-1: oklch(100% 0 0 / .08);
   --border-2: oklch(100% 0 0 / .12);
   --border-3: oklch(100% 0 0 / .16);
@@ -110,12 +110,13 @@
   --button-secondary-hover: oklch(23.97% .0019 286.3);
   --button-secondary-foreground: var(--foreground);
 
-  --link: var(--foreground);
+  --link: var(--accent-ink);
   --link-decoration: oklch(100% 0 0 / .32);
-  --link-decoration-hover: var(--foreground);
-  --ring: oklch(100% 0 0 / .9);
-  --selection: oklch(100% 0 0 / .18);
-  --code-background: oklch(22.5% .002 286.2);
+  --link-decoration-hover: currentColor;
+  --accent-ink: #ff984e;
+  --ring: var(--accent-ink);
+  --selection: color-mix(in srgb, var(--brand-orange) 22%, transparent);
+  --code-background: oklch(22.75% .0025 50);
   --code-inline-background: oklch(100% 0 0 / .055);
 
   --brand-orange: #fd802e;
@@ -158,11 +159,12 @@
   --button-secondary-hover: oklch(97.8% .0015 290);
   --button-secondary-foreground: var(--foreground);
 
-  --link: var(--foreground);
+  --link: var(--accent-ink);
   --link-decoration: oklch(0% 0 0 / .3);
-  --link-decoration-hover: var(--foreground);
-  --ring: oklch(17% .002 286 / .85);
-  --selection: oklch(0% 0 0 / .12);
+  --link-decoration-hover: currentColor;
+  --accent-ink: #a34308;
+  --ring: var(--accent-ink);
+  --selection: color-mix(in srgb, var(--brand-orange) 20%, transparent);
   --code-background: oklch(96% .0015 290);
   --code-inline-background: oklch(0% 0 0 / .055);
 
