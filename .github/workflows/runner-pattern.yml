@@ -1,0 +1,57 @@
+name: "0: Runner pattern"
+
+# The "Run on a runner in your network" example from docs/src/content/docs/ci.md, on our own self-hosted pool
+# (graphide, ephemeral runners) instead of a GitHub-hosted runner (#437). It installs the pinned published release
+# through the action (checksums and signature checked), runs the no-model agent-config check with DO_NOT_TRACK set, checks the SARIF
+# and the separate upload command without sending anything to code scanning. Push and fork events never run it: only
+# a manual dispatch, or a push that changes this file.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths: [".github/workflows/runner-pattern.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-pattern-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: graphide
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With cosign on the runner, INSTALL_SIGNATURE=require makes the install refuse a release whose checksums.txt
+      # signature is missing or wrong (the pool image has no cosign of its own).
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The same action and pinned release a customer uses; `./` is this repository's action.yml.
+      - uses: ./
+        id: scan
+        with:
+          version: 0.49.0
+          # agent-config needs no model and no key, so this job tests the runner side (signed install, offline run,
+          # SARIF, upload command) without any secret. A model scan only adds the model call, which the docs cover.
+          mode: agent-config
+          target: "."
+          fail-on: ""
+          upload: "false"
+        env:
+          DO_NOT_TRACK: "1"
+          INSTALL_SIGNATURE: require
+      - name: Check the result like the documented upload step would see it
+        env:
+          SARIF: ${{ steps.scan.outputs.sarif }}
+          STATUS: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          echo "status=$STATUS sarif=$SARIF"
+          test -n "$SARIF" && test -s "$SARIF"
+          node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if (s.version!=="2.1.0"||!Array.isArray(s.runs)) process.exit(1); console.log(`SARIF ok: ${s.runs[0]?.results?.length ?? 0} result(s)`)' "$SARIF"
+          case "$STATUS" in complete|partial) ;; *) echo "::error::scan ended as '$STATUS'"; exit 1 ;; esac
+          # The documented upload command exists in the installed release (not run: no code scanning upload here).
+          0security findings upload --help > /dev/null

@@ -77,7 +77,8 @@ export function classifyBedrockFailure(message: string): BedrockFailure {
   if (/accessdenied|not authorized|is not authorized to perform/.test(m)) {
     return { kind: "access_denied", summary: "The credentials are valid but not allowed to invoke this model. Allow bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream on the model and inference profile, and enable model access in the Bedrock console." };
   }
-  if (/throttl|too many requests|rate exceeded|429/.test(m)) {
+  // `429` only as a whole number: a bare substring matched local ports in connection errors (127.0.0.1:54291).
+  if (/throttl|too many requests|rate exceeded|\b429\b(?![.:]\d)/.test(m) && !/\d[.:]429\b/.test(m)) {
     return { kind: "throttled", summary: "Bedrock throttled the request. Credentials reached AWS; retry shortly." };
   }
   if (/validationexception|resourcenotfound|model.*(?:not found|identifier is invalid|not supported)|on-demand throughput/.test(m)) {
