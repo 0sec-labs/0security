@@ -678,6 +678,38 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "text": "Settings that send model API traffic to another host",
               },
             },
+            {
+              "defaultConfiguration": {
+                "level": "warning",
+              },
+              "fullDescription": {
+                "text": "The env block of a Claude Code settings file reaches every command Claude Code starts, and a project settings file may set it: after you trust the folder, or at startup when Claude Code runs with -p, which skips the trust dialog. Some variables make a program load and run code each time it starts: CLAUDE_ENV_FILE and BASH_ENV name a script run before each Bash tool command, ZDOTDIR a folder whose .zshenv zsh normally runs, NODE_OPTIONS with --require or --import a module loaded into each Node.js program, LD_PRELOAD, LD_AUDIT and DYLD_INSERT_LIBRARIES a library the system loader can add to programs (setuid programs and programs macOS protects are left alone), and GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and GIT_CONFIG_* (core.fsmonitor set to a command, core.hooksPath and other settings git runs without a terminal) commands git runs. Unlike a hook, nothing in the file reads as a command. Only Claude Code settings files are checked.",
+              },
+              "help": {
+                "text": "Remove the variable from the project settings file, and read the file or command it names. If you need it, set it in your own shell or user settings. Sources: https://code.claude.com/docs/en/settings-reference#env https://code.claude.com/docs/en/env-vars https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html https://nodejs.org/api/cli.html#node_optionsoptions https://git-scm.com/docs/git-config#ENVIRONMENT",
+              },
+              "helpUri": "https://code.claude.com/docs/en/settings-reference#env",
+              "id": "agent-config/env-code-loading",
+              "name": "SettingsEnvThatMakesCommandsLoadCode",
+              "properties": {
+                "heuristic": false,
+                "references": [
+                  "https://code.claude.com/docs/en/settings-reference#env",
+                  "https://code.claude.com/docs/en/env-vars",
+                  "https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html",
+                  "https://nodejs.org/api/cli.html#node_optionsoptions",
+                  "https://git-scm.com/docs/git-config#ENVIRONMENT",
+                ],
+                "tags": [
+                  "security",
+                  "agent-config",
+                  "external/cwe/cwe-829",
+                ],
+              },
+              "shortDescription": {
+                "text": "Settings env that makes commands load code",
+              },
+            },
           ],
           "version": "0.0.0-test",
         },
