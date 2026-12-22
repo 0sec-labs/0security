@@ -268,6 +268,7 @@ on the GitHub Release tag.
 
 ### Security
 
+- `domutils` moves to 4.1 or later (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr): `css-select` 6 under `svgo` is overridden to 7, which uses domutils 4. svgo gives the same output for style, attribute, id, child and nth-child selectors, and the docs site builds. `pnpm audit` reports no known vulnerabilities.
 - `css-what` (pulled in by `svgo` through `css-select`) is pinned to 8.1.0 or later with a pnpm override, which fixes GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. `svgo` still optimises SVGs with it, through both `import` and `require`.
 - The 0verse Python audit ignores GHSA-rr9w-vmjp-9cg9, a crash on integer division in Pillow's `ImageMath`. No Pillow release fixes it yet (13.0.0 is the newest). Pillow reaches the lock only through the optional firmware extra (qiling, then python-fx, then asciimatics, which only imports `PIL.Image`), and neither 0verse nor those packages use `ImageMath`. The ignore is to be removed once Pillow ships a fix.
 - Team mode: a run published (`POST /api/redteam/runs/publish`) or imported (`POST /api/redteam/runs/import`) belongs to the team of the config it is stored under, never to a team named in the file, so a member of one team can no longer publish an untagged run that another team reads; a forced import keeps the team of the run it replaces.
