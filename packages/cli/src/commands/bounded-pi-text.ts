@@ -21,11 +21,19 @@ export interface BoundedPiTextOutcome {
   timedOut?: boolean;
   costUnknown?: true;
   provider?: string;
+  /** The reply stopped at the output cap (reasoning included) before it finished. */
+  outputCapped?: true;
 }
 
 // The subscription Responses endpoints reject max_output_tokens.
 export function isUnbilledAuthenticationRejection(result: NativeRuntimeResult | undefined, signal: AbortSignal): boolean {
   return result?.authenticationRejected === true && result.stopReason === "error" && !result.usage
+    && !result.timedOut && !result.cancelled && !signal.aborted;
+}
+
+/** Nothing was billed: a first-party endpoint rejected the request before inference, or it was never sent. */
+export function isUnbilledProviderRejection(result: NativeRuntimeResult | undefined, signal: AbortSignal): boolean {
+  return result?.unbilledRejection !== undefined && result.stopReason === "error" && !result.usage
     && !result.timedOut && !result.cancelled && !signal.aborted;
 }
 
@@ -144,6 +152,15 @@ export async function runBoundedPiText(input: {
     return { costUsd: 0, tokens: 0, failure: classifyFailure(undefined, "provider_auth"),
       error: `${input.label} was rejected by the provider because authentication failed.` };
   }
+  if (isUnbilledProviderRejection(response, signal) && !timedOut && selectionMatches()) {
+    // A rate limit or server error from the provider's own endpoint before inference, or a connection that failed
+    // before the request was sent: nothing was billed, so the reservation settles at zero and the batch can be tried
+    // again instead of holding unknown spend (which stopped every later batch of the scan).
+    const status = response?.unbilledRejection;
+    return { costUsd: 0, tokens: 0, failure: classifyFailure(response?.error ?? (status ? `HTTP ${status}` : "connection failed")),
+      error: status ? `${input.label} was rejected by the provider before inference (HTTP ${status}); nothing was billed.`
+        : `${input.label} could not connect to the provider, so nothing was sent or billed.` };
+  }
   const cached = usage?.cachedInputTokens ?? 0;
   const written = usage?.cacheWriteTokens ?? 0;
   if (!usage || !selectionMatches() || ![usage.inputTokens, usage.outputTokens, cached, written].every(count => Number.isSafeInteger(count) && count >= 0)
@@ -153,7 +170,7 @@ export async function runBoundedPiText(input: {
       && classifyFailure(providerError).cause === "provider_auth";
     return { costUnknown: true, ...(timedOut ? { timedOut } : {}),
       ...(authRejected ? { failure: classifyFailure(undefined, "provider_auth") } : {}),
-      error: `${input.label} did not return a valid usage receipt.` };
+      error: `${input.label} did not return a valid usage receipt${providerError ? ` (${providerError.replace(/\s+/g, " ").slice(0, 200)})` : ""}.` };
   }
   const cost = splitCost(usage, rates);
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
@@ -164,7 +181,8 @@ export async function runBoundedPiText(input: {
   if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
       || response.content.some(block => block.type !== "text")) {
     const failure = response?.error && !response.cancelled && !signal.aborted ? classifyFailure(response.error) : undefined;
-    return { ...measured, timedOut, ...(failure ? { failure } : {}), error: `${input.label} did not complete.` };
+    return { ...measured, timedOut, ...(failure ? { failure } : {}), ...(response?.stopReason === "max_tokens" ? { outputCapped: true as const } : {}),
+      error: `${input.label} did not complete${response?.stopReason === "max_tokens" ? " before its output limit" : ""}.` };
   }
   const reply = response.content.map(block => block.type === "text" ? block.text : "").join("\n");
   return reply.trim() ? { ...measured, reply } : { ...measured, error: `${input.label} returned no text.` };

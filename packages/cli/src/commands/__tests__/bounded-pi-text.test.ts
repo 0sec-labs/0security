@@ -224,3 +224,41 @@ it.each([15, 16])("checks the Responses wire minimum before reserving a %i-token
     expect(executeNative).toHaveBeenCalledOnce();
   }
 });
+
+const meteredRuntime = (executeNative: () => Promise<unknown>) => (() => ({
+  resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini", resolvedProvider: () => "openai",
+  connectionIdentity: () => "fixture", outputTokenLimit: 512, isAvailable: async () => true, executeNative,
+})) as never;
+
+it("settles a provider rejection before inference at zero with a transient cause", async () => {
+  const executeNative = vi.fn(async () => ({ stopReason: "error", content: [], durationMs: 1, unbilledRejection: 429,
+    error: "429 Rate limit reached for requests" }));
+  const result = await runBoundedPiText({ provider: "openai", system: "Review.", prompt: "Source.", label: "Fixture review",
+    budget: 1, timeoutMs: 5000, maxOutputTokens: 512 }, meteredRuntime(executeNative));
+  expect(result).toMatchObject({ costUsd: 0, tokens: 0, failure: { cause: "provider_rate_limit", transient: true },
+    error: expect.stringContaining("nothing was billed") });
+  expect(result?.costUnknown).toBeUndefined();
+});
+
+it("keeps a rejection without a first-party status as unknown spend", async () => {
+  const executeNative = vi.fn(async () => ({ stopReason: "error", content: [], durationMs: 1, error: "gateway HTTP 429; request outcome may be unknown" }));
+  const result = await runBoundedPiText({ provider: "openai", system: "Review.", prompt: "Source.", label: "Fixture review",
+    budget: 1, timeoutMs: 5000, maxOutputTokens: 512 }, meteredRuntime(executeNative));
+  expect(result).toMatchObject({ costUnknown: true, error: "Fixture review did not return a valid usage receipt (gateway HTTP 429; request outcome may be unknown)." });
+});
+
+it("flags a reply cut off at its output cap", async () => {
+  const executeNative = vi.fn(async () => ({ stopReason: "max_tokens", content: [], durationMs: 1, usage: { inputTokens: 100, outputTokens: 512 } }));
+  const result = await runBoundedPiText({ provider: "openai", system: "Review.", prompt: "Source.", label: "Fixture review",
+    budget: 1, timeoutMs: 5000, maxOutputTokens: 512 }, meteredRuntime(executeNative));
+  expect(result).toMatchObject({ outputCapped: true, tokens: 612, error: "Fixture review did not complete before its output limit." });
+});
+
+it("settles a connection that failed before the request was sent at zero", async () => {
+  const executeNative = vi.fn(async () => ({ stopReason: "error", content: [], durationMs: 1, unbilledRejection: 0,
+    error: "openai API error: openai connection failed before inference dispatch [ECONNREFUSED]. Automatic replay is disabled by the configured retry policy" }));
+  const result = await runBoundedPiText({ provider: "openai", system: "Review.", prompt: "Source.", label: "Fixture review",
+    budget: 1, timeoutMs: 5000, maxOutputTokens: 512 }, meteredRuntime(executeNative));
+  expect(result).toMatchObject({ costUsd: 0, tokens: 0, failure: { transient: true },
+    error: "Fixture review could not connect to the provider, so nothing was sent or billed." });
+});

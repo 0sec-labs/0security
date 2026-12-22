@@ -1050,13 +1050,13 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
       if (final.stopReason === "aborted" || final.stopReason === "error") {
         if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage ? usage : undefined);
-        if (state.failure) return this.failureResult(start, label, state.failure, redact, timeout.signal.aborted);
+        if (state.failure) return { ...this.failureResult(start, label, state.failure, redact, timeout.signal.aborted), ...(state.unbilledRejection === 0 && !timeout.signal.aborted && !receipt?.usage ? { unbilledRejection: 0 } : {}) };
         // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
         const text = redact(final.errorMessage ?? "unknown error");
         const status = state.httpStatus !== undefined && !text.includes(String(state.httpStatus)) ? `${state.httpStatus} ` : "";
         const result = this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
-        return state.authenticationRejected && !timeout.signal.aborted && !signal?.aborted
-          ? { ...result, authenticationRejected: true } : result;
+        const live = !timeout.signal.aborted && !signal?.aborted, unbilled = live && !receipt?.usage ? state.unbilledRejection : undefined;
+        return unbilled !== undefined ? { ...result, unbilledRejection: unbilled } : state.authenticationRejected && live ? { ...result, authenticationRejected: true } : result;
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
       if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage ? usage : undefined);
