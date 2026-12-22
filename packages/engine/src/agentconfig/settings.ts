@@ -346,7 +346,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     if (typeof node.type === "string" && node.type !== "command" && (typeof node.command === "string" || isObject(node.input))) return;
     for (const [key, value] of Object.entries(node)) {
       // Exec form: with args, command is the program and args its arguments (https://code.claude.com/docs/en/hooks#exec-form-and-shell-form).
-      if (typeof value === "string" && key === "command") hook(value, named, false, Array.isArray(node.args) ? node.args.slice(0, 100).map(String) : undefined);
+      if (typeof value === "string" && key === "command") hook(value, named, false, Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined);
       else if (!(key === "args" && typeof node.command === "string")) hookTree(value, named || key, depth + 1);
     }
   };
