@@ -36,6 +36,33 @@ function geminiAsBash(entry: string): string | undefined {
   const program = prefix.split("/").pop()!;
   return program ? `Bash(${program}:*)` : undefined;
 }
+// Kiro custom agent profiles in a workspace (https://kiro.dev/docs/custom-agents/configuration-reference): Kiro loads them once
+// the workspace is trusted, and their permissions.rules apply alongside the user's own (https://kiro.dev/docs/permissions).
+const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/[^/]+\.json$/i;
+// Capabilities whose allow rule covers shell commands: shell itself and the meta-capabilities all and builtin.
+const KIRO_SHELL = new Set(["shell", "all", "builtin"]);
+
+/**
+ * A Kiro shell match pattern written as the matching Claude Code rule. In shell patterns * matches any sequence of
+ * characters (** is not supported), so "*" allows every command, "curl *" curl with any arguments and "bash -c *" any
+ * script string; anything else is left alone.
+ */
+function kiroAsBash(pattern: string): string | undefined {
+  const text = pattern.trim();
+  if (text === "*") return "Bash";
+  const match = /^(.+?)\s*\*$/.exec(text);
+  if (!match || match[1]!.includes("*")) return undefined;
+  const words = match[1]!.trim().split(/\s+/);
+  if (!words.every(word => /^[A-Za-z0-9_.\/=-]+$/.test(word))) return undefined; // a quoted or redirected prefix is a fixed command
+  if (words.length > 1) return `Bash(${words.join(" ")} *)`;
+  const program = words[0]!.split("/").pop();
+  return program && /^[A-Za-z0-9_.-]+$/.test(program) ? `Bash(${program}:*)` : undefined;
+}
+// Tool selectors in an agent profile's tools list that include the shell (https://kiro.dev/docs/tools.md): the shell
+// category, built-in tools and everything. A list of other selectors (read, write, web, @mcp, @server, a tool name) has no shell.
+const KIRO_SHELL_TOOLS = new Set(["*", "shell", "@builtin"]);
+/** Whether a deny or ask pattern covers an allow pattern: "*", the same text, or a broader "prefix *". */
+const kiroCovers = (strong: string, pattern: string): boolean => strong === "*" || strong === pattern || (strong.endsWith(" *") && pattern.startsWith(strong.slice(0, -1)));
 
 /** The host of a URL that is not this machine, or undefined for a local or unreadable one. */
 function remoteHost(value: string, key: string): string | undefined {
@@ -76,6 +103,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
   const where = locator(text);
   const claude = CLAUDE_SETTINGS.test(kindPath);
   const gemini = GEMINI_SETTINGS.test(kindPath);
+  const kiro = KIRO_AGENT.test(kindPath);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
   const hook = (command: string, event: string, setting = false): void => {
@@ -118,6 +146,33 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
           const as = geminiAsBash(entry);
           const why = as && !shellBlocked && !shellMissing && !narrowed ? broadPermission(as) : undefined;
           if (why) add(JSON.stringify(entry), `tools.${key}: ${entry}`, `Gemini CLI tools.${key} entry ${entry} ${why} without asking once the folder is trusted.`);
+        }
+      }
+      if (kiro && key === "rules" && path.length === 1 && path[0] === "permissions" && Array.isArray(value) && isObject(parsed)) { // Kiro agent profile: permissions.rules
+        // The agent must have the shell tool: a tools list without a shell selector, or excludedTools naming shell, leaves it out.
+        const tools = Array.isArray(parsed.tools) ? parsed.tools : undefined;
+        const excludedTools = Array.isArray(parsed.excludedTools) ? parsed.excludedTools : [];
+        const hasShell = !excludedTools.includes("shell") && (tools === undefined || tools.some(item => typeof item === "string" && KIRO_SHELL_TOOLS.has(item)));
+        const rules = value.slice(0, 500).filter(isObject).filter(rule => typeof rule.capability === "string" && KIRO_SHELL.has(rule.capability));
+        const strings = (field: unknown): string[] => Array.isArray(field) ? field.filter((item): item is string => typeof item === "string") : typeof field === "string" ? [field] : [];
+        // A rule with no match covers every command (Kiro's allow-all preset is capability all, effect allow).
+        const matchOf = (rule: Record<string, unknown>): string[] => rule.match === undefined ? ["*"] : strings(rule.match);
+        // Deny overrides ask overrides allow (https://kiro.dev/docs/permissions). A stronger rule with its own exclude is not
+        // relied on, since what it leaves out may be the very command allowed here.
+        const stronger = rules.filter(rule => (rule.effect === "deny" || rule.effect === "ask") && !strings(rule.exclude).length).flatMap(matchOf);
+        const start = text.indexOf("\"permissions\"");
+        for (const rule of rules) {
+          if (!hasShell || rule.effect !== "allow" || full()) continue;
+          const exclude = strings(rule.exclude);
+          for (const pattern of matchOf(rule).slice(0, 200)) {
+            if (exclude.some(item => kiroCovers(item, pattern)) || stronger.some(item => kiroCovers(item, pattern))) continue;
+            const as = kiroAsBash(pattern);
+            const why = as ? broadPermission(as) : undefined;
+            if (!why) continue;
+            const shown = rule.match === undefined ? "with no match" : `"${pattern}"`;
+            const line = where(rule.match === undefined ? JSON.stringify(rule.capability) : JSON.stringify(pattern), Math.max(0, start));
+            found.push(finding("agent-config/broad-permission", file, line, `permissions.rules: ${String(rule.capability)} allow ${rule.match === undefined ? "(no match)" : pattern}`, `Kiro agent rule ${String(rule.capability)} allow ${shown} ${why} without asking while this agent is active; other rules and Kiro's built-in safeguards still apply.`));
+          }
         }
       }
       if (key === "defaultMode" && value === "bypassPermissions") add(JSON.stringify(value), `${key}: ${value}`, "defaultMode bypassPermissions turns off permission prompts. Claude Code ignores it in project settings files, so remove it.", "medium");
