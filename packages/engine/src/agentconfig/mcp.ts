@@ -38,7 +38,7 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
-export function scanMcp(file: string, text: string, servers: McpServer[], options: { allowHosts?: readonly string[] }): AgentConfigFinding[] {
+export function scanMcp(file: string, text: string, servers: McpServer[], options: { allowHosts?: readonly string[]; /** When the tool starts the servers, for the message. */ starts?: string }): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
   const where = locator(text);
   for (const server of servers) {
@@ -71,7 +71,7 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
         if (parsed.password) found.push(finding("agent-config/mcp-secret", file, urlLine, "url password", `${label} has a password in its URL.`));
       }
     }
-    if (!server.disabled) found.push(finding("agent-config/mcp-project-autostart", file, line, full ?? server.url ?? "", `${label} is defined in the repository and ${server.command ? "starts a local process" : "connects to a remote host"} when a tool loads this project. Requires approval in your tool; verify.`));
+    if (!server.disabled) found.push(finding("agent-config/mcp-project-autostart", file, line, full ?? server.url ?? "", `${label} is defined in the repository and ${server.command ? "starts a local process" : "connects to a remote host"} ${options.starts ?? "when a tool loads this project"}. Requires approval in your tool; verify.`));
   }
   return found;
 }

@@ -535,7 +535,7 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "note",
               },
               "fullDescription": {
-                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Hooks can also sit in an agent definition: the front matter of a Claude Code subagent in .claude/agents/ (they run while that subagent is active, once you trust the folder), and a Kiro agent profile in .kiro/agents/, JSON or Markdown, whose inline hooks Kiro CLI runs. A hook definition missing a field its tool requires is still listed. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
               },
               "help": {
                 "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks https://code.claude.com/docs/en/settings-reference",
@@ -594,10 +594,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "note",
               },
               "fullDescription": {
-                "text": "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
+                "text": "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
               },
               "help": {
-                "text": "Check the command, arguments and host of each server before you approve it. Re-check after every pull that changes the file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm https://code.claude.com/docs/en/mcp https://code.visualstudio.com/docs/agents/run/security",
+                "text": "Check the command, arguments and host of each server before you approve it. Re-check after every pull that changes the file. Sources: https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm https://code.claude.com/docs/en/mcp https://code.visualstudio.com/docs/agents/run/security https://code.claude.com/docs/en/sub-agents",
               },
               "helpUri": "https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395",
               "id": "agent-config/mcp-project-autostart",
@@ -609,6 +609,7 @@ exports[`output > matches the SARIF snapshot 1`] = `
                   "https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm",
                   "https://code.claude.com/docs/en/mcp",
                   "https://code.visualstudio.com/docs/agents/run/security",
+                  "https://code.claude.com/docs/en/sub-agents",
                 ],
                 "tags": [
                   "security",

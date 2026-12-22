@@ -174,6 +174,8 @@ function remoteHost(value: string, key: string): string | undefined {
   return !host || local || (key === "ANTHROPIC_BASE_URL" && OFFICIAL_HOSTS.has(host)) ? undefined : host;
 }
 
+// Shells that run the script given after -c (PowerShell after -c or -Command).
+const SHELLS = /^(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|pwsh|powershell)(?:\.exe)?$/i;
 const NETWORK = /\b(?:curl|wget|nc|ncat|ssh|scp|sftp|ftp|telnet|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b|https?:\/\/|\b(?:fetch|requests\.(?:get|post)|urllib)\b/i;
 
 /** Why a permission entry such as Bash(curl:*) lets an agent act without a meaningful check, or undefined when it is narrow. */
@@ -202,10 +204,14 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
   const kiro = KIRO_AGENT.test(kindPath);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
-  const hook = (command: string, event: string, setting = false): void => {
+  const hook = (command: string, event: string, setting = false, args?: string[]): void => {
     if (full()) return;
     const line = where(JSON.stringify(command));
-    const issues = launcherIssues(command).filter(issue => issue.severity === "high");
+    // Exec form runs the program with no shell, so only a script it hands to a shell with -c can pipe a download into one.
+    const after = (flag: RegExp): string | undefined => { const at = args!.findIndex(arg => flag.test(arg)); return at < 0 ? undefined : args![at + 1]; };
+    const script = !args ? command : !SHELLS.test(command) ? undefined : /(?:pwsh|powershell)(?:\.exe)?$/i.test(command) ? after(/^-c(?:ommand)?$/i) : after(/^-[A-Za-z]*c$/);
+    if (args) command = [command, ...args].join(" ");
+    const issues = script === undefined ? [] : launcherIssues(script).filter(issue => issue.severity === "high");
     const network = NETWORK.test(command);
     const severity: AgentConfigSeverity = issues.length ? "high" : network ? "medium" : "low";
     const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : "runs a shell command";
@@ -334,9 +340,14 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     if (depth > 12 || full()) return;
     if (Array.isArray(node)) { node.slice(0, 500).forEach(item => hookTree(item, event, depth + 1)); return; }
     if (!isObject(node)) return;
+    // Kiro lists hooks as an array of { trigger, matcher, action: { type, command } }.
+    const named = event || (typeof node.trigger === "string" ? node.trigger : "");
+    // A handler of another type (Claude Code's http, mcp_tool, prompt and agent hooks) runs no command, whatever its fields say.
+    if (typeof node.type === "string" && node.type !== "command" && (typeof node.command === "string" || isObject(node.input))) return;
     for (const [key, value] of Object.entries(node)) {
-      if (typeof value === "string" && key === "command") hook(value, event);
-      else hookTree(value, event || key, depth + 1);
+      // Exec form: with args, command is the program and args its arguments (https://code.claude.com/docs/en/hooks#exec-form-and-shell-form).
+      if (typeof value === "string" && key === "command") hook(value, named, false, Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined);
+      else if (!(key === "args" && typeof node.command === "string")) hookTree(value, named || key, depth + 1);
     }
   };
   walk(parsed, [], 0);
