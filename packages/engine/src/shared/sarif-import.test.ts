@@ -159,6 +159,13 @@ describe("parseSarif", () => {
     expect(parseSarif(text).findings[0]!.path).toBeUndefined();
   });
 
+  it("makes absolute paths relative to the folder an originalUriBaseIds entry names, on Linux and on Windows", () => {
+    const sarif = (base: string, uri: string) => log([{ ruleId: "r", message: { text: "m" }, locations: [at(uri, 3)] }], [], { originalUriBaseIds: { SRCROOT: { uri: base } } });
+    expect(parseSarif(sarif("file:///work/app/", "file:///work/app/src/a.ts")).findings[0]!.path).toBe("src/a.ts");
+    expect(parseSarif(sarif("file:///C:/work/app/", "file:///C:/work/app/src/a.ts")).findings[0]!.path).toBe("src/a.ts");
+    expect(parseSarif(sarif("file:///C:/work/app/", "file:///C:/elsewhere/b.ts")).findings[0]!.path).toBeUndefined();
+  });
+
   it("repoRelativePath rejects escapes and absolute paths", () => {
     expect(repoRelativePath("a/../b")).toBeUndefined();
     expect(repoRelativePath("/abs/x")).toBeUndefined();
@@ -342,6 +349,11 @@ describe("dynamic scanner output", () => {
     it("resolves file:///C:/... URIs inside Windows root paths (#1369)", () => {
       expect(repoRelativePath("file:///C:/repo/src/app.ts", ["C:\\repo"])).toBe("src/app.ts");
       expect(repoRelativePath("file://localhost/C:/repo/src/app.ts", ["C:\\repo\\"])).toBe("src/app.ts");
+    });
+    it("matches the drive letter in any case, as Windows does", () => {
+      expect(repoRelativePath("file:///c:/repo/src/app.ts", ["C:\\repo"])).toBe("src/app.ts");
+      expect(repoRelativePath("file:///c%3A/repo/src/app.ts", ["C:\\repo"])).toBe("src/app.ts");
+      expect(repoRelativePath("file:///D:/repo/src/app.ts", ["C:\\repo"])).toBeUndefined();
     });
   });
 });
