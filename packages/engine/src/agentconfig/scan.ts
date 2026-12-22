@@ -4,6 +4,7 @@
  */
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { AGENT_MARKDOWN, scanAgentMarkdown } from "./frontmatter.js";
 import { scanInjection } from "./injection.js";
 import { extractMcpServers, scanMcp } from "./mcp.js";
 import type { AgentConfigFinding } from "./rules.js";
@@ -86,7 +87,10 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
     else { findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
-  } else if (/\.(?:md|mdc|markdown)$/.test(lower)) findings.push(...scanAllowedTools(rel, text));
+  } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
+    findings.push(...scanAllowedTools(rel, text));
+    if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings.push(...scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
+  }
   return { findings: findings.slice(0, 500), invalidJson };
 }
 
@@ -142,7 +146,9 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
       try { info = lstatSync(full); } catch { continue; }
       if (info.isSymbolicLink()) { if (isAgentFile(rel) || rel.split("/").some(part => TOOL_DIRS.test(part))) symlink(rel); continue; }
       if (info.isDirectory()) {
-        if (SKIP_DIRS.has(name) || name.startsWith(".venv") || depth >= MAX_DEPTH) continue;
+        // Claude Code and Kiro read agent definitions in any subfolder of their agents folder, even one named build or dist.
+        const agents = /(?:^|\/)\.(?:claude|kiro)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
+        if ((!agents && (SKIP_DIRS.has(name) || name.startsWith(".venv"))) || depth >= MAX_DEPTH) continue;
         walk(full, rel, depth + 1);
       } else if (isAgentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }
     }

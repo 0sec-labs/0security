@@ -112,7 +112,7 @@ export const RULES: readonly AgentConfigRule[] = [
     // https://cursor.com/docs/hooks.md (project .cursor/hooks.json hooks run, including in cloud agents)
     // https://code.claude.com/docs/en/settings-reference.md (settings that run your own command, and the files each may be set in)
     reference: ["https://code.claude.com/docs/en/hooks", "https://cursor.com/docs/hooks", "https://code.claude.com/docs/en/settings-reference"],
-    explanation: "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+    explanation: "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Hooks can also sit in an agent definition: the front matter of a Claude Code subagent in .claude/agents/ (they run while that subagent is active, once you trust the folder), and a Kiro agent profile in .kiro/agents/, JSON or Markdown, whose inline hooks Kiro CLI runs. A hook definition missing a field its tool requires is still listed. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
     fix: "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts.",
   }),
   r({
@@ -125,6 +125,7 @@ export const RULES: readonly AgentConfigRule[] = [
   }),
   r({
     id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository (requires approval in your tool; verify)", severity: "low", heuristic: false, cwe: ["CWE-829"],
+    // https://code.claude.com/docs/en/sub-agents.md (inline mcpServers and hooks in subagent front matter, held back until folder trust), https://kiro.dev/docs/custom-agents/configuration-reference.md (Markdown agent profiles)
     // https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 (CVE-2025-54136) and https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm (CVE-2025-54135)
     // https://code.claude.com/docs/en/mcp.md (project .mcp.json servers need approval), https://code.visualstudio.com/docs/agents/run/security.md (workspace .vscode/mcp.json inherits Workspace Trust)
     reference: [
@@ -132,8 +133,9 @@ export const RULES: readonly AgentConfigRule[] = [
       "https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm",
       "https://code.claude.com/docs/en/mcp",
       "https://code.visualstudio.com/docs/agents/run/security",
+      "https://code.claude.com/docs/en/sub-agents",
     ],
-    explanation: "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
+    explanation: "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
     fix: "Check the command, arguments and host of each server before you approve it. Re-check after every pull that changes the file.",
   }),
   r({
