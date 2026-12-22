@@ -310,7 +310,6 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       // Codex: https://developers.openai.com/codex/config-basic and https://developers.openai.com/codex/agent-approvals-security
       if (key === "approval_policy" && value === "never") add(JSON.stringify(key), `${key} = never`, "approval_policy never stops Codex from asking before it runs commands.", "medium");
       if ((key === "sandbox_mode" && value === "danger-full-access") || (key === "default_permissions" && value === ":danger-full-access")) add(JSON.stringify(key), `${key} = ${String(value)}`, `${key} ${String(value)} runs Codex with no sandbox.`);
-      // Copilot rejects a .github/hooks file whose version is not 1.
       // Copilot rejects a .github/hooks file whose version is not 1 or whose events are not lists.
       const rejected = COPILOT_HOOKS.test(kindPath) && path.length === 0 && (node.version !== 1 || !isObject(value) || Object.values(value).some(list => !Array.isArray(list)));
       if (key === "hooks" && !inHooks && !rejected) hookTree(value, "");
