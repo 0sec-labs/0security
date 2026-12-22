@@ -1,157 +1,169 @@
 ---
 title: Quickstart
-description: "Test AI apps and review code locally with 0security."
+description: "Run 0security locally to test AI replies and review code."
 template: doc
+tableOfContents: false
 prev: false
 head:
   - tag: title
     content: "0security Docs: Code Security and AI Testing"
-  - tag: meta
-    attrs:
-      name: description
-      content: "Test AI apps and review code locally with 0security."
 ---
 
-import { Aside, CardGrid, Icon, Tabs, TabItem } from "@astrojs/starlight/components";
+import { Aside, Icon, Tabs, TabItem } from "@astrojs/starlight/components";
 
-<div class="quickstart-paths">
-<CardGrid>
-  <article class="card">
-    <a class="title" href="/ai-testing/"><Icon name="analytics" class="icon" />AI Testing</a>
-    <p class="body">Compare recorded replies.</p>
-  </article>
-  <article class="card">
-    <a class="title" href="/threads/"><Icon name="code-branch" class="icon" />Code Security</a>
-    <p class="body">Review changes and <a href="/findings/">findings</a>.</p>
-  </article>
-  <article class="card">
-    <a class="title" href="/ai-security/#check-model-files"><Icon name="padlock" class="icon" />AI Security</a>
-    <p class="body">Check model files.</p>
-  </article>
-</CardGrid>
+<div class="start-row">
+<div>
+
+<a id="try-the-console"></a>
+## Choose a workflow
+
 </div>
+<div class="console-guides">
+  <a href="/ai-testing/"><Icon name="analytics" />Test AI replies</a>
+  <a href="/findings/"><Icon name="code-branch" />Review code</a>
+  <a href="/ai-security/#check-model-files"><Icon name="padlock" />Inspect model files</a>
+</div>
+</div>
+
+<details class="docs-landing-details">
+<summary>Installation and CLI</summary>
+
+<div class="start-row">
+<div>
 
 ## Install
 
+Build from source for the [offline example](/ai-testing/#run-a-test-offline). You need Node.js 24+ and pnpm.
+
+</div>
 <Tabs syncKey="install">
-  <TabItem label="macOS / Linux">
-    ```bash
-    curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
-    ```
-
-    Requires Node.js 24+ and npm. Run the printed `export PATH=...` command. [Installer details](/self-hosting/#verify-a-release)
-  </TabItem>
-  <TabItem label="npm">
-    Use the install script or Docker until npm publishing is enabled. The npm package requires Node.js 24+.
-
-    ```bash
-    npm install -g 0security
-    ```
-  </TabItem>
-  <TabItem label="Docker">
-    ```bash
-    docker run --rm -e OPENAI_API_KEY \
-      -v "$PWD:/work/source:ro" ghcr.io/0sec-labs/0security:latest --help
-    ```
-
-    Replace `--help` with a CLI command. [Run the browser app in Docker](/server-mode/).
-  </TabItem>
-  <TabItem label="Source">
-    ```bash
-    git clone https://github.com/0sec-labs/0security.git && cd 0security
-    pnpm install --frozen-lockfile && pnpm build
+  <TabItem label="Source" icon="github">
+    ```bash wrap
+    git clone https://github.com/0sec-labs/0security.git
+    cd 0security
+    pnpm install --frozen-lockfile
+    pnpm build
     node packages/cli/dist/index.js web
     ```
 
-    Requires Node.js 24+ and pnpm. [Foxguard setup](/self-hosting/#verify-a-release)
+    For CLI examples, replace `0` or `0security` with `node /absolute/path/to/0security/packages/cli/dist/index.js`. [Foxguard setup](/self-hosting/#verify-a-release)
+  </TabItem>
+  <TabItem label="macOS / Linux" icon="laptop">
+    ```bash wrap
+    base=https://github.com/0sec-labs/0security/releases/download/v0.49.0
+    curl -fsSL "$base/install.sh" | RELEASE_BASE_URL="$base" sh
+    ```
+
+    Run the printed `export PATH=...` command, then `0security`. This [release](/self-hosting/#verify-a-release) supports Apple Silicon and Linux x64/ARM64. It can’t grade saved replies.
+  </TabItem>
+  <TabItem label="Docker" icon="seti:docker">
+    ```bash wrap
+    docker run --rm ghcr.io/0sec-labs/0security:latest --help
+    ```
+
+    [Start the console in Docker](/server-mode/) to keep your data between runs.
   </TabItem>
 </Tabs>
-
-## Try the console
-
-```bash
-0security
-```
-
-Choose a workspace at the top left.
-
-- **AI Testing → Evaluations → View example**. No API key needed. Select **Changed verdicts only**. [CLI example](/ai-testing/)
-- **Code Security → New chat**. Connect a [model](/models/), select a folder and ask for a review.
-- **AI Security → Model scans**. Choose a [model file](/ai-security/#check-model-files) or folder.
+</div>
 
 <Aside type="caution" title="Before running live tests">
-  Only test systems you own or have permission to assess. Live tests can [send data to configured services](/data-flow/).
+  Test only authorized systems. Live tests can [send data to configured services](/data-flow/).
 </Aside>
+
+<div class="start-row">
+<div>
 
 ## Scan from the terminal
 
-```bash
-export OPENAI_API_KEY=...
-0security scan ./your-repo
-0security findings list
-```
+Export findings as `sarif` or `json` with `--format`. [Check pull requests](/ci/)
 
-Export findings with `--format sarif` or `--format json`. [Pull request checks](/ci/)
+</div>
+<Tabs>
+  <TabItem label="Code" icon="code-branch">
+    ```bash
+    export OPENAI_API_KEY=...
+    0security scan ./your-repo
+    0security findings list
+    ```
+  </TabItem>
+  <TabItem label="Dependencies" icon="puzzle">
+    ```bash wrap
+    0security sbom generate . -o sbom.cdx.json
+    0security sbom check sbom.cdx.json
+    ```
 
-Generate an SBOM to [check dependencies](/dependency-audit/).
+    [Review dependency findings](/dependency-audit/)
+  </TabItem>
+</Tabs>
+</div>
 
-```bash
-0security sbom generate . -o sbom.cdx.json
-0security sbom check sbom.cdx.json
-```
+</details>
 
-## Manage your installation
-
-### Install a specific version
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
-  | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/vX.Y.Z bash
-```
-
-For v0.49.0 and earlier, use the `install.sh` from that release tag. [Installer options and verification](/self-hosting/#verify-a-release)
-
-### Uninstall
-
-Remove the 0security files from `~/.0/bin` or your `INSTALL_DIR`. Delete the `# 0.security CLI` block from your shell profile.
-
-### Update
-
-```bash
-0security config doctor upgrade
-```
-
-Upgrading from a standalone binary? Install Node.js 24+ first.
-
-For npm, run `npm install -g 0security@latest`. [Update checks](/configuration/#update-checks)
+<div class="start-row">
+<div>
 
 <a id="the-words-0-uses"></a>
 ## Explore the console
 
-<div class="console-guides">
-  <a href="/threads/"><Icon name="comment" /><span>Conversation<small>Start with **New chat**. The CLI calls it a thread.</small></span></a>
-  <a href="/sentinels/#create-a-profile"><Icon name="setting" /><span>Profile<small>Choose the folder, computer, model and skills for an automation.</small></span></a>
-  <a href="/sentinels/"><Icon name="clock" /><span>Automation<small>Run a saved task on a schedule or when an event occurs.</small></span></a>
-  <a href="/findings/"><Icon name="magnifier" /><span>Finding<small>Review a security issue and its evidence.</small></span></a>
-  <a href="/prompt-evals/"><Icon name="analytics" /><span>Evaluation<small>Test replies from a model or app.</small></span></a>
-  <a href="/ai-security/"><Icon name="padlock" /><span>Assessment<small>Test the security of a model, app or agent.</small></span></a>
 </div>
+<div class="console-guides">
+  <a href="/threads/"><Icon name="comment" />Conversations</a>
+  <a href="/sentinels/#create-a-profile"><Icon name="setting" />Profiles</a>
+  <a href="/sentinels/"><Icon name="clock" />Automations</a>
+  <a href="/findings/"><Icon name="magnifier" />Findings</a>
+  <a href="/prompt-evals/"><Icon name="analytics" />Evaluations</a>
+  <a href="/ai-security/"><Icon name="padlock" />Assessments</a>
+</div>
+</div>
+
+<details class="docs-landing-details">
+<summary>Maintenance and troubleshooting</summary>
+
+<div class="start-row">
+<div>
+
+## Manage your installation
+
+[Verify a release](/self-hosting/#verify-a-release) · [Update checks](/configuration/#update-checks)
+
+</div>
+<div class="start-maintenance">
+
+### Install a specific version
+
+Use the [macOS / Linux command](#install) with the release tag you need. Match the installer to that release.
+
+### Update
+
+Run `0security config doctor upgrade`. Install Node.js 24+ before switching from a standalone binary to the npm package.
+
+### Uninstall
+
+Remove the 0security files from `~/.0/bin` or `INSTALL_DIR` and the `# 0.security CLI` block from your shell profile.
+
+</div>
+</div>
+
+<div class="start-row">
+<div>
 
 ## Troubleshooting
 
-```bash
-0security config doctor
-```
-
-- **Command not found** — Add `export PATH="$HOME/.0/bin:$PATH"` to your shell profile and restart the shell.
-- **Missing provider** — Add a key in [Settings → Models](/models/).
-- **Database locked** — Stop the other SQLite writer. Back up before using `config doctor --fix`. It replaces the damaged file without recovering rows.
-- **Browser won’t open** — Run `0security --no-open` and follow the printed URL.
-
-[Report an issue](https://github.com/0sec-labs/0security/issues) with the error and doctor output. Remove credentials and target data first. Report vulnerabilities via [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
-
-<div className="docs-resources">
-
-[CLI reference](/commands/) · [Changelog](/changelog/) · [GitHub](https://github.com/0sec-labs/0security) · [Security research](https://0.security/research/) · [Enterprise: Book a demo](https://0.security/enterprise/)
+Run `0security config doctor`.
 
 </div>
+<div>
+
+- **Command missing** — Add `export PATH="$HOME/.0/bin:$PATH"` to your shell profile and restart.
+- **Missing provider** — Add a key in [Settings → Models](/models/).
+- **Database locked** — Stop the other SQLite writer. Back up before `config doctor --fix`. It replaces damaged files without recovering rows.
+- **Browser won’t open** — Run `0security --no-open` for the URL.
+
+[Report an issue](https://github.com/0sec-labs/0security/issues) with sanitized output. [Report vulnerabilities privately](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
+
+</div>
+</div>
+
+</details>
+
+[CLI reference](/commands/) · [Changelog](/changelog/) · [GitHub](https://github.com/0sec-labs/0security) · [Blog](https://0.security/blog/) · [Book a demo](https://0.security/enterprise/)

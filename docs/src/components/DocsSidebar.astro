@@ -3,13 +3,61 @@ import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
 import DocsSidebarList from './DocsSidebarList.astro';
 
-const { sidebar } = Astro.locals.starlightRoute;
+const { entry, sidebar } = Astro.locals.starlightRoute;
+const home = entry.id === '';
+const landingEntries = sidebar.flatMap((section) => {
+  if (section.type !== 'group') return [section];
+  if (section.label === 'Guides') return section.entries;
+  return [{ ...section, collapsed: true }];
+});
 ---
 
-<SidebarPersister><DocsSidebarList entries={sidebar} /></SidebarPersister>
+{home ? (
+  <div data-docs-landing-nav>
+    <button type="button" class="docs-nav-link docs-nav-back" hidden>← All sections</button>
+    <DocsSidebarList entries={landingEntries} landing />
+  </div>
+) : (
+  <SidebarPersister><DocsSidebarList entries={sidebar} /></SidebarPersister>
+)}
 <div class="md:sl-hidden"><MobileMenuFooter /></div>
 
 <script>
+  const landingNav = document.querySelector<HTMLElement>('[data-docs-landing-nav]');
+  const back = landingNav?.querySelector<HTMLButtonElement>('.docs-nav-back');
+  const entries = Array.from(landingNav?.querySelectorAll<HTMLLIElement>('.docs-nav-list--root > li') ?? []);
+  let activeSummary: HTMLElement | undefined;
+
+  for (const entry of entries) {
+    const group = entry.querySelector<HTMLDetailsElement>(':scope > details');
+    const summary = group?.querySelector<HTMLElement>(':scope > summary');
+    if (!group || !summary || !back) continue;
+    summary.addEventListener('click', (event) => {
+      event.preventDefault();
+      activeSummary = summary;
+      for (const sibling of entries) sibling.hidden = sibling !== entry;
+      summary.hidden = true;
+      group.open = true;
+      entry.classList.add('docs-nav-drilled');
+      back.hidden = false;
+      back.focus();
+    });
+  }
+
+  back?.addEventListener('click', () => {
+    if (!activeSummary) return;
+    const group = activeSummary.parentElement;
+    if (group instanceof HTMLDetailsElement) group.open = false;
+    for (const entry of entries) {
+      entry.hidden = false;
+      entry.classList.remove('docs-nav-drilled');
+    }
+    activeSummary.hidden = false;
+    back.hidden = true;
+    activeSummary.focus();
+    activeSummary = undefined;
+  });
+
   // A restored disclosure preference must never hide the current page.
   const current = document.querySelector('.docs-nav-list [aria-current="page"]');
   if (current) {

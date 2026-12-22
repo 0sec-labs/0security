@@ -1,0 +1,127 @@
+---
+import { TabItem, Tabs } from '@astrojs/starlight/components';
+
+interface Props {
+  snippets: { label: string; text: string; expandable?: boolean }[];
+}
+const { snippets } = Astro.props;
+---
+
+<div class="docs-snippets" data-docs-snippets>
+  <Tabs>
+    {snippets.map(({ label, text, expandable }) => (
+      <TabItem label={label}>
+        <div class="snippet-body">
+          {expandable ? (
+            <div class="prompt">
+              <p class="snippet-preview"><span>{text}</span></p>
+              <button type="button" class="reveal" aria-expanded="false" hidden>
+                <span>Show more</span>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          ) : <pre><code>{text}</code></pre>}
+          <button type="button" class="snippet-copy" data-copy-snippet={text} aria-label={`Copy ${label}`} title={`Copy ${label}`} hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <g class="sheets"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></g>
+              <path class="check" d="m4 12 5 5L20 6" />
+            </svg>
+          </button>
+          <span class="sr-only" role="status"></span>
+        </div>
+      </TabItem>
+    ))}
+  </Tabs>
+</div>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-docs-snippets] .reveal')) {
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const expanded = button.getAttribute('aria-expanded') !== 'true';
+      button.setAttribute('aria-expanded', String(expanded));
+      button.querySelector('span')!.textContent = expanded ? 'Show less' : 'Show more';
+    });
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy-snippet]')) {
+    if (!navigator.clipboard) continue;
+    button.hidden = false;
+    let reset: number;
+    button.addEventListener('click', async () => {
+      const status = button.parentElement!.querySelector('[role="status"]')!;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copySnippet!);
+        button.classList.add('copied');
+        status.textContent = 'Copied to clipboard.';
+        window.clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.classList.remove('copied');
+          status.textContent = '';
+        }, 1800);
+      } catch {
+        status.textContent = 'Copy failed. Select the text to copy it.';
+      }
+    });
+  }
+</script>
+
+<style>
+  .docs-snippets {
+    --tabs-height: 2.75rem;
+    position: relative;
+    min-width: 0;
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius-control);
+    background: var(--panel);
+  }
+  .docs-snippets :global(.tablist-wrapper) { padding-inline: .5rem 3rem; }
+  .docs-snippets :global([role="tab"]) { display: flex; align-items: center; height: var(--tabs-height); font-size: var(--text-sm); }
+  .docs-snippets :global([role="tabpanel"]) { margin: 0; }
+  .snippet-body { padding: .875rem 1rem; font-size: var(--text-sm); line-height: 1.65; }
+  .snippet-body :is(p, pre) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .snippet-body pre { font: .75rem/1.65 var(--font-mono); }
+  .snippet-preview { overflow: hidden; max-height: none; }
+  .prompt:has(.reveal[aria-expanded="false"]:not([hidden])) .snippet-preview {
+    max-height: 5.3em;
+    mask-image: linear-gradient(#000 52%, transparent);
+  }
+  .snippet-body button { cursor: pointer; font: inherit; color: var(--muted-foreground); }
+  .snippet-body button:hover { color: var(--foreground); }
+  .reveal { display: flex; gap: .25rem; align-items: center; padding: .25rem 0; font-size: var(--text-xs); background: none; border: none; }
+  .reveal[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .snippet-copy {
+    position: absolute;
+    inset-block-start: calc((var(--tabs-height) - 2rem) / 2);
+    inset-inline-end: .5rem;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-button);
+    background: transparent;
+  }
+  .snippet-copy:hover { border-color: var(--border-2); background: var(--secondary); }
+  .snippet-copy.copied .check { color: var(--result-pass); }
+  .snippet-copy.copied .sheets, .snippet-copy:not(.copied) .check, .snippet-body [hidden] { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal svg { transition: transform var(--duration-base) var(--ease-out-quint); }
+    @supports (interpolate-size: allow-keywords) {
+      .snippet-preview { interpolate-size: allow-keywords; max-height: max-content; transition: max-height 260ms var(--ease-out-quint); }
+    }
+    @supports (background-clip: text) {
+      .snippet-preview > span {
+        display: block;
+        background: linear-gradient(100deg, var(--sl-color-text) 41%, var(--foreground) 50%, var(--sl-color-text) 59%) 100% / 250% 100%;
+        background-clip: text;
+        color: transparent;
+        animation: prompt-shimmer 1.7s ease-out both;
+      }
+      .docs-snippets:is(:hover, :focus-within) .snippet-preview > span { background: none; color: inherit; animation: none; }
+      @keyframes prompt-shimmer { to { background-position: 0%; } }
+    }
+  }
+</style>

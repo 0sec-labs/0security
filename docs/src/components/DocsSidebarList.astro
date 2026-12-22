@@ -1,13 +1,19 @@
 ---
 // Honor collapsed groups at every depth and reveal the current page.
+import type { ComponentProps } from 'astro/types';
 import { Badge, Icon } from '@astrojs/starlight/components';
 import SidebarRestorePoint from '@astrojs/starlight/components/SidebarRestorePoint.astro';
 import { hasCurrent, isExternal as external, type SidebarEntry } from './sections';
 
-interface Props { entries: SidebarEntry[]; depth?: number }
-const { entries, depth = 0 } = Astro.props;
-const onQuickstart = Astro.locals.starlightRoute.entry.id === '';
-const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-format'>> = {
+interface Props { entries: SidebarEntry[]; depth?: number; landing?: boolean }
+const { entries, depth = 0, landing = false } = Astro.props;
+const sectionIcons: Partial<Record<string, ComponentProps<typeof Icon>['name']>> = {
+  Quickstart: 'rocket',
+  'What 0security can do': 'star',
+  'AI Testing': 'analytics',
+  'Code Security': 'code-branch',
+  'AI Security': 'padlock',
+  'Run and review tests': 'approve-check-circle',
   Guides: 'open-book',
   'Set up': 'setting',
   Reference: 'list-format',
@@ -25,7 +31,10 @@ const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-forma
           {...entry.attrs}
           {...(external(entry.href) ? { target: '_blank', rel: 'noopener' } : {})}
         >
-          <span>{entry.label}</span>
+          <span class:list={{ 'docs-nav-label': landing }}>
+            {landing && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
+            {entry.label}
+          </span>
           {entry.badge && <Badge variant={entry.badge.variant} text={entry.badge.text} />}
           {external(entry.href) && <Icon name="external" class="docs-nav-external" size="0.75rem" />}
         </a>
@@ -38,9 +47,12 @@ const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-forma
           <Astro.self entries={entry.entries} depth={depth + 1} />
         </div>
       ) : (
-        <details class="docs-nav-details" open={hasCurrent(entry) || !entry.collapsed || (onQuickstart && entry.label === 'AI Testing')}>
+        <details class="docs-nav-details" open={hasCurrent(entry) || !entry.collapsed} name={landing && depth === 0 ? "docs-landing-navigation" : undefined}>
           <summary class="docs-nav-link">
-            <span>{entry.label}</span>
+            <span class:list={{ 'docs-nav-label': landing }}>
+              {landing && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
+              {entry.label}
+            </span>
             <Icon name="right-caret" class="docs-nav-caret" size="1rem" />
           </summary>
           <SidebarRestorePoint />
@@ -52,5 +64,6 @@ const sectionIcons: Partial<Record<string, 'open-book' | 'setting' | 'list-forma
 </ul>
 
 <style>
-  .docs-nav-heading { display: flex; align-items: center; gap: var(--space-2); }
+  .docs-nav-label :global(.docs-nav-icon) { flex-shrink: 0; color: var(--muted-foreground); }
+  .docs-nav-label, .docs-nav-heading { display: flex; align-items: center; gap: var(--space-2); }
 </style>

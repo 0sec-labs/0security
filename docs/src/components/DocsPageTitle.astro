@@ -12,9 +12,8 @@ const home = entry.id === '';
       <svg class="docs-aperture" aria-hidden="true" viewBox="0 0 80 80" fill="none">
         <path stroke="var(--border-2)" d="M0 16h80M0 64h80M16 0v80M64 0v80M4 76 76 4"/>
         <circle cx="40" cy="40" r="33" stroke="var(--border-1)" stroke-dasharray="2 3"/>
-        <g transform="translate(16 16) scale(2.4)">
-          <path fill="var(--brand-orange)" d="M12.5 2H17.5L7.5 18H2.5Z"/>
-          <path fill="currentColor" fill-rule="evenodd" d="M4 0H16L20 4V16L16 20H4L0 16V4ZM4 5V15L5 16H15L16 15V5L15 4H5Z"/>
+        <g transform="translate(10.46 10.46) scale(.92308)">
+          <path fill="#ff8949" fill-rule="evenodd" d="M6 34Q6 6 34 6H54Q58 6 58 10V30Q58 58 30 58H10Q6 58 6 54Z M20 44Q44 44 44 20Q20 20 20 44Z"/>
         </g>
       </svg>
     )}
@@ -25,3 +24,16 @@ const home = entry.id === '';
   </div>
   {home && <QuickstartExample />}
 </div>
+
+<script>
+  function openLinkedSection() {
+    const target = document.getElementById(location.hash.slice(1));
+    const section = target?.closest('details.docs-landing-details');
+    if (section instanceof HTMLDetailsElement && !section.open) {
+      section.open = true;
+      target?.scrollIntoView();
+    }
+  }
+  openLinkedSection();
+  window.addEventListener('hashchange', openLinkedSection);
+</script>
