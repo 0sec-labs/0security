@@ -1,4 +1,5 @@
 # Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the Azure Pipelines test tab.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through secret variables you map into one step. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # Keep the secrets in a variable group that needs approval. Builds of forks get no secrets, so both jobs skip them.

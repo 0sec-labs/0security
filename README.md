@@ -114,12 +114,12 @@ On 12 separate tickets, `0 compare` found **12 fixes and no regressions**. The w
 
 A support assistant routes a password reset to `billing`. The queue exists, so a format check passes. A test for the **right queue** catches the mistake.
 
-Try the [support routing suite](examples/support-routing/README.md) from a checkout of this repo. It grades saved replies without a model or API key.
+Try the [support routing suite](examples/support-routing/README.md) from a checkout of this repo. It grades saved replies without a model or API key. This example requires a [current source build](https://docs.0.security/#install): replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
 
 ```bash
 cd examples/support-routing
 0 test \
-  --prompt prompts/candidate.txt --model-outputs replies/candidate.json --no-history
+  --prompt prompts/candidate.txt --model-outputs replies/candidate.json --require-complete --no-history
 ```
 
 Both candidate replies pass. [Compare the baseline](examples/support-routing/README.md#compare-both-prompts) to see the failed case. Change the [prompts](examples/support-routing/prompts/), [cases](examples/support-routing/cases/tickets.yaml) or [checks](examples/support-routing/checks/routing.yaml) independently. Record fresh replies after changing a prompt.

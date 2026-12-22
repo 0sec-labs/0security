@@ -5,6 +5,8 @@ description: Compare saved evaluations or security assessments with a baseline a
 
 `0security redteam run --config redteam.yaml` and `0security redteam evals --config redteam.yaml` save each run after they write their results file (`--no-history` skips it). The history is plain files next to your config. There is no server, no account and no network call.
 
+Evaluation history is a current-source feature. On v0.49.0, retain each evaluation with `--results <file>`; the release cannot compare those evaluations with `redteam history compare`.
+
 ## Store layout
 
 ```text

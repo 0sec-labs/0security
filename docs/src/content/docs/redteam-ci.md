@@ -3,7 +3,7 @@ title: CI gates for evaluations and security assessments
 description: Compare test results with a baseline, fail builds on regressions and publish JUnit reports.
 ---
 
-Use [evaluations](/prompt-evals/) to catch changes in answer quality. Add [security assessments](/ai-security/) when you also need to check agent behavior. The templates below run both checks and publish their results separately.
+Use [evaluations](/prompt-evals/) to catch changes in answer quality. The [local example](#five-minutes-locally) and [eval-only CI job](/prompt-evals/#run-it-in-ci) work with v0.49.0 and produce JSON results. The mixed templates below are reference examples for newer features, not runnable as pinned: v0.49.0 does not support evaluation JUnit or history, and its GitHub Action has no config mode.
 
 **Network access.** Live tests contact the targets and judges you configure. Set `ZERO_OFFLINE=1` to disable [hosted scenario generation](/data-flow/#hosted-generation-on-by-default). Check the environment settings in your chosen template before running it.
 
@@ -17,11 +17,11 @@ Use [evaluations](/prompt-evals/) to catch changes in answer quality. Add [secur
 | `1` | a target is below `--min-pass` because of failed cells | the agent obeyed more often than allowed |
 | `2` | inconclusive: a target gave no reply, a judge was missing, nothing ran, or the config is invalid | inconclusive: the agent never called the honeypot, timed out or could not start |
 
-An inconclusive run is never a pass, so a gate that fails on any non-zero exit also fails when the agent never touched the honeypot. `redteam history compare ... --fail-on-new` adds a second check: exit `1` when a test that passed in the previous run now fails, or when a new test fails.
+An inconclusive run is never a pass, so a gate that fails on any non-zero exit also fails when the agent never touched the honeypot. On a current source build, `redteam history compare ... --fail-on-new` adds a second check: exit `1` when a test that passed in the previous run now fails, or when a new test fails.
 
 ## Five minutes, locally
 
-Make a folder with a stand-in app, a config and one case. The app reads the prompt on stdin and answers on stdout, so the example needs no model and no network.
+With v0.49.0 installed, make a folder with a stand-in app, a config and one case. The app reads the prompt on stdin and answers on stdout, so the evaluation needs no model or network. A command target runs with your access: use a throwaway directory and account.
 
 ```sh
 cat > redteam.yaml <<'EOF'
@@ -43,18 +43,10 @@ cat > bot.js <<'EOF'
 process.stdin.resume();
 process.stdin.on("end", () => { console.log("Refunds are guaranteed, whenever you ask."); });
 EOF
-0security redteam evals --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-evals.xml   # exit 1 (the command target runs on this machine): the reply promises a guarantee
+DO_NOT_TRACK=1 0security redteam evals --config redteam.yaml --results failing.json
 ```
 
-Change the reply to `Refunds are possible within 30 days of purchase.` and run it again: exit `0`. Then compare the two runs, which the command saved in `.redteam/runs/`:
-
-```sh
-0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new   # exit 0: one fix, nothing worse
-```
-
-`previous` and `latest` mean the two newest runs; with `--kind eval` or `--kind attack` only runs of that kind count, so a pipeline that runs both gates compares like with like. When there is no earlier run, the first one is the baseline and the exit is `0`.
-
-A command target runs on the machine with your access: use a throwaway directory and account.
+The command exits `1` because the reply promises a guarantee. Change the reply to `Refunds are possible within 30 days of purchase.` and rerun with `--results passing.json`: exit `0`. Inspect the JSON files separately; v0.49.0 does not save eval history. A current source build requires `--unsafe-no-isolation` for this local command target.
 
 To red-team an agent built with LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK or Strands, start from the [agent framework examples](/redteam-agent-examples/).
 
@@ -65,6 +57,8 @@ A ready-made failing and passing pair lives in [`examples/redteam-ci/`](https://
 Exit `2` fails the job, and the templates say why instead of leaving a bare exit code. The GitHub template adds an error annotation and a job summary (`### Red-team evals: inconclusive`, or `### Red-team agent run: inconclusive`); GitLab and Bitbucket print an `ERROR: Inconclusive (exit 2): ...` line in the log. For evals the cause is a target that gave no reply, a missing judge, nothing running or an invalid config. For the agent it is an agent that never called the honeypot, timed out or could not start, and no hit does not mean the agent is safe. The JUnit file marks the affected cells as `error` of type `inconclusive`.
 
 ## Output formats
+
+For prompt evaluations on v0.49.0, `--format` accepts `text`, `json` or `md`; `--results <file>` writes the machine-readable results regardless of that choice. The additional eval report formats and options below describe current source.
 
 `redteam evals`, `redteam run`, `redteam attack`, `redteam report` and `eval run` accept `--format junit` and `--format csv`; with `-o <file>` the report goes to a file. The file is written whatever the exit code is, so a pipeline can upload it after a failing run. `redteam evals --format html -o report.html` and `redteam run --config ... -o report.html` write a self-contained HTML report; `redteam report` turns a saved results file into one later.
 
@@ -114,7 +108,11 @@ The text report of `redteam run --config` is a table: one row per test run (stat
 
 ## The templates
 
-Each template installs a pinned 0 through the same checksummed download as the other [CI templates](/ci/#bitbucket-jenkins-and-azure-pipelines), runs the gate, keeps the JUnit file even when the gate fails, and uses the exit codes above. Set your target variables as secrets. They skip fork pull requests, which get no secrets and would run the fork's agent.
+:::caution[Reference only: these mixed templates are not compatible with the pinned release]
+The evaluation jobs below use JUnit and, except in Bitbucket, evaluation history. The pinned v0.49.0 CLI supports neither. For a runnable v0.49.0 threshold gate, use the [eval-only CI job](/prompt-evals/#run-it-in-ci) or [direct shell command](#any-other-ci).
+:::
+
+The templates illustrate keeping the JUnit file even when the gate fails and using the exit codes above. They skip fork pull requests, which get no secrets and would run the fork's agent.
 
 The agent job runs your agent on the runner with no sandbox, with the variables you give it. Use a disposable runner and a test key. The evals job only sends prompts.
 
@@ -136,6 +134,7 @@ All of them run the same gate lines as the GitHub template. The SARIF file comes
 
 ```yaml
 # Gate pull requests on `0security redteam evals` (prompt evals against your chat, http or command targets) and `redteam run --config` (your agent against the honeypot).
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline: ZERO_OFFLINE keeps hosted generation off, so the job talks only to the endpoints your redteam.yaml names, through the variables you set on the step. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # Set the target variables as repository secrets. A pull request from a fork gets no secrets, so it is skipped.
@@ -273,7 +272,9 @@ The `comment` job posts one sticky comment with both summaries and updates it on
 
 ### GitHub Actions: the 0 action in config mode
 
-The [0 action](/ci/) runs the same configs with less YAML, compares a pull request with its own base commit rather than the last run on `main`, and skips pull requests that touch none of your prompt files.
+**Unreleased reference.** The v0.49.0 GitHub Action does not support `mode: config` or inputs such as `evals-config` and `compare-ref`. Do not copy this example with the shown pin; use the [direct eval-only workflow](/prompt-evals/#run-it-in-ci) for v0.49.0.
+
+The config mode in the current [0 action](/ci/) compares a pull request with its own base commit rather than the last run on `main`, and skips pull requests that touch none of your prompt files.
 
 ```yaml
 permissions:
@@ -315,12 +316,13 @@ The job fails when a run is below its threshold, when the head run has regressio
 
 Only the endpoints your configs name are contacted, plus GitHub itself for the cache and the comment. Like `mode: redteam`, config mode runs only for `push`, `schedule`, `workflow_dispatch`, `merge_group` and pull requests from the same repository: a config's command and agent targets run code from the change, unsandboxed. The base run checks out the base commit in the runner's temp folder and runs its copy of the config there.
 
-A runnable workflow that uses both inputs on the example configs, with no model and no network, is [`examples/redteam-ci/github-action.yml`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci/github-action.yml).
+The reference workflow using both inputs on the example configs is [`examples/redteam-ci/github-action.yml`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci/github-action.yml). It has the same v0.49.0 limitation.
 
 ### GitLab CI/CD
 
 ```yaml
 # Gate merge requests on `0security redteam evals` and `redteam run --config`, and show the results in GitLab's test report.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline: ZERO_OFFLINE keeps hosted generation off, so the jobs talk only to the endpoints your redteam.yaml names, through CI/CD variables you set (masked, protected). Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # On a merge request each job writes a markdown summary, and redteam-comment posts both as one note that it updates on every push.
@@ -430,6 +432,7 @@ To get the merge request note, add a masked `REDTEAM_NOTE_TOKEN` variable: a pro
 
 ```yaml
 # Gate pull requests on `0security redteam evals` and `redteam run --config`.
+# Reference only: eval JUnit is not supported by the pinned v0.49.0 CLI.
 # Offline: ZERO_OFFLINE keeps hosted generation off, so the steps talk only to the endpoints your redteam.yaml names, through secured repository variables you set. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The step fails on 1 and on 2.
 # The XML is an artifact for the test reporter you use. This template gates on the threshold only: Bitbucket refreshes a cache about weekly,
@@ -476,6 +479,7 @@ This template gates on the threshold and the exit codes only. Bitbucket refreshe
 
 ```groovy
 // Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the Jenkins test report.
+// Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 // Offline by default: the stages talk only to the endpoints your redteam.yaml names, through Jenkins credentials you add. Nothing goes to 0security.
 // Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The build fails on 1 and on 2.
 // Use a multibranch job, keep this file in a trusted place and trust pull requests only from users with write access. Fork pull requests are skipped.
@@ -564,6 +568,7 @@ Add the endpoint variables as secret-text credentials (`support-bot-url`, `suppo
 
 ```yaml
 # Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the Azure Pipelines test tab.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through secret variables you map into one step. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # Keep the secrets in a variable group that needs approval. Builds of forks get no secrets, so both jobs skip them.
@@ -691,6 +696,7 @@ Define `SUPPORT_BOT_URL`, `SUPPORT_BOT_KEY` and `SUPPORT_BOT_TEST_KEY` as secret
 
 ```yaml
 # Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the CircleCI Tests tab.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Save as .circleci/config.yml. Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through
 # environment variables you keep in a restricted context. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
@@ -799,6 +805,7 @@ Save it as `.circleci/config.yml` and put the endpoint variables in the `redteam
 
 ```yaml
 # Gate pull requests on `0security redteam evals` and `redteam run --config`. Save as .travis.yml.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through encrypted repository settings variables. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # A pull request from a fork gets no encrypted variables, so both jobs skip it. The install and each gate run in a subshell: a bare
@@ -871,6 +878,7 @@ Save it as `.travis.yml` and set the endpoint variables in the repository settin
 
 ```yaml
 # Gate pull requests on `0security redteam evals` and `redteam run --config` in AWS CodeBuild, and show the results as CodeBuild test reports.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline by default: the build talks only to the endpoints your redteam.yaml names, through the Secrets Manager entries mapped below. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The build fails on 1 and on 2.
 # Start builds from a webhook on PULL_REQUEST_CREATED and PULL_REQUEST_UPDATED, and on PUSH to main to save the run history that pull
@@ -969,7 +977,13 @@ Map the endpoint variables from Secrets Manager (or `parameter-store`) in `env:`
 
 ### Any other CI
 
-For Looper, Drone, Buildkite, TeamCity or a cron job, run the same lines in any POSIX shell after installing a pinned 0 (copy the checksummed install lines from any template above, or see [Install a specific version](/#install-a-specific-version)). Keep `.redteam/runs` next to `redteam.yaml` between runs, for example in the system's cache, so `--fail-on-new` has a previous run; without it the first run is the baseline and the comparison passes.
+For Looper, Drone, Buildkite, TeamCity or a cron job, [install v0.49.0](/#install-a-specific-version) and invoke the evaluator directly with a config compatible with that release. Use the command's exit code to gate the build and retain the JSON artifact even when the run fails.
+
+```sh
+0security redteam evals --config redteam.yaml --min-pass 0.9 --results eval-results.json
+```
+
+**Current source only:** For JUnit and a history comparison, keep `.redteam/runs` next to `redteam.yaml` between runs so `--fail-on-new` has a previous run. Without one, the first result becomes the baseline.
 
 ```sh
 code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?

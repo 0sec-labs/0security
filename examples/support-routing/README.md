@@ -2,7 +2,11 @@
 
 Which prompt sends password resets to the right queue? Run these commands from
 `examples/support-routing` with the 0security CLI. The replies are fixtures.
-No model or API key is needed. Use a current source build for `0 test`. Older releases support `0security redteam evals` with the same flags.
+No model or API key is needed. [Build from current source](https://docs.0.security/#install)
+and replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
+In v0.49.0, `0security redteam evals` does not support `--model-outputs`, `--prompt`,
+`--require-complete` or `--no-history`. For an offline check on that release,
+use the [local stand-in app](../redteam-ci/README.md) instead.
 
 ## Check the candidate in CI
 

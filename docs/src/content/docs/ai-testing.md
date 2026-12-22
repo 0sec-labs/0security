@@ -7,8 +7,8 @@ description: Compare recorded replies, then try Auto-improve on live requests.
 
 Start in your [repository checkout](https://github.com/0sec-labs/0security). The example uses recorded replies and needs no API key.
 
-:::note[Older CLI releases]
-If `0 test` is missing, substitute `0security redteam evals --config evaluation.yaml` and keep the offline flags. For newer commands, [build from source](/#install).
+:::note[Use a current source build]
+`0 test`, `0 improve` and `0 compare` are not in v0.49.0. That release's `0security redteam evals` cannot read recorded replies with `--model-outputs` or accept the other flags in this offline example. To run these commands, [build from source](/#install) and replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`. To try v0.49.0 offline instead, use the [local stand-in app](/redteam-ci/#five-minutes-locally).
 :::
 
 1. **Test the candidate.** Both recorded replies should pass.

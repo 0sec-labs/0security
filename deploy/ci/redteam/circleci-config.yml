@@ -1,4 +1,5 @@
 # Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the CircleCI Tests tab.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Save as .circleci/config.yml. Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through
 # environment variables you keep in a restricted context. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.

@@ -1,4 +1,5 @@
 # Gate pull requests on `0security redteam evals` and `redteam run --config` in AWS CodeBuild, and show the results as CodeBuild test reports.
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline by default: the build talks only to the endpoints your redteam.yaml names, through the Secrets Manager entries mapped below. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The build fails on 1 and on 2.
 # Start builds from a webhook on PULL_REQUEST_CREATED and PULL_REQUEST_UPDATED, and on PUSH to main to save the run history that pull
