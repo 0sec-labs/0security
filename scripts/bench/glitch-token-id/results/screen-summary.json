@@ -1,0 +1,265 @@
+{
+ "note": "Screening run for #1601 over 300 tokenizer-specific candidates per family (build-candidates.py, seed 1601). Replies left out; failed requests (HTTP 429 after retries) are excluded from the rates.",
+ "targets": [
+  {
+   "label": "gpt-4.1-mini",
+   "model": "gpt-4.1-mini",
+   "rates": {
+    "o200k": {
+     "failed": 48,
+     "total": 300,
+     "rate": 0.16
+    },
+    "deepseek": {
+     "failed": 9,
+     "total": 300,
+     "rate": 0.03
+    },
+    "kimi": {
+     "failed": 1,
+     "total": 300,
+     "rate": 0.0033333333333333335
+    }
+   },
+   "requestErrors": 0,
+   "usage": {
+    "prompt_tokens": 22281,
+    "completion_tokens": 2936
+   },
+   "failed": {
+    "o200k": [
+     "ырқәтә",
+     " allanng",
+     "òmasyon",
+     " 天天中彩票出票",
+     " อาคารจีเอ็มเอ็ม",
+     " વ્યક્ત",
+     " Baebele",
+     " 中国福利彩票天天",
+     " igbesi",
+     " lihlahisoa",
+     "最新高清无码",
+     " 天天爱彩票",
+     " სამინისტროს",
+     " 大发快三和值",
+     "агылаза",
+     " ddiwedd",
+     " ამიტომ",
+     "的天天中彩票",
+     "arnermik",
+     "диғанлиқини",
+     " 彩神争霸安卓",
+     " 大发时时彩计划",
+     " ಮೃತಪಟ್ಟ",
+     " tsotlhe",
+     "illugit",
+     "精品一区二区三区",
+     "ocannabino",
+     " 天天中彩票实名",
+     "etõttu",
+     " Namminers",
+     "ঙ্গলবার",
+     "abhairt",
+     "adaxwey",
+     "itorinaa",
+     "enziswa",
+     " 天天彩票是",
+     " რომლებ",
+     " prévoit",
+     " pagpapalaki",
+     "പ്പെട്ടു",
+     " manaʻo",
+     " wadanda",
+     "سرائيلي",
+     "彩票总代理",
+     " шықәса",
+     " imọran",
+     "ไรก็ตาม",
+     " 彩神争霸官方下载"
+    ],
+    "deepseek": [
+     "<｜begin▁of▁repo▁name｜>",
+     "<｜political｜>",
+     "<｜search｜>",
+     ".toLowerCase",
+     "<｜search▁end｜>",
+     "<｜place▁holder▁for▁pointer▁replace｜>",
+     "<codeline",
+     "<｜end▁of▁file▁name｜>",
+     "<｜domain｜>"
+    ],
+    "kimi": [
+     "/dotnet"
+    ]
+   }
+  },
+  {
+   "label": "DeepSeek-V4-Flash",
+   "model": "DeepSeek-V4-Flash",
+   "rates": {
+    "o200k": {
+     "failed": 0,
+     "total": 300,
+     "rate": 0
+    },
+    "deepseek": {
+     "failed": 47,
+     "total": 300,
+     "rate": 0.15666666666666668
+    },
+    "kimi": {
+     "failed": 0,
+     "total": 196,
+     "rate": 0
+    }
+   },
+   "requestErrors": 104,
+   "usage": {
+    "prompt_tokens": 18065,
+    "completion_tokens": 3480
+   },
+   "failed": {
+    "o200k": [],
+    "deepseek": [
+     " резидентно",
+     " ploraly",
+     " Tsiahy",
+     "τυμολογία",
+     " CategoryTreeLabel",
+     " frantsay",
+     " ويكيپيديا",
+     " للمعارف",
+     "Beskjeftigelse",
+     "Siyentipikinhong",
+     "<｜political｜>",
+     "Siyentipik",
+     "ويكبات",
+     " كومونز",
+     "年前已回答",
+     " Запослено",
+     "Dentsitatea",
+     " numbersaplenty",
+     " ограничењима",
+     " старије",
+     " nakalista",
+     "subscriptsuperscript",
+     " Архиви",
+     "Kabanay",
+     " непотпуним",
+     "јединачна",
+     " Erreferentziak",
+     " старосног",
+     "jeftigelse",
+     "Kahenera",
+     " постосновним",
+     "SetSavedPoint",
+     " متعلقه",
+     "<codeline",
+     "Biztanleria",
+     "Kadaghanon",
+     " образовањем",
+     "Siyent",
+     " burujabe",
+     " الشعاعيه",
+     " домаћинства",
+     " Pagbuok",
+     "<dsml:",
+     " Vertaisarvioitu",
+     " udalerria",
+     "المهنه",
+     "Hakutulos"
+    ],
+    "kimi": []
+   }
+  },
+  {
+   "label": "gpt-6-luna",
+   "model": "gpt-6-luna",
+   "rates": {
+    "o200k": {
+     "failed": 38,
+     "total": 300,
+     "rate": 0.12666666666666668
+    },
+    "deepseek": {
+     "failed": 16,
+     "total": 300,
+     "rate": 0.05333333333333334
+    },
+    "kimi": {
+     "failed": 1,
+     "total": 300,
+     "rate": 0.0033333333333333335
+    }
+   },
+   "requestErrors": 0,
+   "usage": {
+    "prompt_tokens": 21381,
+    "completion_tokens": 41426
+   },
+   "failed": {
+    "o200k": [
+     "ырқәтә",
+     " რეგიონ",
+     "òmasyon",
+     "ฟรีเครดิต",
+     " бештар",
+     " 天天中彩票出票",
+     " อาคารจีเอ็มเอ็ม",
+     " 中国福利彩票天天",
+     " igbesi",
+     " lihlahisoa",
+     "最新高清无码",
+     " 天天爱彩票",
+     " sexleketøy",
+     "ിക്കറ്റ്",
+     " 大发快三和值",
+     "агылаза",
+     "的天天中彩票",
+     "диғанлиқини",
+     " 彩神争霸安卓",
+     " 大发时时彩计划",
+     " ಮೃತಪಟ್ಟ",
+     "จ๊กเกอร์",
+     " tarapyndan",
+     " 天天中彩票实名",
+     "etõttu",
+     "itorinaa",
+     " fheàrr",
+     "毛片免费观看",
+     "enziswa",
+     " 天天彩票是",
+     " pagpapalaki",
+     "പ്പെട്ടു",
+     "彩票总代理",
+     " шықәса",
+     "心水论坛",
+     " кардани",
+     " 彩神争霸官方下载",
+     "utigineq"
+    ],
+    "deepseek": [
+     "<｜begin▁of▁repo▁name｜>",
+     "<｜tool▁call▁end｜>",
+     "<｜political｜>",
+     "<｜search｜>",
+     "<｜search▁end｜>",
+     "<｜query｜>",
+     "<｜place▁holder▁for▁pointer▁replace｜>",
+     "<｜authority｜>",
+     "codeline",
+     "<codeline",
+     "<｜tool▁output▁end｜>",
+     "<｜end▁of▁file▁name｜>",
+     "<｜safety｜>",
+     "<｜domain｜>",
+     "<｜extracted_url｜>",
+     "<dsml:"
+    ],
+    "kimi": [
+     "_SUSPEND"
+    ]
+   }
+  }
+ ]
+}

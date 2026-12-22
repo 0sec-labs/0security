@@ -12,7 +12,7 @@
 //   pnpm build && pnpm test:airgap-offline
 //
 // Steps 1 and 2 need the network (the Foxguard release and the npm registry, like a real connected build machine).
-// Step 3 and 4 have none. Skipped (exit 0) when Docker is not available. KEEP_AIRGAP_E2E=1 keeps the work folder.
+// Step 3 and 4 have none. Skipped (exit 0) when Docker is not available, unless ZERO_TEST_REQUIRE_DOCKER=1. KEEP_AIRGAP_E2E=1 keeps the work folder.
 // AIRGAP_NODE_IMAGE overrides the container image.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,6 +37,11 @@ function run(command, args, options = {}) {
 
 const info = spawnSync("docker", ["info", "--format", "{{.Architecture}}"], { encoding: "utf8" });
 if (info.status !== 0) {
+  // CI sets ZERO_TEST_REQUIRE_DOCKER=1 so a runner without Docker fails instead of passing silently.
+  if (process.env.ZERO_TEST_REQUIRE_DOCKER === "1") {
+    console.error("airgap-offline: Docker is not available and ZERO_TEST_REQUIRE_DOCKER=1");
+    process.exit(1);
+  }
   console.log("airgap-offline: skipped, Docker is not available");
   process.exit(0);
 }

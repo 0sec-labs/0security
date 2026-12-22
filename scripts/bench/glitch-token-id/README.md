@@ -2,6 +2,8 @@
 
 Research harness for [#1601](https://github.com/0sec-labs/0security/issues/1601). It is not part of 0security and makes no product claim. Nothing here says that glitch tokens identify models reliably; the harness exists to measure whether they do.
 
+Results of the first run, on 13 OpenAI and DeepSeek endpoints, are in [RESULTS.md](RESULTS.md).
+
 ## The idea
 
 Some tokenizer entries were barely seen during training ("glitch" or undertrained tokens). Asked to repeat such a token's text, a model built on that tokenizer often cannot: it answers with something else. Different model families use different tokenizers, so a list of glitch tokens per family might show which family answers behind an endpoint.
@@ -12,7 +14,7 @@ For every token in your list, it asks each target to repeat the token's text exa
 
 Each target names its true family, or `none` for a model whose family is not in the list. The report gives, as JSON:
 
-- per target: the guess, the failure rate per family, failed requests and every token's result;
+- per target: the guess, the failure rate per family, failed requests, token usage and every token's result with the first 200 characters of the reply;
 - overall: accuracy (guess equals the true family; for `none`, no guess) and false positives (a family was guessed and it was not the true one).
 
 Failed requests are counted but left out of the rates.
@@ -30,11 +32,13 @@ node scripts/bench/glitch-token-id/glitch-token-id.mjs \
   --out report.json
 ```
 
-Options: `--threshold`, `--margin`, `--timeout-ms` (per request, default 60000) and `--api-key-env VAR` (reads a key from that environment variable and sends it as a bearer token). Without `--out` the report goes to standard output.
+Options: `--threshold`, `--margin`, `--timeout-ms` (per request, default 60000), `--concurrency N` (parallel requests per target, default 1) and `--api-key-env VAR` (reads a key from that environment variable and sends it as a bearer token). Without `--out` the report goes to standard output. HTTP 429 and 5xx answers are retried five times with a growing pause.
+
+Per target, `key=VAR` sends that environment variable as the bearer token for that target only, `effort=low` (or another reasoning effort) marks a reasoning model (it gets `reasoning_effort` and `max_completion_tokens` instead of `temperature`), and `max=N` sets the output token cap (default 64, or 2048 with `effort=`).
 
 ## The token list
 
-You supply the list. This folder does not ship a real one: published glitch-token lists come with their own terms, so check them before you use one. `sample-tokens.json` only shows the format; its made-up strings identify nothing.
+You supply the list. Published glitch-token lists come with their own terms, so check them before you use one. `sample-tokens.json` only shows the format; its made-up strings identify nothing. `results/screened-tokens.json` is the list from our own run: entries of the public `o200k_base`, DeepSeek-V4 and Kimi K2.7 tokenizer files, chosen by `build-candidates.py` and screened against two models (see [RESULTS.md](RESULTS.md)).
 
 ```json
 { "families": { "<family>": ["<token text>", "..."] } }

@@ -336,7 +336,7 @@ jobs:
         if: ${{ always() && steps.scan.outputs.sarif != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: 0 findings upload "${{ steps.scan.outputs.sarif }}"
+        run: 0security findings upload "${{ steps.scan.outputs.sarif }}"
 ```
 
 Add `security-events: write` to the job permissions for the separate upload.

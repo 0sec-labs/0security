@@ -69,6 +69,7 @@ jobs:
       windows: ${{ steps.diff.outputs.windows }}
       redsandbox: ${{ steps.diff.outputs.redsandbox }}
       cirecipes: ${{ steps.diff.outputs.cirecipes }}
+      airgap: ${{ steps.diff.outputs.airgap }}
       ha: ${{ steps.diff.outputs.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -663,6 +664,35 @@ jobs:
           ZERO_TEST_REQUIRE_DOCKER: "1"
         run: node scripts/ci-jenkins-controller.e2e.mjs
 
+  airgap-offline:
+    name: air-gap bundle offline
+    # Builds the air-gap bundle from this checkout and installs it in `docker run --network none`, then checks that the
+    # CLI makes no outbound connection and never offers to update itself (scripts/airgap-offline.e2e.mjs, #477).
+    # GitHub-hosted ubuntu-latest so it is the linux-x64 bundle. Gated by path (scripts/ci-changed.sh `airgap`), and
+    # always on tags. Advisory until it has passed a few real runs: remove continue-on-error once it is stable.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.airgap == 'true')) }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install and verify the bundle with no network
+        env:
+          ZERO_TEST_REQUIRE_DOCKER: "1"
+        run: pnpm test:airgap-offline
+
   netns-live:
     name: live egress netns
     # The only lane that runs the real `ip`/`iptables`/`sysctl` egress-netns code (#819); everywhere else it is
@@ -827,7 +857,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, ha-postgres, docs, installer, jenkins-recipes, netns-live, redteam-sandbox-live, windows-sandbox-live]
+    needs: [changes, build, static, engine, browser, smoke, agent-examples, python-sdk, unit, docker-server, ha-postgres, docs, installer, jenkins-recipes, airgap-offline, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
