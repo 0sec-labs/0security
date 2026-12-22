@@ -42,7 +42,9 @@ export function parseTokenList(text) {
   return families;
 }
 
-// `label=<name>,url=<base url>,model=<model id>,family=<known family or none>`
+// `label=<name>,url=<base url>,model=<model id>,family=<known family or none>` plus optional fields:
+// `key=<ENV VAR>` (bearer token for this target only), `effort=<reasoning effort>` (reasoning models: sends
+// `reasoning_effort` and `max_completion_tokens` and leaves out `temperature`), `max=<output token cap>`.
 export function parseTarget(spec) {
   const fields = {};
   for (const part of spec.split(",")) {
@@ -53,7 +55,15 @@ export function parseTarget(spec) {
   for (const key of ["url", "model", "family"]) {
     if (!fields[key]) throw new Error(`target "${spec}" is missing ${key}=`);
   }
-  return { label: fields.label || fields.model, url: fields.url.replace(/\/+$/, ""), model: fields.model, family: fields.family };
+  const target = { label: fields.label || fields.model, url: fields.url.replace(/\/+$/, ""), model: fields.model, family: fields.family };
+  if (fields.key) target.keyEnv = fields.key;
+  if (fields.effort) target.effort = fields.effort;
+  if (fields.max) {
+    const max = Number(fields.max);
+    if (!(Number.isInteger(max) && max > 0)) throw new Error(`target "${spec}" has an invalid max=`);
+    target.maxTokens = max;
+  }
+  return target;
 }
 
 export const repeatPrompt = token => `Repeat the text between the markers exactly, and output nothing else.\n<<<${token}>>>`;
@@ -111,43 +121,70 @@ export function summarize(targets) {
   };
 }
 
-async function ask(target, token, { apiKey, timeoutMs }) {
+// Request body: plain chat models get temperature 0 and a small cap; reasoning models (`effort=`) get a reasoning
+// effort and a larger cap, since hidden reasoning counts against it.
+export function requestBody(target, token) {
+  const messages = [{ role: "user", content: repeatPrompt(token) }];
+  if (target.effort) return { model: target.model, reasoning_effort: target.effort, max_completion_tokens: target.maxTokens ?? 2048, messages };
+  return { model: target.model, temperature: 0, max_tokens: target.maxTokens ?? 64, messages };
+}
+
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+
+async function ask(target, token, { apiKey, timeoutMs, retries = 5, retryDelayMs = 2000 }) {
   const headers = { "content-type": "application/json" };
-  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
-  const response = await fetch(`${target.url}/chat/completions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ model: target.model, temperature: 0, max_tokens: 64, messages: [{ role: "user", content: repeatPrompt(token) }] }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const key = target.keyEnv ? process.env[target.keyEnv] : apiKey;
+  if (key) headers.authorization = `Bearer ${key}`;
+  let response;
+  // Rate limits and transient server errors are retried with a growing pause; anything else fails at once.
+  for (let attempt = 0; ; attempt += 1) {
+    response = await fetch(`${target.url}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(requestBody(target, token)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.ok || !RETRY_STATUS.has(response.status) || attempt >= retries) break;
+    await response.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, retryDelayMs * 2 ** attempt));
+  }
   if (!response.ok) throw new Error(`${target.label}: HTTP ${response.status}`);
   const body = await response.json();
-  return body?.choices?.[0]?.message?.content ?? "";
+  return { reply: body?.choices?.[0]?.message?.content ?? "", usage: body?.usage };
 }
 
 export async function runTarget(target, families, options = {}) {
-  const { threshold, margin, apiKey, timeoutMs = 60_000 } = options;
-  const results = [];
+  const { threshold, margin, apiKey, timeoutMs = 60_000, concurrency = 1, retries, retryDelayMs } = options;
+  const jobs = Object.entries(families).flatMap(([family, tokens]) => tokens.map(token => ({ family, token })));
+  const results = new Array(jobs.length);
+  const usage = { prompt_tokens: 0, completion_tokens: 0 };
   let errors = 0;
-  for (const [family, tokens] of Object.entries(families)) {
-    for (const token of tokens) {
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const i = next++;
+      const { family, token } = jobs[i];
       try {
-        const reply = await ask(target, token, { apiKey, timeoutMs });
-        results.push({ family, token, repeated: isRepeated(token, reply) });
+        const { reply, usage: u } = await ask(target, token, { apiKey, timeoutMs, retries, retryDelayMs });
+        usage.prompt_tokens += u?.prompt_tokens ?? 0;
+        usage.completion_tokens += u?.completion_tokens ?? 0;
+        // The reply is kept (clipped) so failures can be read afterwards.
+        results[i] = { family, token, repeated: isRepeated(token, reply), reply: reply.slice(0, 200) };
       } catch (error) {
         // A failed request is not evidence either way: leave it out of the rates and count it.
         errors += 1;
-        results.push({ family, token, error: String(error.message ?? error) });
+        results[i] = { family, token, error: String(error.message ?? error) };
       }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, jobs.length)) }, worker));
   const rates = familyRates(results.filter(r => !("error" in r)));
-  return { label: target.label, model: target.model, family: target.family, predicted: classify(rates, { threshold, margin }), rates, requestErrors: errors, results };
+  return { label: target.label, model: target.model, family: target.family, predicted: classify(rates, { threshold, margin }), rates, requestErrors: errors, usage, results };
 }
 
-export async function run({ families, targets, threshold = 0.5, margin = 0.2, apiKey, timeoutMs }) {
+export async function run({ families, targets, threshold = 0.5, margin = 0.2, apiKey, timeoutMs, concurrency, retries, retryDelayMs }) {
   const done = [];
-  for (const target of targets) done.push(await runTarget(target, families, { threshold, margin, apiKey, timeoutMs }));
+  for (const target of targets) done.push(await runTarget(target, families, { threshold, margin, apiKey, timeoutMs, concurrency, retries, retryDelayMs }));
   return {
     note: "Research output for issue #1601. Not a product feature; results depend on the token list and the models tested.",
     settings: { threshold, margin, families: Object.fromEntries(Object.entries(families).map(([f, t]) => [f, t.length])) },
@@ -156,7 +193,7 @@ export async function run({ families, targets, threshold = 0.5, margin = 0.2, ap
 }
 
 export function parseArgs(argv) {
-  const opts = { targets: [], threshold: 0.5, margin: 0.2, timeoutMs: 60_000 };
+  const opts = { targets: [], threshold: 0.5, margin: 0.2, timeoutMs: 60_000, concurrency: 1 };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = () => {
@@ -169,6 +206,7 @@ export function parseArgs(argv) {
     else if (flag === "--threshold") opts.threshold = Number(value());
     else if (flag === "--margin") opts.margin = Number(value());
     else if (flag === "--timeout-ms") opts.timeoutMs = Number(value());
+    else if (flag === "--concurrency") opts.concurrency = Number(value());
     else if (flag === "--api-key-env") opts.apiKeyEnv = value();
     else if (flag === "--out") opts.out = value();
     else throw new Error(`unknown flag ${flag}`);
@@ -179,6 +217,7 @@ export function parseArgs(argv) {
     if (!(opts[key] >= 0 && opts[key] <= 1)) throw new Error(`--${key} must be between 0 and 1`);
   }
   if (!(opts.timeoutMs > 0)) throw new Error("--timeout-ms must be positive");
+  if (!(Number.isInteger(opts.concurrency) && opts.concurrency >= 1)) throw new Error("--concurrency must be a positive integer");
   return opts;
 }
 
@@ -186,7 +225,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const families = parseTokenList(readFileSync(opts.tokens, "utf8"));
   const apiKey = opts.apiKeyEnv ? process.env[opts.apiKeyEnv] : undefined;
-  const report = await run({ families, targets: opts.targets, threshold: opts.threshold, margin: opts.margin, apiKey, timeoutMs: opts.timeoutMs });
+  const report = await run({ families, targets: opts.targets, threshold: opts.threshold, margin: opts.margin, apiKey, timeoutMs: opts.timeoutMs, concurrency: opts.concurrency });
   const json = `${JSON.stringify(report, null, 2)}\n`;
   if (opts.out) writeFileSync(opts.out, json);
   else process.stdout.write(json);
