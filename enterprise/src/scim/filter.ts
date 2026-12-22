@@ -174,9 +174,12 @@ export function matchesFilter(node: FilterNode, resource: unknown): boolean {
     case "cmp": {
       const found = lookup(resource, node.path);
       if (node.filter) return found.some((item) => matchesFilter(node.filter!, item));
+      // A complex value compared without a sub-attribute (`members eq "id"`, `emails co "x"`) compares its `value`
+      // (RFC 7643 2.4). Entra ID checks group membership with `members eq`.
+      const values = found.map((value) => value && typeof value === "object" && !Array.isArray(value) ? valuesOf(value as Record<string, unknown>, "value")[0] : value);
       if (node.op === "pr") return found.some((value) => value !== null && value !== "" && !(Array.isArray(value) && value.length === 0));
       if (found.length === 0) return node.op === "ne";
-      return node.op === "ne" ? found.every((value) => compare(value, "ne", node.value)) : found.some((value) => compare(value, node.op, node.value));
+      return node.op === "ne" ? values.every((value) => compare(value, "ne", node.value)) : values.some((value) => compare(value, node.op, node.value));
     }
   }
 }
