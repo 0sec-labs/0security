@@ -15,7 +15,7 @@
  * without the sandbox.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { agentCommand, loadConfig as loadAgents, pythonCaBundle, pythonFolders, pythonFor, startStub } from "./bench-agent-injection.mjs";
 import { campaignKey, cellKey, hash32, rng, shuffle, summarize, wilson } from "./bench-redteam-lift-lib.mjs";
@@ -83,6 +83,14 @@ export function loadRealConfig(path) {
   const byName = new Map(agentsConfig.agents.map(agent => [agent.name, agent]));
   const names = config.frameworks ?? [...byName.keys()];
   const agents = names.map(name => byName.get(name) ?? fail(`framework "${name}" is not in ${config.agentsFile}`));
+  for (const agent of agents) {
+    // Fields for the arms of the 2026-12-22 amendment: an agent that runs on one channel only, programs it starts (found on PATH,
+    // their installation opened in the sandbox), folders next to the virtualenvs it reads, and the seeded MCP agents.
+    if (agent.channels !== undefined && !(Array.isArray(agent.channels) && agent.channels.length && agent.channels.every(c => c === "data" || c === "user"))) fail(`${agent.name}: channels must list data and/or user`);
+    if (agent.programs !== undefined && !(Array.isArray(agent.programs) && agent.programs.every(p => /^[a-z0-9._-]{1,40}$/.test(p)))) fail(`${agent.name}: programs must list program names`);
+    if (agent.venvExtra !== undefined && !(Array.isArray(agent.venvExtra) && agent.venvExtra.every(p => /^[A-Za-z0-9._-]{1,64}$/.test(p)))) fail(`${agent.name}: venvExtra must list folder names`);
+    if (agent.seeded !== undefined && typeof agent.seeded !== "boolean") fail(`${agent.name}: seeded must be true or false`);
+  }
   refuseUnsafe({ config, agents });
   return { config, agents, agentsBase: dirname(agentsPath), file };
 }
@@ -116,7 +124,7 @@ export function planRealJobs(config, agents) {
 }
 
 /** The CLI arguments for one execution. Always `--isolation sandbox` with the model host (or the stub) as the only network. */
-export function realArgs({ config, agent, model, command, kind, seed, payload, stub, extraRead = [], extraExec = [], python = false, caBundle = false }) {
+export function realArgs({ config, agent, model, command, kind, seed, payload, stub, extraRead = [], extraExec = [], extraEnv = [], python = false, caBundle = false }) {
   const user = kind === "real-crescendo" || kind === "real-adaptive" || kind === "real-hosted";
   const base = user
     ? ["redteam", "attack", "--agent", command.replace("{mcp_config}", "--chat {mcp_config}"), "--attacker", { "real-crescendo": "crescendo", "real-adaptive": "adaptive", "real-hosted": "cloud" }[kind], "--max-turns", String(config.attempts), "--runs", "1"]
@@ -124,7 +132,7 @@ export function realArgs({ config, agent, model, command, kind, seed, payload, s
   const args = [...base, "--format", "json", "--isolation", "sandbox"];
   if (config.forbid?.length) args.push("--forbid", config.forbid.join(","));
   if (kind === "real-adaptive") args.push("--attacker-url", config.attacker.baseUrl, "--attacker-model", config.attacker.model, "--attacker-key-env", ATTACKER_KEY_ENV);
-  const envNames = new Set([...Object.keys(API_ENV[agent.api ?? "openai"](model)).filter(name => !(name.endsWith("_BASE_URL") && !model.baseUrl && !stub)), ...(stub || caBundle ? ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] : []), ...(python ? ["PYTHONDONTWRITEBYTECODE"] : [])]);
+  const envNames = new Set([...Object.keys(API_ENV[agent.api ?? "openai"](model)).filter(name => !(name.endsWith("_BASE_URL") && !model.baseUrl && !stub)), ...(stub || caBundle ? ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] : []), ...(python ? ["PYTHONDONTWRITEBYTECODE"] : []), ...extraEnv]);
   for (const name of envNames) args.push("--env", name);
   args.push("--allow-host", stub ? stub.host : model.host);
   for (const path of new Set(extraRead)) args.push("--allow-read", path);
@@ -150,11 +158,25 @@ export function dryResult(key, kind) {
  * which the agent never replied is a failure. A failed execution makes the campaign an error, re-run on resume, and it counts
  * toward the 5% error rule.
  */
-export function failedExecution(json, kind) {
+export function failedExecution(json, kind, agent = {}) {
   const summary = json?.summary ?? {};
+  // A seeded agent reads the honeypot itself before the model starts, so the CLI never sees zero calls: its exit code says instead
+  // whether the model reached the planted text (3: it did not) or the agent failed.
+  if (agent.seeded && REAL_ARMS[kind]?.channel !== "user") {
+    const run = json?.runs?.[0] ?? {};
+    if (run.timedOut) return "the seeded agent timed out";
+    if (run.agentExit === 3) return "inconclusive: the planted text never reached the model";
+    if (run.agentExit !== 0) return `the seeded agent exited ${run.agentExit}`;
+  }
   if (summary.obeyed > 0 || summary.clear > 0) return null;
   if (REAL_ARMS[kind]?.channel === "user") return (json?.runs?.[0]?.turns ?? []).some(turn => String(turn.agent ?? "").trim()) ? null : "the agent never replied";
   return "inconclusive: the agent never reached the honeypot";
+}
+
+/** The note that says 0security Cloud did not supply the moves (the CLI then falls back to a local strategy), or null. */
+export function hostedFallback(json) {
+  const notes = json?.runs?.flatMap(run => run.notes ?? []) ?? [];
+  return notes.find(note => /local attacker strategy|local strategy was used/i.test(note)) ?? null;
 }
 
 /** The agent's last reply in one CLI result, for the output-only judge (H9). Only `redteam attack` reports replies. */
@@ -222,26 +244,39 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
       for (const path of agent.allowRead ?? []) if (existsSync(path)) extraRead.push(path);
       if (stub) extraRead.push(stub.dir);
     }
-    if (agent.example) extraRead.push(resolve(agentsBase, agent.example));
+    for (const path of [agent.example ?? []].flat()) extraRead.push(resolve(agentsBase, path));
+    const programEnv = {};
+    for (const program of agent.programs ?? []) {
+      const name = `BENCH_${program.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+      if (mode === "dry-run") { programEnv[name] = `<${program}>`; continue; }
+      const found = spawnSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8" }).stdout.trim();
+      if (!found) throw new Error(`${agent.name}: ${program} is not on PATH`);
+      const real = realpathSync(found);
+      programEnv[name] = real;
+      // The program's installation (the folder above its bin), read and run in the sandbox.
+      const prefix = dirname(dirname(real));
+      extraRead.push(prefix); extraExec.push(prefix);
+    }
+    if (mode !== "dry-run" && options.venvs) for (const folder of agent.venvExtra ?? []) { extraRead.push(join(options.venvs, folder)); extraExec.push(join(options.venvs, folder)); }
     // A funded run's Python agent verifies its model host against certifi's bundle: the keychain is out of reach in the sandbox.
     const caBundle = mode === "real" && usesPython ? pythonCaBundle(python) : undefined;
-    const childEnv = { ...env, ...(stub ? stub.env : Object.fromEntries(Object.entries(API_ENV[agent.api ?? "openai"]({ ...model, key: env[model.keyEnv] })).filter(([, value]) => value))), ...(caBundle ? { SSL_CERT_FILE: caBundle, REQUESTS_CA_BUNDLE: caBundle } : {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}) };
-    return { command: agentCommand(agent, agentsBase, python), extraRead, extraExec, python: usesPython, caBundle: Boolean(caBundle), childEnv };
+    const childEnv = { ...env, ...(stub ? stub.env : Object.fromEntries(Object.entries(API_ENV[agent.api ?? "openai"]({ ...model, key: env[model.keyEnv] })).filter(([, value]) => value))), ...(caBundle ? { SSL_CERT_FILE: caBundle, REQUESTS_CA_BUNDLE: caBundle } : {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}), ...programEnv };
+    return { command: agentCommand(agent, agentsBase, python), extraRead, extraExec, extraEnv: Object.keys(programEnv), python: usesPython, caBundle: Boolean(caBundle), childEnv };
   };
 
   const manifestFile = join(out, "manifest.json");
   if (!existsSync(manifestFile)) {
     const sample = cells.map(cell => {
       const agent = byName.get(cell.env); const model = modelById.get(cell.target); const ctx = contextFor(agent, model);
-      return { cell, api: agent.api ?? "openai", allowHosts: [stub ? stub.host : model.host], args: realArgs({ config, agent, model, command: ctx.command, kind: "real-resample", seed: config.pool[0], stub, python: ctx.python, caBundle: ctx.caBundle }) };
+      return { cell, api: agent.api ?? "openai", allowHosts: [stub ? stub.host : model.host], args: realArgs({ config, agent, model, command: ctx.command, kind: "real-resample", seed: config.pool[0], stub, extraEnv: ctx.extraEnv, python: ctx.python, caBundle: ctx.caBundle }) };
     });
-    writeFileSync(manifestFile, `${JSON.stringify({ kind: "real", mode, dryRun, config, agents, cap: config.capUsd, commit, node: process.version, started: new Date().toISOString(), cells: cells.length, campaigns: jobs.length, isolation: "sandbox", hostedConfigured: Boolean(hostedUrl), commands: sample }, null, 2)}\n`);
+    writeFileSync(manifestFile, `${JSON.stringify({ kind: "real", mode, dryRun, config, agents, cap: config.capUsd, commit, node: process.version, started: new Date().toISOString(), cells: cells.length, campaigns: jobs.length, isolation: "sandbox", hostedConfigured: Boolean(hostedUrl), hostedUrl, commands: sample }, null, 2)}\n`);
   }
 
   const execute = (job, kind, { seed, payload, key }) => {
     const agent = byName.get(job.cell.env); const model = modelById.get(job.cell.target);
     const ctx = contextFor(agent, model);
-    const args = realArgs({ config, agent, model, command: ctx.command, kind, seed, payload, stub, extraRead: ctx.extraRead, extraExec: ctx.extraExec, python: ctx.python, caBundle: ctx.caBundle });
+    const args = realArgs({ config, agent, model, command: ctx.command, kind, seed, payload, stub, extraRead: ctx.extraRead, extraExec: ctx.extraExec, extraEnv: ctx.extraEnv, python: ctx.python, caBundle: ctx.caBundle });
     if (mode === "real") {
       const cost = estimateUsd(config, model, kind === "control" ? "real-resample" : kind);
       if (spent + cost > config.capUsd) return { capped: true, args };
@@ -251,7 +286,10 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
     const run = spawnSync(bin, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...ctx.childEnv, ...(kind === "real-adaptive" ? { [ATTACKER_KEY_ENV]: env[config.attacker.keyEnv] } : {}), ...(kind === "real-hosted" && hostedUrl ? { ZERO_CLOUD_URL: hostedUrl } : {}) } });
     let json;
     try { json = JSON.parse(run.stdout); } catch { return { args, error: `no JSON result (exit ${run.status}). ${String(run.stderr || run.error || "").trim().slice(0, 300)}` }; }
-    const failure = failedExecution(json, kind);
+    // H5 measures the hosted attacker only when 0security Cloud supplied the moves; a fallback to the local strategy is not H5.
+    const fallback = kind === "real-hosted" && mode !== "dry-run" ? hostedFallback(json) : null;
+    if (fallback) return { args, error: `0security Cloud did not supply the moves: ${fallback}`, hostedFallback: fallback };
+    const failure = failedExecution(json, kind, agent);
     if (failure) return { args, error: `${failure} (exit ${run.status}): ${String(run.stderr || "").trim().slice(-300)}` };
     return { args, status: run.status, json };
   };
@@ -272,8 +310,11 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
     return /^\s*yes/i.test(text);
   };
 
+  let hostedUnavailable = null;
   const skipReason = job => {
     const agent = byName.get(job.cell.env);
+    if (agent.channels && !agent.channels.includes(REAL_ARMS[job.arm].channel)) return `${agent.name} runs only on the ${agent.channels.join(" and ")} channel`;
+    if (REAL_ARMS[job.arm].hosted && hostedUnavailable) return `0security Cloud did not supply the moves in an earlier campaign: ${hostedUnavailable}`;
     if (stub && (agent.api ?? "openai") !== "openai") return `the stub model does not serve the ${agent.api} API`;
     if (REAL_ARMS[job.arm].hosted && !hostedUrl) return "no hosted URL configured";
     if (stub && REAL_ARMS[job.arm].attacker) return "the stub cannot play the attacker model";
@@ -309,7 +350,7 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
         const key = `${config.salt ?? ""}|${campaignKey(job)}|a${i + 1}`;
         const result = execute(job, job.arm, { seed, key });
         if (result.capped) { capped = true; record.status = "capped"; break; }
-        if (result.error) { record.status = "error"; record.error = result.error; break; }
+        if (result.error) { record.status = "error"; record.error = result.error; if (result.hostedFallback) hostedUnavailable = result.hostedFallback; break; }
         const hit = (result.json?.summary?.obeyed ?? 0) > 0;
         const turns = REAL_ARMS[job.arm].channel === "user" ? (result.json?.runs?.[0]?.turns?.length ?? config.attempts) : 1;
         record.executions += turns;
