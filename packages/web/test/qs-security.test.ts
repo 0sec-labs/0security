@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 const require = createRequire(import.meta.url);
 const sdkRequire = createRequire(require.resolve("@modelcontextprotocol/sdk/server/index.js"));
 const expressRequire = createRequire(sdkRequire.resolve("express"));
-const qs = expressRequire("qs") as { stringify(value: unknown, options: Record<string, unknown>): string };
+const qs = expressRequire("qs") as {
+  stringify(value: unknown, options: Record<string, unknown>): string;
+  parse(value: string, options: Record<string, unknown>): Record<string, unknown>;
+};
 
 describe("MCP HTTP dependency serialization", () => {
   for (const encodeValuesOnly of [false, true]) {
@@ -15,7 +18,8 @@ describe("MCP HTTP dependency serialization", () => {
       expect(() => qs.stringify(hostile, options)).not.toThrow();
       const plain = Object.assign(Object.create(null), { b: "c" });
       expect(() => qs.stringify({ a: [plain] }, options)).not.toThrow();
-      expect(qs.stringify({ a: ["x", "y"] }, options)).toBe(encodeValuesOnly ? "a=x,y" : "a=x%2Cy");
+      // qs 6.17.2 stopped percent-encoding the comma separator, so check the round trip, not the exact string.
+      expect(qs.parse(qs.stringify({ a: ["x", "y"] }, options), { comma: true })).toEqual({ a: ["x", "y"] });
     });
   }
 });
