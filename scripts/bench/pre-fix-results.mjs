@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { KEYS_DIR, loadKeys, readScope } from "./real-apps.mjs";
-import { renderTable, scoreRun, summarizeArm } from "./pre-fix-score.mjs";
+import { median, minMax, renderTable, scoreRun, summarizeArm } from "./pre-fix-score.mjs";
 import { isMain } from "./lib.mjs";
 
 export function collect(dir) {
@@ -22,8 +22,12 @@ export function build(records, keys, ledger) {
     if (!rs.length) continue;
     // Rescored from the saved findings; `raw` keeps the list because the score's `findings` is a count.
     const runs = rs.map((r) => ({ ...r, raw: r.findings ?? [], ...(r.valid ? scoreRun(key, r.findings ?? []) : { foundIds: [], recall: 0, precision: 0, f2: 0, findings: 0 }) }));
-    arms.push({ arm, ...summarizeArm(key, runs, readScope(key)) });
-    for (const r of runs) detail.push({ arm, app: r.app, repeat: r.repeat, status: r.status, valid: r.valid, attempts: r.attempts, costUsd: r.costUsd, seconds: r.seconds, coverage: r.coverage, found: r.foundIds?.length ?? 0, foundIds: r.foundIds, findings: r.raw.length, recall: r.recall, precision: r.precision, f2: r.f2, nearMisses: r.valid ? scoreRun(byKey[r.app], r.raw).nearMisses : [], unmatchedSample: r.valid ? scoreRun(byKey[r.app], r.raw).unmatched.slice(0, 15) : [] });
+    const summary = summarizeArm(key, runs, readScope(key));
+    // Arm D scanned the fixed release: what counts is how many findings sit on fixed code (scored at run time against
+    // the fixed ranges in <fixture>.fixed-ranges.json), not the pre-fix recall.
+    const fixedRuns = arm === "D" ? runs.filter((r) => r.valid && r.fixedScore) : [];
+    arms.push({ arm, ...summary, ...(arm === "D" ? { fixedHits: { median: median(fixedRuns.map((r) => r.fixedScore.fixedHits)), range: minMax(fixedRuns.map((r) => r.fixedScore.fixedHits)) }, fixedItemsHitUnion: [...new Set(fixedRuns.flatMap((r) => r.fixedScore.itemsHit))].sort() } : {}) });
+    for (const r of runs) detail.push({ arm, app: r.app, repeat: r.repeat, status: r.status, valid: r.valid, attempts: r.attempts, costUsd: r.costUsd, seconds: r.seconds, coverage: r.coverage, ...(r.fixedScore ? { fixedHits: r.fixedScore.fixedHits, fixedItemsHit: r.fixedScore.itemsHit } : {}), found: r.foundIds?.length ?? 0, foundIds: r.foundIds, findings: r.raw.length, recall: r.recall, precision: r.precision, f2: r.f2, nearMisses: r.valid ? scoreRun(byKey[r.app], r.raw).nearMisses : [], unmatchedSample: r.valid ? scoreRun(byKey[r.app], r.raw).unmatched.slice(0, 15) : [] });
   }
   return { label: "strict, unreviewed", generated: new Date().toISOString().slice(0, 10), ledgerTotalUsd: ledger, arms, runs: detail };
 }
