@@ -26,6 +26,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # With cosign on the runner, INSTALL_SIGNATURE=require makes the install refuse a release whose checksums.txt
+      # signature is missing or wrong (the pool image has no cosign of its own).
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # The same action and pinned release a customer uses; `./` is this repository's action.yml.
       - uses: ./
         id: scan
@@ -38,6 +41,7 @@ jobs:
           upload: "false"
         env:
           DO_NOT_TRACK: "1"
+          INSTALL_SIGNATURE: require
           ZERO_SELECTED_PROVIDER: openai
           OPENAI_API_KEY: ${{ secrets.DOGFOOD_OPENAI_API_KEY }}
       - name: Check the result like the documented upload step would see it
