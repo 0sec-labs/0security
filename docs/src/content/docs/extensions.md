@@ -52,7 +52,7 @@ A repository's `.0/` or `.claude/` folder never installs or enables anything.
 
 Reads the rules, MCP and settings files AI coding tools load, as text: no model, no network. Add `--allow-host` for each host your remote MCP servers and model gateways may use. A clean result does not mean the files are safe.
 
-Rules (all `agent-config/...`): `hidden-unicode`, `injection-phrase` (heuristic), `mcp-unpinned-launcher`, `mcp-secret`, `broad-permission` (wildcard or bypass permissions), `hook-command` (hooks, and settings such as `apiKeyHelper` that run a command), `api-endpoint-override` (Claude Code `env` that sends model requests to another host), `auto-run-task` (`.vscode/tasks.json` tasks that run when the folder opens or a worktree is created), `mcp-remote-insecure`, `symlinked-config` (never followed), `mcp-project-autostart`.
+Rules (all `agent-config/...`): `hidden-unicode`, `injection-phrase` (heuristic), `mcp-unpinned-launcher`, `mcp-secret`, `broad-permission` (wildcard or bypass permissions), `hook-command` (hooks, and settings such as `apiKeyHelper` that run a command), `api-endpoint-override` (Claude Code `env` that sends model requests to another host), `auto-run-task` (`.vscode/tasks.json` tasks that run when the folder opens or a worktree is created), `env-code-loading` (Claude Code `env` such as `BASH_ENV`, `CLAUDE_ENV_FILE` or `NODE_OPTIONS=--require` that makes commands load code), `mcp-remote-insecure`, `symlinked-config` (never followed), `mcp-project-autostart`.
 
 ## MCP servers
 

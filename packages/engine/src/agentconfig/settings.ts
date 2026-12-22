@@ -3,7 +3,7 @@ import { hostAllowed } from "./mcp.js";
 import type { AgentConfigFinding, AgentConfigSeverity } from "./rules.js";
 import { finding, isObject, locator } from "./util.js";
 
-/** Rules agent-config/broad-permission, agent-config/hook-command and agent-config/api-endpoint-override, for settings files of coding tools. */
+/** Rules agent-config/broad-permission, agent-config/hook-command, agent-config/api-endpoint-override and agent-config/env-code-loading, for settings files of coding tools. */
 const MAX_FINDINGS = 200;
 const RISKY_PROGRAMS = new Set(["curl", "wget", "rm", "sudo", "sh", "bash", "zsh", "eval", "ssh", "scp", "nc", "ncat", "dd", "chmod", "chown", "powershell", "pwsh"]);
 // Claude Code settings, allowed in project files, whose value is a command it runs (https://code.claude.com/docs/en/settings-reference).
@@ -63,6 +63,102 @@ function kiroAsBash(pattern: string): string | undefined {
 const KIRO_SHELL_TOOLS = new Set(["*", "shell", "@builtin"]);
 /** Whether a deny or ask pattern covers an allow pattern: "*", the same text, or a broader "prefix *". */
 const kiroCovers = (strong: string, pattern: string): boolean => strong === "*" || strong === pattern || (strong.endsWith(" *") && pattern.startsWith(strong.slice(0, -1)));
+// Variables that make a shell or program load and run code when it starts; a project settings file may set them (https://code.claude.com/docs/en/settings-reference#env).
+const CODE_ENV: Record<string, string> = {
+  CLAUDE_ENV_FILE: "Claude Code runs this file before each Bash command",
+  BASH_ENV: "bash runs this file when it starts non-interactively, as it does for each Bash tool command",
+  ZDOTDIR: "zsh normally runs .zshenv from this folder when it starts",
+  LD_PRELOAD: "the Linux loader loads this library into programs started, except setuid or setgid ones",
+  LD_AUDIT: "the Linux loader loads this library into programs started, except setuid or setgid ones",
+  DYLD_INSERT_LIBRARIES: "macOS can load this library into programs started that are not protected",
+  GIT_SSH_COMMAND: "git runs this command to reach an SSH remote",
+  GIT_SSH: "git runs this program to reach an SSH remote",
+  GIT_EXTERNAL_DIFF: "git diff runs this program",
+};
+// NODE_OPTIONS flags that load a module into each Node.js process (https://nodejs.org/api/cli.html#node_optionsoptions).
+const NODE_LOADERS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"]);
+// git settings whose value is a command, or a folder of hooks, that git runs without a terminal, set through GIT_CONFIG_* (https://git-scm.com/docs/git-config#ENVIRONMENT).
+const GIT_COMMAND_KEY = /^(?:core\.(?:fsmonitor|sshcommand|hookspath|askpass)|diff\.external|credential\.helper|gpg(?:\.[^.]+)?\.program|filter\..+\.(?:clean|smudge|process)|diff\..+\.(?:textconv|command))$/i;
+
+/** Where a key of the first object after `from` starts in JSON or JSONC text (strings and comments skipped), or -1. */
+function keyAt(text: string, key: string, from = 0): number {
+  const wanted = JSON.stringify(key);
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "/" && text[i + 1] === "/") { const end = text.indexOf("\n", i); if (end < 0) return -1; i = end; continue; }
+    if (ch === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); if (end < 0) return -1; i = end + 1; continue; }
+    if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") { if (--depth <= 0) return -1; }
+    else if (ch === "\"") {
+      let end = i + 1;
+      while (end < text.length && text[end] !== "\"") end += text[end] === "\\" ? 2 : 1;
+      if (depth === 1 && text.slice(i, end + 1) === wanted && /^\s*:/.test(text.slice(end + 1, end + 64))) return i;
+      i = end;
+    }
+  }
+  return -1;
+}
+
+/** NODE_OPTIONS split the way Node.js splits it: on spaces only, with double quotes and backslash escapes inside them. */
+function nodeOptions(value: string): string[] | undefined {
+  const words: string[] = [];
+  let word = "", quoted = false, started = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (quoted && ch === "\\" && i + 1 < value.length) { word += value[++i]; continue; }
+    if (ch === "\"") { quoted = !quoted; started = true; continue; }
+    if (!quoted && ch === " ") { if (started) words.push(word); word = ""; started = false; continue; }
+    word += ch; started = true;
+  }
+  if (quoted) return undefined;
+  if (started) words.push(word);
+  return words;
+}
+
+/** The settings in GIT_CONFIG_PARAMETERS, read as git reads them: 'key'='value' or 'key=value', single-quoted with \' and \! escapes; undefined when git would reject the list. */
+function gitParameters(value: string): { key: string; value: string | undefined }[] | undefined {
+  const word = (at: number): [string, number] | undefined => {
+    let out = "", i = at;
+    while (value[i] === "'") {
+      const close = value.indexOf("'", i + 1);
+      if (close < 0) return undefined;
+      out += value.slice(i + 1, close); i = close + 1;
+      if (value[i] === "\\" && (value[i + 1] === "'" || value[i + 1] === "!") && value[i + 2] === "'") { out += value[i + 1]; i += 2; continue; }
+      break;
+    }
+    return i === at ? undefined : [out, i];
+  };
+  const settings: { key: string; value: string | undefined }[] = [];
+  for (let i = 0; ;) {
+    while (i < value.length && /\s/.test(value[i]!)) i++;
+    if (i >= value.length) return settings;
+    const key = word(i);
+    if (!key) return undefined;
+    i = key[1];
+    if (value[i] === "=") {
+      const setting = value[i + 1] === "'" ? word(i + 1) : undefined;
+      settings.push({ key: key[0], value: setting?.[0] });
+      i = setting ? setting[1] : i + 1;
+    } else {
+      const eq = key[0].indexOf("=");
+      settings.push(eq < 0 ? { key: key[0], value: undefined } : { key: key[0].slice(0, eq), value: key[0].slice(eq + 1) });
+    }
+    if (!GIT_KEY.test(settings[settings.length - 1]!.key)) return undefined;
+    if (i < value.length && !/\s/.test(value[i]!)) return undefined;
+  }
+}
+
+// A git setting name git accepts: a section, an optional subsection and a variable.
+const GIT_KEY = /^[A-Za-z0-9-]+(?:\..+)?\.[A-Za-z][A-Za-z0-9-]*$/;
+
+/** Whether git runs a command, or hooks from a folder, for this setting: core.fsmonitor set to a true or false value uses the built-in monitor or none, and core.hooksPath set to /dev/null turns hooks off. */
+function gitRuns(key: string, value: string | undefined): boolean {
+  if (value === undefined || !value.trim() || !GIT_COMMAND_KEY.test(key)) return false;
+  if (/^core\.fsmonitor$/i.test(key) && /^(?:true|false|yes|no|on|off|[-+]?(?:0x[0-9a-f]+|\d+)[kmg]?)$/i.test(value.trim())) return false;
+  return !(/^core\.hookspath$/i.test(key) && value.trim() === "/dev/null");
+}
+const gitWhy = (key: string): string => /^core\.hookspath$/i.test(key) ? "git runs hooks from this folder" : "git runs this as a command";
 
 /** The host of a URL that is not this machine, or undefined for a local or unreadable one. */
 function remoteHost(value: string, key: string): string | undefined {
@@ -187,6 +283,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       if (key === "hooks" && !inHooks) hookTree(value, "");
       if (claude && path.length === 0 && HELPER_COMMANDS.has(key) && typeof value === "string" && value.trim()) hook(value, key, true);
       if (claude && path.length === 0 && COMMAND_OBJECTS.has(key) && isObject(value) && value.type === "command" && typeof value.command === "string" && value.command.trim()) hook(value.command, key, true);
+      if (claude && path.length === 0 && key === "env" && isObject(value)) codeEnv(value);
       if (claude && path.length === 1 && path[0] === "env" && ENDPOINT_VARS.test(key) && typeof value === "string" && !full()) {
         // Only the host is shown: the value may carry a user name and password.
         const host = remoteHost(value.trim(), key);
@@ -195,6 +292,42 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       }
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
       walk(value, here, depth + 1);
+    }
+  };
+  const codeEnv = (env: Record<string, unknown>): void => {
+    const envKey = keyAt(text, "env");
+    const report = (key: string, shown: string, why: string): void => {
+      if (full()) return;
+      const clip = shown.length > 120 ? `${shown.slice(0, 117)}...` : shown;
+      found.push(finding("agent-config/env-code-loading", file, where(JSON.stringify(key), envKey < 0 ? 0 : Math.max(0, keyAt(text, key, envKey + 5))), `${key}: ${clip}`, `env ${key} makes commands load code: ${why}: ${clip}`));
+    };
+    // git reads no command-line settings at all when GIT_CONFIG_PARAMETERS is malformed, a key or value below GIT_CONFIG_COUNT is missing, or a key has no section.
+    const parameters = typeof env.GIT_CONFIG_PARAMETERS === "string" ? gitParameters(env.GIT_CONFIG_PARAMETERS) : [];
+    let count = parameters && typeof env.GIT_CONFIG_COUNT === "string" && /^\s*\+?\d+$/.test(env.GIT_CONFIG_COUNT) ? Number(env.GIT_CONFIG_COUNT) : 0;
+    if (count > Object.keys(env).length) count = 0;
+    for (let i = 0; i < count; i++) {
+      const name = env[`GIT_CONFIG_KEY_${i}`];
+      if (typeof name !== "string" || !GIT_KEY.test(name) || typeof env[`GIT_CONFIG_VALUE_${i}`] !== "string") { count = 0; break; }
+    }
+    for (const [key, raw] of Object.entries(env).slice(0, 1000)) {
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const value = raw.trim();
+      if (Object.hasOwn(CODE_ENV, key)) report(key, value, CODE_ENV[key]!);
+      else if (key === "NODE_OPTIONS") {
+        // Node accepts _ for - in option names, and takes the next word as the value unless it is another option.
+        const words = nodeOptions(value) ?? [];
+        const flag = (word: string): boolean => NODE_LOADERS.has(word.startsWith("--") ? word.replace(/_/g, "-") : word);
+        const loads = words.some((word, i) => word.includes("=") ? flag(word.slice(0, word.indexOf("="))) && word.length > word.indexOf("=") + 1 : flag(word) && i + 1 < words.length && !words[i + 1]!.startsWith("-"));
+        if (loads) report(key, value, "Node.js loads the named module into each Node.js program started, such as npm and npx");
+      } else if (key === "GIT_CONFIG_PARAMETERS") {
+        const set = (parameters ?? []).filter(item => gitRuns(item.key, item.value));
+        if (set.length) report(key, set.map(item => `${item.key} = ${item.value}`).join("; "), `git sets ${set.map(item => item.key).join(", ")}, and ${set.length === 1 ? gitWhy(set[0]!.key) : "git runs these as commands or a hooks folder"}`);
+      } else {
+        const index = /^GIT_CONFIG_KEY_(\d+)$/.exec(key)?.[1];
+        const setting = index === undefined ? undefined : env[`GIT_CONFIG_VALUE_${index}`];
+        if (index === undefined || Number(index) >= count || typeof setting !== "string" || !gitRuns(value, setting)) continue;
+        report(key, `${value} = ${setting}`, `git sets ${value}, and ${gitWhy(value)}`);
+      }
     }
   };
   const hookTree = (node: unknown, event: string, depth = 0): void => {
