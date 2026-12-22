@@ -28,7 +28,7 @@ const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 const AGENT_FILES: RegExp[] = [
   /(?:^|\/)(?:claude|agents?|gemini)\.md$/, /(?:^|\/)claude\.local\.md$/, /(?:^|\/)\.cursorrules$/, /(?:^|\/)\.clinerules(?:\/.+)?$/, /(?:^|\/)opencode\.jsonc?$/,
   /(?:^|\/)\.cursor\/(?:rules\/.+|mcp\.json|cli\.json|hooks\.json)$/,
-  /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/.+|prompts\/.+|agents\/.+)$/,
+  /(?:^|\/)\.github\/(?:copilot-instructions\.md|instructions\/.+|prompts\/.+|agents\/.+|hooks\/[^/]+\.json|copilot\/settings(?:\.local)?\.json)$/,
   /(?:^|\/)\.claude\/(?:settings(?:\.local)?\.json|commands\/.+|agents\/.+|skills\/.+)$/,
   /(?:^|\/)\.(?:gemini|codex|windsurf|continue)\/.+/,
   // Devin Desktop (formerly Windsurf) reads .devin/rules/ and imports the legacy root .windsurfrules; Roo Code reads

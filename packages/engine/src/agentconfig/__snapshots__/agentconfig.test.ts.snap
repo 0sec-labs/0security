@@ -535,10 +535,10 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "level": "note",
               },
               "fullDescription": {
-                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. Hooks can also sit in an agent definition: the front matter of a Claude Code subagent in .claude/agents/ (they run while that subagent is active, once you trust the folder), and a Kiro agent profile in .kiro/agents/, JSON or Markdown, whose inline hooks Kiro CLI runs. A hook definition missing a field its tool requires is still listed. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
+                "text": "A hook runs a command each time an agent event fires, for example before or after a tool call. Claude Code settings can also run commands outside hooks: apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, statusLine and fileSuggestion, each allowed in a project settings file. Claude Code reads hooks from settings files and holds them back until you accept the workspace trust dialog for the folder. Cursor reads project hooks from .cursor/hooks.json. GitHub Copilot reads repository hooks from .github/hooks/*.json and the hooks block of .github/copilot/settings.json, each entry giving its command as bash, powershell, command (the fallback for whichever of the two is missing), or exec with args, run with no shell. Copilot CLI runs them on your machine once the folder is trusted, and Copilot cloud agent runs the bash or command field of the .github/hooks files in the cloned repository in a non-interactive job. An http hook is not listed. Hooks can also sit in an agent definition: the front matter of a Claude Code subagent in .claude/agents/ (they run while that subagent is active, once you trust the folder), and a Kiro agent profile in .kiro/agents/, JSON or Markdown, whose inline hooks Kiro CLI runs. A hook definition missing a field its tool requires is still listed. Every hook is listed with its command. A hook that uses the network is reported as medium, and one that pipes a download into a shell as high.",
               },
               "help": {
-                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks https://code.claude.com/docs/en/settings-reference",
+                "text": "Read each command. Remove hooks you do not recognise. Keep hooks local, short and free of network calls and downloaded scripts. Sources: https://code.claude.com/docs/en/hooks https://cursor.com/docs/hooks https://code.claude.com/docs/en/settings-reference https://docs.github.com/en/copilot/reference/hooks-configuration",
               },
               "helpUri": "https://code.claude.com/docs/en/hooks",
               "id": "agent-config/hook-command",
@@ -549,6 +549,7 @@ exports[`output > matches the SARIF snapshot 1`] = `
                   "https://code.claude.com/docs/en/hooks",
                   "https://cursor.com/docs/hooks",
                   "https://code.claude.com/docs/en/settings-reference",
+                  "https://docs.github.com/en/copilot/reference/hooks-configuration",
                 ],
                 "tags": [
                   "security",

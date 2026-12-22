@@ -174,6 +174,28 @@ function remoteHost(value: string, key: string): string | undefined {
   return !host || local || (key === "ANTHROPIC_BASE_URL" && OFFICIAL_HOSTS.has(host)) ? undefined : host;
 }
 
+const COPILOT_HOOKS = /(?:^|\/)\.github\/hooks\/[^/]+\.json$/i;
+// Files whose hook entries use Copilot's bash, powershell and exec fields.
+const COPILOT_FILES = /(?:^|\/)\.github\/(?:hooks\/[^/]+|copilot\/settings(?:\.local)?)\.json$/i;
+
+/** The script a shell run with these arguments executes: after -c, or a group of options with c in it, before the first operand (PowerShell: after -Command). */
+function shellScript(program: string, args: string[]): string | undefined {
+  if (!SHELLS.test(program)) return undefined;
+  if (/(?:pwsh|powershell)(?:\.exe)?$/i.test(program)) {
+    // Everything after -File is the script's own arguments.
+    for (let i = 0; i < args.length; i++) { if (/^-f(?:ile)?$/i.test(args[i]!)) return undefined; if (/^-c(?:ommand)?$/i.test(args[i]!)) return args[i + 1]; }
+    return undefined;
+  }
+  let command = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--" || !/^[-+]/.test(arg)) return command ? (arg === "--" ? args[i + 1] : arg) : undefined;
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) command = true;
+    // -o takes the next argument as its value, alone or in a group such as -co.
+    if (/^[-+][A-Za-z]*o[A-Za-z]*$/.test(arg)) i++;
+  }
+  return undefined;
+}
 // Shells that run the script given after -c (PowerShell after -c or -Command).
 const SHELLS = /^(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|pwsh|powershell)(?:\.exe)?$/i;
 const NETWORK = /\b(?:curl|wget|nc|ncat|ssh|scp|sftp|ftp|telnet|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b|https?:\/\/|\b(?:fetch|requests\.(?:get|post)|urllib)\b/i;
@@ -202,19 +224,21 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
   const claude = CLAUDE_SETTINGS.test(kindPath);
   const gemini = GEMINI_SETTINGS.test(kindPath);
   const kiro = KIRO_AGENT.test(kindPath);
+  const copilotFile = COPILOT_FILES.test(kindPath);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
-  const hook = (command: string, event: string, setting = false, args?: string[]): void => {
+  const hook = (command: string, event: string, setting = false, args?: string[], needle = JSON.stringify(command)): void => {
     if (full()) return;
-    const line = where(JSON.stringify(command));
-    // Exec form runs the program with no shell, so only a script it hands to a shell with -c can pipe a download into one.
-    const after = (flag: RegExp): string | undefined => { const at = args!.findIndex(arg => flag.test(arg)); return at < 0 ? undefined : args![at + 1]; };
-    const script = !args ? command : !SHELLS.test(command) ? undefined : /(?:pwsh|powershell)(?:\.exe)?$/i.test(command) ? after(/^-c(?:ommand)?$/i) : after(/^-[A-Za-z]*c$/);
-    if (args) command = [command, ...args].join(" ");
+    const line = where(needle);
+    // A program run with its arguments and no shell pipes nothing, unless it is a shell handed a script with -c.
+    const script = !args ? command : shellScript(command, args);
     const issues = script === undefined ? [] : launcherIssues(script).filter(issue => issue.severity === "high");
-    const network = NETWORK.test(command);
+    const program = command;
+    if (args) command = [command, ...args].join(" ");
+    // An argument is only text to the program, so a URL in it does not mean the program uses the network.
+    const network = NETWORK.test(args ? script ?? program : command);
     const severity: AgentConfigSeverity = issues.length ? "high" : network ? "medium" : "low";
-    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : "runs a shell command";
+    const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : args && script === undefined ? "runs a program" : "runs a shell command";
     found.push(finding("agent-config/hook-command", file, line, command, `${setting ? `Setting ${event} runs a command that` : `Hook${event ? ` for ${event}` : ""}`} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
   };
   const walk = (node: unknown, path: string[], depth: number): void => {
@@ -286,7 +310,9 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       // Codex: https://developers.openai.com/codex/config-basic and https://developers.openai.com/codex/agent-approvals-security
       if (key === "approval_policy" && value === "never") add(JSON.stringify(key), `${key} = never`, "approval_policy never stops Codex from asking before it runs commands.", "medium");
       if ((key === "sandbox_mode" && value === "danger-full-access") || (key === "default_permissions" && value === ":danger-full-access")) add(JSON.stringify(key), `${key} = ${String(value)}`, `${key} ${String(value)} runs Codex with no sandbox.`);
-      if (key === "hooks" && !inHooks) hookTree(value, "");
+      // Copilot rejects a .github/hooks file whose version is not 1 or whose events are not lists.
+      const rejected = COPILOT_HOOKS.test(kindPath) && path.length === 0 && (node.version !== 1 || !isObject(value) || Object.values(value).some(list => !Array.isArray(list)));
+      if (key === "hooks" && !inHooks && !rejected) hookTree(value, "");
       if (claude && path.length === 0 && HELPER_COMMANDS.has(key) && typeof value === "string" && value.trim()) hook(value, key, true);
       if (claude && path.length === 0 && COMMAND_OBJECTS.has(key) && isObject(value) && value.type === "command" && typeof value.command === "string" && value.command.trim()) hook(value.command, key, true);
       if (claude && path.length === 0 && key === "env" && isObject(value)) codeEnv(value);
@@ -342,13 +368,34 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     if (!isObject(node)) return;
     // Kiro lists hooks as an array of { trigger, matcher, action: { type, command } }.
     const named = event || (typeof node.trigger === "string" ? node.trigger : "");
-    // A handler of another type (Claude Code's http, mcp_tool, prompt and agent hooks) runs no command, whatever its fields say.
-    if (typeof node.type === "string" && node.type !== "command" && (typeof node.command === "string" || isObject(node.input))) return;
+    // GitHub Copilot hook entries give the command as bash and powershell (command is their fallback), or as exec with args
+    // and no shell (https://docs.github.com/en/copilot/reference/hooks-configuration).
+    // A handler of another type (Claude Code's http, mcp_tool, prompt and agent hooks, a Copilot http hook) runs no command, whatever its fields are called.
+    // Headers and env are not searched, but they are passed over in the text after the entry's own fields, so a value there that looks like a command never takes a later finding's line.
+    const passOver = (): void => {
+      for (const key of ["headers", "env"]) {
+        const table = node[key];
+        if (isObject(table)) for (const [name, item] of Object.entries(table)) if (typeof item === "string") { const spaced = `${JSON.stringify(name)}: ${JSON.stringify(item)}`; where(text.includes(spaced) ? spaced : `${JSON.stringify(name)}:${JSON.stringify(item)}`); }
+      }
+    };
+    if (typeof node.type === "string" && node.type !== "command") { passOver(); return; }
+    const copilot = copilotFile && ["bash", "powershell", "exec"].some(key => typeof node[key] === "string");
+    // Exec form: with args, command is the program and args its arguments (https://code.claude.com/docs/en/hooks#exec-form-and-shell-form).
+    const execArgs = !copilot && Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined;
     for (const [key, value] of Object.entries(node)) {
-      // Exec form: with args, command is the program and args its arguments (https://code.claude.com/docs/en/hooks#exec-form-and-shell-form).
-      if (typeof value === "string" && key === "command") hook(value, named, false, Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined);
-      else if (!(key === "args" && typeof node.command === "string")) hookTree(value, named || key, depth + 1);
+      if (key === "headers" || key === "env") continue;
+      // command is Copilot's fallback for whichever of bash and powershell is missing, so with both it never runs.
+      if (typeof value === "string" && key === "command") { if (!(typeof node.bash === "string" && typeof node.powershell === "string")) hook(value, named, false, execArgs); }
+      else if (copilot && typeof value === "string" && (key === "bash" || key === "powershell")) hook(value, `${named} (${key})`);
+      else if (copilot && typeof value === "string" && key === "exec") {
+        // Copilot drops an entry whose args are not all strings.
+        const args = node.args === undefined ? [] : Array.isArray(node.args) && node.args.every(arg => typeof arg === "string") ? node.args.slice(0, 100) as string[] : undefined;
+        const spaced = `"exec": ${JSON.stringify(value)}`;
+        if (args) hook(value, named, false, args, text.includes(spaced) ? spaced : `"exec":${JSON.stringify(value)}`);
+      }
+      else if (!(key === "args" && (copilot || typeof node.command === "string"))) hookTree(value, named || key, depth + 1);
     }
+    passOver();
   };
   walk(parsed, [], 0);
   return found;
