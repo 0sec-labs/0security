@@ -1,4 +1,5 @@
 # Gate pull requests on `0security redteam evals` (prompt evals against your chat, http or command targets) and `redteam run --config` (your agent against the honeypot).
+# Reference only: eval JUnit and history are not supported by the pinned v0.49.0 CLI.
 # Offline: ZERO_OFFLINE keeps hosted generation off, so the job talks only to the endpoints your redteam.yaml names, through the variables you set on the step. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # Set the target variables as repository secrets. A pull request from a fork gets no secrets, so it is skipped.

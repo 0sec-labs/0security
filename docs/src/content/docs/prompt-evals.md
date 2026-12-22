@@ -5,9 +5,13 @@ description: Compare prompts on the same test cases and catch regressions in CI.
 
 Use the offline example to compare two prompts, or find how to [configure an evaluation](#write-the-evals), [choose assertions](#assertions) or [run checks in CI](#run-it-in-ci).
 
+:::note[Source and released CLI]
+This reference describes a [current source build](/#install). In v0.49.0, direct prompt evals use `0security redteam evals --config <file>` with a compatible config. The release does not support recorded replies, evaluation history or JUnit. See the [v0.49.0 CI example](#run-it-in-ci).
+:::
+
 ## Compare two prompts offline
 
-Open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout and grade the recorded replies.
+With a current source build, open [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout and grade the recorded replies. Replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
 
 ```bash
 0 test --config evaluation.yaml --model-outputs replies/comparison.json --no-history
@@ -32,7 +36,7 @@ Expect both replies to pass and exit code **0**. After changing a prompt, refres
 [Run your first evaluation](/ai-testing/) with `0 test`. Compare saved runs with `0 compare previous latest` or generate alternatives with `0 improve`.
 
 :::note[Existing evaluation configs]
-Keep using `0security redteam evals --config redteam.yaml`, or pass `--config redteam.yaml` to the newer commands.
+On a current source build, pass `--config redteam.yaml` to `0 test` if your config uses that filename. The command spelling `0security redteam evals --config redteam.yaml` is also accepted, but it does not make newer config fields or flags work on v0.49.0.
 :::
 
 1. Turn a real failure into a [test case](#datasets). Add [checks](#assertions) for correctness, format, latency or cost.
@@ -1272,7 +1276,7 @@ Both run after the other filters, in that order. A shard or range with no case l
 
 ## Grading recorded replies offline
 
-Use `--model-outputs <file>` to grade replies from a log, tool or prior run. The [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) uses one set of cases and checks for two prompts.
+On a current source build, use `--model-outputs <file>` to grade replies from a log, tool or prior run. The [support routing example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) uses one set of cases and checks for two prompts.
 
 :::tip[Require a reply for each case in CI]
 Select the candidate prompt and add `--require-complete` to fail on missing replies. By default, the CLI warns and skips them.
@@ -1378,7 +1382,7 @@ The same rules as a live run apply: a grader with a grade but no recorded pass o
 
 ## Regression gate against a baseline
 
-Save a run from a known-good revision and compare future runs against it in CI. The baseline measures how much the failure rate changes. The pass threshold checks the current run on its own.
+On a current source build, save a run from a known-good revision and compare future runs against it in CI. The baseline measures how much the failure rate changes. The pass threshold checks the current run on its own. On v0.49.0, use the [threshold-only gate](#run-it-in-ci).
 
 For each target or case, divide the failed cell count by the total number of passed and failed cells to get the failure rate. Inconclusive cells count separately.
 
@@ -1465,14 +1469,14 @@ A target that sends no such headers and no 429 runs exactly as configured. `redt
 
 ## Run it in CI
 
-For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell. `--format html -o report.html` writes one self-contained page (inline CSS, no script, a content-security-policy that forbids loading anything, so opening it makes no request) with the pass matrix, scores, latency, retries, cache hits and every cell that did not pass with its reason; all target and judge text is escaped. Several files at once work too (`-o results.json report.html live.jsonl`, each in the format of its extension), and `live.jsonl` gets one line per finished cell while the run goes; `--no-progress`, `--no-table` and `--cell-width <n>` keep CI logs short (see [Several files at once, streaming and quiet logs](/redteam-ci/#several-files-at-once-streaming-and-quiet-logs)).
+On v0.49.0, run the evaluator directly and upload its JSON results. The job below runs only the passing [support-bot fixture](/redteam-ci/#five-minutes-locally) from this repository. The fixture replies locally, needs no model or API key, and requires no newer configuration fields. Run this job only on trusted pushes or same-repository pull requests: its command target executes code from the checkout. Do not use `pull_request_target`.
 
-The example below uses the compatible `0security redteam evals` spelling for the pinned release. Pin actions by commit SHA, use test keys and never run this job for fork pull requests or `pull_request_target`. The step fails the job by itself through the exit code; the report step still runs.
+The CLI exits nonzero when the current run fails or is inconclusive. Upload `--results` even when a completed run fails; the job does not compare runs or publish JUnit.
 
 ```yaml
   prompt-evals:
-    # Secrets are not available to forks, and a fork must not trigger a run with your keys.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # The fixture runs code from the checkout: never run it for a fork.
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1481,31 +1485,28 @@ The example below uses the compatible `0security redteam evals` spelling for the
         with:
           persist-credentials: false
       - name: Install a pinned 0
+        env:
+          VERSION: 0.49.0 # Pin the CLI
+          INSTALL_FOXGUARD: "0"
         run: |
-          curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
-            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.49.0 bash
+          curl -fsSL "https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}/install.sh" \
+            | RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh
           echo "$HOME/.0/bin" >> "$GITHUB_PATH"
       - name: Run the prompt evals
+        working-directory: examples/redteam-ci/passing
         env:
-          SMALL_URL: ${{ vars.SMALL_URL }}
-          SMALL_MODEL: ${{ vars.SMALL_MODEL }}
-          SMALL_KEY: ${{ secrets.SMALL_TEST_KEY }}        # A test key with no production access
-          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_TEST_KEY }}
-        run: 0security redteam evals --config evaluation.yaml --format md -o prompt-eval.md
-      - name: Show the comparison
-        if: always()
-        run: cat prompt-eval.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+          DO_NOT_TRACK: "1"
+        run: 0security redteam evals --config redteam.yaml --results prompt-eval.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: prompt-eval
-          path: redteam-eval-results.json
+          path: examples/redteam-ci/passing/prompt-eval.json
 ```
 
-Each cell is one request, so the cost is prompts x cases x targets, plus one judge request per model-graded assertion (up to `maxSteps + 2` for an `agent-rubric`, and one per `select-best` assertion and case). Keep the matrix small in pull requests and run a larger one on a schedule.
+For your own eval, replace the fixture with an `evals:` config that uses targets and assertions supported by your release. Live targets and model judges can incur charges; keep the pull request matrix small and restrict access to artifacts that contain real replies.
 
-Replies are untrusted text. The job summary is written from the report, which clips and cleans them, but do not paste a reply into a place that renders markdown from outsiders.
+On a current source build, you can also [grade recorded replies](#grading-recorded-replies-offline), [compare against a baseline](#regression-gate-against-a-baseline) or [export JUnit, CSV, HTML and live JSONL](/redteam-ci/#output-formats). These features are not available in v0.49.0.
 
 ## Set checks on spreadsheet rows
 

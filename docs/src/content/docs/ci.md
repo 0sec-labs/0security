@@ -43,7 +43,7 @@ Full list and defaults: `action.yml`.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `version` | required | Release to install, for example `0.49.0`. |
-| `mode` | `scan` | `scan`, `sbom`, `agent-config`, `models`, `redteam` or `config` (run your `redteam.yaml` evals and red-team configs, compared with the base commit: [Red-team CI gate](/redteam-ci/#github-actions-the-0-action-in-config-mode)). |
+| `mode` | `scan` | `scan`, `sbom`, `agent-config`, `models`, `redteam` or `config`. [Config mode](/redteam-ci/#github-actions-the-0-action-in-config-mode) is unreleased and not supported by the v0.49.0 Action. For prompt evals on that release, [run the CLI directly](/prompt-evals/#run-it-in-ci). |
 | `target` | `.` | Folder to scan, inside the workspace. |
 | `budget` | `5` | Stop at this many USD; findings so far are kept. |
 | `fail-on` | none | Fail at or above `critical`, `high`, `medium`, `low` or `info`. |
@@ -273,7 +273,7 @@ SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`:
 
 ### Red team from a config file, with SARIF
 
-To gate on prompt evals and a regression check against the last run, with JUnit output and templates for GitLab, Bitbucket, Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild, see [Red-team CI gate](/redteam-ci/).
+For prompt evals on v0.49.0, use the [direct CLI gate with JSON results](/prompt-evals/#run-it-in-ci). The [mixed CI reference templates](/redteam-ci/) show JUnit and evaluation history features not supported by that release.
 
 For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI Security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
 

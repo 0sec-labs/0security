@@ -4,10 +4,12 @@ Does a ticket classifier recognize both shipping and billing? The same check in
 [Python](labels.py) and [JavaScript](labels.mjs) grades [saved replies](replies.json)
 offline. You need Python 3, Node.js and a working OS sandbox. No API key is needed.
 
-From this directory, run a CLI build that supports `--require-complete`.
+Run this example with a [current source build](https://docs.0.security/#install)
+of the CLI. The v0.49.0 release cannot grade saved replies with `--model-outputs`
+or run these verifier assertions.
 
 ```sh
-0security redteam evals --config evaluation.yaml \
+node /absolute/path/to/0security/packages/cli/dist/index.js test --config evaluation.yaml \
   --model-outputs replies.json --require-complete --no-history
 ```
 

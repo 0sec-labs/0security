@@ -1,4 +1,6 @@
-# Copy to .github/workflows/redteam-config.yml. It runs the 0 action in config mode on the configs in this folder:
+# Unreleased reference: the v0.49.0 Action does not support mode: config. Do not copy this workflow as pinned.
+# For prompt evals on v0.49.0, see the direct CLI commands in README.md.
+# Config mode runs the configs in this folder:
 # prompt evals (passing/redteam.yaml) and an agent red-team run (agent/redteam.yaml). No model and no network: the
 # eval target is a command and the agent only talks to the local honeypot.
 # On a pull request that touches the paths below, the action also runs both configs as they are on the base commit
