@@ -46,7 +46,7 @@
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "drizzle-orm": "^0.45.4",
     "node-sqlite3-wasm": "^0.9.0",
     "pdfkit": "^0.21.0",
@@ -56,14 +56,14 @@
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "playwright": "^1.66.0"
+    "playwright": "^1.66.1"
   },
   "devDependencies": {
     "@types/pdfkit": "^0.17.7",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
