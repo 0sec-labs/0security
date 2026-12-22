@@ -91,6 +91,59 @@ describe("azure entra token provider", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  // `az account get-access-token --output json` (Azure CLI 2.54 and later also prints expires_on):
+  // https://learn.microsoft.com/cli/azure/account#az-account-get-access-token
+  describe("azure cli source", () => {
+    const cliEnv = { AZURE_OPENAI_AUTH: "entra", AZURE_OPENAI_ENTRA_SOURCE: " Azure-CLI " };
+    const cliBody = (extra: Record<string, unknown> = {}) => JSON.stringify({ accessToken: "synthetic-cli-token", expiresOn: "2099-01-01 10:00:00.000000", subscription: "fixture-sub", tenant: "fixture-tenant", tokenType: "Bearer", ...extra });
+
+    it("is chosen only by name, before the machine identity variables", () => {
+      expect(azureEntraSource({ ...wiEnv, AZURE_OPENAI_ENTRA_SOURCE: "azure-cli" })).toBe("azure-cli");
+      expect(() => azureEntraSource({ AZURE_OPENAI_ENTRA_SOURCE: "powershell" })).toThrow(/accepts only azure-cli/);
+    });
+
+    it("runs az with fixed arguments, sends no HTTP request of its own and caches the token", async () => {
+      const azureCli = vi.fn<(args: readonly string[], signal: AbortSignal) => Promise<string>>().mockResolvedValue(cliBody({ expires_on: Math.floor(Date.now() / 1000) + 3600 }));
+      const fetchImpl = vi.fn<typeof fetch>();
+      const tokens = createAzureEntraTokenProvider({ env: { ...cliEnv, AZURE_TENANT_ID: "contoso.onmicrosoft.com" }, azureCli, fetchImpl });
+      expect(await tokens.getToken()).toBe("synthetic-cli-token");
+      expect(await tokens.getToken()).toBe("synthetic-cli-token");
+      expect(azureCli).toHaveBeenCalledTimes(1);
+      expect(azureCli.mock.calls[0]![0]).toEqual(["account", "get-access-token", "--resource", "https://cognitiveservices.azure.com", "--output", "json", "--tenant", "contoso.onmicrosoft.com"]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("reads the local expiresOn of older CLIs and refreshes after it", async () => {
+      let now = Date.parse("2099-01-01T09:00:00");
+      const azureCli = vi.fn<(args: readonly string[], signal: AbortSignal) => Promise<string>>().mockResolvedValue(cliBody());
+      const tokens = createAzureEntraTokenProvider({ env: cliEnv, azureCli, now: () => now });
+      await tokens.getToken();
+      now = Date.parse("2099-01-01T09:50:00");
+      await tokens.getToken();
+      expect(azureCli).toHaveBeenCalledTimes(1);
+      now = Date.parse("2099-01-01T09:56:00");
+      await tokens.getToken();
+      expect(azureCli).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["the CLI fails", () => Promise.reject(new Error("ERROR: Please run 'az login' secret-detail")), /run az login/],
+      ["the output is not JSON", () => Promise.resolve("not json secret-detail"), /was not JSON/],
+      ["there is no token", () => Promise.resolve(JSON.stringify({ expiresOn: "2099-01-01 10:00:00" })), /no access token/],
+      ["the token expired", () => Promise.resolve(JSON.stringify({ accessToken: "t", expires_on: 1_600_000_000 })), /expired/],
+    ] as const)("fails with a fixed message when %s", async (_name, azureCli, error) => {
+      const failure = createAzureEntraTokenProvider({ env: cliEnv, azureCli }).getToken();
+      await expect(failure).rejects.toThrow(error);
+      await expect(failure).rejects.not.toThrow(/secret-detail/);
+    });
+
+    it("refuses a tenant that could be read as another argument", async () => {
+      const azureCli = vi.fn<(args: readonly string[], signal: AbortSignal) => Promise<string>>();
+      await expect(createAzureEntraTokenProvider({ env: { ...cliEnv, AZURE_TENANT_ID: "--debug" }, azureCli }).getToken()).rejects.toThrow(/AZURE_TENANT_ID/);
+      expect(azureCli).not.toHaveBeenCalled();
+    });
+  });
+
   it("caches until shortly before expiry, then refreshes", async () => {
     let clock = 0;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ access_token: `t${fetchImpl.mock.calls.length}`, expires_in: 3600 }));

@@ -34,6 +34,11 @@ describe("filter", () => {
     expect(match('not (userName eq "bjensen@example.com")', user)).toBe(false);
     expect(match('members[value eq "902c246b-6245-4190-8e05-00816be7344a"]', RFC7643_8_4_GROUP)).toBe(true);
     expect(match('members.value eq "nobody"', RFC7643_8_4_GROUP)).toBe(false);
+    // A complex attribute without a sub-attribute compares its value (RFC 7643 2.4); Entra ID checks membership this way.
+    expect(match('id eq "e9e30dba-f08f-4109-8486-d5c6a331660a" and members eq "902c246b-6245-4190-8e05-00816be7344a"', RFC7643_8_4_GROUP)).toBe(true);
+    expect(match('members eq "nobody"', RFC7643_8_4_GROUP)).toBe(false);
+    expect(match('members ne "nobody"', RFC7643_8_4_GROUP)).toBe(true);
+    expect(match('emails co "jensen.org"', user)).toBe(true);
   });
 
   it("refuses a filter it cannot read, with the SCIM error type", () => {

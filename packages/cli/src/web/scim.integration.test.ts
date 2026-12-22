@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { scimFixtures } from "../enterprise-bridge.js";
 import { hashTeamPassword } from "./team-auth.js";
 import { makeTestLicense, writeLicenseShim } from "./__fixtures__/test-license.js";
 
@@ -95,6 +96,90 @@ describe("real server, scim license", () => {
     const tokenId = ((await server.owner("/api/team/scim-tokens")).json().tokens as Array<{ id: string }>)[0]!.id;
     expect((await server.owner(`/api/team/scim-tokens/${tokenId}`, { method: "DELETE" })).status).toBe(200);
     expect((await idp("/Users")).status).toBe(401);
+  });
+});
+
+// The request sequence Microsoft Entra ID provisioning sends, in order, as listed in "Tutorial: Develop and plan
+// provisioning for a SCIM endpoint" (Learn, sections "User operations" and "Group operations") and checked by the
+// Microsoft SCIM validator: discovery, a lookup before each create, create, a duplicate create, lookups by
+// filter and id, attribute updates, disable, group create with excludedAttributes=members, member add and remove,
+// group rename, then deletes. Request bodies come from the ENTRA fixtures.
+describe("real server, entra provisioning cycle", () => {
+  const { ENTRA } = scimFixtures;
+  let server: Awaited<ReturnType<typeof startServer>>; const port = 48983;
+  beforeAll(async () => { server = await startServer(port, makeTestLicense(["rbac", "scim"])); }, 120_000);
+
+  it("answers every step the way Entra ID expects", async () => {
+    const token = (await server.owner("/api/team/scim-tokens", { method: "POST", body: { name: "entra" } })).json().token as string;
+    // Entra appends ?aadOptscim062020 to the tenant URL for the SCIM-compliant behaviour; the query must be harmless.
+    const idp = (path: string, init: { method?: string; body?: unknown } = {}) => call(port, `/scim/v2${path}`, { ...init, headers: { Authorization: `Bearer ${token}` } });
+    const filter = (expr: string) => `filter=${encodeURIComponent(expr)}`;
+
+    const config = await idp("/ServiceProviderConfig?aadOptscim062020");
+    expect(config.status).toBe(200);
+    expect(config.json()).toMatchObject({ patch: { supported: true }, filter: { supported: true } });
+    expect((await idp("/Schemas")).status).toBe(200);
+    expect((await idp("/ResourceTypes")).status).toBe(200);
+
+    // Lookups before create find nothing, as a ListResponse with zero results (not 404).
+    const before = await idp(`/Users?${filter(`userName eq "${ENTRA.createUser.userName}"`)}`);
+    expect(before.status).toBe(200);
+    expect(before.json()).toMatchObject({ schemas: ["urn:ietf:params:scim:api:messages:2.0:ListResponse"], totalResults: 0 });
+
+    const created = await idp("/Users", { method: "POST", body: ENTRA.createUser });
+    expect(created.status).toBe(201);
+    expect(created.headers["content-type"]).toContain("application/scim+json");
+    const user = created.json();
+    expect(user).toMatchObject({ userName: ENTRA.createUser.userName, externalId: ENTRA.createUser.externalId, active: true, meta: { resourceType: "User" } });
+    expect(typeof user.id).toBe("string");
+
+    const duplicate = await idp("/Users", { method: "POST", body: ENTRA.createUser });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.json()).toMatchObject({ schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], scimType: "uniqueness" });
+
+    expect((await idp(`/Users/${user.id}`)).json()).toMatchObject({ id: user.id, userName: ENTRA.createUser.userName });
+    expect((await idp(`/Users?${filter(`externalId eq "${ENTRA.createUser.externalId}"`)}`)).json().totalResults).toBe(1);
+    // The attribute name and operator are case-insensitive; Entra may send either case.
+    expect((await idp(`/Users?${filter(`UserName EQ "${ENTRA.createUser.userName.toLowerCase()}"`)}`)).json().totalResults).toBe(1);
+    const missing = await idp("/Users/00000000-0000-0000-0000-000000000000");
+    expect(missing.status).toBe(404);
+    expect(missing.json().schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+
+    const updated = await idp(`/Users/${user.id}`, { method: "PATCH", body: ENTRA.updateUserAttributes });
+    expect(updated.status).toBe(200);
+    expect(updated.json()).toMatchObject({ displayName: "givenName updatedFamilyName" });
+    const renamed = await idp(`/Users/${user.id}`, { method: "PATCH", body: ENTRA.renameUser });
+    expect(renamed.json().userName).toBe(ENTRA.renameUser.Operations[0]!.value);
+    expect((await idp(`/Users/${user.id}`, { method: "PATCH", body: ENTRA.disableUser })).json().active).toBe(false);
+    expect((await idp(`/Users/${user.id}`, { method: "PATCH", body: ENTRA.reactivateUser })).json().active).toBe(true);
+
+    const groupName = "sec-triage";
+    expect((await idp(`/Groups?excludedAttributes=members&${filter(`displayName eq "${groupName}"`)}`)).json().totalResults).toBe(0);
+    const group = await idp("/Groups", { method: "POST", body: { schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"], externalId: "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159", displayName: groupName, members: [] } });
+    expect(group.status).toBe(201);
+    const groupId = group.json().id as string;
+    const withoutMembers = await idp(`/Groups/${groupId}?excludedAttributes=members`);
+    expect(withoutMembers.status).toBe(200);
+    expect(withoutMembers.json().members).toBeUndefined();
+
+    const member = (body: typeof ENTRA.addMember) => ({ ...body, Operations: body.Operations.map(op => ({ ...op, value: [{ $ref: null, value: user.id }] })) });
+    const added = await idp(`/Groups/${groupId}`, { method: "PATCH", body: member(ENTRA.addMember) });
+    expect([200, 204]).toContain(added.status);
+    expect((await idp(`/Groups/${groupId}`)).json().members).toEqual([expect.objectContaining({ value: user.id })]);
+    // A member filter on the group is how Entra checks membership.
+    expect((await idp(`/Groups?${filter(`id eq "${groupId}" and members eq "${user.id}"`)}&excludedAttributes=members`)).json().totalResults).toBe(1);
+    expect(((await server.owner("/api/team/users")).json().users as Array<{ userId: string; role: string }>).find(row => row.userId === user.id)?.role).toBe("triager");
+    const removed = await idp(`/Groups/${groupId}`, { method: "PATCH", body: member(ENTRA.removeMember) });
+    expect([200, 204]).toContain(removed.status);
+    expect((await idp(`/Groups/${groupId}`)).json().members ?? []).toEqual([]);
+    const regrouped = await idp(`/Groups/${groupId}`, { method: "PATCH", body: ENTRA.renameGroup });
+    expect([200, 204]).toContain(regrouped.status);
+    expect((await idp(`/Groups/${groupId}`)).json().displayName).toBe("updatedDisplayName");
+
+    expect((await idp(`/Users/${user.id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await idp(`/Users/${user.id}`)).status).toBe(404);
+    expect((await idp(`/Groups/${groupId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await idp(`/Groups/${groupId}`)).status).toBe(404);
   });
 });
 
