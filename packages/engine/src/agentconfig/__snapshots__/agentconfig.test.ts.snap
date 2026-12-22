@@ -678,6 +678,36 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "text": "Settings that send model API traffic to another host",
               },
             },
+            {
+              "defaultConfiguration": {
+                "level": "warning",
+              },
+              "fullDescription": {
+                "text": "A task in a workspace .vscode/tasks.json with runOptions.runOn set to folderOpen runs its command when the folder is opened, and starts the tasks named in its dependsOn with it. One set to worktreeCreated runs when a worktree is created from VS Code, for example for an agent session. VS Code runs folderOpen tasks only in a trusted workspace, and only once automatic tasks are allowed: choosing Allow at its prompt turns task.allowAutomaticTasks on for every trusted workspace. Oasis Security showed that Cursor ships with Workspace Trust turned off, so in its default configuration a folderOpen task runs as soon as the repository is opened. Such tasks are listed (up to 100 a file) with the commands found in them and their dependencies, for every platform; the scanner errs toward listing a command. A command that looks like it uses the network, or pipes a download into a shell, makes the finding high.",
+              },
+              "help": {
+                "text": "Read each command. Remove runOn from tasks you did not add. Check every task an automatic task depends on: those start with it even when their own runOn is default. Open repositories you do not trust in Restricted Mode, and turn on Workspace Trust in Cursor. Sources: https://code.visualstudio.com/docs/debugtest/tasks https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/tasks/common/jsonSchema_v2.ts https://www.oasis.security/blog/cursor-security-flaw",
+              },
+              "helpUri": "https://code.visualstudio.com/docs/debugtest/tasks",
+              "id": "agent-config/auto-run-task",
+              "name": "EditorTaskThatRunsOnItsOwn",
+              "properties": {
+                "heuristic": false,
+                "references": [
+                  "https://code.visualstudio.com/docs/debugtest/tasks",
+                  "https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/tasks/common/jsonSchema_v2.ts",
+                  "https://www.oasis.security/blog/cursor-security-flaw",
+                ],
+                "tags": [
+                  "security",
+                  "agent-config",
+                  "external/cwe/cwe-78",
+                ],
+              },
+              "shortDescription": {
+                "text": "Editor task that runs on its own",
+              },
+            },
           ],
           "version": "0.0.0-test",
         },
