@@ -8,6 +8,7 @@ import { scanInjection } from "./injection.js";
 import { extractMcpServers, scanMcp } from "./mcp.js";
 import type { AgentConfigFinding } from "./rules.js";
 import { scanAllowedTools, scanSettings } from "./settings.js";
+import { scanTasks, TASKS_FILE } from "./tasks.js";
 import { parseSimpleToml } from "./toml.js";
 import { scanHiddenUnicode } from "./unicode.js";
 import { finding, parseJsonc } from "./util.js";
@@ -33,7 +34,7 @@ const AGENT_FILES: RegExp[] = [
   // .roo/rules*/, .roomodes, the fallback .roorules and .roorules-{mode} files and a root AGENT.md; Kiro reads .kiro/;
   // Amazon Q reads .amazonq/ (each the project location its own documentation gives).
   /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.devin\/rules\/.+/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.roorules(?:-[^/]+)?$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
-  /(?:^|\/)\.vscode\/(?:mcp|settings)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
+  /(?:^|\/)\.vscode\/(?:mcp|settings|tasks)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));
 
@@ -85,7 +86,7 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings.push(...scanTasks(rel, text, parsed)); findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) findings.push(...scanAllowedTools(rel, text));
   return { findings: findings.slice(0, 500), invalidJson };
 }
