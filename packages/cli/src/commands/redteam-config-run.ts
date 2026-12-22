@@ -45,7 +45,7 @@ import { recordCalls, runMultiTurn } from "./redteam-conversation.js";
 import { describeBestOfN, runBestOfNTask } from "./redteam-best-of-n.js";
 import { tracePullerFor } from "./redteam-tracing.js";
 import { sendRunWebhooks } from "./redteam-webhooks.js";
-import { resolveHubTarget, uploadRedteamResults, type HubTarget } from "./redteam-hub-upload.js";
+import { confirmHubWorkspace, resolveHubTarget, uploadRedteamResults, type HubTarget } from "./redteam-hub-upload.js";
 import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { JsonlStream, planOutputs, tableOptions, writeOutputs, type OutputFormat, type OutputPlan, type QuietOptions } from "./run-outputs.js";
@@ -176,6 +176,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     if (labels.description !== undefined || labels.tags) throw new UsageError("--retry-errors keeps the labels of the run it updates; change them with `0 redteam history label`.");
   }
   otlpOptions(options);
+  // --hub-workspace: confirm the destination before anything is sent to a target or paid for.
+  if (hub?.workspaceId && !await confirmHubWorkspace(hub, { fetch: extras.fetch, err: deps.err })) return 2;
   // One hook runner and one stream for the whole command, so `contexts:` (several runs, one result file) calls each hook as one run would.
   const hookScripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: hasHooks(hooks), parentEnv: deps.env });
   const hookRunner = new HookRunner(hookScripts, hooks, deps.err);

@@ -423,6 +423,60 @@ describe("a rate limit slows every batch, not only the one that hit it", () => {
     expect(log.some(line => /rate limit was hit; no batch starts for 2s/.test(line))).toBe(true);
   });
 
+  it("halves the batches in flight on a rate limit, once for a burst, and adds them back one at a time after calm batches", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    let inflight = 0;
+    const peaks: number[] = [];
+    const attempts = new Map<number, number>();
+    const result = await runBatches({
+      batches: batches(40), ledger: port, scanId: "s", budgetUsd: 100, batchCeilingUsd: 1, deadline: Infinity, concurrency: 8, retries: 2, now: () => 0, random: () => 0, sleep: async () => {}, log: text => log.push(text), heartbeatMs: 0,
+      run: async batch => {
+        inflight++;
+        peaks.push(inflight);
+        const n = (attempts.get(batch.index) ?? 0) + 1;
+        attempts.set(batch.index, n);
+        await new Promise(resolve => setTimeout(resolve, 2));
+        inflight--;
+        // The eight batches that start together are all turned away once; their retries go through.
+        return batch.index < 8 && n === 1 ? limited() : ok(0.01);
+      },
+    });
+    // Eight 429s from one burst cut the limit once (8 to 4), not eight times down to 1.
+    expect(result.concurrency).toEqual({ configured: 8, lowest: 4 });
+    expect(log.filter(line => /rate limit was hit; running \d+ batch/.test(line))).toEqual([expect.stringMatching(/running 4 batches at a time until it eases/)]);
+    expect(log.some(line => /look calm again.*running 8 batches at a time again/.test(line))).toBe(true);
+    expect(result.outcomes.every(item => item.outcome.reviewed)).toBe(true);
+    // After the cut, no more than 4 ran together until calm batches added slots back.
+    const firstRetry = peaks.findIndex((_, index) => index >= 8);
+    expect(peaks[firstRetry]).toBeLessThanOrEqual(4);
+  });
+
+  it("keeps halving while every round is rate limited, down to one batch at a time", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    const result = await runBatches({
+      batches: batches(12), ledger: port, scanId: "s", budgetUsd: 100, batchCeilingUsd: 1, deadline: Infinity, concurrency: 8, retries: 1, now: () => 0, random: () => 0, sleep: async () => {}, log: text => log.push(text), heartbeatMs: 0,
+      run: async () => { await new Promise(resolve => setTimeout(resolve, 1)); return limited(); },
+    });
+    expect(result.concurrency.lowest).toBe(1);
+    expect(log.some(line => /running 2 batches at a time until it eases/.test(line))).toBe(true);
+    expect(log.some(line => /running 1 batch at a time until it eases/.test(line))).toBe(true);
+    expect(log.some(line => /look calm again/.test(line))).toBe(false);
+  });
+
+  it("does not count a batch whose retry got past a rate limit as a calm one", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    let first = true;
+    const result = await runBatches({
+      batches: batches(1), ledger: port, scanId: "s", budgetUsd: 100, deadline: Infinity, concurrency: 1, retries: 1, now: () => 0, random: () => 0, sleep: async () => {}, log: text => log.push(text), heartbeatMs: 0,
+      run: async () => { if (first) { first = false; return limited(); } return ok(0.01); },
+    });
+    expect(result.concurrency).toEqual({ configured: 1, lowest: 1 });
+    expect(result.outcomes[0]!.outcome.reviewed).toBe(true);
+  });
+
   it("does not pause for other transient failures", async () => {
     const { port } = ledger();
     const sleeps: number[] = [];
@@ -513,7 +567,7 @@ describe("adaptive concurrency", () => {
     });
     expect(RESTORE_AFTER_SUCCESSES).toBe(2);
     expect(result.concurrency.lowest).toBe(2);
-    expect(log.some(line => /network looks calm again.*running 3 batches at a time again/.test(line))).toBe(true);
+    expect(log.some(line => /look calm again.*running 3 batches at a time again/.test(line))).toBe(true);
   });
 
   it("restores after a calm period even when failed batches keep the streak from building", async () => {
@@ -527,7 +581,7 @@ describe("adaptive concurrency", () => {
       run: async () => { clock += 70_000; return plan[at++] === "fail" ? dropped() : ok(0.01); },
     });
     // Alternating results never make a streak of two, but 120 s pass between the last failure and a reviewed batch.
-    expect(log.some(line => /network looks calm again/.test(line))).toBe(true);
+    expect(log.some(line => /look calm again/.test(line))).toBe(true);
   });
 
   it("labels batches with the scan's own number and total, in every run", async () => {

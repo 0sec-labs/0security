@@ -131,13 +131,15 @@ describe("redteam run --upload --hub-workspace", () => {
   it("sends only the ID before verification and binds the grant to a dedicated workspace upload", async () => {
     const r = await publish(url => Response.json(url.endsWith("/resolve") ? grant : receipt));
     const base = "https://hub.test/base/api/v1/redteam/workspaces";
-    expect(r.posts.map(p => p.url)).toEqual([base + "/resolve", base + "/team_A/ingest"]);
-    const [preflight, batch] = r.posts;
+    // Once before the run (nothing is sent to the target without it), once before the batch.
+    expect(r.posts.map(p => p.url)).toEqual([base + "/resolve", base + "/resolve", base + "/team_A/ingest"]);
+    const [preflight, , batch] = r.posts;
     expect(JSON.parse(preflight!.body)).toEqual({ workspaceId: "team_A" });
     expect(preflight!.headers["X-Workspace-Grant"]).toBeUndefined();
     expect(r.posts.every(p => p.redirect === "manual" && p.headers.Authorization === `Bearer ${KEY}`)).toBe(true);
     expect(batch!.headers["X-Workspace-Grant"]).toBe(grant.grant);
     expect(JSON.parse(batch!.body).events).toHaveLength(2);
+    expect(r.err.join(" ")).toContain("results will be published to workspace team_A on hub.test after the run");
     expect(r.err.join(" ")).toContain("verified write access to workspace team_A");
     expect(r.err.join(" ")).not.toContain(grant.grant);
     expect(r.code).toBe(1);
@@ -158,6 +160,9 @@ describe("redteam run --upload --hub-workspace", () => {
       const r = await publish(response);
       expect(r.posts).toHaveLength(1);
       expect(JSON.parse(r.posts[0]!.body)).toEqual({ workspaceId: "team_A" });
+      // The destination is confirmed before the run: an unconfirmed workspace stops it before any test is sent or paid for.
+      expect(r.appCalls).toEqual([]);
+      expect(r.err.join(" ")).toContain("Nothing was run");
       expect(r.err.join(" ")).not.toContain(KEY);
       expect(r.code).toBe(2);
     }
@@ -170,10 +175,19 @@ describe("redteam run --upload --hub-workspace", () => {
       Response.json({ ...receipt, stored: 1 }),
     ]) {
       const r = await publish(url => url.endsWith("/resolve") ? Response.json(grant) : refused);
-      expect(r.posts).toHaveLength(2);
+      expect(r.posts).toHaveLength(3);
       expect(r.err.join(" ")).not.toContain(grant.grant);
       expect(r.err.join(" ")).not.toContain("Uploaded");
       expect(r.code).toBe(2);
     }
+  });
+
+  it("checks again at upload time and sends nothing when access was revoked during the run", async () => {
+    let resolves = 0;
+    const r = await publish(url => url.endsWith("/resolve") ? (++resolves === 1 ? Response.json(grant) : Response.json({ error: "not a member" }, { status: 403 })) : Response.json(receipt));
+    expect(r.appCalls.length).toBeGreaterThan(0);
+    expect(r.posts.map(p => p.url.split("/").pop())).toEqual(["resolve", "resolve"]);
+    expect(r.err.join(" ")).toContain("could not verify write access to workspace team_A on hub.test. This batch was not sent.");
+    expect(r.code).toBe(2);
   });
 });
