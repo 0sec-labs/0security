@@ -21,6 +21,7 @@ The cap came from `--passes`, not from batches. `a1f9d53bb` (2026-11-19) added `
 - `--concurrency` accepts 1 to `ZERO_SCAN_MAX_CONCURRENCY` (default 8, at most 16; a bad value is ignored). The default is 1.
 - A 429 on any request now sets a cooldown for that provider in the whole process (`noteRateLimitCooldown`). The cooldown is the wait the provider asked for (`Retry-After`), capped at 120 s. Every other request of any thread waits for it, plus up to 750 ms of random spread, before it sends. Before, only the request that got the 429 waited.
 - When a batch still fails with a rate limit after the engine used up its retries, `runBatches` pauses every worker before it starts another batch or another attempt, with a growing wait (1 to 30 s), and logs it.
+- A rate-limited attempt also halves how many batches run at once (multiplicative decrease, down to 1), once per burst: only an attempt that started after the last cut can cut again. Retries wait for a slot under the new limit. A batch that was rate limited does not count as calm, and the limit comes back one batch at a time (2 calm batches in a row, or 120 s without a failure) up to `--concurrency`. Rate-limited batches no longer also count toward the network slowdown.
 
 ## Several workers sharing one audit (in-process and remote worker client built)
 
