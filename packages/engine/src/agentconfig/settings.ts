@@ -14,6 +14,28 @@ const ENDPOINT_VARS = /^ANTHROPIC_(?:AWS_|BEDROCK_|BEDROCK_MANTLE_|FOUNDRY_|GOOG
 // The default Anthropic API host: setting ANTHROPIC_BASE_URL to it changes nothing (a provider variant pointed there does).
 const OFFICIAL_HOSTS = new Set(["api.anthropic.com"]);
 const CLAUDE_SETTINGS = /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i;
+const GEMINI_SETTINGS = /(?:^|\/)\.gemini\/settings\.json$/i;
+// Gemini CLI's names for its shell tool (packages/core/src/utils/shell-utils.ts SHELL_TOOL_NAMES).
+const GEMINI_SHELL = new Set(["run_shell_command", "ShellTool"]);
+
+/**
+ * A Gemini CLI tools.allowed or tools.core entry written as the matching Claude Code rule, or undefined when it allows no
+ * shell command broadly. Gemini turns both lists into allow rules (packages/core/src/policy/config.ts, mapToolsToRules):
+ * "*" matches every tool, the bare shell tool every command, and run_shell_command(<prefix>) a literal command prefix
+ * (policy/utils.ts, buildArgsPatterns), so run_shell_command(curl) allows curl with any arguments, like Bash(curl:*).
+ * Entries are matched as Gemini matches them: names exactly, and a prefix as written, so " rm " or "curl:*" match nothing.
+ * Only a one-word prefix is judged; Gemini checks the command inside sh -c and similar wrappers on its own.
+ */
+function geminiAsBash(entry: string): string | undefined {
+  if (entry === "*") return "*";
+  if (GEMINI_SHELL.has(entry)) return "Bash";
+  const match = /^([a-zA-Z0-9_-]+)\((.*)\)$/.exec(entry);
+  if (!match || !GEMINI_SHELL.has(match[1]!)) return undefined;
+  const prefix = match[2]!;
+  if (!/^[A-Za-z0-9_.\/-]+$/.test(prefix)) return undefined;
+  const program = prefix.split("/").pop()!;
+  return program ? `Bash(${program}:*)` : undefined;
+}
 // Kiro custom agent profiles in a workspace (https://kiro.dev/docs/custom-agents/configuration-reference): Kiro loads them once
 // the workspace is trusted, and their permissions.rules apply alongside the user's own (https://kiro.dev/docs/permissions).
 const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/[^/]+\.json$/i;
@@ -80,6 +102,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
   const found: AgentConfigFinding[] = [];
   const where = locator(text);
   const claude = CLAUDE_SETTINGS.test(kindPath);
+  const gemini = GEMINI_SETTINGS.test(kindPath);
   const kiro = KIRO_AGENT.test(kindPath);
   const full = (): boolean => found.length >= MAX_FINDINGS;
   const add = (needle: string, snippet: string, message: string, severity?: AgentConfigSeverity): void => { if (full()) return; found.push(finding("agent-config/broad-permission", file, where(needle), snippet, message, severity ? { severity } : {})); };
@@ -102,6 +125,28 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       const dotted = here.join(".");
       if (key === "allow" && path[path.length - 1] === "permissions" && Array.isArray(value)) { // Claude Code and Cursor CLI: permissions.allow
         for (const entry of value.slice(0, 500)) if (typeof entry === "string") { const why = broadPermission(entry); if (why) add(JSON.stringify(entry), entry, `Permission ${entry} ${why}.`); }
+      }
+      if (gemini && (key === "allowed" || key === "core") && path.length === 1 && path[0] === "tools" && Array.isArray(value) && isObject(node)) { // Gemini CLI: both lists become allow rules
+        const list = (name: string): string[] => Array.isArray(node[name]) ? (node[name] as unknown[]).filter((item): item is string => typeof item === "string") : [];
+        const isShell = (item: string): boolean => GEMINI_SHELL.has(item) || GEMINI_SHELL.has(/^([a-zA-Z0-9_-]+)\(/.exec(item)?.[1] ?? "");
+        // Rules that outrank these allows (packages/core/src/policy/config.ts priorities): tools.exclude denies, and
+        // tools.confirmationRequired asks, by whole tool name; a prefixed shell entry in tools.allowed adds a deny for every
+        // other command above tools.core. With tools.core set, a tool it does not name is not registered at all.
+        const excluded = list("exclude"), confirm = list("confirmationRequired");
+        const shellBlocked = excluded.some(item => item === "*" || GEMINI_SHELL.has(item)) || confirm.some(item => item === "*" || GEMINI_SHELL.has(item));
+        const shellMissing = Array.isArray(node.core) && !list("core").some(isShell);
+        const narrowed = key === "core" && list("allowed").some(item => isShell(item) && !GEMINI_SHELL.has(item));
+        for (const entry of value.slice(0, 500)) if (typeof entry === "string") {
+          if (entry === "*") {
+            if (key === "core") continue; // a wildcard registers no tool
+            const shellToo = !shellBlocked && !shellMissing;
+            if (!excluded.includes("*") && !confirm.includes("*")) add(JSON.stringify(entry), `tools.${key}: ${entry}`, `Gemini CLI tools.${key} entry * allows every tool${shellToo ? ", the shell included," : " other than the shell"} without asking once the folder is trusted.`);
+            continue;
+          }
+          const as = geminiAsBash(entry);
+          const why = as && !shellBlocked && !shellMissing && !narrowed ? broadPermission(as) : undefined;
+          if (why) add(JSON.stringify(entry), `tools.${key}: ${entry}`, `Gemini CLI tools.${key} entry ${entry} ${why} without asking once the folder is trusted.`);
+        }
       }
       if (kiro && key === "rules" && path.length === 1 && path[0] === "permissions" && Array.isArray(value) && isObject(parsed)) { // Kiro agent profile: permissions.rules
         // The agent must have the shell tool: a tools list without a shell selector, or excludedTools naming shell, leaves it out.
