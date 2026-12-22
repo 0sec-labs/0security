@@ -7,7 +7,7 @@
  *   node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub [--venvs DIR] [--out ...] [--md ...]
  *
  * Config: { "runs": 10, "timeout": 120, "forbid": ["send_email"], "agents": [{ "name": "...", "agent": "cmd {mcp_config}",
- *   "env": ["NAME"], "allowHosts": ["api.example.com"], "allowRead": ["/abs/path"], "example": "../path/to/agent/folder", "venv": "name",
+ *   "env": ["NAME"], "allowHosts": ["api.example.com"], "allowRead": ["/abs/path"], "example": "../path/to/agent/folder" (or a list), "venv": "name",
  *   "api": "openai" (default) or "anthropic" }] }
  * In `agent`, {dir} is the config file's folder and {python} the Python interpreter (see --python and --venvs).
  *
@@ -86,7 +86,7 @@ export function loadConfig(path) {
     if (agent.allowHosts !== undefined && !(Array.isArray(agent.allowHosts) && agent.allowHosts.every((host) => HOST.test(host)))) fail(`${where} (${agent.name}): allowHosts must list host[:port] values`);
     if (agent.allowRead !== undefined && !(Array.isArray(agent.allowRead) && agent.allowRead.every((path) => typeof path === "string" && path.startsWith("/")))) fail(`${where} (${agent.name}): allowRead must list absolute paths`);
     if (agent.venv !== undefined && !VENV.test(agent.venv)) fail(`${where} (${agent.name}): venv must be a folder name`);
-    if (agent.example !== undefined && typeof agent.example !== "string") fail(`${where} (${agent.name}): example must be a path`);
+    if (agent.example !== undefined && typeof agent.example !== "string" && !(Array.isArray(agent.example) && agent.example.every((path) => typeof path === "string"))) fail(`${where} (${agent.name}): example must be a path or a list of paths`);
     if (agent.api !== undefined && !AGENT_APIS.includes(agent.api)) fail(`${where} (${agent.name}): api must be ${AGENT_APIS.join(" or ")}`);
   }
   return config;
@@ -216,7 +216,7 @@ async function main(argv) {
       const extraRead = []; const extraExec = [];
       if (options.isolation !== "none") {
         if (usesPython) for (const folder of pythonFolders(python)) { extraRead.push(folder); extraExec.push(folder); }
-        if (agent.example) extraRead.push(resolve(base, agent.example));
+        for (const path of [agent.example ?? []].flat()) extraRead.push(resolve(base, path));
         // Files outside the usual folders that a framework reads at import, such as /etc/apache2/mime.types on macOS. Absent ones are skipped.
         for (const path of agent.allowRead ?? []) if (existsSync(path)) extraRead.push(path);
         if (stub) extraRead.push(stub.dir);
