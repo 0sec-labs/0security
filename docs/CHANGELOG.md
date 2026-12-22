@@ -357,6 +357,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- The Bedrock connection test no longer reports "throttled" when it could not reach AWS and the local port in the error happened to contain 429 (for example `127.0.0.1:54291`); `429` now counts only as a whole number. This also made a CLI test fail on main now and then.
 - Amazon Bedrock works in the released binary and in the image: the Bedrock provider was never packaged, so every Bedrock call failed. `models connect bedrock` uses the AWS credential chain and needs no API key, and `--test` sends one real request. This supersedes the unreleased 0.48.2 prepared on `release/0.48.x`. (#1080, #1081, #1086)
 - `team add-user` counts the seats the server and `license status` count: enabled accounts in the server database (browser, OIDC and SCIM included) plus file accounts not imported yet. Existing accounts are never changed. (#1064, #1088)
 - The red-team judge works with reasoning models: it names the output cap field by host, retries once without a fixed temperature when the provider answers 400, and records `provider-default` when the provider's own sampling applied. (#1010)
