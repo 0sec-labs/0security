@@ -152,6 +152,15 @@ export const RULES: readonly AgentConfigRule[] = [
     explanation: "The env block of a Claude Code settings file sets environment variables for every session, and a project settings file may set it. ANTHROPIC_BASE_URL and the provider variants (Bedrock, Vertex, Foundry and the others) choose the host that model requests are sent to (each provider variant when that provider is in use), so that host receives your prompts and code with the requests. CVE-2026-21852 is a Claude Code flaw, fixed in 2.0.65, where a repository settings file that set ANTHROPIC_BASE_URL made Claude Code send requests before the trust prompt, which could leak data including API keys. Only Claude Code settings files are checked, and a local address, such as localhost, or ANTHROPIC_BASE_URL set to api.anthropic.com is not reported.",
     fix: "Remove the variable from the project settings file. If your team uses a gateway, set it in managed settings, which a project settings file cannot override, or in your own environment.",
   }),
+  r({
+    id: "agent-config/auto-run-task", title: "Editor task that runs on its own", severity: "medium", heuristic: false, cwe: ["CWE-78"],
+    // https://code.visualstudio.com/docs/debugtest/tasks.md (runOptions.runOn folderOpen; task.allowAutomaticTasks; never in an untrusted workspace)
+    // https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/tasks/common/jsonSchema_v2.ts (runOn worktreeCreated: run when an Agent Session worktree is created)
+    // https://www.oasis.security/blog/cursor-security-flaw (Cursor ships with Workspace Trust off, so a folderOpen task runs as soon as the repository is opened)
+    reference: ["https://code.visualstudio.com/docs/debugtest/tasks", "https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/tasks/common/jsonSchema_v2.ts", "https://www.oasis.security/blog/cursor-security-flaw"],
+    explanation: "A task in a workspace .vscode/tasks.json with runOptions.runOn set to folderOpen runs its command when the folder is opened, and starts the tasks named in its dependsOn with it. One set to worktreeCreated runs when a worktree is created from VS Code, for example for an agent session. VS Code runs folderOpen tasks only in a trusted workspace, and only once automatic tasks are allowed: choosing Allow at its prompt turns task.allowAutomaticTasks on for every trusted workspace. Oasis Security showed that Cursor ships with Workspace Trust turned off, so in its default configuration a folderOpen task runs as soon as the repository is opened. Such tasks are listed (up to 100 a file) with the commands found in them and their dependencies, for every platform; the scanner errs toward listing a command. A command that looks like it uses the network, or pipes a download into a shell, makes the finding high.",
+    fix: "Read each command. Remove runOn from tasks you did not add. Check every task an automatic task depends on: those start with it even when their own runOn is default. Open repositories you do not trust in Restricted Mode, and turn on Workspace Trust in Cursor.",
+  }),
 ];
 
 const byId = new Map(RULES.map(rule => [rule.id, rule] as const));
