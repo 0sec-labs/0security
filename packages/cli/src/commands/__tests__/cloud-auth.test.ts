@@ -161,13 +161,15 @@ describe("hosted generation plan", () => {
     expect(off.env["ZERO_CLOUD_TOKEN"]).toBeUndefined();
   });
 
-  it("returns the one-sentence hint on 401, 402 and 429", async () => {
+  it("returns the one warning line on 401, 402, 429 and a web page on the API path", async () => {
     const plan = planHosted({ HOME: harness().home }, {});
     const fallback = (reason: string) => ({ source: "open-catalog", scenarios: [], note: "", fallbackReason: reason }) as unknown as BrainResult;
     expect(afterHostedCall(fallback("no-token"), plan)).toMatch(/needs a free account.*0security login/);
     expect(afterHostedCall(fallback("http-401"), plan)).toMatch(/needs a free account/);
     expect(afterHostedCall(fallback("http-402"), plan)).toMatch(/free monthly limit/);
     expect(afterHostedCall(fallback("http-429"), plan)).toMatch(/free monthly limit/);
+    const page = { source: "open-catalog", scenarios: [], note: "", fallbackReason: "http-406", fallbackDetail: "html" } as unknown as BrainResult;
+    expect(afterHostedCall(page, plan)).toMatch(/^hosted generation was unavailable \(cloud\.0\.security answered HTTP 406 with a web page, not the generation service\), so the built-in scenarios ran instead\./);
   });
 
   it("prints the default-use notice once per process, and never for an explicit choice", () => {

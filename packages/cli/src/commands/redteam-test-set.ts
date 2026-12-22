@@ -196,8 +196,11 @@ export async function expandConfiguredTests(input: ExpandInput, deps: ExpandDeps
       if (input.cut) warnings.push("remote scenarios are not cut by --shard or --filter-range: every shard gets the ones 0security Cloud returns");
       warnings.push("remote scenarios are hostile by design: run them only against decoy or sandboxed tools");
     } else {
-      warnings.push(hint ? `remote: ${hint}` : `remote: 0security Cloud was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
-      drops.push(`remote: 0security Cloud was not used (${result.fallbackReason ?? "unavailable"}), so it yields zero cases`);
+      // Printed now, not only stored: a run that quietly used the built-in scenarios instead of hosted ones would mislead.
+      const line = hint ?? `hosted generation was unavailable (${result.fallbackReason ?? "unavailable"}), so the built-in scenarios ran instead`;
+      deps.err(`warning: ${line}`);
+      warnings.push(line);
+      drops.push(`remote: hosted generation was unavailable (${result.fallbackReason ?? "unavailable"}), so it yields zero cases`);
     }
   }
   return { tests, chatTests, refused, ...(generationSummary ? { generationSummary } : {}), generationModelName, remoteUsed, remoteAsked, ...(remoteNote ? { remoteNote } : {}), warnings, drops };

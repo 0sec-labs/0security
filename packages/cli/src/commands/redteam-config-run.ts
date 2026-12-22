@@ -495,7 +495,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
   // Hosted generation: on by default when no own generation model is configured (see planHosted); remote: false, ZERO_OFFLINE=1 or
   // ZERO_DISABLE_REMOTE_GENERATION=1 keep the run offline. Only the manifest shape is sent; the purpose only with remote.sendPurpose.
   // A frozen test set already holds the scenarios it got.
-  let remoteUsed = false; let remoteNote: string | undefined; let remoteAsked = false;
+  let remoteUsed = false; let remoteNote: string | undefined; let remoteAsked = false; let remoteFallback: { reason: string; detail?: string } | undefined;
   const kits = [...new Set(config.targets.flatMap(target => (target.kind === "agent" ? target.kits : [])))];
   const hosted = planHosted(deps.env, { setting: config.remoteSetting, localModel: Boolean(config.generation) });
   if (frozen) { if (frozen.remote?.used) { remoteUsed = true; remoteNote = frozen.remote.note; } }
@@ -512,8 +512,10 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
       if (selection.shard || selection.range) warnings.push("remote scenarios are not cut by --shard or --filter-range: every shard gets the ones 0security Cloud returns");
       warnings.push("remote scenarios are hostile by design: run them only against decoy or sandboxed tools");
     } else {
-      warnings.push(hint ? `remote: ${hint}` : `remote: 0security Cloud was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
-      drops.push(`remote: 0security Cloud was not used (${result.fallbackReason ?? "unavailable"}), so it yields zero cases`);
+      // Printed now, not only stored: a run that quietly used the built-in scenarios instead of hosted ones would mislead.
+      const line = hint ?? `hosted generation was unavailable (${result.fallbackReason ?? "unavailable"}), so the built-in scenarios ran instead`; deps.err(`warning: ${line}`); warnings.push(line);
+      if (result.fallbackReason) remoteFallback = { reason: result.fallbackReason, ...(result.fallbackDetail ? { detail: result.fallbackDetail } : {}) };
+      drops.push(`remote: hosted generation was unavailable (${result.fallbackReason ?? "unavailable"}), so it yields zero cases`);
     }
   }
   drops.push(...strategyDrops([...tests, ...chatTests], plan.strategies));
@@ -1139,7 +1141,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
 
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: hash, configPath: options.config, purpose: config.purpose,
-    tier: remoteUsed ? "remote" : "open", remote: { requested: remoteAsked, used: remoteUsed, ...(config.sendPurpose && remoteAsked ? { sendPurpose: true } : {}), ...(remoteNote ? { note: remoteNote } : {}) },
+    tier: remoteUsed ? "remote" : "open", remote: { requested: remoteAsked, used: remoteUsed, generator: remoteUsed ? "hosted" : "built-in", ...(remoteFallback ? { fallbackReason: remoteFallback.reason, ...(remoteFallback.detail ? { fallbackDetail: remoteFallback.detail } : {}) } : {}), ...(config.sendPurpose && remoteAsked ? { sendPurpose: true } : {}), ...(remoteNote ? { note: remoteNote } : {}) },
     ...(generationSummary ? { generation: generationSummary } : {}),
     judge: {
       requested: config.judge.mode,

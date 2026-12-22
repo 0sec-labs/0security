@@ -1,10 +1,10 @@
 /**
  * Hosted generation for the red-team commands: whether 0security Cloud is used (on by default when no own generation model is
  * configured, see decideHosted in the engine), which bearer it gets (ZERO_CLOUD_TOKEN, else a license, else the free account from
- * `0security login`) and what is printed: a one-time notice when it is used by default, one sentence when it could not supply
- * scenarios, and a one-time note when only the old ZERO_BRAIN_* names are set. A failure never stops a run; the open catalog runs instead.
+ * `0security login`) and what is printed: a one-time notice when it is used by default, one warning line whenever it was asked and could
+ * not supply scenarios (also when it was asked for explicitly), and a one-time note when only the old ZERO_BRAIN_* names are set. A failure never stops a run; the open catalog runs instead.
  */
-import { CLOUD_TOKEN_ENV, CLOUD_URL_ENV, cloudTokenFrom, decideHosted, deprecatedCloudEnv, hostedDefaultNotice, hostedFailureHint, type BrainResult, type HostedDecision, type RemoteSetting } from "@0/engine";
+import { CLOUD_TOKEN_ENV, CLOUD_URL_ENV, cloudTokenFrom, decideHosted, deprecatedCloudEnv, hostedDefaultNotice, hostedFallbackWarning, type BrainResult, type HostedGenerator, type HostedDecision, type RemoteSetting } from "@0/engine";
 import { brainLicenseToken } from "../enterprise-bridge.js";
 import { loadCloudAccount, recordCloudUsage } from "../state/cloud-account.js";
 
@@ -49,9 +49,12 @@ export function noticeOnce(decision: HostedDecision, err: (text: string) => void
   err(hostedDefaultNotice(decision.url));
 }
 
-/** After a hosted call: records the usage the service reported and returns the sentence to print, if any. */
+/** After a hosted call: records the usage the service reported and returns the warning line (without the `warning: ` prefix) to print, if any. */
 export function afterHostedCall(result: BrainResult, plan: HostedPlan, now: Date = new Date()): string | undefined {
   if (result.usage && plan.usesAccount) recordCloudUsage(result.usage, now, homeOf(plan.env));
   if (!plan.decision.use || result.source === "remote") return undefined;
-  return hostedFailureHint(result.fallbackReason, plan.decision.byDefault);
+  return hostedFallbackWarning({ reason: result.fallbackReason ?? "error", ...(result.fallbackDetail ? { detail: result.fallbackDetail } : {}), url: plan.decision.url });
 }
+
+/** Which generator supplied the scenarios, for the JSON output. */
+export const generatorOf = (result: Pick<BrainResult, "source">): HostedGenerator => (result.source === "remote" ? "hosted" : "built-in");

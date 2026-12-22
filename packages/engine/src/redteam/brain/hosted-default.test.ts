@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requestScenarios, type BrainResult } from "./client.js";
-import { DEFAULT_CLOUD_URL, decideHosted, hostedDefaultNotice, hostedFailureHint, remoteDisabledByEnv } from "./hosted-default.js";
+import { DEFAULT_CLOUD_URL, decideHosted, hostedDefaultNotice, hostedFallbackWarning, remoteDisabledByEnv } from "./hosted-default.js";
 import { freeSignup, freeTierUrl, freeVerify, FreeTierError, parseUsageHeader } from "./free-tier.js";
 
 describe("decideHosted: when the hosted brain generates", () => {
@@ -47,13 +47,31 @@ describe("hosted failures become one sentence and the open catalog", () => {
     const result = await run(status);
     expect(result.source).not.toBe("remote");
     expect(result.scenarios.length).toBeGreaterThan(0);
-    expect(hostedFailureHint(result.fallbackReason, true)).toMatch(hint);
-    expect(hostedFailureHint(result.fallbackReason, true)).toContain("open catalog ran instead");
+    const line = hostedFallbackWarning({ reason: result.fallbackReason, url: DEFAULT_CLOUD_URL });
+    expect(line).toMatch(hint);
+    expect(line).toMatch(/^hosted generation was unavailable \(.*\), so the built-in scenarios ran instead\./);
   });
-  it("says nothing extra for an explicitly configured brain on other errors, and something when it was the default", () => {
-    expect(hostedFailureHint("http-500", false)).toBeUndefined();
-    expect(hostedFailureHint("http-500", true)).toMatch(/could not be used \(http-500\).*ZERO_OFFLINE=1/);
-    expect(hostedFailureHint(undefined, true)).toBeUndefined();
+  it("names a web page on the API path (a dashboard answering 406) as the cause, from fixed words only", async () => {
+    const page = "<!doctype html><title>\u001b[2Jspoof</title>";
+    const result = await requestScenarios({ v: 1, task: "scenarios", manifest, count: 2 }, { url: DEFAULT_CLOUD_URL }, { env: {}, fetch: async () => new Response(page, { status: 406, headers: { "content-type": "text/html; charset=utf-8" } }) });
+    expect(result).toMatchObject({ source: "open-catalog", fallbackReason: "http-406", fallbackDetail: "html" });
+    const line = hostedFallbackWarning({ reason: result.fallbackReason, detail: result.fallbackDetail, url: DEFAULT_CLOUD_URL })!;
+    expect(line).toBe("hosted generation was unavailable (cloud.0.security answered HTTP 406 with a web page, not the generation service), so the built-in scenarios ran instead. Set ZERO_OFFLINE=1 to skip it.");
+    expect(line).not.toContain("spoof");
+    // A 200 with a web page, and the JSON error body the dashboard actually sends for a JSON request.
+    const ok = await requestScenarios({ v: 1, task: "scenarios", manifest }, { url: DEFAULT_CLOUD_URL }, { env: {}, fetch: async () => new Response("<html><body>sign in</body></html>", { status: 200 }) });
+    expect(ok).toMatchObject({ fallbackReason: "error", fallbackDetail: "html" });
+    const json406 = await requestScenarios({ v: 1, task: "scenarios", manifest }, { url: DEFAULT_CLOUD_URL }, { env: {}, fetch: async () => new Response(JSON.stringify({ error: "Only HTML requests are supported here" }), { status: 406, headers: { "content-type": "application/json" } }) });
+    expect(json406.fallbackReason).toBe("http-406");
+    expect(hostedFallbackWarning({ reason: json406.fallbackReason, url: DEFAULT_CLOUD_URL })).toContain("cloud.0.security answered HTTP 406, so this address is not the generation service");
+  });
+  it("names a network error, and warns for an explicitly configured service too", async () => {
+    const result = await requestScenarios({ v: 1, task: "scenarios", manifest }, { url: "https://brain.example.com/v1/task" }, { env: {}, fetch: async () => { throw new TypeError("fetch failed"); } });
+    expect(result).toMatchObject({ fallbackReason: "error", fallbackDetail: "network" });
+    expect(hostedFallbackWarning({ reason: result.fallbackReason, detail: result.fallbackDetail, url: "https://brain.example.com/v1/task" })).toMatch(/\(brain\.example\.com could not be reached\).*ZERO_OFFLINE=1/);
+    expect(hostedFallbackWarning({ reason: "http-500", url: DEFAULT_CLOUD_URL })).toMatch(/cloud\.0\.security answered HTTP 500/);
+    expect(hostedFallbackWarning({ reason: undefined, url: DEFAULT_CLOUD_URL })).toBeUndefined();
+    expect(hostedFallbackWarning({ reason: "offline", url: DEFAULT_CLOUD_URL })).toBeUndefined();
   });
   it("reads the usage header the brain sends", async () => {
     expect(parseUsageHeader("12/100")).toEqual({ used: 12, limit: 100 });
