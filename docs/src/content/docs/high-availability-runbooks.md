@@ -121,11 +121,13 @@ It creates its own database and drops it at the end. Without `ZERO_TEST_POSTGRES
 
 ## Test it on a cluster
 
-`scripts/ha-kind.e2e.sh` creates a throwaway [kind](https://kind.sigs.k8s.io/) cluster with three workers, starts PostgreSQL inside it, builds the image and installs the chart with `deploy/helm/zero/ci/ha-values.yaml`. While a pod calls `/readyz` through the Service twice a second, it checks the PodDisruptionBudget, runs a rolling upgrade, drains the node of one replica (a second eviction must be refused while that replica is down) and brings the node back. It fails if a call failed. It needs kind, kubectl, helm, Docker and a license file with the feature `ha`:
+`scripts/ha-kind.e2e.sh` creates a throwaway [kind](https://kind.sigs.k8s.io/) cluster with three workers, starts PostgreSQL inside it, builds the image and installs the chart with `deploy/helm/zero/ci/ha-values.yaml`. While a pod calls `/readyz` through the Service twice a second, it checks the PodDisruptionBudget, runs a rolling upgrade, drains the node of one replica (a second eviction must be refused while that replica is down) and brings the node back. It fails if a call failed. Then it freezes the database and checks that every replica turns unready and comes back when the database does, without a restart. PostgreSQL in the test serves TLS with a self-signed certificate, so the database URL uses `sslmode=require&uselibpqcompat=true` (encrypted, not verified); use `verify-full` with a real database. It needs kind, kubectl, helm, Docker and a license file with the feature `ha`:
 
 ```bash
 ZERO_KIND_LICENSE_FILE=./license.txt bash scripts/ha-kind.e2e.sh
 ```
+
+To try it without a license, `ZERO_KIND_TEST_LICENSE=1` (after `pnpm build`) layers a build that also trusts the repository's test key over the image and signs a test license with it. That image is for the test cluster only; the published image refuses the test license.
 
 `scripts/ha-load.mjs` is a small load test: it sends requests to a few paths for a set time and prints requests per second, latency and failed answers per path. Keep the cluster with `ZERO_KIND_KEEP=1` and point it at the Service:
 
@@ -134,4 +136,10 @@ kubectl -n zero port-forward svc/zero 8080:80 &
 node scripts/ha-load.mjs --url http://127.0.0.1:8080 --connections 20 --seconds 30
 ```
 
-Neither runs in CI. A managed database failover has not been tested.
+Neither runs in CI. Last run on 2026-12-22 (kind on a laptop, three workers, PostgreSQL 16 in the cluster, test license):
+
+- Install, disruption budget, rolling upgrade and node drain: 0 failed `/readyz` calls out of 192; a second eviction was refused while one replica was down.
+- Database frozen: all three replicas answered 503 within 5 seconds and were ready again 3 seconds after it thawed, with no restart.
+- Load through a port-forward to one pod, 30 seconds per path, no failed answers: `/readyz` about 9,600 requests per second (p99 4 ms) with 20 connections and 13,500 (p99 7 ms) with 50; `/healthz` 9,000 and 11,400. These paths answer from memory, so the numbers show the HTTP layer, not database-backed requests.
+
+A managed database failover (a cloud provider's PostgreSQL switching to a standby) has not been tested.

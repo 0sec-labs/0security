@@ -1,6 +1,6 @@
 # High availability for server mode
 
-Tracking issue: #1426 (split from #476, R61). Status: preview. Phases 1 to 6 are built, with the gaps listed under each phase; phase 7 has the chart, runbooks, a local failover test, PostgreSQL tests in CI, and an opt-in cluster test and load test that have not been run on a real cluster yet. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
+Tracking issue: #1426 (split from #476, R61). Status: preview. Phases 1 to 6 are built, with the gaps listed under each phase; phase 7 has the chart, runbooks, a local failover test, PostgreSQL tests in CI, and an opt-in cluster test and load test, run on a local kind cluster on 2026-12-22. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
@@ -178,7 +178,7 @@ Each phase ships alone and keeps single-node SQLite working. Effort is one engin
 | 4 | Findings database: the drizzle repositories and the 42 direct SQLite users become async stores | Findings in Postgres | 4 to 6 weeks (shared findings record built: scans, findings, verdicts, triage and history, scan events, cases, work items and artifacts; uploads, deletes, retention and finding edits through the record; local deletes as tombstones; CLI triage and variant commands on a replica host; reports and the worker list shared. Learning reads and curation still open) |
 | 5 | Leader election, job queue with `SKIP LOCKED`, LISTEN and NOTIFY fan-out, dedupe tables | Schedulers and pollers run once; live updates cross replicas | 2 to 3 weeks (election, queue, webhook delivery dedupe, replica leases, leader-only audit push, shared webhook rate windows and fan-out built; Sentinel runs and turns on the queue wait for phase 6) |
 | 6 | Thread leases and routing, transcripts and run files in shared storage | A replica can fail mid-session and the Thread resumes | 4 to 6 weeks (Thread leases, takeover, fenced transcripts in Postgres, a filesystem blob store, forwarding, Sentinel Threads, the Thread list across replicas and Thread notices on the change feed built; scan run files and the agents inside a Thread still open) |
-| 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks (chart, runbooks, a local failure test with two-process forwarding and Thread takeover, and PostgreSQL tests in CI built; the cluster test and the load test are written and wait for a run on a real cluster) |
+| 7 | Helm chart replicas and disruption budget, runbooks (backup, restore, rolling upgrade), failure and load tests | Supported HA release | 2 to 3 weeks (chart, runbooks, a local failure test with two-process forwarding and Thread takeover, and PostgreSQL tests in CI built; the cluster test, with a database freeze, and the load test ran on a local kind cluster on 2026-12-22; a managed database failover is not tested) |
 
 Total: about 5 to 7 engineer-months. Phases 2 and 5 first give the best return: a team can then survive a replica restart without everyone signing in again.
 
@@ -355,7 +355,7 @@ Left in phase 4:
 - Failure test: `scripts/ha-failover.e2e.mjs` (`pnpm test:ha-failover`), skipped without `ZERO_TEST_POSTGRES_URL`. It runs two replicas from source with a throwaway license against a database it creates, kills the leader with SIGKILL and checks the survivor: ready, the old session cookie and a new sign-in work, the SCIM token, team account and audit event written on the killed replica are there, and it takes the scheduler role within 20 seconds. It then restarts the killed replica (it joins as a follower), refuses connections to the database (`/readyz` 503, `/healthz` 200, sign-in 500, recovery without a restart) and starts a replica on a database one schema version newer (refused, the others keep serving). Checked by hand: pointing one replica at another database makes it fail (both replicas lead).
 Fixed after phase 7: when a database the server needs cannot be reached, a request answers 503 with `Retry-After: 5` and a fixed message (`code: "service_unavailable"`), never the driver's text. `pnpm test:ha-failover` checks that sign-in and a signed-in request answer 503 without naming the database.
 
-Left in phase 7: a run of the cluster test and the load test on a real cluster (see "Cluster and load tests" below), and a managed database failover.
+Left in phase 7: a managed database failover, and the decision to drop "preview". The cluster test and the load test ran on kind (see "Cluster and load tests" below).
 
 ## Phase 6 as built: Thread leases and takeover
 
@@ -422,7 +422,9 @@ The job `ha-postgres` in `.github/workflows/main.yml` starts `postgres:16` (pinn
 
 - `scripts/ha-kind.e2e.sh` (opt-in, not in CI): a kind cluster with three workers, PostgreSQL 16 inside it, the image built from `deploy/docker/Dockerfile` and the chart installed with `ci/ha-values.yaml` (three replicas, hard anti-affinity). A prober pod calls `/readyz` through the Service twice a second throughout. It checks the PodDisruptionBudget (`maxUnavailable` 1, one disruption allowed with all replicas ready), runs a rolling upgrade, drains the node of one replica, checks that a second eviction is refused while that replica is down, uncordons the node and fails if any probe failed. It needs a real license file with the feature `ha`, because the image trusts only real keys.
 - `scripts/ha-load.mjs`: autocannon (through npx) against a few paths, printing requests per second, latency and failed answers per path. A port-forward reaches one pod; an ingress spreads the load.
-- Neither has run on a real cluster yet, so there are no load numbers.
+- The cluster test also freezes PostgreSQL from its node (SIGSTOP on every postgres process, because PID 1 ignores it from inside the container) and checks that every replica answers 503 and then recovers without a restart. The in-cluster database serves TLS with the image's self-signed certificate; the URL uses `sslmode=require&uselibpqcompat=true`, because the driver treats a bare `require` as `verify-full`.
+- `ZERO_KIND_TEST_LICENSE=1` layers a bundle built with `ZERO_E2E_TEST_LICENSE=1` over the image and signs a license with the checked-in e2e test key (`scripts/ha-kind-test-license.mjs`), so the test runs without a customer license. Release builds refuse that key.
+- Run on 2026-12-22 (kind v0.33, node image v1.37.0, three workers, on colima with 6 CPUs and 12 GiB): install, budget, rolling upgrade and node drain with 0 failed probes out of 192; database freeze: all replicas unready within 5 s, ready 3 s after the thaw, no restart. Load through a port-forward to one pod, 30 s per path, 0 failures: `/readyz` 9,634 req/s (p50 1 ms, p99 4 ms) at 20 connections and 13,466 req/s (p99 7 ms) at 50; `/healthz` 8,966 and 11,418 req/s. Both paths answer from memory; database-backed paths behind sign-in were not loaded.
 
 ## Limits
 
@@ -438,4 +440,4 @@ These are by design for now, and the user page says so:
 - Sentinel runs and queued turns on the job queue: with Thread takeover in place, a queued turn could move to whichever replica owns the standing Thread. Not built.
 - Learning store sharing: nothing in the server reads learning yet, so there is no user-visible gap; decide when a reader arrives.
 - Resuming a scan run on another replica: needs the run journal in shared storage (the blob store) and a resume path in the scan loop.
-- When to drop "preview": after the cluster test and the load test have run on a real cluster and a managed database failover has been tested.
+- When to drop "preview": the cluster and load tests have run on kind; a managed database failover is still untested.
