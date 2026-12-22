@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 /**
@@ -8,12 +9,16 @@ import { readFileSync } from "node:fs";
  *  1. Workload identity (`AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`).
  *  2. A managed identity endpoint injected by the host (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`).
  *  3. The instance metadata service of an Azure VM.
+ * With `AZURE_OPENAI_ENTRA_SOURCE=azure-cli` the token comes from the signed-in Azure CLI
+ * instead (`az account get-access-token`), for a workstation or a CI job after `az login`.
  *
  * Tokens live in memory only. Errors never include response bodies, token
  * values or the assertion file contents.
  */
 
 export const AZURE_AUTH_ENV = "AZURE_OPENAI_AUTH";
+/** Set to `azure-cli` to take the token from the signed-in Azure CLI instead of the machine identity. */
+export const AZURE_ENTRA_SOURCE_ENV = "AZURE_OPENAI_ENTRA_SOURCE";
 /** Stand-in for the API key so the rest of the runtime sees a configured provider. It is not a secret. */
 export const AZURE_ENTRA_PLACEHOLDER = "entra-id";
 
@@ -21,6 +26,8 @@ const SCOPE_RESOURCE = "https://cognitiveservices.azure.com";
 const DEFAULT_AUTHORITY = "https://login.microsoftonline.com";
 const IMDS_URL = "http://169.254.169.254/metadata/identity/oauth2/token";
 const REQUEST_TIMEOUT_MS = 5000;
+/** The Azure CLI starts Python and may refresh its own token, so it gets longer than an HTTP request. */
+const AZURE_CLI_TIMEOUT_MS = 30_000;
 /** Refresh this long before expiry. */
 const EXPIRY_SKEW_MS = 5 * 60 * 1000;
 const FALLBACK_LIFETIME_MS = 30 * 60 * 1000;
@@ -45,7 +52,7 @@ export function assertAzureEntraEndpoint(baseUrl: string): void {
   }
 }
 
-export type AzureEntraSource = "client-secret" | "workload-identity" | "managed-identity-endpoint" | "instance-metadata";
+export type AzureEntraSource = "client-secret" | "azure-cli" | "workload-identity" | "managed-identity-endpoint" | "instance-metadata";
 
 export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return env[AZURE_AUTH_ENV]?.trim().toLowerCase() === "entra";
@@ -66,6 +73,9 @@ export function configuredAzureBaseUrl(env: Readonly<NodeJS.ProcessEnv>, apiKey:
 }
 
 export function azureEntraSource(env: Readonly<NodeJS.ProcessEnv>): AzureEntraSource {
+  const chosen = env[AZURE_ENTRA_SOURCE_ENV]?.trim().toLowerCase();
+  if (chosen === "azure-cli") return "azure-cli";
+  if (chosen) throw new Error(`${AZURE_ENTRA_SOURCE_ENV} accepts only azure-cli; leave it unset to use the identity of the machine or pod.`);
   if (env.AZURE_FEDERATED_TOKEN_FILE?.trim()) {
     if (!env.AZURE_CLIENT_ID?.trim() || !env.AZURE_TENANT_ID?.trim()) {
       throw new Error("Entra ID workload identity needs AZURE_FEDERATED_TOKEN_FILE, AZURE_CLIENT_ID and AZURE_TENANT_ID.");
@@ -86,6 +96,31 @@ interface TokenResponse {
   expires_in?: unknown;
   expires_on?: unknown;
 }
+
+/** Runs the Azure CLI with these arguments and answers its standard output. Replaceable in tests. */
+export type AzureCliRunner = (args: readonly string[], signal: AbortSignal) => Promise<string>;
+
+const runAzureCli: AzureCliRunner = (args, signal) => new Promise((resolve, reject) => {
+  // On Windows the CLI is a batch file, which execFile can run only through the shell. The arguments are fixed or validated.
+  const windows = process.platform === "win32";
+  execFile(windows ? "az.cmd" : "az", [...args], { signal, shell: windows, windowsHide: true, maxBuffer: 1024 * 1024 },
+    (error, stdout) => error ? reject(error) : resolve(stdout));
+});
+
+/** `az account get-access-token --output json`: `accessToken`, and `expires_on` (epoch seconds, CLI 2.54 and later) or `expiresOn` (local time). */
+function azureCliBody(stdout: string): TokenResponse {
+  let parsed: unknown;
+  try { parsed = JSON.parse(stdout); } catch { throw new Error("Entra ID token from the Azure CLI was not JSON. Update the Azure CLI."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Entra ID token from the Azure CLI was not a JSON object.");
+  const record = parsed as Record<string, unknown>;
+  const localExpiry = typeof record.expiresOn === "string" ? Date.parse(record.expiresOn.replace(" ", "T")) : NaN;
+  return {
+    access_token: record.accessToken,
+    expires_on: record.expires_on ?? (Number.isFinite(localExpiry) ? Math.floor(localExpiry / 1000) : undefined),
+  };
+}
+
+const TENANT_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 
 function expirySeconds(value: unknown): number | undefined {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return;
@@ -129,6 +164,8 @@ export interface AzureEntraOptions {
   /** Sign in as this app registration with its client secret. Without it the identity of the machine or pod is used. */
   clientSecret?: AzureClientSecret;
   fetchImpl?: typeof fetch;
+  /** Runs `az` for the azure-cli source. Tests replace it. */
+  azureCli?: AzureCliRunner;
   now?: () => number;
 }
 
@@ -141,6 +178,7 @@ export interface AzureEntraTokenProvider {
 export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): AzureEntraTokenProvider {
   const env = options.env ?? process.env;
   const doFetch = options.fetchImpl ?? fetch;
+  const azureCli = options.azureCli ?? runAzureCli;
   const now = options.now ?? Date.now;
   let cached: { token: string; expiresAt: number } | undefined;
   let inflight: Promise<{ token: string; expiresAt: number }> | undefined;
@@ -171,6 +209,18 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
         });
         const url = entraTokenUrl(env, secret.tenantId);
         body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
+      } else if (source === "azure-cli") {
+        const args = ["account", "get-access-token", "--resource", SCOPE_RESOURCE, "--output", "json"];
+        const tenant = env.AZURE_TENANT_ID?.trim();
+        if (tenant) {
+          if (!TENANT_ID.test(tenant)) throw new Error("AZURE_TENANT_ID must be a tenant id or domain.");
+          args.push("--tenant", tenant);
+        }
+        let stdout: string;
+        try { stdout = await azureCli(args, AbortSignal.timeout(AZURE_CLI_TIMEOUT_MS)); } catch {
+          throw new Error("Entra ID token from the Azure CLI failed. Install the Azure CLI and run az login, or unset AZURE_OPENAI_ENTRA_SOURCE.");
+        }
+        body = azureCliBody(stdout);
       } else if (source === "workload-identity") {
         const assertion = readFileSync(env.AZURE_FEDERATED_TOKEN_FILE as string, "utf8").trim();
         const form = new URLSearchParams({

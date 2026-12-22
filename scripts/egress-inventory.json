@@ -231,7 +231,7 @@
       "id": "azure-entra-token",
       "class": "model",
       "destinations": [
-        "login.microsoftonline.com or the authority in AZURE_AUTHORITY_HOST, 169.254.169.254 (Azure instance metadata), the host-injected IDENTITY_ENDPOINT"
+        "login.microsoftonline.com or the authority in AZURE_AUTHORITY_HOST, 169.254.169.254 (Azure instance metadata), the host-injected IDENTITY_ENDPOINT; with AZURE_OPENAI_ENTRA_SOURCE=azure-cli, the local az CLI, which talks to the authority itself"
       ],
       "files": [
         "packages/engine/src/runtime/providers/azure-entra.ts"

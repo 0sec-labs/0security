@@ -61,7 +61,7 @@ const grantSchema = z.object({
 const count = z.number().int().nonnegative();
 const receiptSchema = z.object({ workspaceId: z.string(), stored: count, duplicates: count, opened: count, fixed: count }).strict();
 
-async function requestWorkspaceGrant(endpoint: URL, workspaceId: string, key: string, deps: HubUploadDeps): Promise<string | undefined> {
+async function requestWorkspaceGrant(endpoint: URL, workspaceId: string, key: string, deps: Pick<HubUploadDeps, "fetch">): Promise<string | undefined> {
   try {
     const response = await deps.fetch(new URL("../../workspaces/resolve", endpoint).toString(), {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -72,6 +72,22 @@ async function requestWorkspaceGrant(endpoint: URL, workspaceId: string, key: st
     const grant = grantSchema.safeParse(await response.json());
     if (grant.success && grant.data.workspaceId === workspaceId) return grant.data.grant;
   } catch { /* Server and network errors may contain credentials. */ }
+}
+
+/**
+ * --hub-workspace, before the run: asks the hub once to verify write access to the workspace, so a wrong or revoked workspace ID
+ * stops the command before any test is sent or paid for. The grant it returns is not used (it expires); each upload batch still asks
+ * for its own. Returns false when the hub could not confirm the workspace (the reason is on stderr).
+ */
+export async function confirmHubWorkspace(target: HubTarget, deps: Pick<HubUploadDeps, "fetch" | "err">): Promise<boolean> {
+  const id = target.workspaceId;
+  if (!id) return true;
+  if (!await requestWorkspaceGrant(target.endpoint, id, target.key, deps)) {
+    deps.err(`upload: could not verify write access to workspace ${id} on ${target.endpoint.host}. Nothing was run. Check the workspace ID and the key, or omit --upload to keep results local.`);
+    return false;
+  }
+  deps.err(`upload: results will be published to workspace ${id} on ${target.endpoint.host} after the run (write access verified; checked again before each batch).`);
+  return true;
 }
 
 /** Sends the run. Returns false when a batch failed (reported on stderr); the run's exit code is the caller's to keep. */

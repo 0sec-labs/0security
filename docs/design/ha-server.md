@@ -433,9 +433,12 @@ These are by design for now, and the user page says so:
 - A Sentinel run stays on the replica that started it; the leader marks it failed when that replica's lease lapses.
 - Learning data (suggestions, knowledge, curation) stays on each replica.
 
+Decided on 2026-12-22 (#1426): these stay documented limits, not open work. The ideas, if they are picked up later:
+
+- Sentinel runs and queued turns on the job queue: with Thread takeover in place, a queued turn could move to whichever replica owns the standing Thread.
+- Learning store sharing: nothing in the server reads learning yet, so there is no user-visible gap; revisit when a reader arrives.
+- Resuming a scan run on another replica: needs the run journal in shared storage (the blob store) and a resume path in the scan loop.
+
 ## Open questions
 
-- Sentinel runs and queued turns on the job queue: with Thread takeover in place, a queued turn could move to whichever replica owns the standing Thread. Not built.
-- Learning store sharing: nothing in the server reads learning yet, so there is no user-visible gap; decide when a reader arrives.
-- Resuming a scan run on another replica: needs the run journal in shared storage (the blob store) and a resume path in the scan loop.
 - When to drop "preview": after the cluster test and the load test have run on a real cluster and a managed database failover has been tested.

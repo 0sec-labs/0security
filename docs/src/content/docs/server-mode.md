@@ -449,12 +449,12 @@ Documented from Okta's SCIM 2.0 documentation, not tested against a real Okta te
 
 #### Microsoft Entra ID
 
-Documented from Microsoft's SCIM tutorial, not tested against a real Entra tenant.
+Documented from Microsoft's SCIM tutorial, not tested against a real Entra tenant. A test runs Entra's whole request sequence against the real server: discovery, lookup before create, create, a duplicate create (409), lookups by `userName` and `externalId`, attribute, rename and `active` changes, a group with `excludedAttributes=members`, member add, a membership check (`id eq "…" and members eq "…"`), member remove, group rename and the deletes. Entra needs a public https address to reach the server.
 
 1. Create a SCIM token as above; the Tenant URL is `https://your-host/scim/v2` and the Secret Token is the bearer token.
 2. In Entra, **Enterprise applications → New application → Create your own application** (integrate any other app), then **Provisioning → Automatic**. Set the Admin Credentials to that Tenant URL and Secret Token, and test the connection.
 3. Map the matching attribute (often `externalId` ← `mailNickname`, or `userName` ← UPN). Enable Create, Update and Delete for users; enable groups if you use `scim.groupRoles`.
-4. Start provisioning. Entra filters on the joining attribute before create, PATCHes with capitalised `op` values (`Add`, `Replace`, `Remove`), may send `active` as the strings `"True"` / `"False"`, and lists groups with `excludedAttributes=members`. Soft-delete sets `active` false (the account stays listed); a hard delete removes it from SCIM listings.
+4. Start provisioning. Entra filters on the joining attribute before create, PATCHes with capitalised `op` values (`Add`, `Replace`, `Remove`), may send `active` as the strings `"True"` / `"False"`, lists groups with `excludedAttributes=members` and checks membership with a `members eq` filter. Soft-delete sets `active` false (the account stays listed); a hard delete removes it from SCIM listings.
 
 Pair SCIM with [OIDC sign-in](/sso/) so provisioned accounts can sign in: the first OIDC sign-in links by verified email.
 
