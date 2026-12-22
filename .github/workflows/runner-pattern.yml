@@ -2,7 +2,7 @@ name: "0: Runner pattern"
 
 # The "Run on a runner in your network" example from docs/src/content/docs/ci.md, on our own self-hosted pool
 # (graphide, ephemeral runners) instead of a GitHub-hosted runner (#437). It installs the pinned published release
-# through the action (checksums checked), scans one small example folder with DO_NOT_TRACK set, and checks the SARIF
+# through the action (checksums and signature checked), runs the no-model agent-config check with DO_NOT_TRACK set, checks the SARIF
 # and the separate upload command without sending anything to code scanning. Push and fork events never run it: only
 # a manual dispatch, or a push that changes this file.
 on:
@@ -34,16 +34,15 @@ jobs:
         id: scan
         with:
           version: 0.49.0
-          target: examples/mcp-streamable-http
-          model: gpt-6-luna
-          budget: "1"
+          # agent-config needs no model and no key, so this job tests the runner side (signed install, offline run,
+          # SARIF, upload command) without any secret. A model scan only adds the model call, which the docs cover.
+          mode: agent-config
+          target: "."
           fail-on: ""
           upload: "false"
         env:
           DO_NOT_TRACK: "1"
           INSTALL_SIGNATURE: require
-          ZERO_SELECTED_PROVIDER: openai
-          OPENAI_API_KEY: ${{ secrets.DOGFOOD_OPENAI_API_KEY }}
       - name: Check the result like the documented upload step would see it
         env:
           SARIF: ${{ steps.scan.outputs.sarif }}
