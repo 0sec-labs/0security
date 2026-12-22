@@ -12,6 +12,7 @@
 #   ha       server-mode replica code (enterprise, CLI, engine storage) changed (PostgreSQL replica job)
 #   redsandbox the red-team agent sandbox, honeypot broker or the commands that start agents changed (hostile-agent job)
 #   cirecipes the CI recipes in deploy/ci, the installer or their Jenkins tests changed (Jenkins controller job)
+#   airgap   the air-gap bundle scripts, the npm package build or the install-origin code changed (offline bundle job)
 #
 # Safe by construction: on tags, for new branches (no base), when the
 # diff cannot be computed, or when the workflow itself changed, everything runs.
@@ -19,7 +20,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps installer netns windows redsandbox cirecipes ha"
+KEYS="code engine docs docker deps installer netns windows redsandbox cirecipes airgap ha"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -64,6 +65,9 @@ while IFS= read -r f; do
   esac
   case "$f" in
     deploy/ci/*|install.sh|scripts/ci-jenkins-controller*|scripts/ci-packaging-jenkins*|scripts/bump-docs-pins.mjs) cirecipes=true ;;
+  esac
+  case "$f" in
+    scripts/airgap/*|scripts/airgap-offline.e2e.mjs|scripts/npm-pack.mjs|scripts/fetch-foxguard.sh|deploy/foxguard.pin|deploy/npm/*|packages/cli/src/*install-origin*) airgap=true ;;
   esac
 done <<< "$files"
 for k in $KEYS; do printf '%s=%s\n' "$k" "${!k}"; done

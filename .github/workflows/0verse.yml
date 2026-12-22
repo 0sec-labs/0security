@@ -41,7 +41,11 @@ jobs:
         run: uv export --directory packages/0verse --frozen --all-extras --no-emit-project --output-file "$RUNNER_TEMP/0verse-audit.txt"
       - name: Audit pinned Python dependencies
         # Audit metadata without installing or executing optional binary engines.
-        run: pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/0verse-audit.txt"
+        # GHSA-rr9w-vmjp-9cg9 (Pillow ImageMath integer division/modulo crash) has no fixed release; Pillow
+        # 13.0.0 is the newest. It reaches the lock only through the optional firmware extra
+        # (qiling -> python-fx -> asciimatics, which imports PIL.Image only). Neither 0verse nor those
+        # packages use PIL.ImageMath. Remove this ignore once Pillow ships a fix and the lock is bumped.
+        run: pip-audit --strict --require-hashes --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "$RUNNER_TEMP/0verse-audit.txt"
 
   cargo-audit:
     runs-on: ubuntu-24.04
