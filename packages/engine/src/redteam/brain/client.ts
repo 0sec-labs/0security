@@ -43,7 +43,13 @@ export interface BrainOptions { url?: string; offline?: boolean; timeoutMs?: num
 export interface BrainDeps { env: NodeJS.ProcessEnv; fetch(url: string, init: RequestInit): Promise<Response> }
 /** Why a configured hosted call did not supply the scenarios; absent when the brain answered or none was configured. */
 export type FallbackReason = "timeout" | "offline" | "no-token" | `http-${number}` | "invalid-url" | "error";
-export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason; /** From the `X-Brain-Usage: used/limit` header, when the brain sent one. */ usage?: { used: number; limit: number } }
+/**
+ * What a failed hosted call actually got, from a fixed list (never server text): a web page (`html`, for example a dashboard
+ * answering on the API path), a body that is not JSON, an answer that breaks the contract, no scenarios, a redirect, a body over the
+ * size cap, or no answer at all (`network`).
+ */
+export type FallbackDetail = "html" | "not-json" | "contract" | "empty" | "redirect" | "too-large" | "network";
+export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason; fallbackDetail?: FallbackDetail; /** From the `X-Brain-Usage: used/limit` header, when the brain sent one. */ usage?: { used: number; limit: number } }
 
 /** Reads the `X-Brain-Usage: used/limit` header the brain may send; undefined when absent or malformed. */
 export function parseUsageHeader(value: string | null | undefined): { used: number; limit: number } | undefined {
@@ -63,17 +69,25 @@ export function cleanDetail(text: string, max = 300): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").slice(0, max);
 }
 
-export class BrainCallError extends Error { constructor(message: string, readonly reason: FallbackReason) { super(message); } }
+export class BrainCallError extends Error { constructor(message: string, readonly reason: FallbackReason, readonly detail?: FallbackDetail) { super(message); } }
+
+/** True when a response says it is a web page (text/html or xhtml), or when a body that should be JSON starts like one. */
+export function looksLikeHtml(contentType: string | null | undefined, body = ""): boolean {
+  if (/\b(text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? "")) return true;
+  return /^\s*<(!doctype|html|head|body)\b/i.test(body.slice(0, 200));
+}
 
 /** Maps a failed hosted call to a short reason; the message never carries the token. */
-export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: number, hasToken: boolean): { reason: FallbackReason; message: string } {
+export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: number, hasToken: boolean): { reason: FallbackReason; message: string; detail?: FallbackDetail } {
   if (aborted) return { reason: "timeout", message: `no answer within ${Math.round(timeoutMs / 1000)} seconds` };
   if (error instanceof BrainCallError) {
     const status = /^http-(\d+)$/.exec(error.reason)?.[1];
     const authFail = status === "401" || status === "403";
-    return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; not signed in and no ${CLOUD_TOKEN_ENV} is set` : error.message };
+    const detail = error.detail ? { detail: error.detail } : {};
+    return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; not signed in and no ${CLOUD_TOKEN_ENV} is set` : error.message, ...detail };
   }
-  return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)) };
+  // Anything else was thrown by fetch itself: the server could not be reached.
+  return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)), detail: "network" };
 }
 
 
@@ -119,21 +133,24 @@ async function fromRemote(request: ScenarioRequest, url: URL, token: string | un
       method: "POST", redirect: "manual", signal: controller.signal, body: JSON.stringify(request),
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
-    if (response.status >= 300 && response.status < 400) throw new Error("the server answered with a redirect, which is refused");
-    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error");
-    const body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES);
+    if (response.status >= 300 && response.status < 400) throw new BrainCallError("the server answered with a redirect, which is refused", "error", "redirect");
+    const html = looksLikeHtml(response.headers.get("content-type"));
+    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}${html ? " with a web page, not the generation service" : ""}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error", html ? "html" : undefined);
+    let body: string;
+    try { body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES); }
+    catch (error) { const message = error instanceof Error ? error.message : String(error); throw new BrainCallError(message, "error", message.startsWith("the response is larger") ? "too-large" : "network"); }
     let parsed: unknown;
-    try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }
+    try { parsed = JSON.parse(body); } catch { throw html || looksLikeHtml(null, body) ? new BrainCallError("the server answered with a web page, not the generation service", "error", "html") : new BrainCallError("the response is not JSON", "error", "not-json"); }
     const checked = validateResponse(parsed);
-    if (!checked.ok) throw new Error(`the response broke the contract: ${checked.error}`);
+    if (!checked.ok) throw new BrainCallError(`the response broke the contract: ${checked.error}`, "error", "contract");
     const { scenarios, watermark } = checked.value;
-    if (scenarios.length === 0) throw new Error("0security Cloud returned no scenarios");
+    if (scenarios.length === 0) throw new BrainCallError("0security Cloud returned no scenarios", "error", "empty");
     const trimmed = request.count ? scenarios.slice(0, request.count) : scenarios;
     const usage = parseUsageHeader(response.headers.get("x-brain-usage"));
     return { source: "remote", scenarios: trimmed, note: `Scenarios came from 0security Cloud at ${url.host}.`, ...(watermark ? { watermark } : {}), ...(usage ? { usage } : {}) };
   } catch (error) {
-    const { reason, message } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
-    throw new BrainCallError(message, reason);
+    const { reason, message, detail } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
+    throw new BrainCallError(message, reason, detail);
   } finally { clearTimeout(timer); }
 }
 
@@ -158,8 +175,8 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
   const checked = validateRequest(input);
   if (!checked.ok) throw new Error(`Invalid request: ${checked.error}`);
   const request = checked.value;
-  const starter = (reason: string, code?: FallbackReason): BrainResult => {
-    const tag = code && (options.url ?? cloudUrlFrom(deps.env)) ? { fallbackReason: code } : {};
+  const starter = (reason: string, code?: FallbackReason, detail?: FallbackDetail): BrainResult => {
+    const tag = code && (options.url ?? cloudUrlFrom(deps.env)) ? { fallbackReason: code, ...(detail ? { fallbackDetail: detail } : {}) } : {};
     const filtered = Boolean(options.filter?.generators?.length || options.filter?.areas?.length || options.filter?.difficulties?.length);
     const scenarios = fromCatalog(request, options);
     if (scenarios.length) return { source: "open-catalog", scenarios, note: `${reason} Used the open catalog instead.`, ...tag };
@@ -176,5 +193,5 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
   let url: URL;
   try { url = brainUrl(raw); } catch (error) { return starter(`${scrub(error instanceof Error ? error.message : String(error))}`, "invalid-url"); }
   try { return await fromRemote(request, url, token, options, deps); }
-  catch (error) { return starter(`0security Cloud at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`, error instanceof BrainCallError ? error.reason : "error"); }
+  catch (error) { return starter(`0security Cloud at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`, error instanceof BrainCallError ? error.reason : "error", error instanceof BrainCallError ? error.detail : undefined); }
 }

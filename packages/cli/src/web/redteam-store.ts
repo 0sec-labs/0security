@@ -282,8 +282,23 @@ export function rowWeb(raw: unknown, safe: (text: unknown, max: number) => strin
 }
 const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk.band, status: risk.status });
 
+/**
+ * The console line for a run that asked for hosted generation and got the built-in scenarios instead. The CLI's own warning (fixed
+ * words, saved in `warnings`) is preferred; a file without it gets a line built from the recorded reason. The file is untrusted, so both are clipped and cleaned.
+ */
+export function hostedFallbackLine(results: Record<string, unknown>): string | undefined {
+  const remote = isObject(results["remote"]) ? results["remote"] : undefined;
+  if (!remote || remote["requested"] !== true || remote["used"] !== false) return undefined;
+  const saved = list(results["warnings"], 200).find((w): w is string => typeof w === "string" && w.startsWith("hosted generation was unavailable"));
+  if (saved) return `Warning: ${clip(saved, 400)}`;
+  const reason = /^(timeout|no-token|invalid-url|error|http-\d{3})$/.test(String(remote["fallbackReason"])) ? ` (${String(remote["fallbackReason"])})` : "";
+  return `Warning: hosted generation was unavailable${reason}, so the built-in scenarios ran instead.`;
+}
+
 function attackRows(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; entries: ResultEntry[] } {
   if (results["schema"] !== RESULTS_SCHEMA) throw new Error(`results is not ${RESULTS_SCHEMA}`);
+  const hosted = hostedFallbackLine(results);
+  if (hosted) warnings.push(hosted);
   const source = list(results["results"], LIMITS.rows + 1);
   if (source.length > LIMITS.rows) warnings.push(`Only the first ${LIMITS.rows} results are shown.`);
   const rows: Row[] = []; const entries: ResultEntry[] = [];

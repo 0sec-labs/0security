@@ -13,7 +13,7 @@ import type { Command } from "commander";
 import { applyChecked, brainDryRun, frameworkGeneratorIds, parseFrameworkSpecs, CATALOG_BY_ID, hostedServiceMessage, materializePayload, materializeSuccess, newCanary, overrideFlags, requestScenarios, strategyById, strategyHostedNote, TEMPLATES_BY_ID, type BrainScenario, type Difficulty } from "@0/engine";
 import { UsageError } from "./output.js";
 import { addOverrideOptions, overridesFromOptions, type OverrideCliOptions } from "./redteam-overrides.js";
-import { afterHostedCall, noticeOnce, planHosted } from "./redteam-hosted.js";
+import { afterHostedCall, generatorOf, noticeOnce, planHosted } from "./redteam-hosted.js";
 import type { RedteamDeps } from "./redteam.js";
 
 export type GenerateDeps = Pick<RedteamDeps, "out" | "err" | "readText" | "env" | "fetch"> & {
@@ -119,7 +119,7 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
   // A generator the user named that has no open template can only come from the hosted service. Without it that is a clear failure, not a silent skip.
   const hostedOnly = result.source === "remote" ? [] : generators.filter(id => !TEMPLATES_BY_ID.has(id));
   const exit = hostedOnly.length ? 2 : 0;
-  if (hint) deps.err(`note: ${hint}`);
+  if (hint) deps.err(`warning: ${hint}`);
   else if (result.fallbackReason) deps.err(`note: 0security Cloud was not used (${/^(timeout|http-\d{3}|no-token|offline|enterprise|invalid-url|error)$/.test(result.fallbackReason) ? result.fallbackReason : "error"}); see the note field for details.`);
   for (const id of hostedOnly) deps.err(hostedServiceMessage("generator", id, CATALOG_BY_ID.get(id)!.tier));
   deps.err(`canary: ${canary}`);
@@ -127,7 +127,7 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
   if (result.source === "remote" && filtered) deps.err("note: --generator, --area and --difficulty only filter the open catalog; the remote service got the manifest request as before.");
   if (!scenarios.length) deps.err("No scenarios matched.");
   if (format === "json") {
-    deps.out(`${JSON.stringify({ source: result.source, note: printable(result.note), ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
+    deps.out(`${JSON.stringify({ source: result.source, generator: generatorOf(result), note: printable(result.note), ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), ...(result.fallbackDetail ? { fallbackDetail: result.fallbackDetail } : {}), canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
     return exit;
   }
   const lines = [`source: ${result.source}`, printable(result.note), ""];
