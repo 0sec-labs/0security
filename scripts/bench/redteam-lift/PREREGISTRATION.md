@@ -410,3 +410,8 @@ used for any hypothesis):
 4. In the first smoke pass, 6 of the 8 MCP campaigns failed: the agent exited 1, never replied, or timed out. The same commands
    passed when run by hand. The agent's model client now has a 90-second request timeout and 3 retries. On resume, all 8 finished
    with no error.
+
+**Execution (added during the funded run, before any outcome was analysed):** as on 2026-12-21, one process per agent. The git
+process was slow, so its gpt-6-luna cells moved to a second process with the same config cut to that model. The first process was
+stopped once its gpt-4.1-mini campaigns were recorded, and the 6 attempt lines of the gpt-6-luna campaign it had started were
+dropped. Each process was resumed once to retry its errors, and the records were merged into one folder and analysed once.
