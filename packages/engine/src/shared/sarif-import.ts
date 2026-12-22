@@ -55,16 +55,19 @@ function clean(value: unknown, max: number): string {
 }
 const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 
+/** Forward slashes, and a Windows drive as `C:/` (`/c:/` and `c:\` too), so a path and a root compare as text. */
+const slashPath = (value: string): string => value.replace(/\\/g, "/").replace(/^\/?([a-z]):\//i, (_, drive: string) => `${drive.toUpperCase()}:/`);
+
 /** A SARIF artifact URI as a path inside the repository, or undefined when it points anywhere else. */
 export function repoRelativePath(uri: unknown, roots: readonly string[] = []): string | undefined {
   let value = clean(uri, 2048);
   if (!value) return undefined;
   value = value.replace(/^file:\/\/(?:localhost)?/i, "");
   try { value = decodeURIComponent(value); } catch { return undefined; }
-  value = value.replace(/\\/g, "/").replace(/^\/([a-z]:\/)/i, "$1").replace(/^\.\//, "");
+  value = slashPath(value).replace(/^\.\//, "");
   // An absolute path is kept only when it is inside a root the caller named (the folder that was scanned).
   for (const root of roots) {
-    const base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const base = slashPath(root).replace(/\/+$/, "");
     if (base && value.startsWith(`${base}/`)) { value = value.slice(base.length + 1); break; }
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;

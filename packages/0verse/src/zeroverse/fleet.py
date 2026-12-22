@@ -70,6 +70,7 @@ ROUTE_KERNEL_VERIFY = "kernel-verify"  # hypothesis-only; bench KASAN lane, NEVE
 # sites of the same bug class" pass when a decompiler is available).
 _LENS_BY_CLASS = {
     "overflow": bugclasses.overflow_lens,
+    "loop-oob": bugclasses.loop_oob_lens,
     "intoverflow": bugclasses.intoverflow_lens,
     "fmtstring": bugclasses.fmtstring_lens,
     "uaf": bugclasses.uaf_lens,
