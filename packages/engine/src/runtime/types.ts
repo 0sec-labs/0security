@@ -230,6 +230,8 @@ export interface NativeRuntimeResult {
   durationMs: number;
   /** A qualified direct provider rejected credentials before accepting inference. */
   authenticationRejected?: true;
+  /** Nothing was billed: a first-party provider endpoint rejected the request before inference with this HTTP status, or 0 when the connection failed before the request was sent. */
+  unbilledRejection?: number;
   error?: string;
   /** Set when the provider refused the request (policy or safety block): terminal, never retried, never failed over. */
   refusal?: { provider: string; model: string; signal: string; source: string };

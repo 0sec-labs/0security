@@ -116,4 +116,32 @@ describe("batched scans of a non-git folder", () => {
     expect(JSON.parse(out[0]!).status).toBe("complete");
     expect(vi.mocked(scanDeps.runPiSourceScan!).mock.calls.length).toBeGreaterThan(1);
   });
+
+  it("reviews a batch again as two halves when its reply stops at the output cap, and gives it the files it imports", async () => {
+    const dir = plainApp(6);
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(join(dir, "lib", "guard.ts"), "export function guard(req: unknown) { return true; }\n");
+    writeFileSync(join(dir, "mod0", "route.ts"), 'import { guard } from "../lib/guard";\nexport function handle0(req: { q: string }) { guard(req); return eval(req.q); }\n');
+    const { deps: scanDeps, out, err } = deps();
+    let capped = false;
+    const calls: Array<{ files: string[]; related: string[] }> = [];
+    scanDeps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, related, beforeDispatch }) => {
+      calls.push({ files: source.files.map(file => file.path), related: (related ?? []).map(file => file.path) });
+      expect(beforeDispatch?.(0.001)).toBe(true);
+      if (!capped && source.files.length > 1) {
+        capped = true;
+        return { findings: [], reviewed: [], costUsd: 0.002, tokens: 10, outputCapped: true, error: "Committed-source review did not complete before its output limit." };
+      }
+      return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.001, tokens: 5 };
+    });
+    await runScan(dir, { ...options(join(folder(), "scans.db")), batchSize: "6" } as ScanOptions, scanDeps);
+    expect(out[0], err.join("\n")).toBeDefined();
+    const report = JSON.parse(out[0]!);
+    expect(report.status).toBe("complete");
+    expect(report.coverage.batches.reviewed).toBe(report.coverage.batches.total);
+    const [first, half1, half2] = calls;
+    expect(half1!.files.length + half2!.files.length).toBe(first!.files.length);
+    expect(new Set([...half1!.files, ...half2!.files])).toEqual(new Set(first!.files));
+    expect(calls.find(call => call.files.includes("mod0/route.ts"))?.related).toContain("lib/guard.ts");
+  });
 });

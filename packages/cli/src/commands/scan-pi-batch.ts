@@ -22,7 +22,8 @@ import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff, reviewableDe
 import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinnedPermissionOnlyPaths, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
-import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, followUpPiHotspots, recoverPiSourceScan, type PiSourceScanResult } from "./scan-pi-source.js";
+import { relatedBatchSource } from "../scan-related-source.js";
 import { coverageRounds, fileCoverageOf } from "../scan-batches.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
 import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
@@ -211,8 +212,11 @@ export async function runPinnedSourceBatch(input: {
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   const centralPiAdmission = options.centralPiAdmission;
+  // Files the batch imports, as read-only context from the same snapshot or commit: local findings reviews only.
+  const related = !input.remoteOnly && !options.engineUrl && !options.computer && !prDiff && !input.steering?.policies.length
+    ? await relatedBatchSource(setup.scan.folder, source, input.worktreeSource).catch(() => undefined) : undefined;
   const request: Parameters<NonNullable<ScanDeps["runPiSourceScan"]>>[0] = {
-    source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
+    source, ...(related?.length ? { related } : {}), model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
     ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
     ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
     environmentCredentialsOnly: options.centralEnvironmentCredentialsOnly,
@@ -223,6 +227,7 @@ export async function runPinnedSourceBatch(input: {
     beforeDispatch: (ceiling: number) => boolean, focus: readonly RiskyFunction[], coverageFollowup: boolean) => deps.runPiSourceScan!({
     ...request, coverageFollowup, model: first.model ?? model, provider: first.provider ?? options.provider,
     source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
+    ...(related?.length ? { related } : {}),
     ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
     ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),
     ...(prior ? { known: knownIn(prior, paths) } : {}),
@@ -244,8 +249,15 @@ export async function runPinnedSourceBatch(input: {
       },
     });
     const reserved = claim as PinnedSourceClaim | null;
+    // A reply cut off at its output cap, or malformed, is reviewed again within the same reservation instead of
+    // leaving the whole batch unreviewed.
+    const recovered = reserved && result && !requireCompletePass ? await recoverPiSourceScan({
+      first: result, source, budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
+      run: (paths, remaining, beforeDispatch) => runFollowUp(result!, paths, remaining, beforeDispatch, [], false),
+    }) : undefined;
+    if (recovered) result = recovered.result;
     const first = result;
-    if (reserved && first?.coverageIncomplete && coverageAllowed > 0) {
+    if (reserved && first?.coverageIncomplete && coverageAllowed > 0 && !first.costUnknown) {
       const continued = await continuePiSourceCoverage({ first, source, limit: coverageAllowed, requireCompletePass,
         budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
         run: (paths, remaining, beforeDispatch) => runFollowUp(first, paths, remaining, beforeDispatch,

@@ -7,27 +7,71 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { continuePiSourceCoverage, runPiSourceScan } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, LINE_REPAIR_DISTANCE, numberSourceLines, parseReceiptJson, recoverPiSourceScan, recoverableSourceReview, repairSourceFinding, runPiSourceScan, SOURCE_REVIEW_OUTPUT_TOKENS, type PiSourceScanResult } from "./scan-pi-source.js";
 
 const source = { head: "a".repeat(40), files: [{ path: "app.js", content: "export const authRequired = false;\n" }] };
 const input = { source, budget: 1, timeoutMs: 1000, model: "gpt-6-luna" };
+const numbered = (value: typeof source) => JSON.stringify({ ...value, files: value.files.map(file => ({ ...file, content: numberSourceLines(file.content) })) });
 const finding = { path: "app.js", line: 1, title: "Authentication disabled", description: "Require authentication for protected requests.", category: "broken-access-control", severity: "medium" };
 
 describe("bounded source receipt", () => {
   it.each([
     { reply: "not a JSON receipt", reason: "JSON output" },
-    { reply: JSON.stringify({ reviewed: ["outside.js"], findings: [] }), reason: "file coverage receipt" },
-    { reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 999 }] }), reason: "source finding" },
+    { reply: JSON.stringify(["app.js"]), reason: "file coverage receipt" },
   ])("reports invalid $reason without returning model output", async ({ reply, reason }) => {
     const result = await runPiSourceScan(input, async () => ({ reply, costUsd: 0.001, tokens: 20 }));
     expect(result).toMatchObject({ reviewed: [], findings: [], costUsd: 0.001, tokens: 20,
       reply: undefined, error: `Pi returned invalid ${reason} for this source review.` });
   });
 
+  it("leaves an unknown reviewed path out of the receipt and asks for the rest of the coverage", async () => {
+    const result = await runPiSourceScan(input, async () => ({ reply: JSON.stringify({ reviewed: ["outside.js"], findings: [] }), costUsd: 0.001 }));
+    expect(result).toMatchObject({ reviewed: [], findings: [], coverageIncomplete: true, error: "Pi did not attest to reviewing all supplied source files." });
+  });
+
+  it("drops one unplaceable finding and keeps the review and the other findings", async () => {
+    const result = await runPiSourceScan(input, async () => ({ costUsd: 0.001, tokens: 20,
+      reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 999 }, finding, { ...finding, path: "other.js" }] }) }));
+    expect(result).toMatchObject({ reviewed: ["app.js"], droppedFindings: 2, findings: [{ reviewAnnotation: { path: "app.js", startLine: 1 } }] });
+    expect(result?.error).toBeUndefined();
+  });
+
+  it("repairs a blank cited line, an unknown category and a capitalised severity", async () => {
+    const content = "const a = 1;\n\nexport function deleteTask(id) { return db.remove(id); }\n";
+    const scan = { ...input, source: { ...source, files: [{ path: "app.js", content }] } };
+    const result = await runPiSourceScan(scan, async () => ({ costUsd: 0.001, reply: "Here is the receipt:\n" + JSON.stringify({ reviewed: ["app.js"],
+      findings: [{ ...finding, line: 2, category: "idor", severity: "High", title: "x".repeat(250) }] }) }));
+    expect(result?.findings).toMatchObject([{ category: "broken-access-control", severity: "high",
+      reviewAnnotation: { startLine: 1 }, triageNote: expect.stringContaining("cited line 2") }]);
+    expect(result?.findings[0]?.title).toHaveLength(200);
+  });
+
+  it("gives the model numbered lines and related files it may cite but need not attest", async () => {
+    const related = [{ path: "service.js", content: "export function remove(id) {\n  return store.delete(id);\n}\n" }];
+    const inference = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"],
+      findings: [{ ...finding, path: "service.js", line: 2, title: "Delete without an owner check" }] }) }));
+    const result = await runPiSourceScan({ ...input, related }, inference);
+    const request = (inference.mock.calls[0] as unknown as [{ prompt: string; system: string; maxOutputTokens: number }])[0];
+    const prompt = JSON.parse(request.prompt);
+    expect(prompt.files[0].content).toBe("1| export const authRequired = false;\n2| ");
+    expect(prompt.relatedFiles).toEqual([{ path: "service.js", content: "1| export function remove(id) {\n2|   return store.delete(id);\n3| }\n4| " }]);
+    expect(request.system).toContain("relatedFiles");
+    expect(request.maxOutputTokens).toBe(SOURCE_REVIEW_OUTPUT_TOKENS);
+    expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "service.js", startLine: 2 } }] });
+    expect(result?.coverageIncomplete).toBeUndefined();
+  });
+
+  it("gives no related files to a policy or PR review", async () => {
+    const inference = vi.fn(async () => ({ costUsd: 0.001, reply: "{}" }));
+    await runPiSourceScan({ ...input, source: { ...source, base: "b".repeat(40) }, related: [{ path: "service.js", content: "x" }],
+      prDiff: { head: source.head, base: "b".repeat(40), files: [{ path: "app.js", patch: "@@ +1 @@", addedLines: [[1, 1] as const] }] } }, inference);
+    expect(JSON.parse((inference.mock.calls[0] as unknown as [{ prompt: string }])[0].prompt).relatedFiles).toBeUndefined();
+  });
+
   it("retains measured spend and records only defensive discoveries at valid source lines", async () => {
     const inference = vi.fn(async () => ({ costUsd: 0.001, tokens: 20, reply: JSON.stringify({ reviewed: ["app.js"], findings: [finding] }) }));
     const result = await runPiSourceScan(input, inference);
-    expect(inference).toHaveBeenCalledWith(expect.objectContaining({ admitProvider: expect.any(Function), prompt: JSON.stringify(source) }));
+    expect(inference).toHaveBeenCalledWith(expect.objectContaining({ admitProvider: expect.any(Function), prompt: numbered(source) }));
     expect(result).toMatchObject({ reviewed: ["app.js"], costUsd: 0.001, findings: [{ status: "discovered", reviewAnnotation: { path: "app.js", startLine: 1 } }] });
   });
 
@@ -95,7 +139,7 @@ describe("bounded source receipt", () => {
     const oversized = { ...source, files: [{ path: "app.js", content }] };
     const inference = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 2 }] }) }));
     const result = await runPiSourceScan({ ...input, source: oversized }, inference);
-    expect(inference).toHaveBeenCalledWith(expect.objectContaining({ requireContextFit: true, prompt: JSON.stringify(oversized) }));
+    expect(inference).toHaveBeenCalledWith(expect.objectContaining({ requireContextFit: true, prompt: numbered(oversized) }));
     expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "app.js", startLine: 2 } }] });
   });
 
@@ -116,9 +160,10 @@ describe("bounded source receipt", () => {
     expect(JSON.parse(request.prompt).priorFindings).toContain("fixture app.js:1 retention");
   });
 
-  it.each([{ path: "../outside.js", line: 1 }, { path: "app.js", line: 40 }])("fails closed for a finding outside pinned source (%j)", async location => {
+  it.each([{ path: "../outside.js", line: 1 }, { path: "app.js", line: 40 }])("drops a finding outside pinned source (%j)", async location => {
     const result = await runPiSourceScan(input, async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, ...location }] }) }));
-    expect(result).toMatchObject({ reviewed: [], findings: [], costUsd: 0.001, error: expect.stringContaining("invalid") });
+    expect(result).toMatchObject({ reviewed: ["app.js"], findings: [], droppedFindings: 1, costUsd: 0.001 });
+    expect(result?.error).toBeUndefined();
   });
 });
 
@@ -151,7 +196,7 @@ describe("Pi runtime integration", () => {
       const body = JSON.parse(String(options?.body));
       expect(JSON.stringify(body.input)).toContain("authRequired = false");
       expect(body.tools ?? []).toEqual([]);
-      expect(body.max_output_tokens).toBe(4096);
+      expect(body.max_output_tokens).toBe(SOURCE_REVIEW_OUTPUT_TOKENS);
       return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""), {
         headers: { "content-type": "text/event-stream" },
       });
@@ -194,7 +239,7 @@ describe("pinned PR review", () => {
     }, run);
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ system: expect.stringContaining("regression caused by the nearby removal") }));
     if (line === 1) expect(result?.findings).toMatchObject([{ reviewAnnotation: { startLine: 1 } }]);
-    else expect(result).toMatchObject({ findings: [], error: expect.stringContaining("changed-line evidence"), tokens: 20 });
+    else expect(result).toMatchObject({ findings: [], droppedFindings: 1, tokens: 20 });
   });
 
   it("records a cited deleted file against the base commit", async () => {
@@ -218,10 +263,10 @@ describe("pinned PR review", () => {
     }] });
   });
 
-  it("rejects an unchanged context line without discarding measured spend", async () => {
+  it("drops a finding on an unchanged context line without discarding measured spend", async () => {
     const run = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...prFinding, line: 1 }] }) }));
     const result = await runPiSourceScan({ ...input, source: prSource, prDiff }, run);
-    expect(result).toMatchObject({ findings: [], reviewed: [], costUsd: 0.001, error: expect.stringContaining("invalid") });
+    expect(result).toMatchObject({ findings: [], reviewed: ["app.js"], costUsd: 0.001, droppedFindings: 1 });
   });
 });
 
@@ -641,4 +686,82 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "u
     await new Promise<void>(done => server.close(() => done()));
     await rm(repo, { recursive: true, force: true });
   }
+});
+
+describe("finding repair", () => {
+  const lines = new Map([["app.js", ["a();", "", "", "", "", "b();"]]]);
+  it.each([
+    [2, 1], [3, 1], [5, 6], [4, 6],
+  ])("moves blank line %i to the nearest code line %i", (cited, placed) => {
+    expect(repairSourceFinding({ ...finding, line: cited }, lines)).toMatchObject({ line: placed });
+  });
+  it("leaves out a finding with no code within the repair distance", () => {
+    const far = new Map([["app.js", ["a();", ...Array(LINE_REPAIR_DISTANCE * 2 + 1).fill(""), "b();"]]]);
+    expect(repairSourceFinding({ ...finding, line: LINE_REPAIR_DISTANCE + 2 }, far)).toBeUndefined();
+  });
+  it.each([{ severity: "unknown" }, { title: "" }, { description: " " }, { line: 0 }, { line: "two" }, { path: "./missing.js" }])("leaves out %j", patch => {
+    expect(repairSourceFinding({ ...finding, ...patch }, lines)).toBeUndefined();
+  });
+  it("reads a string line number and a leading ./ in the path", () => {
+    expect(repairSourceFinding({ ...finding, path: "./app.js", line: "6" }, lines)).toMatchObject({ path: "app.js", line: 6 });
+  });
+  it("parses a receipt wrapped in prose or a code fence", () => {
+    expect(parseReceiptJson("```json\n{\"reviewed\":[]}\n```")).toEqual({ reviewed: [] });
+    expect(parseReceiptJson("Result: {\"reviewed\":[\"a\"]} done")).toEqual({ reviewed: ["a"] });
+    expect(() => parseReceiptJson("no json")).toThrow();
+  });
+});
+
+describe("source review recovery", () => {
+  const two = { head: source.head, files: [{ path: "a.js", content: "export const a = 1;\n" }, { path: "b.js", content: "export const b = 1;\n" }] };
+  const ok = (paths: string[], costUsd = 0.002): PiSourceScanResult => ({ costUsd, tokens: 10, inputTokens: 8, outputTokens: 2, reviewed: paths,
+    findings: [{ ...JSON.parse("{}"), id: paths[0], title: "t", description: "d", category: "other", severity: "low", status: "discovered", templateId: "x",
+      evidence: { request: "", response: "", analysis: "d" }, reviewAnnotation: { path: paths[0]!, startLine: 1 }, timestamp: 1 }] });
+  const capped: PiSourceScanResult = { findings: [], reviewed: [], costUsd: 0.001, tokens: 5, inputTokens: 4, outputTokens: 1, outputCapped: true, error: "Committed-source review did not complete before its output limit." };
+
+  it.each([
+    [capped, 2, "split"], [capped, 1, "retry"],
+    [{ ...capped, outputCapped: undefined, error: "Pi returned invalid JSON output for this source review." }, 2, "retry"],
+    [{ ...capped, costUnknown: true as const }, 2, undefined],
+    [{ ...capped, failure: { cause: "provider_server" as const, transient: true, message: "x" } }, 2, undefined],
+    [{ ...capped, error: undefined, outputCapped: undefined }, 2, undefined],
+    [{ ...capped, budgetExhausted: true }, 2, undefined],
+  ])("classifies %j over %i files as %s", (result, files, mode) => {
+    expect(recoverableSourceReview(result as PiSourceScanResult, files)).toBe(mode);
+  });
+
+  it("reviews a capped batch again as two halves within the reservation", async () => {
+    const run = vi.fn(async (paths: ReadonlySet<string>, remaining: number, admit: (ceiling: number) => boolean) => {
+      expect(admit(0.001)).toBe(true);
+      expect(remaining).toBeLessThanOrEqual(0.1);
+      return ok([...paths]);
+    });
+    const recovered = await recoverPiSourceScan({ first: capped, source: two, budget: 0.1, deadline: Date.now() + 5000, run });
+    expect(run.mock.calls.map(call => [...call[0]])).toEqual([["a.js"], ["b.js"]]);
+    expect(recovered?.rounds).toBe(2);
+    expect(recovered?.result).toMatchObject({ reviewed: ["a.js", "b.js"], tokens: 25, inputTokens: 20, outputTokens: 5 });
+    expect(recovered?.result.costUsd).toBeCloseTo(0.005, 10);
+    expect(recovered?.result.findings).toHaveLength(2);
+    expect(recovered?.result.error).toBeUndefined();
+    expect(recovered?.result.outputCapped).toBeUndefined();
+  });
+
+  it("keeps the batch unreviewed with the first error when no budget is left for a retry", async () => {
+    const run = vi.fn();
+    expect(await recoverPiSourceScan({ first: { ...capped, costUsd: 0.1 }, source: two, budget: 0.1, deadline: Date.now() + 5000, run })).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("reports unknown spend when a recovery request has no usage receipt", async () => {
+    const recovered = await recoverPiSourceScan({ first: { ...capped, outputCapped: undefined, error: "Committed-source review did not complete." }, source: two, budget: 0.1, deadline: Date.now() + 5000,
+      run: async (_paths, _remaining, admit) => { admit(0.001); return { findings: [], reviewed: [], costUnknown: true }; } });
+    expect(recovered?.result).toMatchObject({ costUnknown: true, error: expect.stringContaining("usage receipt") });
+  });
+
+  it("marks the batch incomplete when a retry still misses a file", async () => {
+    const recovered = await recoverPiSourceScan({ first: { ...capped, outputCapped: undefined, error: "Pi returned invalid JSON output for this source review." },
+      source: two, budget: 0.1, deadline: Date.now() + 5000,
+      run: async (_paths, _remaining, admit) => { admit(0.001); return ok(["a.js"]); } });
+    expect(recovered?.result).toMatchObject({ reviewed: ["a.js"], coverageIncomplete: true, error: "Pi did not attest to reviewing all supplied source files." });
+  });
 });

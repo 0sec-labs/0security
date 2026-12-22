@@ -64,7 +64,16 @@ export interface PolicyState {
   /** Status of a non-2xx response the policy layer already retried/handed back; the outer stream-retry must not repeat it. */
   httpStatus?: number;
   authenticationRejected?: true;
+  /** The request was not billed: a first-party endpoint rejected it with this status, or 0 when the connection failed before it was sent. */
+  unbilledRejection?: number;
 }
+
+/**
+ * Statuses with which a first-party provider endpoint rejects a request before it runs inference: a rate limit or an
+ * overloaded or failing server. Such a request is not billed, so a bounded review that requires a usage receipt can
+ * record it as costing nothing and try again, instead of holding its reservation as unknown spend.
+ */
+export const UNBILLED_REJECTION_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504, 529]);
 
 export interface PolicyFetchOptions {
   env: Readonly<NodeJS.ProcessEnv>;
@@ -319,7 +328,10 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         if (error instanceof Error && isLocalAdmissionFailure(error.message)) return fail(error);
         const failure = classifyTransportFailure(error);
         if (!failure.beforeDispatch || options.remoteTransport) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
-        if (retrySafe) return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]. Automatic replay is disabled by the configured retry policy`, { cause: error }));
+        if (retrySafe) {
+          state.unbilledRejection = 0;
+          return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]. Automatic replay is disabled by the configured retry policy`, { cause: error }));
+        }
         const delay = retryBackoffMs(attempt);
         if (attempt < llmMaxRetries() && waitedOtherMs + delay <= llmMaxRetryWaitMs() && !options.signal.aborted) {
           diag.warn("transport_retry", `${label} pre-dispatch transport ${failure.code} — backoff ${delay}ms`, { provider: label, cause_code: failure.code, delay_ms: delay, attempt: attempt + 1 });
@@ -334,6 +346,12 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         && isDirectAuthenticationEndpoint(options.directAuthenticationProvider, url) && !headersOf(init).has("origin")) {
         state.httpStatus = 401;
         state.authenticationRejected = true;
+        return res;
+      }
+      if (retrySafe && UNBILLED_REJECTION_STATUSES.has(res.status)
+        && isDirectAuthenticationEndpoint(options.directAuthenticationProvider, url) && !headersOf(init).has("origin")) {
+        state.httpStatus = res.status;
+        state.unbilledRejection = res.status;
         return res;
       }
       if (!res.ok && retrySafe && res.headers.get("x-0-retry-safe") !== "1") {

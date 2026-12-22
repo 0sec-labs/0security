@@ -185,7 +185,49 @@ describe("PiAiRuntime over the real Anthropic wire with a mocked fetch", () => {
       const result = await runtime.executeNative("", [userMsg("test")], []);
       expect(result.authenticationRejected, String(fetchMock.mock.calls[0]?.[0])).toBe(rejected ? true : undefined);
       expect(result.usage).toBeUndefined();
-      expect(result.error).toContain(rejected ? "401" : "outcome may be unknown");
+      // A server error from the provider's own endpoint is a rejection before inference, not an unknown outcome.
+      const direct = status === 503 && Object.keys(env).length === 0;
+      expect(result.unbilledRejection).toBe(direct ? 503 : undefined);
+      expect(result.error).toContain(rejected ? "401" : direct ? "503" : "outcome may be unknown");
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    ["refused", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) }), 0],
+    ["reset after writing", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET", socket: { bytesWritten: 512 } }) }), undefined],
+  ] as const)("marks a bounded connection failure before dispatch as unbilled (%s)", async (_name, error, unbilled) => {
+    const fetchMock = vi.fn(async () => { throw error; });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, model: "gpt-6-luna", provider: "openai",
+        env: { OPENAI_API_KEY: "fixture-key", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "128",
+          ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
+      const result = await runtime.executeNative("", [userMsg("test")], []);
+      expect(result.stopReason).toBe("error");
+      expect(result.usage).toBeUndefined();
+      expect(result.unbilledRejection, String(result.error)).toBe(unbilled);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    ["openai", "gpt-6-luna", {}, 429, 429],
+    ["openai", "gpt-6-luna", { OPENAI_WIRE_API: "chat_completions" }, 500, 500],
+    ["anthropic", "claude-sonnet-4-5", {}, 529, 529],
+    ["openai", "gpt-6-luna", { OPENAI_BASE_URL: "https://fixture.example/v1" }, 429, undefined],
+    ["openai", "gpt-6-luna", {}, 400, undefined],
+  ] as const)("marks a bounded %s rejection before inference as unbilled (%s %j %s)", async (provider, model, env, status, unbilled) => {
+    const fetchMock = vi.fn(async (_url: unknown) => Response.json({ error: { type: "rate_limit_error", message: "slow down" } }, { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, model, provider,
+        env: { OPENAI_API_KEY: "fixture-key", ANTHROPIC_API_KEY: "fixture-key",
+          ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "128", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
+          ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ...env } });
+      const result = await runtime.executeNative("", [userMsg("test")], []);
+      expect(result.stopReason).toBe("error");
+      expect(result.usage).toBeUndefined();
+      expect(result.unbilledRejection, String(result.error)).toBe(unbilled);
       expect(fetchMock).toHaveBeenCalledOnce();
     } finally { vi.unstubAllGlobals(); }
   });

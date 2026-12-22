@@ -21,7 +21,7 @@ import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { isStandalonePiReviewKey, STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
-import { continuePiSourceCoverage, followUpPiHotspots, retryPiSourceScan } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, followUpPiHotspots, recoverPiSourceScan, retryPiSourceScan } from "./scan-pi-source.js";
 import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
 import { scrubFailureText } from "../scan-failure.js";
 import { scanTimeout } from "../scan-timeout.js";
@@ -307,6 +307,16 @@ export async function tryPiSourceReview(input: {
           retried = true;
           result = next;
         }
+      }
+      const unusable = result;
+      if (dispatched && unusable && !policies?.length) {
+        // A reply cut off at its output cap, or malformed, is reviewed again within the same reservation.
+        const recovered = await recoverPiSourceScan({ first: unusable, source, deadline, signal: controller.signal,
+          budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+          run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
+            { model: unusable.model ?? model, provider: unusable.provider ?? options.provider }, paths, undefined, true),
+        });
+        if (recovered) result = recovered.result;
       }
       const initialCoverage = result;
       if (dispatched && initialCoverage?.coverageIncomplete && coverageAllowed > 0) {
