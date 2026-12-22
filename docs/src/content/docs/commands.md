@@ -491,7 +491,7 @@ When a run prints nothing for a minute (a long batch, a retry wait, reading the 
 
 When a batched scan ends before it reviewed everything, the last line it prints is the exact command to run next. After a `ceiling_stop` that command also raises `--batch-ceiling`.
 
-With `--concurrency` above 1, the number of batches that run at once falls by one, down to 1, when 2 of the last 4 batches end unreviewed after their retries. It is restored after 2 reviewed batches in a row, or after 120 seconds without a failed batch. These thresholds are not tuned. A `Retry-After` from the provider is honoured when it is longer than the normal wait, up to 2 minutes.
+With `--concurrency` above 1, the number of batches that run at once falls by one, down to 1, when 2 of the last 4 batches end unreviewed after their retries. A provider rate limit (429) halves it instead, down to 1, even when the batch's retry then gets through; batches that were already running when it was halved do not halve it again, and their retries wait for a free slot. It is restored after 2 reviewed batches in a row, or after 120 seconds without a failed batch. These thresholds are not tuned. A `Retry-After` from the provider is honoured when it is longer than the normal wait, up to 2 minutes.
 
 SIGINT or SIGTERM stops a batched scan cleanly: running threads are cancelled, the partial report is written with the status `interrupted`, the coverage ledger records `interrupted` (`0security scan <folder> --coverage` shows it, and `findings metrics` counts the run with that status), and once the console is gone the scan prints `scan interrupted: N of M batches reviewed, spent X of Y, resume with: <command>`. The exit code is 130 for SIGINT and 143 for SIGTERM. A second signal exits at once.
 
