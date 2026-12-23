@@ -193,6 +193,32 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
   });
+  it("reads a tool folder named directly the way it reads it inside the repository", () => {
+    const hook = json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "./audit.sh" }] }] } });
+    const copilot = "---\ndescription: d\nmcp-servers:\n  g:\n    command: node\n---\n";
+    const dir = repo({ ".claude/settings.json": hook, ".claude/agents/build/browser.md": claudeAgent, ".github/agents/r.agent.md": copilot, ".github/prompts/p.md": "x\n", ".claude/skills/s/SKILL.md": "x\n", "docs/notes.md": "x\n" });
+    const seen = (sub: string) => { const report = scanAgentConfig(join(dir, ...sub.split("/"))); return [report.filesScanned.sort(), report.findings.length]; };
+    expect(seen(".claude")).toEqual([["agents/build/browser.md", "settings.json", "skills/s/SKILL.md"], 5]);
+    expect(seen(".claude/agents")).toEqual([["build/browser.md"], 4]);
+    expect(seen(".claude/skills/s")).toEqual([["SKILL.md"], 0]);
+    expect(seen(".github")).toEqual([["agents/r.agent.md", "prompts/p.md"], 1]);
+    expect(seen(".github/agents")).toEqual([["r.agent.md"], 1]);
+    // An ordinary folder is unchanged: only files agents read.
+    expect(seen("docs")).toEqual([[], 0]);
+    // Deeper starts, and a tool-like name inside another tool folder.
+    const deep = repo({ ".claude/agents/team/x/build/r.md": claudeAgent, ".claude/agents/.cursor/r.md": claudeAgent, ".claude/skills/s/sub/notes.md": "x\n" });
+    expect(scanAgentConfig(join(deep, ".claude", "agents", "team", "x")).filesScanned).toEqual(["build/r.md"]);
+    expect(scanAgentConfig(join(deep, ".claude", "agents", ".cursor")).filesScanned).toEqual(["r.md"]);
+    expect(scanAgentConfig(join(deep, ".claude", "skills", "s", "sub")).filesScanned).toEqual(["notes.md"]);
+    // A git repository is a boundary: a checkout that sits in, or is named like, a tool folder is read as a repository.
+    const checkout = repo({ ".github/.git": "gitdir: x\n", ".github/prompts/p.md": "x\n", ".claude/agents/app/.git/HEAD": "ref: x\n", ".claude/agents/app/r.md": claudeAgent });
+    expect(scanAgentConfig(join(checkout, ".github")).filesScanned).toEqual([]);
+    expect(scanAgentConfig(join(checkout, ".claude", "agents", "app")).filesScanned).toEqual([]);
+    // Only a path through a tool folder's config subfolders counts, git or not: an extracted download under ~/.codex/projects/ is an ordinary folder.
+    const download = repo({ ".codex/projects/app/README.md": "x\n", ".codex/projects/app/package.json": "{}\n", ".vscode/extensions/x/settings.json": "{}\n" });
+    expect(scanAgentConfig(join(download, ".codex", "projects", "app")).filesScanned).toEqual([]);
+    expect(scanAgentConfig(join(download, ".vscode", "extensions", "x")).filesScanned).toEqual([]);
+  });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
     expect(scanAgentConfig(join(dir, ".claude", "agents", "browser.md")).findings).toHaveLength(4);
