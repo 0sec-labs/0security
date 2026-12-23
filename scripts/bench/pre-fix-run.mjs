@@ -176,7 +176,7 @@ export async function runAll(o, deps = {}) {
     const final = attempts.at(-1);
     const rec = { ...final, attempts: attempts.map((a) => ({ attempt: a.attempt, status: a.status, costUsd: a.costUsd, seconds: a.seconds, costSource: a.costSource, reason: a.reason })), costUsd: attempts.reduce((a, x) => a + (x.costUsd ?? 0), 0) };
     records.push(rec);
-    if (!final.skipped) writeFileSync(join(o.out, `${arm}-${key.fixture}-${rep}.json`), `${JSON.stringify({ ...rec, workdir: rec.workdir }, null, 2)}\n`);
+    if (final.status !== "skipped") writeFileSync(join(o.out, `${arm}-${key.fixture}-${rep}.json`), `${JSON.stringify({ ...rec, workdir: rec.workdir }, null, 2)}\n`);
     if (final.status === "wall-clock") { log("wall-clock limit hit during a scan: stopped"); break; }
   }
   await killAll();

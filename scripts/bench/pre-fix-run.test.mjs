@@ -89,6 +89,8 @@ test("run loop: records spend in the ledger, scoped scans, and stops at the cap"
   const again = await runAll({ ...o, repeat: 1 }, deps(k));
   assert.equal(again[0].status, "skipped");
   assert.equal(ledgerTotal(o.ledger), 8);
+  const saved = JSON.parse(readFileSync(join(o.out, "A-fake-1.json"), "utf8"));
+  assert.equal(saved.status, "ok", "the skipped scan left rep 1's result file alone"); assert.deepEqual(saved.foundIds, ["F-1"]);
 });
 
 test("run loop: the ledger from an earlier harness run counts (restart safety)", async () => {
@@ -99,6 +101,7 @@ test("run loop: the ledger from an earlier harness run counts (restart safety)",
   assert.equal(recs[0].status, "skipped");
   assert.match(recs[0].reason, /full \$5/);
   assert.equal(ledgerTotal(o.ledger), 6);
+  assert.equal(existsSync(join(o.out, "A-fake-1.json")), false, "a scan that never started writes no result file");
   const ok = await runAll({ ...o, repeat: 1, cap: 12, launchStop: 11 }, deps(k));
   assert.equal(ok[0].status, "ok");
   assert.equal(ledgerTotal(o.ledger), 7);
