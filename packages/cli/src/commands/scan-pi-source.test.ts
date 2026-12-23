@@ -75,7 +75,9 @@ describe("bounded source receipt", () => {
     expect(system).toContain(EVIDENCE_SYSTEM);
     expect(EVIDENCE_SYSTEM).toMatch(/without a supplied route or handler that calls it, do not report a missing role, permission or ownership check/);
     expect(EVIDENCE_SYSTEM).toMatch(/judge them together/);
-    expect(EVIDENCE_SYSTEM).toMatch(/hardening advice/);
+    expect(EVIDENCE_SYSTEM).toMatch(/missing input validation .* only when the supplied source shows a security impact/);
+    expect(EVIDENCE_SYSTEM).toMatch(/do not narrow the review of injection, request forgery/);
+    expect(EVIDENCE_SYSTEM).not.toMatch(/hardening|theoretical/);
     expect(EVIDENCE_SYSTEM).toMatch(/id from client input instead of the authenticated caller; that is broken-access-control or mass-assignment, not broken-authentication/);
   });
 
