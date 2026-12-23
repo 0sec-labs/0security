@@ -47,6 +47,15 @@ describe("rule references", () => {
     const sarif = agentConfigToSarif([], { toolVersion: "0" }) as { runs: Array<{ tool: { driver: { rules: Array<{ helpUri: string; properties: { references: string[] } }> } } }> };
     for (const rule of sarif.runs[0]!.tool.driver.rules) { expect(rule.helpUri).toMatch(/^https:/); expect(rule.properties.references.length).toBeGreaterThan(0); }
   });
+  it("percent-encodes each path segment of a SARIF artifact URI, so findings import reads the same path back", () => {
+    const dir = repo({ "team #1/a%41 %/.cursor/mcp.json": json({ mcpServers: { x: { command: "npx", args: ["-y", "some-mcp-server"] } } }) });
+    const report = scanAgentConfig(dir);
+    const files = [...new Set(report.findings.map(item => item.file))];
+    expect(files).toEqual(["team #1/a%41 %/.cursor/mcp.json"]);
+    const sarif = agentConfigToSarif(report.findings, { toolVersion: "0" }) as { runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }> };
+    expect(new Set(sarif.runs[0]!.results.map(item => item.locations[0]!.physicalLocation.artifactLocation.uri))).toEqual(new Set(["team%20%231/a%2541%20%25/.cursor/mcp.json"]));
+    expect(new Set(parseSarif(JSON.stringify(sarif)).findings.map(item => item.path))).toEqual(new Set(files));
+  });
   it("cites each CVE only for what its advisory says", () => {
     const text = AGENT_CONFIG_RULES.map(rule => rule.explanation).join("\n");
     expect(text).toContain("CVE-2025-54136: an approved MCP configuration could be changed");

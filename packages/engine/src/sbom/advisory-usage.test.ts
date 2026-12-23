@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseSarif } from "../shared/sarif-import.js";
 import { advisoriesToSarif, advisoriesToText, attachJavaUsage, checkBomAgainstOsv, scanJavaUsage, scanLimitText, usageSummary, type Advisory } from "./index.js";
 import { vulnerableSymbolsFor, vulnerableSymbolsWithLimit } from "./advisory-facts.js";
 
@@ -118,6 +119,10 @@ describe("reports", () => {
     expect(result("GHSA-mjmj-j48q-9wg2")).toMatchObject({ usage: "not-imported", severity: "high" });
     expect(result("GHSA-jfh8-c2jp-5v3q")).toMatchObject({ usage: "imported", usageLocations: ["src/main/java/demo/App.java:2", "src/main/java/demo/App.java:3"] });
     expect(result("GHSA-lodash")).not.toHaveProperty("usage");
+    // The file a component came from keeps its path through findings import when its name has a space, "#" or "%".
+    const odd = advisoriesToSarif(advisories, { toolVersion: "0", locate: () => "my app #1/a%41/sbom.cdx.json" });
+    expect(JSON.stringify(odd)).toContain('"uri":"my%20app%20%231/a%2541/sbom.cdx.json"');
+    expect(new Set(parseSarif(JSON.stringify(odd)).findings.map(item => item.path))).toEqual(new Set(["my app #1/a%41/sbom.cdx.json"]));
     expect(usageSummary(advisories, scan, false)).toBe("Usage (2 source files read): 1 imported, 1 test-only, 1 not-imported. This is import evidence, not reachability; severity is unchanged.");
     expect(usageSummary(advisories, scan, true)).toContain("1 not-imported advisories are listed but do not set the exit code.");
   });

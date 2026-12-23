@@ -8,6 +8,7 @@
  * are untrusted: size-capped, parsed with a fixed set of reads, and every value is bounded before use.
  */
 import { POPULAR_NPM, POPULAR_PYPI } from "./popular-packages.js";
+import { sarifArtifactUri } from "../shared/sarif-uri.js";
 
 export type SlopSeverity = "high" | "medium" | "low";
 export type SlopRule = "slopsquat/nonexistent" | "slopsquat/new-package" | "slopsquat/typosquat-candidate";
@@ -277,7 +278,7 @@ export function slopsquatSarifParts(findings: SlopFinding[], locate: (purl: stri
     rules: used.map(id => ({ id, name: RULE_TEXT[id].name, shortDescription: { text: RULE_TEXT[id].text }, helpUri: "https://arxiv.org/abs/2406.10279", properties: { tags: ["dependency", "slopsquatting"] } })),
     results: findings.map(finding => ({
       ruleId: finding.ruleId, level: LEVEL[finding.severity], message: { text: `${finding.message} ${finding.url}` },
-      locations: [{ physicalLocation: { artifactLocation: { uri: locate(finding.purl).split("\\").join("/") }, region: { startLine: 1 } } }],
+      locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(locate(finding.purl)) }, region: { startLine: 1 } } }],
       partialFingerprints: { "0slopsquat/v1": `${finding.ruleId}:${finding.purl}` },
       properties: { purl: finding.purl, severity: finding.severity, "security-severity": SCORE[finding.severity] },
     })),
