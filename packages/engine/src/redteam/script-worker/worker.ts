@@ -71,6 +71,8 @@ export class ScriptWorker {
   private closed = false;
   private broken: ScriptWorkerError | undefined;
   private tail = "";
+  /** Processes killed (timeout, abort, too large) that may not have exited yet; close() waits for them. */
+  private readonly exiting = new Set<Promise<void>>();
   /** How many processes this worker has started. */
   starts = 0;
 
@@ -225,6 +227,11 @@ export class ScriptWorker {
     if (!child) return;
     if (this.child === child) { this.child = undefined; this.ready = undefined; }
     live.delete(child);
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited: Promise<void> = new Promise<void>(resolve => { child.once("exit", () => resolve()); child.once("error", () => resolve()); })
+        .then(() => { this.exiting.delete(exited); });
+      this.exiting.add(exited);
+    }
     try { child.stdin.destroy(); } catch { /* ignore */ }
     try { child.kill("SIGKILL"); } catch { /* ignore */ }
   }
@@ -236,7 +243,13 @@ export class ScriptWorker {
     const child = this.child;
     this.child = undefined; this.ready = undefined;
     if (this.pending) this.pending.reject(new ScriptWorkerError("the script worker was closed", "closed"));
-    if (!child) return;
+    // A killed process can outlive kill() for a moment; on Windows it keeps its working folder in use until it is gone.
+    const killed = this.exiting.size ? new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 2000);
+      void Promise.all(this.exiting).then(() => { clearTimeout(timer); resolve(); });
+    }) : undefined;
+    if (!child) { await killed; return; }
+    await killed;
     await new Promise<void>(resolve => {
       const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* ignore */ } }, 1000);
       const done = (): void => { clearTimeout(timer); live.delete(child); resolve(); };
