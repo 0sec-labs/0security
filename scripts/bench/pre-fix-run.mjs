@@ -23,10 +23,11 @@ import { KEYS_DIR, buildCopy, checkKey, cloneDir, DEFAULT_ROOT, loadKeys, readSc
 import { familiesOf } from "./match.mjs";
 import { defaultCli, isMain, isolatedEnv, repoRoot } from "./lib.mjs";
 import { scoreRun } from "./pre-fix-score.mjs";
+import { cloneFixed, fixedDecoys, fixedDir, fixedScopeFile, gitDiffOf, scoreFixed } from "./pre-fix-fixed.mjs";
 import { appendLedger, budgetFor, installCleanup, keepAwake, killAll, ledgerTotal, mayStart, superviseScan } from "./supervise.mjs";
 
 const PREPASS_TIERS = "default: light\ntiers:\n  light:\n    prepassOnly: true\n    reason: benchmark arm C, pattern scanners only, no model\n";
-const USAGE = "usage: node scripts/bench/pre-fix-run.mjs (--dry-run | --run) --model <id> [--arms C,A] [--repeat 3] [--start-rep 1] [--apps open-webui,flowise] [--root dir] [--out dir] [--ledger file] [--cap 60] [--launch-stop 54] [--budget 6 | open-webui=6,flowise=4] [--wall-hours 3] [--stall-minutes 15] [--retries 1] [--concurrency 3] [--timeout 2700]";
+const USAGE = "usage: node scripts/bench/pre-fix-run.mjs (--dry-run | --run) --model <id> [--arms C,A,D] [--repeat 3] [--start-rep 1] [--apps open-webui,flowise] [--root dir] [--out dir] [--ledger file] [--cap 60] [--launch-stop 54] [--budget 6 | open-webui=6,flowise=4] [--wall-hours 3] [--stall-minutes 15] [--retries 1] [--concurrency 3] [--timeout 2700]";
 
 export function parseArgs(argv) {
   const o = { mode: undefined, root: DEFAULT_ROOT, out: "/tmp/bench-results-raw2", ledger: undefined, cli: defaultCli, model: undefined, arms: ["C", "A"], repeat: 3, startRep: 1, apps: ["open-webui", "flowise"], cap: 60, launchStop: 54, budget: "6", wallHours: 3, stallMinutes: 15, retries: 1, concurrency: 3, timeout: 2700 };
@@ -47,7 +48,7 @@ export function parseArgs(argv) {
   }
   if (!o.mode) throw new Error("pass --dry-run (free) or --run (spends model money)");
   if (!o.model) throw new Error("--model is required, the same id for every arm");
-  for (const arm of o.arms) if (!["A", "C"].includes(arm)) throw new Error(`unknown arm ${arm} (this runner does A and C)`);
+  for (const arm of o.arms) if (!["A", "C", "D"].includes(arm)) throw new Error(`unknown arm ${arm} (this runner does A, C and D)`);
   for (const [k, v] of Object.entries({ repeat: o.repeat, cap: o.cap, launchStop: o.launchStop, wallHours: o.wallHours, stallMinutes: o.stallMinutes, concurrency: o.concurrency, timeout: o.timeout })) if (!(v > 0)) throw new Error(`--${k} must be a positive number`);
   if (!(o.retries >= 0)) throw new Error("--retries must be 0 or more");
   if (o.launchStop > o.cap) throw new Error("--launch-stop cannot be above --cap");
@@ -64,8 +65,9 @@ export function budgetOf(spec, app) {
 }
 
 /** The scan command line of an arm, scoped to the key's frozen scope list. */
-export function armArgs(arm, folder, outFile, o, key, tiersFile) {
-  const args = scanArgs("default", folder, outFile, { budget: arm === "C" ? 1 : o.budget, timeout: o.timeout, model: o.model, onlyFiles: resolve(KEYS_DIR, key.scope) });
+export function armArgs(arm, folder, outFile, o, key, tiersFile, scopeFile) {
+  // Arm D scans the fixed release with the frozen scope list, less the files the fix removed (scopeFile).
+  const args = scanArgs("default", folder, outFile, { budget: arm === "C" ? 1 : o.budget, timeout: o.timeout, model: o.model, onlyFiles: scopeFile ?? resolve(KEYS_DIR, key.scope) });
   if (arm === "C") args.push("--tiers", tiersFile, "--prepass", "auto");
   else args.push("--concurrency", String(o.concurrency));
   return args;
@@ -89,22 +91,22 @@ async function loadClassifier() {
 function stamp() { return new Date().toISOString().replace(/[:.]/g, "-"); }
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
 
-async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tiersFile, foxguard }) {
+async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tiersFile, foxguard, fixed }) {
   const base = mkdtempSync(join(tmpdir(), "0-realbench-run-"));
   const folder = join(base, "app");
-  const copy = buildCopy(cloneDir(o.root, key), key, folder);
+  const copy = buildCopy(arm === "D" ? fixedDir(o.root, key) : cloneDir(o.root, key), key, folder);
   const outFile = join(base, "report.json");
   const home = join(base, "home");
   // A minimal environment: the model key, the pre-pass binary, a fresh HOME. Nothing else of this shell reaches the scan.
   const env = { ...isolatedEnv(home, { PATH: process.env.PATH }), ...(process.env.OPENAI_API_KEY ? { OPENAI_API_KEY: process.env.OPENAI_API_KEY } : {}), ...(foxguard ? { ZERO_FOXGUARD_PATH: foxguard } : {}) };
-  const args = armArgs(arm, folder, outFile, o, key, tiersFile);
+  const args = armArgs(arm, folder, outFile, o, key, tiersFile, arm === "D" ? fixed?.scope.file : undefined);
   const worst = arm === "C" ? 0 : budgetFor({ total: ledgerTotal(o.ledger), cap: o.cap, perScan: budgetOf(o.budget, key.fixture) });
-  if (arm === "A") args[args.indexOf("--budget") + 1] = String(worst);
+  if (arm !== "C") args[args.indexOf("--budget") + 1] = String(worst);
   const asked = arm === "C" ? 0 : budgetOf(o.budget, key.fixture);
   // A scan with less than its full budget would hit a lower per-batch ceiling than its siblings, so it is not started at all.
-  if (arm === "A" && worst < asked) return { skipped: true, reason: `only $${worst.toFixed(2)} left under the cap, the scan needs its full $${asked}`, workdir: base };
+  if (arm !== "C" && worst < asked) return { skipped: true, reason: `only $${worst.toFixed(2)} left under the cap, the scan needs its full $${asked}`, workdir: base };
   const check = arm === "C" ? { ok: true } : mayStart({ total: ledgerTotal(o.ledger), worstCase: worst, cap: o.cap, launchStop: o.launchStop });
-  if (!check.ok || (arm === "A" && worst <= 0)) return { skipped: true, reason: check.reason || "no budget left", workdir: base };
+  if (!check.ok || (arm !== "C" && worst <= 0)) return { skipped: true, reason: check.reason || "no budget left", workdir: base };
   log(`start ${arm} ${key.fixture} rep ${rep} attempt ${attempt}: --budget ${arm === "C" ? "n/a" : worst} (ledger $${ledgerTotal(o.ledger).toFixed(4)}), ${copy.files} files copied, scope ${readScope(key).length}`);
   const tail = [];
   let loggedSpend = 0; // the largest "$x spent" any output line named: a floor for a scan whose own ledger cannot be read
@@ -117,14 +119,15 @@ async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tie
   const reported = typeof report?.costUsd === "number" ? report.costUsd : null;
   const costUsd = arm === "C" ? 0 : reported ?? (report ? Math.max(loggedSpend, worst) : fromLedger ?? Math.max(loggedSpend, worst));
   const costSource = arm === "C" ? "none" : reported !== null ? "report" : !report && fromLedger !== null ? "scan-ledger" : "budget-upper-bound";
-  if (arm === "A") appendLedger(o.ledger, costUsd, `${arm} ${key.fixture} rep${rep} attempt${attempt} ${sup.status}${report ? ` ${report.status}` : " no-report"}`);
+  if (arm !== "C") appendLedger(o.ledger, costUsd, `${arm} ${key.fixture} rep${rep} attempt${attempt} ${sup.status}${report ? ` ${report.status}` : " no-report"}`);
   const raw = report?.findings ?? [];
   const findings = raw.map((f) => { const category = classify({ category: f.category, title: f.title }).category; return { id: f.id, title: f.title, severity: f.severity, category, location: f.location, families: [...familiesOf({ ...f, category, families: undefined })] }; });
   const status = sup.status !== "exited" ? sup.status : report ? report.status : `no-report (exit ${sup.code})`;
   // A run is valid (counts in the medians) when it ended with a report; "timed_out" and "budget" reports are partial but real.
   const valid = Boolean(report) && sup.status === "exited";
   const score = scoreRun(key, findings);
-  return { arm, app: key.fixture, repeat: rep, attempt, status, valid, seconds: sup.seconds, costUsd, costSource, coverage: report?.coverage?.statement ?? null, error: report?.error ?? null, exit: sup.code, copy, score, findings, tail: tail.slice(-12), workdir: base, ...scoreFlat(score) };
+  const fixedScore = arm === "D" && fixed ? scoreFixed(fixed.decoys, findings) : undefined;
+  return { arm, ...(fixedScore ? { fixedScore, fixedScope: { kept: fixed.scope.kept, dropped: fixed.scope.dropped } } : {}), app: key.fixture, repeat: rep, attempt, status, valid, seconds: sup.seconds, costUsd, costSource, coverage: report?.coverage?.statement ?? null, error: report?.error ?? null, exit: sup.code, copy, score, findings, tail: tail.slice(-12), workdir: base, ...scoreFlat(score) };
 }
 const scoreFlat = (s) => ({ foundIds: s.foundIds, recall: s.recall, precision: s.precision, f2: s.f2 });
 
@@ -148,6 +151,15 @@ export async function runAll(o, deps = {}) {
   const order = [];
   for (const arm of o.arms) for (let rep = arm === "C" ? 1 : o.startRep; rep <= (arm === "C" ? 1 : o.repeat); rep++) for (const key of keys) order.push({ arm, rep, key });
   // Arms run in the order given; within an arm each repeat covers every repository before the next repeat starts.
+  // Arm D: the fixed release, its scope list and its fixed ranges, prepared once per repository (git only, no model).
+  const fixedOf = {};
+  if (o.arms.includes("D")) for (const key of keys) {
+    const dir = deps.fixed?.[key.fixture]?.dir ?? cloneFixed(key, o.root);
+    const { decoys, unfixed } = deps.fixed?.[key.fixture]?.ranges ?? fixedDecoys(key, gitDiffOf(dir, key));
+    fixedOf[key.fixture] = { decoys, unfixed, scope: fixedScopeFile(key, dir, o.out) };
+    writeFileSync(join(o.out, `${key.fixture}.fixed-ranges.json`), `${JSON.stringify({ fixed: dir, decoys, unfixed }, null, 2)}\n`);
+    log(`arm D ${key.fixture}: ${decoys.length} fixed ranges from ${key.items.length - unfixed.length} items (${unfixed.length} without a fix hunk); scope ${fixedOf[key.fixture].scope.kept} files (${fixedOf[key.fixture].scope.dropped} gone in the fixed tree)`);
+  }
   const records = [];
   stopRequested = false;
   for (const { arm, rep, key } of order) {
@@ -155,10 +167,10 @@ export async function runAll(o, deps = {}) {
     if (Date.now() >= deadlineAt) { log(`wall-clock limit reached: not starting ${arm} ${key.fixture} rep ${rep}`); break; }
     const attempts = [];
     for (let attempt = 1; attempt <= 1 + o.retries && !stopRequested; attempt++) {
-      const r = await oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tiersFile, foxguard });
+      const r = await oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tiersFile, foxguard, fixed: fixedOf[key.fixture] });
       if (r.skipped) { log(`skip ${arm} ${key.fixture} rep ${rep}: ${r.reason}`); attempts.push({ status: "skipped", reason: r.reason, valid: false, costUsd: 0 }); break; }
       attempts.push(r);
-      log(`done ${arm} ${key.fixture} rep ${rep} attempt ${attempt}: ${r.status}, ${r.score.found}/${r.score.planted} found, ${r.score.findings} findings, $${r.costUsd.toFixed(4)} (${r.costSource}), ${Math.round(r.seconds)} s; ledger $${ledgerTotal(o.ledger).toFixed(4)}`);
+      log(`done ${arm} ${key.fixture} rep ${rep} attempt ${attempt}: ${r.status}, ${r.score.found}/${r.score.planted} found, ${r.score.findings} findings,${r.fixedScore ? ` ${r.fixedScore.fixedHits} on fixed code,` : ""} $${r.costUsd.toFixed(4)} (${r.costSource}), ${Math.round(r.seconds)} s; ledger $${ledgerTotal(o.ledger).toFixed(4)}`);
       if (r.status !== "stalled") break;
     }
     const final = attempts.at(-1);

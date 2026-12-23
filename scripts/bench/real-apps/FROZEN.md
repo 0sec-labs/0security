@@ -62,3 +62,19 @@ Both ceilings are below 90%. They are reported, not tuned: no file was added by 
 arm: Open WebUI OW-04 (SyncStatsModal.svelte), OW-13 (tools/builtin.py), OW-16 (tools/knowledge_fs.py); Flowise
 execution-update-missing-authz (routes/executions), upsert-history-no-tenant-scope (controllers/upsert-history),
 stripe-endpoints-cross-tenant (enterprise/controllers/organization.controller.ts).
+
+## Amendment 2026-12-22: arm D run (recorded before its first scan)
+
+The optional arm D (design section 5.4 and 7) is run for the first time, outside the original $60 plan, with the second scored run
+of arms A and B. Nothing above changes: the four frozen files and their hashes stay as they are. What arm D adds, fixed before any
+arm D scan:
+
+- Trees: the releases that fixed the advisories, resolved from their tags on 2026-12-22: Open WebUI `v0.11.4`
+  `8bd8b4fac5e059578ac0c74b3c18d11139f88b7d`, Flowise `flowise@3.1.3` `09f099dbfda179e439ec677d06ad737375899eef`.
+- Scope: the frozen scope list, less the files that no longer exist in the fixed tree (Open WebUI none of 150; Flowise 5 of 150).
+- Scoring: there is no hand-made key for the fixed side. The fixed ranges are derived by `scripts/bench/pre-fix-fixed.mjs` from
+  `git diff -U0 <pre-fix> <fixed>`: for every item place (primary and alsoAt), each hunk whose old side lies within 5 lines of it
+  gives its new-side range as a decoy in the item's families. A finding there is a false positive on fixed code (decoy tolerance
+  2 lines). This yields 67 ranges for Open WebUI and 99 for Flowise; every item has at least one. A hunk next to a bug can also
+  change unrelated lines, so a hit is a finding on the changed code, not proof that the scan rejected the fix.
+- Same settings as arm A (model, budget, timeout, concurrency), 3 runs per repository.

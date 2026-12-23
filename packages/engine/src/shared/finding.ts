@@ -347,6 +347,11 @@ export interface Finding {
     locationMismatch?: boolean;
     /** Result of checking cited symbols against the captured source for this finding. */
     locationAnchor?: "grounded" | "ungrounded";
+    /**
+     * The cited file was not under review: it was supplied as context because a reviewed file imports it. Several
+     * batches can import the same file and report one flaw in it, so these merge more readily (see mergePasses).
+     */
+    viaImport?: boolean;
   };
   /**
    * Ordered proof-of-concept step graph (0#170). Optional and additive —
