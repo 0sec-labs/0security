@@ -131,6 +131,7 @@ export const RULES: readonly AgentConfigRule[] = [
   r({
     id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository (requires approval in your tool; verify)", severity: "low", heuristic: false, cwe: ["CWE-829"],
     // https://code.claude.com/docs/en/sub-agents.md (inline mcpServers and hooks in subagent front matter, held back until folder trust), https://kiro.dev/docs/custom-agents/configuration-reference.md (Markdown agent profiles)
+    // https://docs.github.com/en/copilot/reference/custom-agents-configuration (mcp-servers in the front matter of a Copilot custom agent in .github/agents/)
     // https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 (CVE-2025-54136) and https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm (CVE-2025-54135)
     // https://code.claude.com/docs/en/mcp.md (project .mcp.json servers need approval), https://code.visualstudio.com/docs/agents/run/security.md (workspace .vscode/mcp.json inherits Workspace Trust)
     reference: [
