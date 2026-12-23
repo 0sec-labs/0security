@@ -776,7 +776,8 @@ export function parseComposerLock(source: string): Component[] {
     const dependsOn = isObject(entry.require) ? Object.keys(entry.require).flatMap(name => { const target = byName.get(name.toLowerCase()); return target ? [target] : []; }) : [];
     const hashes = isObject(entry.dist) ? hexHash("SHA-1", entry.dist.shasum) : [];
     const licenses = licenseList(entry.license);
-    return { ecosystem: "composer" as const, name: text(entry.name), version: version(entry), ...(dev ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}), dependsOn, ...(licenses.length ? { licenses } : {}) };
+    const local = isObject(entry.dist) && entry.dist.type === "path" ? "workspace" as const : undefined;
+    return { ecosystem: "composer" as const, name: text(entry.name), version: version(entry), ...(local ? { local } : {}), ...(dev ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}), dependsOn, ...(licenses.length ? { licenses } : {}) };
   });
 }
 
