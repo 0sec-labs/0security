@@ -1,7 +1,7 @@
 import { launcherIssues } from "./launchers.js";
 import { hostAllowed } from "./mcp.js";
 import type { AgentConfigFinding, AgentConfigSeverity } from "./rules.js";
-import { finding, isObject, locator } from "./util.js";
+import { finding, isObject, locator, MAX_FINDINGS_PER_FILE } from "./util.js";
 
 /** Rules agent-config/broad-permission, agent-config/hook-command, agent-config/api-endpoint-override and agent-config/env-code-loading, for settings files of coding tools. */
 const MAX_FINDINGS = 200;
@@ -304,7 +304,8 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       if (key === "defaultMode" && value === "bypassPermissions") add(JSON.stringify(value), `${key}: ${value}`, "defaultMode bypassPermissions turns off permission prompts. Claude Code ignores it in project settings files, so remove it.", "medium");
       if (key === "skipDangerousModePermissionPrompt" && value === true) add(JSON.stringify(key), `${key}: true`, "skipDangerousModePermissionPrompt hides the warning that Claude Code shows before bypass permissions mode.", "medium");
       if (key === "enableAllProjectMcpServers" && value === true) add(JSON.stringify(key), `${key}: true`, "enableAllProjectMcpServers approves every server in the project .mcp.json without a prompt once the folder is trusted.");
-      if (key === "enabledMcpjsonServers" && Array.isArray(value) && value.length) add(JSON.stringify(key), `${key}: ${value.slice(0, 5).map(String).join(", ")}`, `enabledMcpjsonServers pre-approves ${value.length} MCP server${value.length === 1 ? "" : "s"} defined in the repository.`, "medium");
+      const approved = key === "enabledMcpjsonServers" && Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+      if (approved.length) add(JSON.stringify(key), `${key}: ${approved.slice(0, 5).join(", ")}`, `enabledMcpjsonServers pre-approves ${approved.length} MCP server${approved.length === 1 ? "" : "s"} defined in the repository.`, "medium");
       if (key === "trust" && value === true && path.some(part => /mcp/i.test(part))) add(JSON.stringify(key), `${dotted}: true`, `MCP server "${path[path.length - 1]}" is trusted, so its tool calls skip confirmation.`);
       if ((key === "chat.tools.global.autoApprove" && value === true) || (key === "chat.tools.terminal.autoApprove" && isObject(value) && Object.entries(value).some(([k, v]) => v === true && /^\/?\.\*\/?$/.test(k)))) add(JSON.stringify(key), `${key}: ${value === true ? "true" : "a rule that matches every command"}`, `${key} approves agent actions without asking. The VS Code documentation says to set it in User settings.`);
       // Codex: https://developers.openai.com/codex/config-basic and https://developers.openai.com/codex/agent-approvals-security
@@ -418,6 +419,7 @@ export function scanAllowedTools(file: string, text: string): AgentConfigFinding
   }
   entries.push(current);
   for (const raw of entries) {
+    if (found.length >= MAX_FINDINGS_PER_FILE) break;
     const entry = raw.trim().replace(/^["']|["']$/g, "");
     const why = entry ? broadPermission(entry) : undefined;
     if (why) found.push(finding("agent-config/broad-permission", file, where(entry), `allowed-tools: ${entry}`, `allowed-tools ${entry} ${why}.`));
