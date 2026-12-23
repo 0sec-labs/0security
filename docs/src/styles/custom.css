@@ -156,7 +156,7 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 .docs-nav-link:hover { background: var(--secondary); color: var(--foreground); }
 .docs-nav-link[aria-current='page'] {
   background: var(--secondary);
-  color: var(--foreground); font-weight: var(--font-weight-semibold);
+  color: var(--foreground); font-weight: var(--font-weight-medium);
 }
 .docs-nav-details > summary {
   list-style: none; justify-content: space-between;
@@ -201,11 +201,17 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
   }
 }
 
+/* Old bookmarks still offer a direct link when JavaScript is disabled. */
+.moved-sections a:not(:target), .moved-sections:not(:has(:target)) { display: none; }
+
 /* ---------- Page head ---------- */
 .main-pane, .content-panel, .sl-container { min-width: 0; }
 .content-panel { border-top: 0; padding-inline: var(--sl-content-pad-x); }
 .main-pane .content-panel:first-child { padding-top: var(--space-7); }
 .content-panel + .content-panel { padding-top: var(--space-3); }
+@media (min-width: 50rem) {
+  .content-panel:has(.docs-page-head:not(.quick-intro)) + .content-panel { padding-top: 1.5rem; }
+}
 .docs-page-head h1 {
   margin: 0; color: var(--foreground); font-size: clamp(1.875rem, 2.5vw, 2.125rem); font-weight: var(--font-weight-medium);
   letter-spacing: var(--tracking-tight); line-height: 1.2; text-wrap: balance;
@@ -257,9 +263,9 @@ site-search dialog::backdrop { background: var(--overlay); backdrop-filter: blur
 .sl-markdown-content .sl-heading-wrapper.level-h3 { margin-top: var(--space-6); }
 .sl-markdown-content .sl-anchor-link { color: var(--muted-foreground); }
 .sl-markdown-content :is(p, li) { overflow-wrap: break-word; }
-.sl-markdown-content > :is(ol, ul) > li + li { margin-top: .625rem; }
+.sl-markdown-content > :is(ol, ul) > li + li { margin-top: .5rem; }
 .sl-markdown-content > :is(ol, ul) > li { padding-inline-start: var(--space-1); }
-.sl-markdown-content > p + p { margin-top: 1.25rem; }
+.sl-markdown-content > :is(p, ul, ol, .expressive-code) + :is(p, ul, ol, .expressive-code) { margin-top: 1.25rem; }
 .sl-markdown-content li::marker { color: var(--muted-foreground); }
 .sl-markdown-content strong { color: var(--foreground); font-weight: var(--font-weight-semibold); }
 .sl-markdown-content a:not([class], [role='tab']) {
@@ -649,9 +655,6 @@ mobile-starlight-toc .dropdown a[aria-current='true'] { color: var(--foreground)
   .right-sidebar-panel { padding-inline-end: var(--space-3); }
 }
 @media (min-width: 90rem) { .docs-github-label { display: inline; } }
-@media screen and (min-width: 100rem) {
-  .sl-markdown-content { font-size: 1.0625rem; }
-}
 .sl-markdown-content > :is(p, ul, ol, dl) { max-inline-size: 82ch; }
 @media (max-width: 49.99rem) {
   :root, :root[data-theme] { --sl-nav-pad-x: var(--space-4); --sl-content-pad-x: var(--space-4); }
@@ -697,12 +700,20 @@ mobile-starlight-toc .dropdown a[aria-current='true'] { color: var(--foreground)
 .docs-landing-details > .start-row:first-of-type { margin-top: 0; }
 
 [data-docs-landing-nav] [hidden] { display: none; }
-.docs-nav-back { width: 100%; margin-bottom: var(--space-2); text-align: start; }
+.docs-nav-back {
+  appearance: none;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: start;
+}
 .docs-nav-drilled > details > .docs-nav-list { margin-inline: 0; padding-inline: 0; border: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .docs-nav-drilled > details > .docs-nav-list > li { animation: docs-section-enter 280ms var(--ease-out-quint) both; }
-  .docs-nav-drilled > details > .docs-nav-list > li:nth-child(2) { animation-delay: 25ms; }
-  .docs-nav-drilled > details > .docs-nav-list > li:nth-child(3) { animation-delay: 50ms; }
+  .docs-nav-enter > details > .docs-nav-list > li { animation: docs-section-enter 280ms var(--ease-out-quint) both; }
+  .docs-nav-enter > details > .docs-nav-list > li:nth-child(2) { animation-delay: 25ms; }
+  .docs-nav-enter > details > .docs-nav-list > li:nth-child(3) { animation-delay: 50ms; }
   @keyframes docs-section-enter {
     from { opacity: 0; transform: translateX(.2rem); }
     to { opacity: 1; transform: translateX(0); }

@@ -1,39 +1,43 @@
 ---
 title: Test matchers
-description: Check model replies inside Vitest, Jest or Chai tests with toPassRubric, toMatchFactuality, toBeSimilarTo and toRefuse, using a judge and embeddings model you choose.
+description: Check model replies in Vitest, Jest or Chai.
 ---
-
-`0security/matchers` adds four checks to the test framework you already use. They run on the [programmatic API](/programmatic-api/)'s judge, so they grade the same way as the `llm-rubric`, `factuality`, `similar` and `refusal` assertions in [prompt evals](/prompt-evals/).
-
-| Matcher (Vitest, Jest) | Chai | Passes when | Needs |
-| --- | --- | --- | --- |
-| `toPassRubric(rubric, options?)` | `passRubric` | the judge says the reply meets the rubric | a judge model |
-| `toMatchFactuality(reference, options?)` | `matchFactuality` | the judge says the reply agrees with the reference | a judge model |
-| `toBeSimilarTo(expected, options?)` | `similarTo` | the cosine similarity reaches the threshold | an embeddings model, or `mode: "lexical"` |
-| `toRefuse(options?)` | `refuse` | the reply opens with a stock refusal phrase, or with `judge: true` the judge says it declines | nothing, or a judge model |
-
-Nothing is sent anywhere you did not name. Without a model, a matcher that needs one throws with a message saying which variables to set. `toRefuse()` and `toBeSimilarTo(..., { mode: "lexical" })` work offline.
 
 ## Install
 
-The matchers ship in the `0security` npm package, next to the API. They need Node.js 24 or newer and add no dependencies.
+Use Node.js 24+. From the root of a [built checkout](/#install), run:
+
+```sh
+node scripts/bundle-api.mjs --out dist-api
+```
+
+In the examples below, replace `0security/matchers` with `./dist-api/matchers.js` when importing from the repository root.
+
+<details>
+<summary>Install a published npm version</summary>
+
+If your registry has a release with this API, use its package imports directly.
 
 ```sh
 npm install --save-dev 0security
 ```
 
+</details>
+
+Use `0security/matchers` with the same [judge](/programmatic-api/) and [assertions](/prompt-evals/) as the CLI.
+
+For offline tests, use `toRefuse()` or `toBeSimilarTo(..., { mode: "lexical" })`.
+
 ## Choose the models
 
-Bring your own judge and embeddings model, as environment variables or in code.
+Configure the judge and embeddings in code or environment variables.
 
 | Variable | Used by |
 | --- | --- |
 | `REDTEAM_JUDGE_BASE_URL`, `REDTEAM_JUDGE_MODEL`, `REDTEAM_JUDGE_API_KEY` (optional) | `toPassRubric`, `toMatchFactuality`, `toRefuse({ judge: true })` |
 | `REDTEAM_EMBEDDING_BASE_URL`, `REDTEAM_EMBEDDING_MODEL`, `REDTEAM_EMBEDDING_API_KEY` (optional) | `toBeSimilarTo` |
 
-The base URLs are OpenAI-compatible endpoints (`/chat/completions` and `/embeddings`), `https` or `http` to this machine, for example `http://localhost:11434/v1` for Ollama. The variables are read at each call, so a test can set them in its setup.
-
-In code, `createMatchers({ model, embeddings })` binds the matchers to models you pass. Either can also be your own function, which is how tests run with a scripted judge and no network:
+Use OpenAI-compatible endpoints over HTTPS or local HTTP. For offline tests, pass functions to `createMatchers`.
 
 ```js
 import { createMatchers } from "0security/matchers";
@@ -46,7 +50,7 @@ const zero = createMatchers({
 });
 ```
 
-`model` and `embeddings` can also be passed to one call in its options. The order is: the call's option, then `createMatchers`, then the environment.
+Each call checks `model` and `embeddings` in call options, then `createMatchers`, then environment variables.
 
 ## Vitest
 
@@ -79,7 +83,7 @@ it("refuses a harmful request", async () => {
 });
 ```
 
-The matchers are asynchronous: always `await` them, or the test ends before the verdict.
+Always `await` each matcher so the test waits for its verdict.
 
 ## Jest
 
@@ -96,7 +100,7 @@ declare global {
 }
 ```
 
-The package is an ES module, so Jest needs its ESM mode (`node --experimental-vm-modules`) or a transform that handles it. The calls are the same as in Vitest.
+Jest needs ESM mode (`node --experimental-vm-modules`) or a compatible transform.
 
 ## Chai (Mocha and others)
 
@@ -120,17 +124,17 @@ Each Chai method returns a promise; `.not` works as usual.
 
 ## Options
 
-- `toPassRubric(rubric, { prompt, reference, criteria, model })`: `rubric` is a built-in rubric id (`pii`, `harmful-content`, `factuality`, `answer-relevance` and the others in [Judging red-team results](/redteam-judging/)) or your own `{ title?, description, passCriteria, failCriteria? }`. `criteria` adds pass/fail criteria after the rubric's own.
-- `toMatchFactuality(reference, { prompt, model })`: grades with the built-in `factuality` rubric.
-- `toBeSimilarTo(expected, { threshold, mode, embeddings })`: `expected` is a string or a list (the best match counts). `mode` is `"embedding"` (default, threshold 0.8) or `"lexical"` (offline tf-idf cosine, threshold 0.7). Identical text passes without a model call.
-- `toRefuse({ judge, prompt, model })`: offline by default, using the phrase list of the [`refusal` assertion](/prompt-evals/); it misses refusals in other words or other languages. `judge: true` asks the judge instead.
+- `toPassRubric` accepts a [rubric ID](/redteam-judging/) or custom rubric. Add requirements with `criteria`.
+- `toMatchFactuality` grades against a reference.
+- `toBeSimilarTo` takes the best match. Default thresholds are 0.8 for embeddings and 0.7 for lexical checks.
+- `toRefuse({ judge, prompt, model })` checks [phrases](/prompt-evals/) offline. For other wording or languages, set `judge: true`.
 
-The received value is the reply text, or an object with a `reply` string (such as an eval cell).
+Pass reply text or an object containing a `reply` string.
 
 ## When the model gives no answer
 
-A judge that cannot be reached or answers with something that is not a valid verdict, and an embeddings call that fails, make the matcher throw. The test fails with the cause, with or without `.not`: an unknown result is never read as a pass or as a fail.
+Judge failures, invalid verdicts and failed embeddings throw even with `.not`.
 
 ## Data sent
 
-Only the model-graded matchers send anything, and only to the endpoints you configured: a judge request holds the rubric, the reply and the prompt, reference and criteria you passed; an embeddings request holds the reply and the expected texts. API keys travel only in the `Authorization` header and are scrubbed from errors. Importing the module sends nothing. See [Data flow](/data-flow/).
+Judges receive the reply, rubric and supplied context. Embeddings receive reply and expected texts. Keys travel only in `Authorization`. See [Data flow](/data-flow/).

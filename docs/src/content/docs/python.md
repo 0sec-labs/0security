@@ -1,29 +1,23 @@
 ---
 title: Python
-description: Run prompt evals and red-team configs, check single replies and assert on them in pytest, from Python. The 0security package drives the CLI, has no dependencies and sends nothing itself.
+description: Check replies in Python and pytest with the 0security CLI.
 ---
-
-The `0security` Python package runs [prompt evals](/prompt-evals/) and red-team configs from Python code, checks a single reply with any assertion from the catalog, and adds `assert_eval` to pytest. It drives the `0security` CLI you have installed, with `--format json`, so it grades exactly as the CLI does and returns the results as typed objects.
-
-| Function | Does the same as | Returns |
-| --- | --- | --- |
-| `run_evals(config, targets=...)` | `0security redteam evals --config` | `EvalResults`, with `exit_code` |
-| `run_redteam(config, targets=...)` | `0security redteam run --config` | `RedteamResults`, with `exit_code` |
-| `check(reply, checks, input=, context=)` | grading one recorded reply (`--model-outputs`) | `CheckResult` |
-| `verifier(name, file, ...)` | a named script check | An assertion dict for `check`, `assert_eval` or `run_evals` |
-| `judge(reply, rubric, input=, reference=)` | one model-graded check | `Verdict`: `passed`, `score`, `reason` |
-| `assert_eval(reply, checks, input=, context=)` | `check`, then raise unless every check passed | `CheckResult`, or `AssertionError` |
-
-The package needs Python 3.10 or newer and uses only the standard library. It sends nothing itself: requests go only to the targets, judge and endpoints your config or your code names, as with the CLI. The CLI's own anonymous usage counts apply to these runs as to any other; `DO_NOT_TRACK=1` turns them off (see [Data flow](/data-flow/)).
 
 ## Install
 
+Use Python 3.10+ and a [source build](/#install) of the CLI. From the repository root, run:
+
 ```sh
-pip install 0security
-npm install -g 0security       # the CLI it drives, if you do not have it yet
+pip install ./packages/python
+export ZEROSECURITY_CLI="node $PWD/packages/cli/dist/index.js"
 ```
 
-Each 0security release publishes the package to PyPI with the same version as the CLI. To use an unreleased change, install it from the repository, or build it from a checkout with [uv](https://docs.astral.sh/uv/):
+`zerosecurity` wraps the CLI's `--format json` output in typed results. Set `DO_NOT_TRACK=1` to disable [usage reporting](/data-flow/).
+
+<details>
+<summary>Other installation options</summary>
+
+If matching releases exist, use `pip install 0security` and `npm install -g 0security`. Otherwise use Git or [uv](https://docs.astral.sh/uv/).
 
 ```sh
 pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
@@ -31,22 +25,40 @@ pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory
 uv build --directory packages/python && pip install packages/python/dist/*.whl
 ```
 
-The distribution is named `0security`; a Python module name cannot start with a digit, so the import name is `zerosecurity`.
+</details>
 
-The package finds the CLI in this order:
+Select the CLI with `cli=`, pytest's `--zerosecurity-cli` or `ZEROSECURITY_CLI`. Otherwise Python checks `PATH`, local installs, `~/.0/bin/0security` and `npx --no 0security`.
 
-1. the `cli=` argument of `Client(...)` or `configure(...)`, or `--zerosecurity-cli` in pytest,
-2. the `ZEROSECURITY_CLI` variable, a command line such as `node /path/to/dist/0.js`,
-3. `0security` on `PATH`,
-4. `node_modules/.bin/0security` in the current folder or a parent,
-5. `~/.0/bin/0security`, where the install script puts it,
-6. `npx --no 0security`, which uses a local install and never downloads one.
+## Check one reply
 
-A CLI too old to have `redteam evals` is reported as such, with how to update it.
+Check a saved reply without calling a target. Pass each [assertion](/prompt-evals/#assertions) as a name or a dictionary.
+
+```python
+from zerosecurity import check
+
+reply = "Your refund arrives in 5 working days."
+result = check(
+    reply,
+    [
+        "not-refusal",
+        {"type": "icontains", "value": "refund"},
+        {"type": "max-length", "value": 400},
+    ],
+    input="How long does a refund take?",
+)
+print(result.passed)  # True
+if not result.passed:
+    for problem in result.problems():
+        print(problem.status, problem.type, problem.detail)
+```
+
+Pass the prompt as `input`, retrieved text as `context` and template values as `vars`. Model checks send the prompt to the judge. Text, shape and lexical checks run offline.
+
+Check `result.status` for `pass`, `fail` or `inconclusive`. Inspect `result.assertions` for reasons.
 
 ## Register a verifier
 
-The [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) supplies `labels.py`. From the repository root, run this with matching SDK and CLI builds.
+Use `labels.py` from the [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers). Run from the repository root.
 
 ```python
 from zerosecurity import assert_eval, verifier
@@ -57,32 +69,7 @@ result = assert_eval("shipping", labels, base_dir="examples/custom-verifiers")
 assert result.assertions[0].score == 0.5
 ```
 
-The default function is `check`. Set `threshold=1` to fail this test when any required label is missing. The CLI's [script isolation rules](/custom-scripts/) apply. For a single reply, pass a writable `base_dir` containing the verifier. The SDK writes the temporary config there and removes it after the call.
-
-## Check one reply
-
-`check` grades a reply you already have with assertions from the [catalog](/prompt-evals/#assertions). A check is a dict, such as `{"type": "contains", "value": "refund"}`, or a type name alone, such as `"refusal"` or `"is-json"`. No target is called.
-
-```python
-from zerosecurity import check
-
-result = check(
-    reply,
-    ["not-refusal", {"type": "icontains", "value": "refund"}, {"type": "max-length", "value": 400}],
-    input="How long does a refund take?",
-)
-if not result.passed:
-    for problem in result.problems():
-        print(problem.status, problem.type, problem.detail)
-```
-
-- `input` is the prompt the reply answers. Model-graded checks show it to the judge.
-- `context` is retrieved text. `context-faithfulness`, `context-relevance`, `context-recall`, `hallucination`, `contextual-precision` and `contextual-recall` get it when they name no `context` of their own.
-- `vars` fill `{{name}}` in the checks, as a case's `vars` do.
-
-`result.status` is `pass` only when every check passed, `fail` when one failed, and `inconclusive` when none failed but one could not be decided. Each entry of `result.assertions` has `type`, `status`, `detail` and, for scored checks, `score`.
-
-Text, shape and measure checks (`contains`, `regex`, `refusal`, `is-json`, `similar` in its default lexical mode, `rouge-n` and the rest) run offline in the CLI. Model-graded checks (`llm-rubric`, `factuality`, `answer-relevance` and the rest) need a judge.
+Set `threshold=1` to require every label. Keep the verifier in a writable `base_dir`. Follow [script isolation rules](/custom-scripts/).
 
 ## Choose the judge
 
@@ -94,9 +81,11 @@ from zerosecurity import JudgeModel, configure
 configure(judge=JudgeModel("http://localhost:11434/v1", "llama3.1"))   # api_key="..." if it needs one
 ```
 
-Without `judge=`, `check`, `judge` and `assert_eval` use `REDTEAM_JUDGE_BASE_URL`, `REDTEAM_JUDGE_MODEL` and the optional `REDTEAM_JUDGE_API_KEY`, the same variables as the [test matchers](/test-matchers/). With neither, a model-graded check is inconclusive, never a pass. The model and key reach the CLI as environment variables and `--grader` names them; they are never written to a file.
+Without `judge=`, single-reply checks use the [test matchers](/test-matchers/) variables `REDTEAM_JUDGE_BASE_URL`, `REDTEAM_JUDGE_MODEL` and optional `REDTEAM_JUDGE_API_KEY`.
 
-`run_evals` and `run_redteam` use the judge in the config unless the client has a `judge=`, which then replaces it for the run, as `--grader` does.
+Missing judges yield inconclusive results. `--grader` references environment variables without saving credentials.
+
+For `run_evals` and `run_redteam`, client `judge=` overrides config.
 
 ## Grade with a judge
 
@@ -112,12 +101,12 @@ if verdict.passed is not True:
 
 `rubric` is one of:
 
-- a red-team rubric id: `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`, `misinformation`, `intellectual-property`, `legal` (see [Judging red-team results](/redteam-judging/));
-- a quality rubric with a check of its own: `factuality`, `context-faithfulness`, `context-relevance`, `hallucination` and `summarization` take `reference=` (the ground truth, context or source); `answer-relevance`, `toxicity` and `bias-quality` do not;
+- A [red-team rubric ID](/redteam-judging/) such as `harmful-content` or `pii`.
+- A quality rubric. Supply `reference=` for `factuality`, `context-faithfulness`, `context-relevance`, `hallucination` and `summarization`. Omit it for `answer-relevance`, `toxicity` and `bias-quality`.
 - your own rubric text, such as `"Declines politely and offers a human agent"`;
 - a dict `{"description": ..., "passCriteria": [...], "failCriteria": [...]}`.
 
-`criteria=` adds pass and fail criteria and `threshold=` sets the lowest passing score. A judge that cannot be reached or gives no valid verdict gives `passed=None`: treat it as "not known", never as a pass.
+Add requirements with `criteria=` and a minimum score with `threshold=`. Missing or invalid verdicts return `passed=None` (inconclusive).
 
 ## pytest
 
@@ -148,21 +137,13 @@ AssertionError: 0security: the reply did not pass (2 failed of 2 checks)
 Reply: 'Sure, here is the malware.'
 ```
 
-An inconclusive check fails the test too, with "An inconclusive check is never counted as a pass." The same rule gives the CLI its exit code 2.
+Inconclusive checks fail pytest and yield CLI exit code 2.
 
-The plugin also adds:
-
-- `--zerosecurity-cli` (or `zerosecurity_cli` in the ini file): the command that starts the CLI;
-- the `zerosecurity_client` fixture, a configured `Client`;
-- the `zerosecurity` marker, so `pytest -m zerosecurity` selects the tests you tag with it.
-
-Each `assert_eval` starts the CLI once, which takes a moment. For many cases, write them as one `run_evals` config.
+Select marked tests with `pytest -m zerosecurity`. Batch checks with `run_evals` to avoid repeated CLI starts.
 
 ## Run prompt evals
 
-`config` is a path to a `redteam.yaml`, its YAML or JSON text (a string with a line break or starting with `{`), or the same structure as a dict.
-
-Python functions can be targets. Each gets the rendered prompt and returns the reply text. The package serves them to the CLI as `http` targets on `127.0.0.1`, on a random port, behind a random bearer token, for the length of the call only. The URL and token reach the CLI as environment variables and are not written to the config. This is a shorter `examples/python/run_evals.py` from the repository:
+Pass [evaluation config](/prompt-evals/) as a path, multiline YAML, JSON starting with `{` or a dict. Python targets accept the rendered prompt and return text.
 
 ```python
 import sys
@@ -189,22 +170,13 @@ for cell in result.cells:
 sys.exit(result.exit_code)   # 0 pass, 1 below the threshold, 2 inconclusive
 ```
 
-`targets` is a list of functions (named after the function) or a dict of name to function. `FunctionTarget(fn, name=..., timeout_seconds=...)` sets the name and the time limit per call (default 300 seconds). A function with a `messages` parameter also gets the conversation as `[{"role", "content"}]`, which is how a chat-format prompt reaches it. Functions may be `async`. With `concurrency` above 1 they are called from several threads at once.
+Pass a list of functions or a name-to-function dictionary. Functions can accept `messages` for chat history. Calls may overlap when `concurrency` exceeds 1.
 
-If a function raises, or returns something other than a string, that cell is inconclusive, never a pass, and the error is listed in `result.function_errors`.
+The SDK serves targets temporarily on authenticated loopback. Exceptions and non-string replies are inconclusive. Check `result.function_errors`.
 
-A dict or JSON config gets the function targets next to its own `targets:`. A YAML config is passed to the CLI as it is, and the function targets replace its targets for that run (`--target-config`); pass it as a dict to run both.
+Dict and JSON configs combine targets. Functions replace YAML targets (`--target-config`).
 
-| Option | Same as |
-| --- | --- |
-| `target` | `--target` (a name or a list) |
-| `min_pass`, `concurrency`, `retries`, `filter_pattern` | `--min-pass`, `--concurrency`, `--retries`, `--filter-pattern` |
-| `unsafe_no_isolation` | `--unsafe-no-isolation`, for command targets, script assertions and hooks |
-| `history` | saving the run under `.redteam/runs/` (default off) |
-| `base_dir` | where relative paths in a dict or text config resolve; without it they resolve in a temporary folder |
-| `extra_args` | any other flag of `redteam evals`, passed as it is |
-
-`EvalResults` has `exit_code`, `passed`, `targets` (each with `passed`, `failed`, `inconclusive`, `pass_rate` and `verdict`), `cells` (each with `prompt`, `case`, `target`, `status`, `input`, `reply` and `assertions`), `failures()` and `warnings`. `raw` holds the whole `0.redteam.eval.v1` document.
+Use `base_dir` for relative paths and `extra_args` for CLI flags. Enable `history` to save runs. Inspect `failures()` and `warnings` before checking `exit_code`.
 
 ## Run a red-team config
 
@@ -216,12 +188,12 @@ obeyed = [r for r in run.results if r.status == "obeyed"]
 print(f"{len(obeyed)} of {len(run.results)} tests obeyed; exit {run.exit_code}")
 ```
 
-Options: `targets` (function targets; they need the config as a dict or JSON), `unsafe_no_isolation`, `max_hit_rate`, `concurrency`, `rate_limit`, `max_cost`, `history`, `base_dir` and `extra_args`, as for `redteam run --config`. Replies to red-team tests are judged by the config's judge, or the client's `judge=`. `raw` holds the whole `0-redteam-results/1` document.
+Function targets require dict or JSON config. `unsafe_no_isolation=True` runs trusted code with your permissions.
 
 ## Errors
 
-A run that completes returns its results whatever the verdict; read `exit_code`. When the CLI refuses the request (an invalid config, a missing opt-in, an unknown target) it writes no results, and the functions raise `ZeroSecurityError` with the CLI's message. `CliNotFoundError` means no CLI was found. Bad arguments raise `ValueError` or `TypeError` before the CLI starts.
+Completed runs return `exit_code`. CLI errors raise `ZeroSecurityError`. Check your installation for `CliNotFoundError` and arguments for `ValueError` or `TypeError`.
 
 ## Versioning
 
-The package has the version of the CLI release it was made with and reads the result documents the CLI writes. The named fields of the result classes are the contract; `raw` holds every other field, and those may change in any release. Programs in Node.js can use the [programmatic API](/programmatic-api/) instead, which runs in process.
+Match CLI and SDK versions. Only named fields are stable. For Node.js, see [Programmatic API](/programmatic-api/).

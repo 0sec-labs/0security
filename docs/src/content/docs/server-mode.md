@@ -1,9 +1,11 @@
 ---
 title: Server mode and Docker
-description: Run one-shot prompts from the 0 container image, or run the app on a server for a team (experimental, single node).
+description: Run a command in Docker or host the console on one server (experimental).
+tableOfContents:
+  maxHeadingLevel: 2
 ---
 
-Pass CLI arguments after the image name to run a command. Omit arguments to start the web console. The image supports `linux/amd64` and `linux/arm64`.
+On `linux/amd64` or `linux/arm64`, append CLI arguments or omit them for the console.
 
 ## One-shot prompts
 
@@ -12,23 +14,23 @@ docker run --rm -e OPENAI_API_KEY=$KEY -v "$PWD:/work" -w /work \
   ghcr.io/0sec-labs/0security:latest -p "Review this folder for injection bugs"
 ```
 
-State lives in `/data` (`HOME=/data`); add `-v zero-data:/data` to keep findings after the container exits. The container runs as `ubuntu` (uid 1000).
+Persist findings with `-v zero-data:/data`. User `ubuntu` (1000) runs with `HOME=/data`.
 
-Tags: `latest`, `edge` (nightly, newest green main), `v0.49.0`, `0.49` (latest 0.49.x), `<sha>`. Pin a version, digest or SHA for repeatable runs.
+Pin `v0.49.0`, a digest or SHA. Floating tags include `latest`, nightly `edge` and `0.49`.
 
 ## Image contents
 
-Based on `ubuntu:26.04` with Node 24, FoxGuard, common pentest and Active Directory tools, git, gh and an OpenSSH client. Docker, a JDK and Maven are not included, so `--sandbox docker` and `sbom generate --resolve` for Maven must run on the host.
+Ubuntu 26.04 includes Node 24, FoxGuard, security tools, git, gh and OpenSSH. Run Docker sandboxes and Maven resolution on the host.
 
-Build your own with `docker build -f deploy/docker/Dockerfile -t 0:local .` (add `--build-arg INSTALL_SECLISTS=1` for about 1 GB of wordlists). The published image embeds the project's telemetry keys; your build embeds none. Set `DO_NOT_TRACK=1` to stop telemetry.
+Build with `docker build -f deploy/docker/Dockerfile -t 0:local .`. Add `--build-arg INSTALL_SECLISTS=1` for ~1 GB of wordlists. Only published images include telemetry keys. Disable telemetry with `DO_NOT_TRACK=1`.
 
 ## Run the app on a server (experimental, single node)
 
-Use one node, one container, and one volume for this experimental setup. Check the [single-node limits](#not-supported). For AWS or Azure deployment, see [Self-hosting](/self-hosting/).
+Check [single-node limits](#not-supported) before deploying. For AWS and Azure, see [Self-hosting](/self-hosting/).
 
 ### Start it
 
-Clone the Compose files, set your access token and a model provider in `.env`, then start the container and run the smoke test.
+Set your token and model provider in `.env` before starting Compose.
 
 ```bash
 git clone --depth 1 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
@@ -37,9 +39,7 @@ docker compose up -d
 docker compose exec zero 0security -p "Reply with the single word ready"   # smoke test
 ```
 
-Without a provider block no scan runs.
-
-Open the console at `http://127.0.0.1:48123`. For remote access, point DNS at the server and open ports 80 and 443. Add the following values to `.env`.
+Open `http://127.0.0.1:48123`. For HTTPS, point DNS here, allow ports 80 and 443, and edit `.env`.
 
 ```bash
 ZERO_DOMAIN=0.example.com
@@ -55,7 +55,7 @@ docker compose --profile proxy up -d
 
 Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.49.0`.
 
-Sign in at the console URL. If you left `ZERO_ACCESS_TOKEN` empty, read the generated token in `docker compose logs zero` after the first start. The container logs it once and saves it in `/data/.0/access-token` with mode 0600. If you configured [team accounts](#teams) using `ZERO_TEAM_CONFIG`, use your team credentials.
+Use `ZERO_ACCESS_TOKEN` or [team accounts](#teams). Find generated tokens in first-start `docker compose logs zero` or `/data/.0/access-token` (0600).
 
 ### Server mode flags
 
@@ -70,15 +70,17 @@ Sign in at the console URL. If you left `ZERO_ACCESS_TOKEN` empty, read the gene
 | `--access-token-env <name>` | `ZERO_ACCESS_TOKEN` | Access token, 32 characters or more. |
 | `--shutdown-timeout <s>` | | Grace on `docker stop`. Default 20, range 1 to 600. |
 
-The server refuses to start with no credential, a short token, or a network bind with no allowed host, and warns when the port is published without a TLS proxy (the token would travel in clear text). `GET /healthz` and `GET /readyz` (503 until the database answers) need no sign-in and expose no secrets.
+Require TLS to protect the access token.
+
+Public probes include `GET /healthz` and `GET /readyz` (503 until database ready).
 
 ### Sizing
 
-Use at least 2 vCPU, 4 GB RAM, and an SSD volume. Add about 1 vCPU and 1 to 2 GB RAM per concurrent conversation. Run one replica. Sharing its volume between two containers corrupts SQLite.
+Start with 2 vCPUs, 4 GB RAM and SSD storage. Add 1 vCPU and 1–2 GB per concurrent conversation. Sharing volumes corrupts SQLite.
 
 ### Back up
 
-A backup contains your findings: store it securely. Copy the volume with the container stopped:
+Stop before copying. Encrypt backups containing findings.
 
 ```bash
 docker compose stop zero
@@ -86,7 +88,7 @@ docker run --rm -v zero_zero-data:/data -v "$PWD:/backup" ubuntu:26.04 tar czf /
 docker compose start zero
 ```
 
-To restore, stop the container, extract the archive into the volume and start it.
+Restore the archive into the stopped container’s volume, then restart.
 
 ### Upgrade
 
@@ -96,7 +98,7 @@ Back up, set `ZERO_IMAGE_TAG=v0.49.0` in `.env` (or keep `latest`), then:
 docker compose pull && docker compose up -d
 ```
 
-Migrations run on start. There is no in-place rollback: restore the backup and pin the older tag. The container never updates itself.
+Migrations run at startup. Rollback requires the backup and previous tag.
 
 ### Remote computers over SSH
 
@@ -112,13 +114,18 @@ docker run -d ... \
   ghcr.io/0sec-labs/0security:v0.49.0
 ```
 
-The remote needs Linux, Node.js, an SSH account that can run `bash`, and outbound access to your model provider. After a container restart, reconnect from Computers.
+Use Linux with Node.js, Bash, SSH and provider access. Reconnect under **Computers** after restarts.
 
 ### Pull request reviews
 
-A profile with a `github-pr` trigger polls `gh pr list`. Set `GH_TOKEN` or `GITHUB_TOKEN` in `.env` to a fine-grained token limited to the reviewed repositories (read Contents, Pull requests, Metadata), or run `docker compose exec -it zero gh auth login` (kept in `/data/.config/gh`). Reviews post nothing unless you turn on comments. See [GitHub pull request trigger](/sentinels/#github-pull-request-trigger).
+Authenticate the `github-pr` profile for `gh pr list`.
 
-With `ZERO_PUBLIC_URL` set, an optional GitHub webhook at `https://<your domain>/api/webhooks/github` reacts right after a push ([setup](/sentinels/#faster-with-a-github-webhook-server-mode)). It needs a valid `X-Hub-Signature-256`. The only other sign-in-free route is `/api/webhooks/trigger/<trigger-id>` for [webhook triggers](/sentinels/#webhook-trigger), which needs its own secret. Rotate a leaked secret (the old one works for 5 minutes):
+- Give `GH_TOKEN` or `GITHUB_TOKEN` read access to Contents, Pull requests and Metadata on reviewed repositories only.
+- Run `docker compose exec -it zero gh auth login`. Credentials persist in `/data/.config/gh`.
+
+Reviews post nothing unless you enable comments. See [GitHub pull request trigger](/sentinels/#github-pull-request-trigger).
+
+For immediate updates, set `ZERO_PUBLIC_URL` and require `X-Hub-Signature-256` ([setup](/sentinels/#faster-with-a-github-webhook-server-mode)). Use separate secrets for [webhook triggers](/sentinels/#webhook-trigger). Rotate leaks immediately. Old secrets expire after five minutes.
 
 ```bash
 docker compose exec zero 0security sentinels webhook secret rotate --yes
@@ -126,7 +133,7 @@ docker compose exec zero 0security sentinels webhook secret rotate --yes
 
 ### Send the audit log to a SIEM
 
-The audit log records privileged actions and denied attempts. The local log and `audit-verify` are free. Export and the server push need an enterprise license with `audit-export` and `siem-push` (see [Free and paid](#free-and-paid)); without one the server starts without the push and the local log keeps recording.
+Local logging and `audit-verify` are free. Export requires `audit-export`. Delivery requires `siem-push` ([Free and paid](#free-and-paid)).
 
 ```bash
 0security config audit-export --since 24h
@@ -134,7 +141,7 @@ The audit log records privileged actions and denied attempts. The local log and 
 0security config audit-export --format syslog --follow
 ```
 
-The log never stores secrets, tokens, evidence bodies or prompts. Formats are NDJSON (default), CEF and RFC 5424 syslog; deduplicate on `eventId`. Flags are in [config audit-export](/commands/#config-audit-export). To push from a server, set the destination in the server's environment (repository files and the database cannot set it); the sink is off without the URL.
+Use [config audit-export](/commands/#config-audit-export) for NDJSON, CEF or RFC 5424. Logs exclude credentials, evidence bodies and prompts.
 
 ```bash
 ZERO_AUDIT_SINK_URL=https://siem.example.com/ingest
@@ -146,13 +153,13 @@ ZERO_AUDIT_SINK_TOKEN=...
 - Plain `http://` and `syslog+tcp://` work only for this machine. UDP syslog is refused.
 - Restart after adding or renewing a key.
 
-Failed batches are retried five times, then dropped. The sink starts after the newest event: load history with `config audit-export --since`. The log keeps the newest 50,000 events.
+After five retries, failed batches drop. Backfill history with `config audit-export --since` from the latest 50,000 events.
 
-That single sink is best effort. For Splunk HEC, Microsoft Sentinel, Datadog, Elastic or several destinations at once, use the durable push below. Red-team findings can also go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
+For direct HEC delivery, use `redteam report --splunk-hec-url-env` ([Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
 
 #### Durable push to several SIEMs
 
-With `siem-push`, a server can deliver the audit log to up to 16 sinks without losing events. Name a JSON file in the server's environment (repository files and the database cannot set it):
+Set the JSON path in the server environment. Limit it to 16 sinks.
 
 ```bash
 ZERO_SIEM_CONFIG=/etc/0security/siem.json
@@ -173,28 +180,42 @@ ZERO_SIEM_CONFIG=/etc/0security/siem.json
 }
 ```
 
-- Secrets are never written in the file. Name the environment variable that holds each one (`tokenEnv`, `apiKeyEnv`, `clientSecretEnv`, `hmacSecretEnv`) or a file (`tokenFile` and so on). An inline secret is refused.
-- `tls` adds a CA and a client certificate (mTLS) per sink. Plain `http://` works only for this machine.
-- `route` limits a sink to actions (exact or a dotted prefix) and outcomes. Without it a sink gets every event.
-- Splunk HEC gets one event per line at `/services/collector/event` with `Authorization: Splunk <token>`. Microsoft Sentinel signs in with the app's client secret and posts to the Logs Ingestion API (columns `TimeGenerated`, `EventId`, `Seq`, `Actor`, `Action`, `Subject`, `Outcome`, `Detail`, `ChainHash`, `ChainPrevHash`, `Computer`, `Schema`). Datadog gets log items with `DD-API-KEY`. Elastic gets `_bulk` `create` requests in ECS, keyed by `eventId`, so a re-sent event is not stored twice. A webhook gets NDJSON, a JSON batch or CEF lines, with an optional bearer token and an `X-0security-Signature: sha256=<HMAC of timestamp.body>`.
+- Reference secrets via `tokenEnv`, `apiKeyEnv`, `clientSecretEnv`, `hmacSecretEnv` or file equivalents (`tokenFile`, etc.). Inline secrets fail.
+- Use `tls` for custom CAs and mTLS. HTTP requires localhost.
+- Filter by action and outcome with `route`. Default is all events.
+
+| Destination | Delivery |
+| --- | --- |
+| Splunk HEC | One event per line at `/services/collector/event` with `Authorization: Splunk <token>`. |
+| Microsoft Sentinel | Logs Ingestion API with app client secret. |
+| Datadog | Log items with `DD-API-KEY`. |
+| Elastic | ECS `_bulk` `create` requests keyed by `eventId` prevent duplicates. |
+| Webhook | NDJSON, JSON or CEF. Optional bearer token and HMAC signature. |
+
 - Optional top-level settings: `batchSize` (200), `intervalMs` (2000), `maxQueued` (1,000,000), `downAfterAttempts` (5), `alertAfterSeconds` (900), `timeoutSeconds` (15), `maxRetryDelaySeconds` (300).
 
-Events are copied into a queue in the server database before they are sent, so a restart, a collector outage or the log's own rotation loses nothing. Each sink keeps its own place and moves it only after the collector accepts a batch; failed batches are retried with growing delays, for as long as needed. Delivery is at least once: a batch cut off by a crash is sent again, so deduplicate on `eventId`. Only when the queue reaches `maxQueued` are the oldest waiting events dropped, and the count is shown. A sink starts after the newest event. To send history again:
+Queues survive restarts. Retries continue until acceptance.
+
+- Deduplicate retries by `eventId`.
+- At `maxQueued`, the oldest pending events drop.
+- Delivery starts with new events. Replay older ones manually.
 
 ```bash
 0security config siem-backfill --from 1              # every sink, everything still in the log
 0security config siem-backfill --from 4200 --sink splunk
 ```
 
-Every event carries its `chainHash` and `chainPrevHash` from the audit chain, and every batch carries a header that a SIEM can check:
+Check `chainHash`, `chainPrevHash` and the batch header.
 
 ```text
 x-0security-audit-chain: v=1; sink=splunk; first=4200; last=4399; count=200; prev=<hash>; head=<hash>; linked=true; digest=<sha256 of the eventIds>
 ```
 
-A batch's `prev` equals the `head` of the batch before it when nothing in between went missing. With a `route`, `linked` is false because filtered events leave gaps; the `seq` numbers show which.
+Match `prev` to the prior `head`. Routes create `seq` gaps and set `linked` false.
 
-Health is at `GET /api/console/siem-health` (it needs `audit.read`; 404 when the push is off) and as a card above the audit log in the console: per sink the state (`ok`, `retrying`, `down`, `paused`), events and seconds behind, the last delivered id and time, failures, drops and the last error. When a sink goes down, and when it recovers, the server prints a line to its log. Without the license, or past the 30 days of grace, the push pauses and keeps its place, and the server keeps running.
+Monitor the audit log card or `GET /api/console/siem-health` (`audit.read`, 404 if disabled).
+
+Check lag, drops and errors. License expiry pauses delivery after 30 days without losing position.
 
 ### Check the audit log for tampering
 
@@ -202,16 +223,16 @@ Health is at `GET /api/console/siem-health` (it needs `audit.read`; 404 when the
 0security config audit-verify
 ```
 
-Each event hashes the one before it, so a changed, removed or reordered event breaks the chain; the command prints the first break and exits 1. It is free and offline. Someone who can rewrite the whole database can rewrite the chain, so keep the printed head hash or use a SIEM.
+Exit 1 marks a chain break. Store the head externally to detect full database rewrites.
 
-To anchor the head hash outside the database, get an RFC 3161 timestamp from a time-stamp authority you name (needs `audit-anchor`). Without `--tsa-ca` (or `ZERO_AUDIT_TSA_CA`) the output says the chain is untrusted.
+RFC 3161 timestamps require `audit-anchor`. Trust the authority with `--tsa-ca` or `ZERO_AUDIT_TSA_CA`.
 
 ```bash
 0security config audit-anchor --tsa-url <url> -o receipt.json
 0security config audit-verify --anchor receipt.json --tsa-ca tsa-ca.pem
 ```
 
-Agent events from `config audit-ingest` join the same chain; see [Agent action ledger](/cra-evidence/#agent-action-ledger).
+`config audit-ingest` adds [Agent action ledger](/cra-evidence/#agent-action-ledger) events.
 
 ### Keep the audit log for a set time
 
@@ -222,29 +243,33 @@ Retention and exports with proof are enterprise features (`retention`, `audit-ch
 0security config audit-prune --older-than 365d --archive audit-2025.ndjson --yes    # archives, checks, then removes
 ```
 
-It never overwrites an archive. Keep it: it is the only copy of those events. Export a range with its chain proof and check it anywhere, offline, with no license:
+Keep each archive. It’s the only copy and won’t be overwritten. Verify exported ranges offline without a license.
 
 ```bash
 0security config audit-export --since 90d --with-proof -o audit-proof.ndjson
 0security config audit-verify --file audit-proof.ndjson
 ```
 
-The check cannot prove nothing was cut off the end: keep the head hash where the log's operator cannot change it.
+An external head hash also detects truncation.
 
 ### Not supported
 
-- More than one replica, or a shared volume. A [preview](/high-availability/) shares the scheduler and job queue, not findings or accounts.
+- Shared SQLite volumes or multiple replicas outside the PostgreSQL [preview](/high-availability/).
 - Per-customer isolation: everyone who signs in shares one computer and its data.
 - Webhooks other than the GitHub pull request webhook and per-trigger webhooks.
 - Internet access without a TLS-terminating proxy.
 
 ### Threat model in short
 
-The console runs security tools and uses your model keys, so access is full control. Anonymous visitors see only a sign-in page; the cookie is `HttpOnly`, `SameSite=Strict` (`Secure` over HTTPS) and wrong tokens are throttled. 0 refuses unknown hosts, other origins and changes without same-origin evidence, and trusts forwarded headers only from `--trusted-proxy`. Sign-ins, failures and refusals are audited. Keep the token secret, use HTTPS, restrict who can reach the port.
+Console users control security tools and model keys. Restrict the port, protect tokens and require HTTPS.
+
+- Failed sign-ins are throttled and audited.
+- Cookies use `HttpOnly` and `SameSite=Strict`, plus `Secure` over HTTPS.
+- Only allow known hosts, same-origin changes and `--trusted-proxy` headers.
 
 ## Teams
 
-Local use needs no account. The free server holds 5 accounts ([Team seats](#team-seats)). In the browser app, choose **Team** and create the workspace; you become owner and add editors and viewers from **Team settings**. From a terminal:
+Choose **Team** to create a workspace. Invite members in **Team settings** ([Team seats](#team-seats)) or use the CLI.
 
 ```bash
 0security config set team init --config ./team.json --name "Security" --owner alex --display-name "Alex"
@@ -252,11 +277,11 @@ Local use needs no account. The free server holds 5 accounts ([Team seats](#team
 0security --team-config ./team.json
 ```
 
-Passwords come from a prompt or stdin. The file stores salted scrypt hashes: keep it `0600`. Members share one computer workspace, not separate tenants. Sessions are in memory, so a restart signs everyone out.
+Enter passwords interactively or via stdin. Protect salted scrypt hashes with `0600`. Members share a workspace. Restarting ends sessions.
 
 ### OIDC sign-in
 
-Add an `oidc` object and give each member the provider's verified `oidcSub`. Names and emails never grant membership or roles.
+Set `oidcSub` to each member’s verified provider subject.
 
 ```json
 {
@@ -273,11 +298,11 @@ Add an `oidc` object and give each member the provider's verified `oidcSub`. Nam
 }
 ```
 
-Register the exact callback URL with your provider; omit `clientSecretEnv` for a public client. Sessions last eight hours. Provider-specific settings (Okta, Entra ID, Google, Keycloak) and what 0 checks are on [Single sign-on](/sso/).
+Register the exact callback. Public clients omit `clientSecretEnv`. See [Single sign-on](/sso/).
 
 ### SAML sign-in
 
-Needs an enterprise license with `saml`. Give each member the `samlNameId` the provider sends; it must match exactly, and names, emails and groups never create a member.
+Requires `saml`. Match each `samlNameId` exactly. Names, emails and groups cannot create members.
 
 ```json
 {
@@ -294,19 +319,23 @@ Needs an enterprise license with `saml`. Give each member the `samlNameId` the p
 }
 ```
 
-Give the provider the entity ID and ACS URL, or the metadata from `/api/team/auth/saml/metadata`. Set exactly one of `metadataFile` or `metadataUrl` (https). Members sign in at `/api/team/auth/saml/sso`.
+Share `/api/team/auth/saml/metadata`. Set either `metadataFile` or HTTPS `metadataUrl`.
 
-With `groupAttribute` and `groupRoles`, the highest mapped group role applies and a member with no mapped group cannot sign in; otherwise the configured `role` applies. 0 accepts only correctly signed, unreplayed responses that match issuer, audience and ACS URL.
+With group mappings, the highest match wins. Unmatched users can’t sign in.
 
-Not supported: single logout, encrypted assertions, signed requests. Tested end to end against Keycloak 26.4 and with signed test responses; not tested against a real Okta or Entra ID tenant. Rate limit `/api/team/auth/saml/sso` at your proxy.
+Rate-limit `/api/team/auth/saml/sso`. Only Keycloak 26.4 has live coverage. No single logout, encrypted assertions or signed requests.
 
 ### Accounts
 
-Accounts live in the server database. On start, 0 adds team-file accounts the database lacks; it never changes an existing account, and removing a user from the file does not remove the account. Change roles in the app.
+Startup imports missing team-file accounts only. Removing entries leaves accounts active. Manage existing accounts in the app.
 
 ### Team seats
 
-The free tier holds 5 accounts. A license with `rbac` sets the limit to the key's `seats` (never below 5). Seats are checked when an account is created or re-enabled (browser, `add-user`, first OIDC sign-in, SCIM); the account over the limit is refused. Disabled or deleted accounts hold no seat. `add-user` counts what the server counts: the enabled accounts in the server database (browser, OIDC and SCIM accounts included) plus team-file accounts the server has not imported yet. Nobody is locked out: after expiry (and 30 days of grace) a workspace keeps its accounts but cannot add more. No key, an unverified key or a key without `rbac` gives 5.
+Five seats are free. A verified `rbac` license can raise the limit to `seats`.
+
+- Count enabled database accounts and pending team-file imports.
+- Creation and reactivation fail above the limit.
+- After 30 days past expiry, existing accounts remain but additions stop.
 
 ```bash
 0security license status
@@ -320,13 +349,24 @@ With `rbac`, add `jit` to the `oidc` object to create accounts at first OIDC sig
 "oidc": { "issuer": "https://identity.example.com", "clientId": "your-client-id", "redirectUri": "http://127.0.0.1:48123/api/team/auth/callback", "jit": { "role": "viewer" } }
 ```
 
-The role is `viewer` or `editor`. Everyone your provider lets through this client gets an account, so restrict the client there. These accounts count against [team seats](#team-seats). Without the license, a person not in the file is refused.
+Limit provider access. Each new `viewer` or `editor` consumes one of your [team seats](#team-seats).
 
 ### Roles
 
-Without a license: owner (settings, adds teammates), editor (runs conversations, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and three more exist: **triager** (read and triage, cannot run conversations), **auditor** (read findings and the audit log) and **scanner** (start red-team jobs and model scans, upload runs and read results; meant for [service accounts](#service-accounts-for-ci)).
+| Role | Access | License |
+| --- | --- | --- |
+| Owner | Manage settings and teammates | Free |
+| Editor | Run conversations and triage findings | Free |
+| Viewer | Read only | Free |
+| Triager | Read and triage findings without running conversations | `rbac` |
+| Auditor | Read findings and the audit log | `rbac` |
+| Scanner | Start red-team jobs and model scans, upload runs and read results for [service accounts](#service-accounts-for-ci) | `rbac` |
 
-Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `redteam.run`, `runs.upload`, `audit.read`, `users.manage`, `prompts.read`, `prompts.write` (the table per role is on [Single sign-on](/sso/#roles-and-permissions)). Every API route needs exactly one; a route with no rule is refused for everyone, including the owner. `redteam.run` starts and cancels red-team jobs and starts model scans; `runs.upload` stores a run made elsewhere. A custom role with `settings.write` gets both, as before they existed. In custom roles, `workspace.read` includes `prompts.read` and `threads.run` includes `prompts.write`. A custom role can no longer be called `scanner`.
+See [Single sign-on](/sso/#roles-and-permissions) for permissions. Unmapped routes deny everyone.
+
+- `redteam.run` starts and cancels red-team jobs and starts model scans. `runs.upload` stores external runs.
+- In custom roles, `settings.write` includes both permissions for compatibility. `workspace.read` includes `prompts.read`, and `threads.run` includes `prompts.write`.
+- `scanner` is reserved. Choose another name for custom roles.
 
 Owners change a role on the Members page, or:
 
@@ -349,11 +389,11 @@ Add `roles` and `businessUnits` to the team file:
 }
 ```
 
-Set a per-account scope with the same PATCH request and `{"scope":{"repos":["acme/web"]}}`, or `{"scope":null}` to clear it. A scope limits findings views for scans whose target is a GitHub URL or `owner/name`; unfiltered routes (reports, exports, work history) are refused to a scoped account. It does not limit conversations (give a scoped role no `workspace.read`) or findings API keys.
+PATCH `{"scope":{"repos":["acme/web"]}}` to filter GitHub URL or `owner/name` findings. Clear with `{"scope":null}`. Scoped users cannot access reports, exports or work history. Findings API keys and conversations remain unrestricted. Remove `workspace.read` to restrict conversations.
 
 #### Teams for red-team work
 
-Teams own red-team configs, the targets in them and their runs. Add `teams` to the team file, or use the CLI:
+Assign configs, targets and runs through `teams` or the CLI.
 
 ```json
 "teams": {
@@ -367,20 +407,15 @@ Teams own red-team configs, the targets in them and their runs. Add `teams` to t
 0security config set team remove-team --config ./team.json --team payments
 ```
 
-A team name uses lowercase letters, digits, `-` and `_`. `members` are account IDs; `groups` are identity-provider groups, read from the OIDC groups claim and the SAML group attribute at sign-in, and from SCIM groups. Give a config to a team with `team: payments` in `redteam.yaml` (or **Team** in the console setup form); each run keeps the team its config had when it ran.
+Name teams with lowercase letters, digits, `-` or `_`. Add account IDs to `members` and provider groups to `groups`. Set `team: payments` in `redteam.yaml`. Existing runs retain their team.
 
-Without `teams`, nothing changes. With `teams`, an account is limited to its teams unless it can manage users (owners see everything). A limited account:
+User managers see everything. Other members see their teams and untagged work. They can’t read or edit other teams’ configs. Requests for other teams’ runs return 404.
 
-- sees runs, reviews, jobs and configs of its teams and untagged ones (shared with the whole workspace);
-- gets 404 for another team's run, export, comparison, review or job, as if it did not exist;
-- cannot start a job on, load, overwrite or save a config for another team;
-- in no team at all, sees only untagged runs.
-
-A run or config whose `team` cannot be read is hidden from limited accounts rather than shared. The run list in the console has a **Team** filter when runs have teams. Like scope, team limits apply with or without a license, so a lapsed license never widens access. Team limits cover red-team pages only; model scans are not tagged.
+Unreadable tags hide work. Limits survive license expiry. Model scans stay untagged.
 
 #### Service accounts for CI
 
-A service account is an identity for a pipeline, not a person. It has a role (default `scanner`), optionally a list of teams that limits its red-team work like a team member's, and API keys that expire (90 days by default) and can be rotated or revoked. It needs a team workspace and an enterprise license with `rbac`; without the license the server refuses its keys.
+Requires a team workspace and `rbac`. Defaults to `scanner` and 90-day keys. Teams are optional.
 
 ```bash
 0security config team service-account create --config ./team.json --name github-ci --team payments --expires-in 30
@@ -389,9 +424,18 @@ A service account is an identity for a pipeline, not a person. It has a role (de
 0security config team service-account revoke --config ./team.json --id <id> --yes
 ```
 
-`create` and `rotate` print the key (`0_sa_...`) once; only a hash is stored. `rotate` stops the old keys at once, or after `--grace-hours` (at most a week) so the pipeline can switch. The server reads the key file on every request, so a revocation applies to the next request. Accounts with `users.manage` can do the same over HTTP: `GET` and `POST /api/team/service-accounts`, `POST /api/team/service-accounts/<id>/rotate`, `DELETE /api/team/service-accounts/<id>` and `DELETE /api/team/service-accounts/<id>/keys/<key-id>`.
+Copy the key immediately. Rotation allows `--grace-hours` up to one week. Revocation affects the next request.
 
-A key goes in the `Authorization` header and reaches only these routes, and only when its role has the route's permission:
+Accounts with `users.manage` can also use the API.
+
+| Action | Endpoint |
+| --- | --- |
+| List or create | `GET` or `POST /api/team/service-accounts` |
+| Rotate | `POST /api/team/service-accounts/<id>/rotate` |
+| Delete account | `DELETE /api/team/service-accounts/<id>` |
+| Revoke key | `DELETE /api/team/service-accounts/<id>/keys/<key-id>` |
+
+Send `Authorization` only to permitted routes.
 
 - `POST /api/redteam/jobs` (`{"kind":"run"}` or `"evals"`, optional `config`), `GET /api/redteam/jobs/<id>`, its `/events` stream and `POST .../cancel`;
 - `POST /api/redteam/model-scans` and `GET` of a scan;
@@ -401,7 +445,9 @@ A key goes in the `Authorization` header and reaches only these routes, and only
 curl -X POST "$URL/api/redteam/jobs" -H "authorization: Bearer $SERVICE_ACCOUNT_KEY" -H "content-type: application/json" -d '{"kind":"run"}'
 ```
 
-Every other route answers 403, whatever the role grants, and a role with `settings.write` or `users.manage` cannot be given to a service account. An uploaded run belongs to its config's team; results are masked for credentials and must be a run file the console can read (otherwise 422). Each use, allowed or refused, is an audit log entry (`service-account.use` or `access.*` with the account, route and method); creating, rotating and revoking are entries too. Findings API keys (`findings keys`) stay the way to read or send findings.
+All other routes return 403. Service accounts can’t hold `settings.write` or `users.manage`. Use findings API keys (`findings keys`) to read or send findings.
+
+Uploads inherit team settings and mask credentials. Invalid files return 422. Key changes and requests are audited.
 
 #### Roles from your identity provider
 
@@ -409,7 +455,7 @@ Every other route answers 403, whatever the role grants, and a role with `settin
 "oidc": { "groupRoles": { "sec-admins": "owner", "sec-triage": "triager" }, "groupsClaim": "groups" }
 ```
 
-The first matching group wins and is reapplied at each sign-in for accounts created at first sign-in or whose role came from a group; no match gives the `jit` role or viewer. Accounts in the team file, or whose role an owner changed, keep their role.
+At each sign-in, group-managed accounts take the first matching role, then fall back to `jit` or viewer. Team-file and owner-assigned roles persist.
 
 #### When the license lapses
 
@@ -417,84 +463,87 @@ After 30 days of grace, roles other than owner, editor and viewer count as the n
 
 ### Provision accounts with SCIM
 
-With `scim`, your identity provider creates, updates and disables accounts through SCIM 2.0 at `https://your-host/scim/v2`. It needs server mode and a team workspace.
+Use `scim` with a team server at `https://your-host/scim/v2`.
 
-Only an owner can manage SCIM tokens. In **Members**, open SCIM provisioning, name a token, select **Create token** and paste it into the provider as the bearer token. It is shown once and only its hash is kept. Or use the API:
+Owners choose **Members → SCIM provisioning → Create token** or use the API. Copy the token once.
 
 ```bash
 curl -X POST "$URL/api/team/scim-tokens" -H "x-0-control-token: $TOKEN" -H "content-type: application/json" -d '{"name":"okta"}'
 ```
 
-SCIM sees only accounts it created. They have no password and sign in through OIDC; the first sign-in links one only if `email_verified` is true and `email` matches exactly one unlinked account. Map SCIM groups to roles (first match wins, else `defaultRole`):
+SCIM manages its own passwordless accounts. OIDC requires `email_verified` and a unique match. First group match wins, then `defaultRole`.
 
 ```json
 "scim": { "defaultRole": "viewer", "groupRoles": { "sec-triage": "triager", "sec-admins": "owner" } }
 ```
 
-When the provider deactivates or deletes an account, 0 disables it, ends its sessions and revokes the findings API keys it created. It refuses to disable the last account that can manage users. Disabling always works; creating, editing and re-enabling stop after license grace.
+Deactivation ends sessions and revokes findings keys. The last user manager stays active. After license grace, only deactivation remains available.
 
 Supported: `Users`, `Groups`, `filter`, paging (max 200). Not supported: bulk, sort, ETags, password changes.
 
-Request shapes from Okta and Microsoft Entra ID documentation are exercised in automated tests (discovery, filter-before-create, create, PATCH profile and membership, soft-delete and restore, hard delete). They have not been run against a live Okta or Entra tenant.
+Automated tests cover documented requests only. Live Okta and Entra tenants remain untested.
 
 #### Okta
 
-Documented from Okta's SCIM 2.0 documentation, not tested against a real Okta tenant.
-
-1. In **Members**, create a SCIM token named for this Okta app; copy the base URL (`https://your-host/scim/v2`) and the bearer token.
-2. In Okta, create a SCIM 2.0 app (or enable provisioning on an existing one). Set the SCIM connector base URL to that path, authentication to HTTP Header, and paste the bearer token.
-3. Turn on Create Users, Update User Attributes and Deactivate Users. Enable Push Groups if you map groups to roles.
-4. Unique identifier / matching attribute: `userName`. Map Okta email to `userName` and to the primary work email.
-5. Assign people or groups to the app. Okta looks up `userName` before create, PATCHes profile changes (including replace without a path), sets `active` false on deprovision, and pushes group membership with remove-then-add member operations.
+1. Create a SCIM token under **Members**.
+2. Set the SCIM 2.0 app’s connector URL and HTTP Header bearer token.
+3. Enable user creation, updates and deactivation. Enable Push Groups for role mappings.
+4. Map email to `userName` (matching attribute) and primary work email.
+5. Assign people or groups.
 
 #### Microsoft Entra ID
 
-Documented from Microsoft's SCIM tutorial, not tested against a real Entra tenant. A test runs Entra's whole request sequence against the real server: discovery, lookup before create, create, a duplicate create (409), lookups by `userName` and `externalId`, attribute, rename and `active` changes, a group with `excludedAttributes=members`, member add, a membership check (`id eq "…" and members eq "…"`), member remove, group rename and the deletes. Entra needs a public https address to reach the server.
+Entra needs a publicly reachable HTTPS SCIM endpoint.
 
-1. Create a SCIM token as above; the Tenant URL is `https://your-host/scim/v2` and the Secret Token is the bearer token.
-2. In Entra, **Enterprise applications → New application → Create your own application** (integrate any other app), then **Provisioning → Automatic**. Set the Admin Credentials to that Tenant URL and Secret Token, and test the connection.
-3. Map the matching attribute (often `externalId` ← `mailNickname`, or `userName` ← UPN). Enable Create, Update and Delete for users; enable groups if you use `scim.groupRoles`.
-4. Start provisioning. Entra filters on the joining attribute before create, PATCHes with capitalised `op` values (`Add`, `Replace`, `Remove`), may send `active` as the strings `"True"` / `"False"`, lists groups with `excludedAttributes=members` and checks membership with a `members eq` filter. Soft-delete sets `active` false (the account stays listed); a hard delete removes it from SCIM listings.
+1. Create a SCIM bearer token.
+2. Choose **Enterprise applications → New application → Create your own application → Provisioning → Automatic**. Test the SCIM URL and secret token.
+3. Match `externalId` to `mailNickname` or `userName` to UPN. Enable user changes and optional groups.
+4. Start provisioning. Soft deletion disables accounts. Hard deletion removes them from SCIM listings.
 
-Pair SCIM with [OIDC sign-in](/sso/) so provisioned accounts can sign in: the first OIDC sign-in links by verified email.
+Entra looks up users before creation. PATCH operations use `Add`, `Replace` and `Remove`. The `active` field can contain the strings `"True"` or `"False"`.
+
+Automated tests replay Microsoft’s documented SCIM sequence against the server.
+
+- **Users** — discovery, lookups by `userName` and `externalId`, creation, duplicate rejection (409), attribute changes, rename, activation and deletion.
+- **Groups** — creation, listing with `excludedAttributes=members`, adding and removing members, membership checks (`id eq "…" and members eq "…"`), rename and deletion.
+
+Pair provisioning with [OIDC sign-in](/sso/).
 
 ## Teams and enterprise
 
-The core is open source under Apache-2.0 in [`0sec-labs/0security`](https://github.com/0sec-labs/0security): the CLI, engine, browser app, GitHub Action, SBOM, evidence, OIDC and the `audit-verify` and `evidence verify` verifiers. None of it needs an account, a license key or a hosted service. Model calls go to your provider with your key. Scan inputs, findings and evidence stay on your computer, CI runner or servers; the only automatic upload is the anonymous telemetry in [Configuration](/configuration/#telemetry).
+[`0sec-labs/0security`](https://github.com/0sec-labs/0security) is Apache-2.0. Bring your own model key. See [Configuration](/configuration/#telemetry) for telemetry.
 
-Enterprise help and dedicated deployments are arranged by contract at [0.security/enterprise](https://0.security/enterprise/); there is no shared multi-tenant cloud. A [Helm chart and EKS Terraform example](/self-hosting/#run-on-kubernetes-with-helm) covers a single replica.
+Request dedicated deployments at [0.security/enterprise](https://0.security/enterprise/) or use the [Helm chart and EKS Terraform example](/self-hosting/#run-on-kubernetes-with-helm).
 
 ### Free and paid
 
-Free: scans, fixes, findings, SBOMs, the web console, the local audit log, self-hosting, a team server of up to 5 accounts, and verifying a compliance bundle or audit log.
+Free features include scans, fixes, findings, SBOMs, self-hosting, five seats, local audits and verification.
 
-Paid features live in the [`enterprise/` folder](https://github.com/0sec-labs/0security/tree/main/enterprise): a shared findings server, more than 5 accounts with finer roles, SCIM and SAML, signed evidence bundles, tamper-evident audit log with retention, audit export and SIEM push, and native Bitbucket review and fix pull requests (`0 scan` in Bitbucket Pipelines and the Code Insights upload stay free).
+[`enterprise/` folder](https://github.com/0sec-labs/0security/tree/main/enterprise) adds shared findings, additional seats and roles, SCIM, SAML, signed evidence, audit retention, export, SIEM push and native Bitbucket reviews and fix PRs. Bitbucket Pipelines `0 scan` and Code Insights uploads stay free.
 
-Without a key, paid features refuse with a message naming the feature; the server still starts. The code is source-available under the [0security Enterprise License](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE): production use needs a key, development and testing do not. Features in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json) stay free.
+The [0security Enterprise License](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE) requires production keys only. [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json) lists permanent exceptions.
 
-Ask for a trial key at [0.security/enterprise](https://0.security/enterprise/). Keys are checked on your machine; nothing contacts a server. Set one in the environment of the process that runs 0:
+Request a trial at [0.security/enterprise](https://0.security/enterprise/). Set the key in the server environment for local verification.
 
 ```bash
 export ZERO_LICENSE="<your key>"                  # or: export ZERO_LICENSE_FILE=/etc/0security/license.txt
 0security license status                          # what the key unlocks, and team seats used
 ```
 
-After expiry, paid features keep working for 30 days with a warning. Then paid writes stop; you can still read, export and verify your data.
+After 30 days past expiry, paid writes stop. Reading, export and verification continue.
 
 ### Count active developers
 
-The yearly true-up counts people who committed to a connected repository in the last 90 days. This runs on local git history with no network call and no key:
+Count distinct committers over 90 days for annual reconciliation. Uses local git history only.
 
 ```bash
 0security license usage ~/code/api ~/code/web          # a table and a de-duplicated total
 0security license usage --repos-file repos.txt --json -o usage.json
 ```
 
-It counts distinct commit authors by normalized email across all branches, leaving out bots (add more with `--exclude <glob>`). Use Git’s `.mailmap` to map multiple email addresses for one person to the same canonical address. `--days <n>` changes the window. Use full clones: shallow ones undercount.
+Use full clones to avoid undercounting. All branches count by normalized email. Merge aliases with `.mailmap`, exclude additional bots with `--exclude <glob>` and change the window with `--days <n>`.
 
-JSON lists each developer as a salted SHA-256 of the email. The salt is public, so that is an id, not protection. `--show-emails` adds addresses; do not send that output outside your company.
-
-In this example, one developer contributed to both repositories. The repository counts are 1 and 2, and the de-duplicated total is 2.
+Publicly salted email hashes aren’t private. Keep `--show-emails` output internal.
 
 ```text
 Active developers: commit authors in the last 90 days (2026-09-13 to 2026-12-12).
@@ -553,7 +602,7 @@ The same report with `--json` (example paths shown)
 
 ### Collect findings from many repositories
 
-The shared findings server collects findings from CI jobs and other machines into one console. It needs the `findings-server` feature; without it the Findings page shows only this server's findings.
+Enable `findings-server` to collect CI and remote results. Otherwise Findings shows local results only.
 
 ```bash
 0security findings keys create ci-main --scope write      # on the server
@@ -562,32 +611,33 @@ export ZERO_FINDINGS_API_KEY="<the key>"                  # in CI
 0security findings upload scan.sarif --to https://findings.example.com --repo acme/api --source ci-main
 ```
 
-In CI, prefer `0security findings push`: it reads `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY`, labels the run from the CI environment, retries and spools undelivered results. A failed push does not fail the build unless you pass `--strict`. See [CI](/ci/#push-findings-to-the-shared-findings-server).
+`0security findings push` reads `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY`, adds CI labels, retries and spools failures. Only `--strict` fails the build. See [CI](/ci/#push-findings-to-the-shared-findings-server).
 
-The server accepts SARIF 2.1.0, `scan --format json` output or a `findings rollup --export` file, up to 20 MB and 5,000 findings per upload. Re-uploads add only new findings. Suppressing needs a reason of at least 8 characters; every status change is kept in an uneditable history.
+Upload SARIF 2.1.0, `scan --format json` or `findings rollup --export` (20 MB, 5,000 findings maximum). Uploads deduplicate. Status history is immutable. Suppression reasons need eight characters.
 
-A write key only sends, a read key only reads, and an admin key only deletes. After license grace, new uploads stop; stored findings stay readable.
+Write keys upload, read keys retrieve, admin keys delete. License expiry stops uploads after grace.
 
-Before anything is stored, the server runs the engine's secret redactor over each finding's title, description, location and evidence. Known key and token shapes, credential assignments, passwords in connection strings, auth headers and secret-looking URL parameters are replaced, so a key that a scanner quoted is not kept.
+Recognized secrets are masked before storage.
 
-Findings are kept until you delete them. To remove findings that no upload has reported for a while, set a retention period in days in the server's environment (1 to 3650). This is not a console setting:
+Findings persist indefinitely unless deleted. Set retention in the server environment only (1–3650 days since last upload).
 
 ```bash
 ZERO_FINDINGS_RETENTION_DAYS=180 0security --host 0.0.0.0 --server-mode
 ```
 
-The server checks at startup and then every hour. A finding that a later upload reports again counts as seen then. The server also removes upload records that no remaining finding refers to.
+Cleanup runs at startup and hourly, including unreferenced uploads. Repeated findings reset the timer.
 
-The workspace owner (the `settings.write` permission) can delete findings. In the console, open **Findings**, then **Org**: each finding has a **Delete** action, and with a repository selected, **Delete all findings** removes everything from it. Both ask you to confirm and name what will go. The Org view also shows the retention period. Other roles do not see these actions. Deleting still works after the license expires.
+Owners can **Delete** individual findings or **Delete all findings** for one repository under **Findings → Org**, even after expiry.
 
-For automation, the owner creates an `admin:findings` key (`0security findings keys create cleanup --scope admin`, or the **Findings API** page in the account menu with access **Delete findings**). It can only delete: it cannot read or send findings, and read and write keys cannot delete. It is not limited to some repositories.
+Owners can create a delete-only `admin:findings` key across all repositories with `0security findings keys create cleanup --scope admin` or **Findings API → Delete findings**.
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer <admin key>" https://findings.example.com/api/v1/findings/<finding id>      # one finding
 curl -X DELETE -H "Authorization: Bearer <admin key>" "https://findings.example.com/api/v1/findings?repo=acme/api"   # everything from one repository
 ```
 
-A signed-in browser session uses the same routes without `/v1` (`/api/findings/<finding id>` and `/api/findings?repo=`). Each delete writes a `findings.delete` audit log entry naming the account or the key, and so does each retention run that removes something. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
+Browser sessions use the same routes without `/v1` (`/api/findings/<finding id>` and `/api/findings?repo=`). Requests outside an account’s repository scope return 404.
 
-Limits: one server, one SQLite database. Every signed-in user sees every repository. A finding missing from a later upload is not marked fixed. Results from several computers are not merged.
+Manual and scheduled deletions log `findings.delete`. Triage history preserves actors and reasons only.
 
+Missing results don’t mark findings fixed. Computers keep separate results.

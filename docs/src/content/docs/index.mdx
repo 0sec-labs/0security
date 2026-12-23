@@ -25,9 +25,6 @@ import { Aside, Icon, Tabs, TabItem } from "@astrojs/starlight/components";
 </div>
 </div>
 
-<details class="docs-landing-details">
-<summary>Installation and CLI</summary>
-
 <div class="start-row">
 <div>
 
@@ -46,15 +43,13 @@ Build from source for the [offline example](/ai-testing/#run-a-test-offline). Yo
     node packages/cli/dist/index.js web
     ```
 
-    For CLI examples, replace `0` or `0security` with `node /absolute/path/to/0security/packages/cli/dist/index.js`. [Foxguard setup](/self-hosting/#verify-a-release)
+    For `0` or `0security`, use `node /path/to/0security/packages/cli/dist/index.js`. [Foxguard setup](/self-hosting/#verify-a-release)
   </TabItem>
   <TabItem label="macOS / Linux" icon="laptop">
     ```bash wrap
     base=https://github.com/0sec-labs/0security/releases/download/v0.49.0
     curl -fsSL "$base/install.sh" | RELEASE_BASE_URL="$base" sh
     ```
-
-    Run the printed `export PATH=...` command, then `0security`. This [release](/self-hosting/#verify-a-release) supports Apple Silicon and Linux x64/ARM64. It can’t grade saved replies.
   </TabItem>
   <TabItem label="Docker" icon="seti:docker">
     ```bash wrap
@@ -96,8 +91,6 @@ Export findings as `sarif` or `json` with `--format`. [Check pull requests](/ci/
   </TabItem>
 </Tabs>
 </div>
-
-</details>
 
 <div class="start-row">
 <div>

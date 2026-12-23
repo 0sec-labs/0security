@@ -6,15 +6,13 @@ tableOfContents:
   maxHeadingLevel: 2
 ---
 
-Pick your task below, or search for a command name.
-
-New to 0? Read the [Quickstart](/) first. Settings and environment variables are on [Configuration](/configuration/).
+[Install 0security](/) · [Configure settings and environment variables](/configuration/)
 
 ## Start by task
 
 | Task | Commands | Guide |
 | --- | --- | --- |
-| Scan a repository | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
+| Scan a repository | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Scan code](/scan-code/), [Threat model and policies](/threat-model-and-policy/) |
 | Audit dependencies | [sbom](#sbom) · [sbom check](#sbom-check) · [sbom licenses](#sbom-licenses) | [Dependency audit](/dependency-audit/) |
 | Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI Security](/ai-security/) |
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Conversations](/threads/) |
@@ -25,7 +23,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 
 ## The twenty-three commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of twenty-three commands.
+Run `0security` or its alias `0` to open the console.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
@@ -55,13 +53,9 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 
 ## Invocation and safety
 
-Run commands as `0security <command>`. Run `0security --version` for your release and `0security <command> --help` for a command's flags.
+Check your version with `0security --version`. Use `0security <command> --help` for flags or [slash commands](/threads/#slash-commands) in chat.
 
-The browser app's chat uses the same words as slash commands: `/threads list`,
-`/findings list`, `/models default` and `/config get` mirror `0security threads list`,
-`0security findings list`, `0security models set` and `0security config get`. See [Slash commands](/threads/#slash-commands).
-
-Option tables show the default each flag is registered with. A dash means no default is registered: the command may read it from configuration or require a value. A `--no-*` option shows the default of the positive flag. See [Configuration](/configuration/) for environment variables.
+A dash means no registered default. A value may be required or come from [configuration](/configuration/). For `--no-*`, tables show the positive flag’s default.
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
@@ -70,8 +64,6 @@ Option tables show the default each flag is registered with. A dash means no def
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
 ## Shortcut commands
-
-These forms run the commands documented in the sections below.
 
 ### findings update
 
@@ -373,9 +365,32 @@ Eligible local, single-pass scans of small clean Git checkouts send a bounded sn
 
 Console-backed scans appear in `0security threads` and in the web app. They use the running console or the engine named by `--engine-url` or `--computer`. When a scan needs a console and none is running, it starts a headless console and stops it afterwards.
 
-An attached single-pass scan can also use bounded Pi review when the selected engine supports it and can access the checkout at the configured path. The engine pins its own clean checkout and stores the report and usage there. This route supports direct OpenAI Responses and Anthropic Messages connections with known pricing. The engine checks its configured workspace and cost limit before starting the review. With `--diff` or `--only-files`, the CLI sends the selected source paths and commit, and the engine checks that commit before reviewing those files. An eligible `--skill pr-diff-review --diff <base>` also pins the base on the engine and validates findings against added lines. If the start response is lost, the CLI checks the original session. Use its session ID to investigate an unresolved run before retrying. Eligible attached batches use Pi when the CLI and engine both have the pinned checkout. Isolated worker profiles and batches that need custom policies still use the console workflow.
+Attached single-pass scans can use bounded Pi review if the engine supports it and can access the checkout. Use direct OpenAI Responses or Anthropic Messages with known prices.
 
-For a checkout that only exists on the selected engine, pass its absolute path with `--computer` or `--engine-url`. The default FoxGuard prepass runs against the pinned source on the engine. Use `--prepass off` to skip it. The engine must be configured with `--engine-workspace` that contains the checkout. The engine chooses the files, pins the commit, and retains the report. This path currently requires a small, clean checkout and plain scan settings. With `--diff <ref>`, the engine resolves the ref and pins both commits. Add `--skill pr-diff-review` to require added-line evidence. Pinned diff batches retain both commits in coverage and use the same diff ref on resume. For mirrored attached diff batches, the selected engine verifies the same commits in its configured `--engine-workspace`. With `--only-files <list>`, the CLI reads the list locally and the engine verifies and pins every named file in its own checkout. Large file lists can use the batch ledger on local and remote checkouts. Pass `--context <file>` to include operator-provided background from the CLI machine. The report records the context filenames. Pass `--policy` or `--org-policy` for a bounded policy check. Its report records one verdict per rule and one finding per failure, tied to a line in the reviewed source. With `--repo-context`, the engine reads the threat model and overview from the reviewed commit. Add `--no-overview` to use the threat model alone. For remote-only batches, use the scan skill. The engine runs the default FoxGuard prepass against each pinned batch and the coverage report records how many batches ran it. Use `--prepass off` to skip it. Use `--workers <n>` for concurrent claims or `--serve-ledger` for a single claim worker. The engine plans the batches and the CLI keeps the coverage ledger, so `--resume` uses the same engine, workspace, and commit. Remote-only batches also accept `--context` and `--repo-context`. Use the same provider, model, prepass setting, context, and policy files on resume. Pinned local and remote-only batches support bounded policy checks and operator context. A verified failure is reported even if other batches remain pending. A pass requires a complete set of batch receipts.
+The engine checks its workspace and cost limit, pins its clean checkout and stores the report and usage.
+
+- With `--diff` or `--only-files`, the CLI sends selected paths and the commit. The engine verifies the commit before review.
+- Eligible `--skill pr-diff-review --diff <base>` scans also pin the base and check findings against added lines.
+- If the start response is lost, the CLI checks the original session. Investigate unresolved runs by session ID before retrying.
+
+Eligible attached batches use Pi when both machines have the pinned checkout. Isolated workers and custom-policy batches still use the console.
+
+**Engine-only checkouts**
+
+Pass the checkout's absolute path with `--computer` or `--engine-url`. Use a small, clean checkout under the configured `--engine-workspace` and plain scan settings. The engine selects files, pins the commit and retains the report.
+
+- `--diff <ref>` resolves on the engine. Coverage retains both commits. Resume reuses the diff ref. Mirrored batches verify both commits in the engine workspace. Add `--skill pr-diff-review` to require added-line evidence.
+- `--only-files <list>` reads a local list. The engine verifies and pins each file. Large lists support the batch ledger locally and remotely.
+- `--context <file>` supplies background from the CLI machine. Reports record filenames. `--repo-context` reads the committed threat model and overview. Add `--no-overview` for the threat model alone.
+- `--policy` or `--org-policy` records one verdict per rule. Each failure produces one finding tied to a source line.
+
+**Remote-only batches**
+
+Use the scan skill. The engine plans batches. FoxGuard runs by default on pinned source, including each batch. Coverage counts batches that ran it. Use `--prepass off` to skip it.
+
+Choose `--workers <n>` for concurrent claims or `--serve-ledger` for one worker. The CLI keeps the ledger. For `--resume`, reuse the engine, workspace, commit, provider, model, prepass settings, context and policy files.
+
+Pinned local and remote-only batches support operator context and bounded policy checks. Verified failures appear immediately. Passing requires all batch receipts.
 
 Exit codes:
 
@@ -479,23 +494,45 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 
 #### When the model provider fails
 
-A dropped connection, a provider timeout, a rate limit or a server error stops one thread, not the code you scan. A batch that fails for one of these reasons runs again, up to 2 times, after a short wait. Set `--retries <n>` to change that, or `--retries 0` to turn it off. Budget stops, refused keys, invalid requests and cancelled threads are never retried. The cost of every attempt counts against `--budget`.
+Connection drops, timeouts, rate limits and server errors interrupt a thread. Failed batches retry twice after a short wait. Set `--retries <n>` or disable retries with `--retries 0`.
 
-A scan without batches has no batch to run again. When its thread fails for one of these reasons, 0 asks the same thread once to continue. The findings it recorded stay in the report.
+Every attempt counts against `--budget`. Budget stops, rejected keys, invalid requests and cancellations never retry.
 
-`--timeout <seconds>` limits the whole scan, from the first batch to the last, and an explicit value is used exactly. Without it the limit is one hour, or more for a scan of many batches: three minutes per batch as if they ran one at a time (58 batches get 10440 seconds), whatever `--concurrency` is, because the scan runs fewer batches at once while the network keeps dropping connections. The scan prints the limit it uses when it starts. `--batch-timeout <seconds>` (default 900) limits one batch. A batch that passes it is cancelled and stays pending with the reason `timeout`, and the scan goes on with the next batch. A scan that passes `--timeout` stops and reports what it reviewed as partial, with the status `timed_out`, how many batches are reviewed and how many remain, and the command that continues it.
+Without batches, 0 asks the failed thread to continue once. Recorded findings remain in the report.
 
-The stop line, the `status` and `coverage.stoppedBy` of the JSON report and the summary of every format come from one status: `budget_exhausted`, `ceiling_stop` (a batch reached its own ceiling while budget was left), `timed_out`, `failed`, `interrupted`, or `partial` when batches failed but others were reviewed. A time stop never names the budget or a per-batch ceiling, and the stop line is a sentence (`Stopped because of the whole-scan time limit of 3600s ...`), not the status name. Batch numbers are the scan's own: `batch 18 of 58` is the same batch in every run, and a resume runs exactly the batches that are not reviewed. Counts such as `52 of 58 batches reviewed` count the whole scan over every run; the numbers of the run that just ended are labelled `this run`. `--budget` is the budget of one command: the last lines say how much of it this command spent and left, and what all runs of the scan have spent together.
+- `--timeout <seconds>` sets the exact scan limit. The default is one hour or three minutes per batch, whichever is longer. For 58 batches that's 10,440 seconds regardless of `--concurrency`. Check the startup line for the limit.
+- `--batch-timeout <seconds>` limits each batch (default 900). Expired batches stay pending as `timeout` while the scan continues.
 
-When a run prints nothing for a minute (a long batch, a retry wait, reading the findings), it prints a `still working:` line. After a network drop, a batch is tried again first; the scan runs fewer batches at once only when batches end unreviewed after their retries, and goes back up after two reviewed batches in a row or two minutes without a failed batch.
+At the whole-scan limit, 0 reports partial results with `timed_out`, reviewed and remaining counts and the resume command.
+
+The stop line and report summaries reflect JSON `status` and `coverage.stoppedBy`. The stop line explains the cause in words. A timeout is distinct from a spending limit.
+
+- `budget_exhausted` means the command ran out of budget.
+- `ceiling_stop` means one batch reached its ceiling with budget remaining.
+- Other states include `timed_out`, `failed`, `interrupted` and `partial` (some batches failed and others completed).
+
+Batch numbers stay fixed across runs. Resume runs only unreviewed batches. Counts cover the full scan unless labelled `this run`. The final lines show this command's `--budget` spent and remaining, plus cumulative spend.
+
+After a minute without output, 0 prints `still working:`. Network failures trigger retries before concurrency changes.
 
 When a batched scan ends before it reviewed everything, the last line it prints is the exact command to run next. After a `ceiling_stop` that command also raises `--batch-ceiling`.
 
-With `--concurrency` above 1, the number of batches that run at once falls by one, down to 1, when 2 of the last 4 batches end unreviewed after their retries. A provider rate limit (429) halves it instead, down to 1, even when the batch's retry then gets through; batches that were already running when it was halved do not halve it again, and their retries wait for a free slot. It is restored after 2 reviewed batches in a row, or after 120 seconds without a failed batch. These thresholds are not tuned. A `Retry-After` from the provider is honoured when it is longer than the normal wait, up to 2 minutes.
+With `--concurrency` above 1, the scan can reduce parallelism. It always keeps at least one slot.
 
-SIGINT or SIGTERM stops a batched scan cleanly: running threads are cancelled, the partial report is written with the status `interrupted`, the coverage ledger records `interrupted` (`0security scan <folder> --coverage` shows it, and `findings metrics` counts the run with that status), and once the console is gone the scan prints `scan interrupted: N of M batches reviewed, spent X of Y, resume with: <command>`. The exit code is 130 for SIGINT and 143 for SIGTERM. A second signal exits at once.
+- If two of the last four batches remain unreviewed after retries, concurrency drops by one.
+- A rate limit (HTTP 429) halves concurrency instead, even if the retry succeeds. Already-running batches can't halve it again. Their retries wait for a free slot.
 
-When a scan fails or stops early, the error says why, in plain words. The JSON report has the same text in `failure`, with a `cause` such as `provider_connection`, `provider_timeout`, `provider_rate_limit`, `provider_server`, `provider_auth`, `provider_invalid_request`, `provider_refusal`, `no_model`, `budget`, `timeout`, `batch_timeout` or `console_lost`. SARIF has it in the run properties. Keys and tokens are removed from the text.
+Concurrency recovers after two consecutive reviews or 120 seconds without failure. These thresholds are untuned.
+
+Longer provider `Retry-After` waits override normal waits up to two minutes.
+
+SIGINT (exit 130) or SIGTERM (exit 143) cancels active threads. A second signal exits immediately.
+
+The partial report and ledger record `interrupted`. Check `0security scan <folder> --coverage` or `findings metrics`. After console shutdown, the scan prints `scan interrupted: N of M batches reviewed, spent X of Y, resume with: <command>`.
+
+Early stops include a plain-language reason with keys and tokens removed. Find it in JSON `failure` or SARIF run properties.
+
+Possible `cause` values include `provider_connection`, `provider_timeout`, `provider_rate_limit`, `provider_server`, `provider_auth`, `provider_invalid_request`, `provider_refusal`, `no_model`, `budget`, `timeout`, `batch_timeout` and `console_lost`.
 
 When the model provider refused the request (`cause` is `provider_refusal`), `failure` also has a `refusal` object, and so does the failed item of `findings verify --format json` and the result of `findings fix --format json`:
 
@@ -503,19 +540,33 @@ When the model provider refused the request (`cause` is `provider_refusal`), `fa
 { "failure": { "cause": "provider_refusal", "message": "...", "refusal": { "provider": "chatgpt-codex", "model": "gpt-6.1-sol", "signal": "openai_cyber_policy" } } }
 ```
 
-`provider` and `model` are the ones that refused (`model` is `null` when none was named, `provider` is `"unknown"` when only the provider's raw text was seen). `signal` is a stable id: `openai_cyber_policy`, `openai_policy_code`, `openai_flagged_cybersecurity`, `openai_limited_access_safety`, `anthropic_refusal_stop`, `anthropic_usage_policy`, `bedrock_guardrail`, `azure_content_filter` or `unknown`. A batched scan also counts the refused batches in `coverage.refusedBatches`. A refused scan, single-thread or batched, exits 1 and says on stderr and in the text report that no findings does not mean the code is clean. The evaluation sheet records such a run with the status `refused` and the same object in `run.json`.
+`provider` and `model` identify the refusal. An unnamed model is `null`. Raw provider text alone yields `"unknown"` for the provider.
+
+Stable `signal` IDs include `openai_cyber_policy`, `openai_policy_code`, `openai_flagged_cybersecurity`, `openai_limited_access_safety`, `anthropic_refusal_stop`, `anthropic_usage_policy`, `bedrock_guardrail`, `azure_content_filter` and `unknown`.
+
+Refused scans exit 1. Stderr and text reports warn that empty findings don't establish safety. `coverage.refusedBatches` counts affected batches. Evaluation sheets record `refused` and save the same object in `run.json`.
 
 #### Files the model did not open
 
-A model does not always open every source file. After a thread ends, 0 checks which files it read, from the tool calls in the thread. If some source files were never opened, 0 sends the same thread a follow-up that names them and asks it to open and review each one. It does this once. Set `--coverage-rounds <n>` (0 to 5) to allow more rounds, or `--coverage-rounds 0` to turn it off.
+After a thread ends, 0 checks tool calls for unopened source files. By default it asks the same thread to review them once. Set `--coverage-rounds <n>` (0–5) or disable follow-ups with `--coverage-rounds 0`.
 
-By default 0 only follows up on files that were never opened. `--hotspot-follow-up` (off by default, and not enabled by `--coverage-rounds`) adds a second check. A thread sometimes opens every file with one bulk command (for example `cat` over the whole list) and then reviews none of them closely. With the flag, 0 finds the risky functions in those files (shell, eval, query and file-system calls and similar) that the thread never read on their own, and sends it one targeted follow-up that names them. It also adds `(hotspots: fn:line)` hints to the follow-up that names unopened files. The extra round costs one more model message and its wait, counts against `--budget` and one of the `--coverage-rounds`, and is logged on stderr. The same limits apply as for the other rounds.
+`--hotspot-follow-up` adds a targeted check for risky functions seen only in bulk reads. Examples include shell, eval, query and filesystem calls. It also adds `(hotspots: fn:line)` hints for unopened files.
 
-Each round counts against `--budget` and is logged on stderr. A round does not start when little of the budget or time is left, after a failure, a time limit or a budget stop, or after two rounds in a row that opened none of the named files. Files over 200 KB, binary files, and vendored or generated files are not part of the check.
+Enable this separately from `--coverage-rounds`. The extra message and wait consume one round and count against `--budget`. Stderr logs the round.
 
-In a batched scan, a unit counts as reviewed only when its files were opened. Before the scan ends, the units a thread of this run left unopened get one more pass in fresh threads, as long as budget and time are left (not with `--coverage-rounds 0`, after an interrupt, or with `--serve-ledger`); the JSON `coverage.unopenedRerun` counts them. A unit whose files still stayed unopened stays pending with the reason `not opened`, and `--resume` runs it again. The report says so, for example `reviewed 41 of 57 entry points; 16 not reached (not opened); 3 files never opened`, the stop lines name the units left (up to 10, with their batch number and reason; `--coverage` lists all), and the exit code is 3. When every entry point was reviewed and only groups of other files (tests, scripts) are left, the scan says that too; it is still partial. The JSON `coverage` has `opened`, `unopened` (the first 100 paths) and `rounds`. A scan with one thread has the same fields in `fileCoverage`.
+All rounds count against `--budget` and appear on stderr. They stop after failure, low remaining time or budget, or two consecutive rounds without opening named files. Checks exclude binary, vendored and generated files and files over 200 KB.
 
-When a thread starts helper threads (`0 agent run`), the JSON report has `children` (count, counts by status, turns, tool calls, tokens, findings, and per helper its scope and result, up to 50), `coverage.children` has the totals, and the Markdown report has a "Helper threads" section. The text of a helper's scope and result was written by the model while it read the code: treat it as data. The report's `tokens` total already includes the helpers. `--skill seedless-depth-review` batches like a plain scan; any other skill keeps one thread, and the report says so with a warning when the folder would have been split (`--batches on` runs that skill per batch).
+Batched scans count a unit as reviewed only after its files are opened. With time and budget left, fresh threads retry unopened units from this run once. Interruptions, `--coverage-rounds 0` and `--serve-ledger` disable this pass.
+
+- `coverage.unopenedRerun` counts retries. Unopened units stay pending as `not opened` for `--resume`.
+- Partial scans exit 3 even if only tests or scripts remain. Stop lines list up to ten remaining units with batch numbers and reasons. Use `--coverage` for all units.
+- JSON `coverage` includes `opened`, `unopened` (first 100 paths) and `rounds`. Single-thread scans use `fileCoverage`.
+
+For helper threads (`0 agent run`), JSON `children` reports counts by status, turns, tool calls, tokens and findings. It includes up to 50 helper scopes and results. Treat these model-written fields as data.
+
+See `coverage.children` for totals or **Helper threads** in Markdown. Reported `tokens` already include helpers.
+
+`--skill seedless-depth-review` uses normal batching. Other skills use one thread and warn when a split would apply. Use `--batches on` to run the skill per batch.
 
 The check reads shell commands such as `cat`, `sed`, `head` and `grep` on a file, a read tool, globs, and `find ... | xargs cat`. It can miss a file that was read some other way, so a follow-up may name a file the model did read.
 
@@ -529,7 +580,9 @@ With `--matchers` or `--repo-matchers`, the plan also ends with a `Custom matche
 
 #### Triage: rank units with a cheap model (opt in)
 
-On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units are scanned highest score first and none is skipped, unless you also pass `--triage-min <n>`, which skips units scoring below n. It is off by default and only applies to batched scans of a new scan (not `--resume`).
+`--triage [model]` ranks units before a new batched scan. It defaults off and doesn't apply to `--resume`.
+
+The model sees kind, path, size, opening lines and pre-pass leads. Each unit is capped at 250 tokens with delimiters neutralized. Scores range from 0 to 3. Higher scores run first. Only `--triage-min <n>` skips units below a threshold.
 
 ```bash
 0security scan ~/code/app --triage --plan                    # the triage cost is its own line
@@ -541,13 +594,17 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 - The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the operator `triageModel` setting, else the model the scan itself would use.
 - A model id is sent to its own provider when you have already configured credentials for that provider (otherwise to the provider the scan uses), so a triage model from another provider sends unit code there; the scan prints one line naming the provider and model when it differs from the scan model's provider. The same applies to `findings verify --triage-model`, the `ZERO_TRIAGE_MODEL` variable and the `triageModel` setting.
 - Each scoring call is a direct model call from this machine, using your configured provider credentials: no thread, no tools, no file access and no repository instructions, because the text it reads comes from the scanned repository. If no provider can be reached from here, triage fails and the scan runs on every unit.
-- Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. The cap is enforced, not estimated: every scoring call carries a hard output-token limit (24 tokens per unit plus a fixed margin), and a call is started only if its worst-case cost (input tokens, counted as one per byte of the prompt, at the model's input price plus that output limit at its output price) fits what is left of the cap. A model with no known price (including one reached through a router such as OpenRouter, whose price is the router's), or a provider route that cannot enforce an output limit (such as the ChatGPT plan), is refused: triage does not run and the scan covers every unit. Each call settles from its reported usage at the rates used before dispatch. If usage is unconfirmed, triage applies no scoring decisions and keeps every unit for review. When the remaining budget cannot cover another call, units that have yet to be scored are kept and scanned.
+- `--triage-budget` is separate from scan spend. Its default is 5% of `--budget`. Each call must fit the remaining cap at worst-case cost. Input assumes one token per prompt byte. Output is capped at 24 tokens per unit plus a fixed margin.
+- Unknown prices or unenforceable output limits disable triage. Router prices apply to routed models. The ChatGPT plan can't enforce the limit.
+- Reported usage settles at dispatch rates. Unconfirmed usage discards scoring decisions and retains every unit. Unscored units remain scheduled when the cap runs out.
 - Triage counts against the scan's `--timeout`: no scoring call starts after it, a running call is cut at it, and units not scored are kept and scanned.
 - A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
 - If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
 - Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. Without `--triage-min` nothing is skipped, and the plan and summary say "ordered by score, none skipped".
 
-**Prompt injection.** Triage reads text from the scanned repository, so an adversarial repository can try to lower a unit's score to get it skipped. Units with a pre-pass lead and entry points of the high-risk kinds are never skipped unless you pass `--triage-skip-high-risk`, but other units can be. For code you do not trust, leave out `--triage-min` (nothing is skipped) or do not pass `--triage`. Each scoring call goes from the machine running the CLI to the model, with your local provider credentials, and if the call fails or is refused, the scan falls back to every unit.
+**Prompt injection.** Repository text can manipulate scores. Pre-pass leads and high-risk entry points stay scheduled unless you pass `--triage-skip-high-risk`.
+
+For untrusted code, omit `--triage-min` or `--triage`. Scoring uses local credentials. Failed or refused calls keep all units.
 
 **Not benchmarked.** How much triage saves, and how many real findings it costs, has not been measured. Issue #822 will measure it; until then treat skipped units as unreviewed. The `--plan` figure uses assumed small-model prices, not a measurement.
 
@@ -561,7 +618,15 @@ The folder must be a Git worktree. Eligible committed diffs pin both the base an
 
 If FoxGuard is installed, the scan runs it first. It takes seconds and costs nothing. The thread treats its hits as leads, checks each against the code, records only the real ones and says which it rejected. A pattern scanner cannot see logic bugs such as a missing ownership check, so the thread still reviews the entry points itself.
 
-FoxGuard ships next to `0security`. The install script installs it (set `INSTALL_FOXGUARD=0` to skip it). It keeps a `foxguard` you put in the install folder yourself; set `INSTALL_FOXGUARD=force` to replace it. The npm package gets it through the optional `@0security/foxguard-<platform>` package. In a source checkout, fetch the pinned release with `bash scripts/fetch-foxguard.sh <dir> foxguard-<platform>`. FoxGuard is developed in [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard). Set `ZERO_FOXGUARD_PATH` to use another copy. Pass `--prepass off` to skip it. Each scanner stops after a time limit (120 seconds for FoxGuard, more for Trivy and OSV-Scanner; `--timeout` is the separate limit for the whole scan). On a slow or CPU-limited runner raise it with `--prepass-timeout <seconds>` or `ZERO_PREPASS_TIMEOUT_SECONDS`; the flag wins, and the value applies to every scanner. The limit does not grow with the size of the code. A scanner that hits it is skipped and the note says `did not finish within N seconds`. `--scanner` chooses the scanners (`foxguard`, `semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`); repeat the flag or separate ids with commas to run several. A scanner that is not installed is skipped, and 0 says how to install it. A Semgrep rule pack such as `p/default` is downloaded when it runs.
+[FoxGuard](https://github.com/0sec-labs/foxguard) ships alongside `0security`. Pass `--prepass off` to skip it.
+
+- The installer preserves existing copies. Use `INSTALL_FOXGUARD=0` to skip installation or `INSTALL_FOXGUARD=force` to replace one.
+- npm uses the optional `@0security/foxguard-<platform>` package.
+- From source, run `bash scripts/fetch-foxguard.sh <dir> foxguard-<platform>`. Set `ZERO_FOXGUARD_PATH` to select another copy.
+
+FoxGuard gets 120 seconds. Trivy and OSV-Scanner get longer. Limits don't scale with code size. `--prepass-timeout <seconds>` overrides `ZERO_PREPASS_TIMEOUT_SECONDS` for all scanners. `--timeout` limits the whole scan. Timed-out scanners are skipped with `did not finish within N seconds`.
+
+Repeat `--scanner` or use comma-separated IDs (`foxguard`, `semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`). Missing scanners are skipped with installation instructions. Semgrep downloads packs like `p/default` at runtime.
 
 ```bash
 0security scan ~/code/app --scanner foxguard,gitleaks,trivy
@@ -593,7 +658,9 @@ To test a running app with Nuclei, pass the target and say what you may test. 0 
 
 When you give a name, 0 resolves it once, checks every address, and starts Nuclei on that address with the name in the Host header. Findings then show the address.
 
-Nuclei runs at 10 requests per second and 5 templates at once. Change them with `--rate-limit` and `--concurrency`. Only http templates run, no redirect is followed, and those tagged `intrusive`, `dos` or `fuzz` are skipped. Out-of-band callbacks and update checks are off. Nuclei must be on your path, or set `ZERO_NUCLEI_PATH`. A template is code you chose: 0 checks the target, not what a template sends, so run only templates you trust. 0 never downloads Nuclei or its templates: run `nuclei -update-templates` yourself, or pass `--templates <file-or-folder>`.
+Nuclei runs at 10 requests per second and 5 templates at once. Change them with `--rate-limit` and `--concurrency`. Only http templates run, no redirect is followed, and those tagged `intrusive`, `dos` or `fuzz` are skipped.
+
+Out-of-band callbacks and update checks are off. Nuclei must be on your path, or set `ZERO_NUCLEI_PATH`. A template is code you chose: 0 checks the target, not what a template sends, so run only templates you trust. 0 never downloads Nuclei or its templates: run `nuclei -update-templates` yourself, or pass `--templates <file-or-folder>`.
 
 The report says what authorised the run. The findings are saved for triage as unverified, and no model reviews them. See [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
 
@@ -636,7 +703,11 @@ Install Checkov with `brew install checkov` or `pipx install checkov`, or set `Z
 
 0 never reads that file from the scanned folder on its own, because a pull request could edit it to blind the scan. In CI, pass a copy from the base branch. `--repo-context` reads `.0/threat-model.md` from the folder anyway and prints a warning.
 
-`--scope <file>` reads the `## Scope` section of a Markdown file, usually SECURITY.md, and labels findings in vectors it lists as out of scope. They are listed apart and left out of the counts, `--fail-on` and the exit code. 0 does not read SECURITY.md on its own, because a pull request could edit it. `--repo-scope` reads it from the scanned folder and prints a warning. In CI, pass the base branch's copy with `--scope`. `--scope-sarif suppress` also marks the labelled SARIF results suppressed, which GitHub code scanning dismisses. See [Declare what is in and out of scope](/threat-model-and-policy/#declare-what-is-in-and-out-of-scope).
+`--scope <file>` reads the `## Scope` section of a Markdown file, usually SECURITY.md. Out-of-scope findings appear separately and don't affect counts, `--fail-on` or exit status.
+
+In CI, use `--scope` with the base branch copy. Pull requests can edit the scanned copy, so reading it requires `--repo-scope` and prints a warning.
+
+`--scope-sarif suppress` marks these results suppressed. GitHub code scanning dismisses them. See [Declare what is in and out of scope](/threat-model-and-policy/#declare-what-is-in-and-out-of-scope).
 
 `--policy <file-or-folder>` checks the code against Markdown policies with the `policy-check` skill and answers pass, fail or not-applicable for each. `--org-policy <folder>` is an organisation's policy folder. It is evaluated first and wins over `--policy` on the same id or a conflicting rule.
 
@@ -647,7 +718,11 @@ A folder with more than 8 entry points, or more than 150 source files, is review
 Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)
 ```
 
-Eligible serial and parallel batches can review committed source with Pi locally or on an attached engine. For an attachment, the CLI keeps the batch ledger and reserves shared budget before each engine request. The engine verifies the commit and file selection before it starts. They reserve budget before each model request and settle coverage and spend from the stored receipt. Resume recovers completed receipts without resending the request. For an attached batch, reuse the same engine connection to recover a receipt the CLI lost. The receipt must match the saved engine identity, session, commit, and file selection. An attempt with unknown usage holds its reservation and blocks replay. Custom-policy batches continue through their existing execution paths where supported.
+Eligible serial and parallel batches use Pi on committed source locally or on an attached engine. For attachments, the CLI keeps the ledger and reserves shared budget before engine requests. The engine verifies the commit and selected files.
+
+Each model request reserves budget. Stored receipts settle spend and coverage. Resume recovers completed receipts without resending. Unknown usage holds the reservation and blocks replay.
+
+Reuse the same engine connection for lost receipts. Engine identity, session, commit and file selection must match. Custom-policy batches keep their supported execution paths.
 
 Run that command, or read the ledger with `--coverage`:
 
@@ -656,13 +731,17 @@ Run that command, or read the ledger with `--coverage`:
 0security scan ~/code/app --coverage
 ```
 
-`--batches off` keeps one thread. See [Large repositories](/findings/#large-repositories).
+`--batches off` keeps one thread. See [Large repositories](/scan-code/#large-repositories).
 
 #### Rescan with another model or settings
 
 Every time a batch finishes, the ledger appends one row per unit to an append-only result log (`unit_results`): the scan id, unit id, attempt number, the model, a hash of the settings, the ids of the findings, the unit's share of the cost and tokens, the start and finish times and the outcome. A row is never changed afterwards. A resume adds a new attempt and leaves the earlier row as it was.
 
-`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path, `path:line`, or grouped file path matches one of the comma-separated names or globs. Selecting a file from a group queues the whole unit. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`. For an engine-only checkout, the rescan also requires the same engine and workspace, and the engine must confirm every selected unit against the current revision.
+`--rescan <scan>` creates a linked scan of this folder with your current `--model` and settings. The original scan and `--resume` behavior stay unchanged.
+
+Narrow with `--rescan-units <ids|glob>`. Comma-separated names or globs match IDs, paths, `path:line` or grouped files. Selecting one grouped file queues the whole unit.
+
+Changed HEAD requires `--force`. Engine-only rescans require the same engine and workspace. The engine rechecks selected units against the current revision.
 
 ```bash
 0security scan ~/code/app --rescan latest --model <newer-model>
@@ -671,7 +750,11 @@ Every time a batch finishes, the ledger appends one row per unit to an append-on
 
 Standalone Pi reviews reserve budget before inference. If a request returns no usage receipt, the JSON report includes the held amount and scan ID in `sourceReview.reservation`. Resuming that scan never repeats the request. If the receipt is available, `scan --resume` settles it and returns the saved report with zero new model spend. You can also read the report with `findings export --scan`.
 
-The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and SARIF puts the same three fields on each result's `properties`. `findings list --scan` and `findings show` print them for a rescan. The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
+Rescans merge earlier and later findings using batch similarity rules. Earlier findings remain visible.
+
+JSON and SARIF result `properties` include rescan-only fields `foundInScans` (IDs), `scansTotal` and `rescanStatus`. A finding is `new` if only the latest scan found it, otherwise `already-known`.
+
+`findings list --scan` and `findings show` print these fields. `--coverage` links the earlier scan and result log. `--format json` adds `rescan` and `unitResults`.
 
 #### Set the effort per repository
 
@@ -700,15 +783,25 @@ Name the file with `--tiers`, or save it as scan-tiers.yaml, scan-tiers.yml or s
 0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml
 ```
 
-0 finds the target's repository from its `origin` remote (or from the git URL you pass) and its folder path. The most specific entry wins: an exact repository, then an exact path, then the first pattern in the file that matches, then `default` (`standard` when the file names none). A `*` matches inside one name or folder; `**` matches across folders.
+0 finds the target's repository from its `origin` remote (or from the git URL you pass) and its folder path. The most specific entry wins: an exact repository, then an exact path, then the first pattern in the file that matches, then `default` (`standard` when the file names none).
 
-The scan prints the tier and the reason on stderr and records them in the report: `tier` in JSON, in the SARIF run properties and in the Markdown header. Settings are chosen in this order: a flag you type (such as `--budget 2`, or one set in the environment), then the tier, then the `workflows` defaults in your operator settings, then the built-in default. 0 says when a flag overrides the tier. A tier's `skill` is resolved like `--skill`: a bare name of an installed skill becomes its full id when the scan starts. `--plan` shows the tier too.
+A `*` matches inside one name or folder; `**` matches across folders.
+
+The scan prints the tier and the reason on stderr and records them in the report: `tier` in JSON, in the SARIF run properties and in the Markdown header.
+
+Settings are chosen in this order: a flag you type (such as `--budget 2`, or one set in the environment), then the tier, then the `workflows` defaults in your operator settings, then the built-in default. 0 says when a flag overrides the tier.
+
+A tier's `skill` is resolved like `--skill`: a bare name of an installed skill becomes its full id when the scan starts. `--plan` shows the tier too.
 
 A tier given in the file replaces only the settings it names; the others keep their built-in values: `critical` 20 USD with batches on, `standard` 5 USD with batches auto, `light` 1 USD with one thread.
 
 A `skip` tier runs nothing. The report says `skipped by tier <name>: <reason>`, the JSON `status` is `skipped`, and the exit code is 0. Add `--fail-on-skip` to exit 1 instead, so a missing scan cannot pass for a clean one. A skipped scan and a pre-pass-only scan each write a line to the run metrics file with status `skipped` or `prepass_only`.
 
-With `prepassOnly: true`, only the pattern scanners run, with no model and no cost. They run as in any scan, including `--scanner`, `--rules` and `--repo-ignores`. Their hits are reported as findings labelled `Pre-pass only, not reviewed by a model.` The JSON `status` is `prepass_only`. If no scanner can run, the scan fails; it does not report a clean result. The message says why: `foxguard timed out after 120 s` with how to raise the limit when a scanner ran out of time, `Install one` when none was found.
+With `prepassOnly: true`, only the pattern scanners run, with no model and no cost. They run as in any scan, including `--scanner`, `--rules` and `--repo-ignores`.
+
+Their hits are reported as findings labelled `Pre-pass only, not reviewed by a model.` The JSON `status` is `prepass_only`. If no scanner can run, the scan fails; it does not report a clean result.
+
+The message says why: `foxguard timed out after 120 s` with how to raise the limit when a scanner ran out of time, `Install one` when none was found.
 
 #### Get a second opinion
 
@@ -736,7 +829,13 @@ You can pass 0's own earlier SARIF report as the known set. Paths written as the
 
 ##### When a second opinion helps
 
-`--known` makes a report that lists only new findings. In these tests it did not find more of what the other tool missed than a plain second scan did. On 7 small test apps, with one model and 3 repeats, a plain second scan found 60 to 72% of the items foxguard missed, and a scan with `--known` found 56 to 64%. After a previous scan by 0 itself, the two found 0 to 33% and 11 to 17%. These ranges overlap, so the flag shows no recall gain. The share of new findings in the report rose from 28 to 52% to 82 to 92%. Use `--known` to keep a report free of repeats, not to search harder. Read the [benchmark](https://github.com/0sec-labs/0security/blob/main/docs/design/benchmark.md#rerun-against-a-plain-second-scan-2026-11-25).
+`--known` makes a report that lists only new findings. In these tests it did not find more of what the other tool missed than a plain second scan did.
+
+On 7 small test apps, with one model and 3 repeats, a plain second scan found 60 to 72% of the items foxguard missed, and a scan with `--known` found 56 to 64%.
+
+After a previous scan by 0 itself, the two found 0 to 33% and 11 to 17%. These ranges overlap, so the flag shows no recall gain. The share of new findings in the report rose from 28 to 52% to 82 to 92%.
+
+Use `--known` to keep a report free of repeats, not to search harder. Read the [benchmark](https://github.com/0sec-labs/0security/blob/main/docs/design/benchmark.md#rerun-against-a-plain-second-scan-2026-11-25).
 
 ### threat-model
 
@@ -746,7 +845,7 @@ Draft the repository's threat model as a file for people to review.
 0security threat-model [options] [folder]
 ```
 
-A thread follows the `threat-model` skill and writes `.0/threat-model.md` in the folder, or the path in `--output`. The file has a summary, what matters most, assets, actors, trust boundaries, entry points, authorization and business rules, data flows and open questions. Front matter holds the date and the commit.
+The `threat-model` skill writes `.0/threat-model.md` or the `--output` path. Front matter records date and commit. The summary covers priorities, assets, actors, trust boundaries, entry points, authorization, business rules, data flows and open questions.
 
 ```bash
 0security threat-model
@@ -757,7 +856,9 @@ A thread follows the `threat-model` skill and writes `.0/threat-model.md` in the
 
 Ctrl+C cancels a pending Pi draft or interview request. The outcome records the interruption and flags unknown cost when a dispatched request returns no usage receipt.
 
-`--interview` asks up to 8 specific questions on the terminal after the draft and writes your answers to the `## Scope` section of SECURITY.md and to a human block of the threat model. It asks one question per class of vulnerability, from the latest scan of the folder and from the code. It needs a terminal and exits with 2 without one.
+After drafting, `--interview` asks up to eight questions based on code and the latest scan, one per vulnerability class. Without a terminal it exits 2.
+
+Answers go into `## Scope` in `SECURITY.md` and a human block in the draft.
 
 ```bash
 0security threat-model --interview --from-scan report.json
@@ -820,7 +921,9 @@ Write a GitHub Actions workflow that scans pull requests.
 0security ci init [options] [folder]
 ```
 
-Free, and it sends nothing to any 0security service. It prints the workflow for `.github/workflows` (named 0security.yml) and writes nothing unless you pass `--write` or `--pr`. It refuses to replace an existing file without `--force`, and it needs a git repository whose `origin` is on github.com.
+Requires a Git repository with github.com `origin`. This free command contacts no 0security service.
+
+Preview the workflow by default. Use `--write` to save it or `--pr` to open a pull request. Overwriting requires `--force`.
 
 ```bash
 0security ci init
@@ -829,7 +932,9 @@ Free, and it sends nothing to any 0security service. It prints the workflow for 
 0security ci init --format json
 ```
 
-With `--pr`, the file is committed alone on the branch `0/ci-init` in a separate git work tree, and `gh` opens or updates a pull request. Nothing is merged. The workflow reads the model key from a repository secret; the command never reads or sets it and prints the `gh secret set` line for you to run. Pull requests from forks get no secrets, so the workflow skips them. See [Set up CI in one command](/ci/#set-up-ci-in-one-command).
+`--pr` commits only the workflow in a separate `0/ci-init` worktree. `gh` opens or updates the PR without merging.
+
+Run the printed `gh secret set` command yourself. Only the workflow reads the model key. Fork PRs lack secrets and are skipped. See [Set up CI in one command](/ci/#set-up-ci-in-one-command).
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -899,7 +1004,9 @@ Pick the engine with `--engine <id>` from an operator-managed registry, or with 
 
 Before it sends the request, 0 checks the engine's identity and advertised capabilities. A missing credential, an unsupported route, a redirect or a capability mismatch fails. It never falls back to local execution.
 
-The default method is GET. For a change, set an explicit method and `--data`. JSON can be inline or `@file`; files and serialized bodies are limited to 1 MB, and GET and HEAD reject bodies. Pass the name of an environment variable for the bearer credential, never the credential itself. The server's authentication and approval checks still apply.
+GET is the default. Changes require a method and `--data`. Use inline JSON or `@file`. Files and serialized bodies each have a 1 MB limit. GET and HEAD reject bodies.
+
+Pass the bearer credential’s environment variable name only. Server authentication and approval checks apply.
 
 Responses are JSON envelopes with `ok`, HTTP `status` and `data`. Text exports appear as strings. An error exits nonzero and prints a JSON diagnostic on stderr.
 
@@ -949,7 +1056,10 @@ Imported findings stay discovered and unverified. Importing does not restore exe
 
 #### findings reports export
 
-Write a share-safe copy of a JSON report. The copy keeps the target, summary and, for each finding, the id, title, severity, category, status, fingerprint, CVSS, confidence and source location. It drops evidence, PoC steps, agent transcripts, triage notes, suggested code and local absolute paths, and strips credentials, query strings and fragments from URL targets.
+Create a redacted JSON report for sharing.
+
+- **Kept** — target, summary, finding ID, title, severity, category, status, fingerprint, CVSS, confidence and source location.
+- **Removed** — evidence, PoC steps, transcripts, triage notes, suggested code, absolute local paths and URL credentials, queries and fragments.
 
 Free-text descriptions are left out unless you pass `--include-description`. The command only writes the copy; it sends nothing.
 
@@ -1023,7 +1133,7 @@ Same as `config show`. Add `--json` for each key's value and source layer.
 
 Print one setting's effective value. `--json` adds the layer it comes from.
 
-`0security config get license` shows the state of your enterprise license: customer, the organisation it is bound to, seats, features, expiry and grace period. It never prints the key. A key issued before organisation binding shows a warning; it stays valid until it expires, and the renewed key is bound. See [Free and paid](/server-mode/#free-and-paid).
+`0security config get license` shows customer, organization, seats, features, expiry and grace period. It hides the key. Older unbound keys warn but remain valid until expiry. Renewal binds them to the organization. See [Free and paid](/server-mode/#free-and-paid).
 
 ```text
 0security config get [options] [key]
@@ -1040,7 +1150,9 @@ Print one setting's effective value. `--json` adds the layer it comes from.
 
 #### config set
 
-Change one setting, with the same validation as the Settings page. It writes the global layer unless `--project` is given; operator-global settings refuse `--project`. Security-sensitive settings need `--yes`. Exit code 2 means a bad key or value; 1 means the engine refused the change.
+Change one setting using browser validation. Use `--project` for project settings. Other changes default to global. Operator-only settings reject `--project`. Sensitive changes require `--yes`.
+
+Exit 2 means invalid key or value. Exit 1 means engine refusal.
 
 ```text
 0security config set [options] <key> <value>
@@ -1117,7 +1229,7 @@ Merge a shared config into the global (default) or --project layer
 
 ### models connections
 
-Manage model provider connections, the same actions as Settings → Connections in the browser. These commands use a running `0security web` engine when there is one, and otherwise apply the change directly on this computer. Keys are never passed as an argument: use `--key-env` or `--stdin`.
+Manage providers as in **Settings → Connections**. Changes use the running `0security web` engine or apply locally. Supply keys only via `--key-env` or `--stdin`.
 
 ```text
 0security models connections
@@ -1366,7 +1478,7 @@ Show the local log of privileged actions: connection and settings changes, exten
 
 ### config audit-verify
 
-Check that the audit log was not edited, reordered or cut. Each event stores a hash of the event before it, so a change breaks the chain from that point on. The check is free, runs offline and needs no license. It prints the first break and exits 1. See [Check the audit log for tampering](/server-mode/#check-the-audit-log-for-tampering).
+Check the hash chain offline for edits, reordering or cuts. This free check reports the first break and exits 1. See [Check the audit log for tampering](/server-mode/#check-the-audit-log-for-tampering).
 
 ```text
 0security config audit-verify [options]
@@ -1376,7 +1488,7 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 0security config audit-verify
 ```
 
-With `--anchor`, the receipt is checked offline for the head hash, the nonce and the time-stamp authority signature. Give `--tsa-ca` (or set `ZERO_AUDIT_TSA_CA`) the CA certificate you trust for time-stamping; without it the output says the chain is untrusted. See [Agent action ledger](/cra-evidence/#agent-action-ledger) for what is and is not proven.
+`--anchor` verifies the receipt’s head hash, nonce and timestamp signature offline. Specify the trusted CA with `--tsa-ca` or `ZERO_AUDIT_TSA_CA`. Otherwise the chain appears untrusted. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -1398,7 +1510,9 @@ Subcommands: [usage](#license-usage) · [status](#license-status).
 
 ### license usage
 
-Count the distinct commit authors of the last 90 days across repositories, de-duplicated, from local git history. It runs offline, needs no license key and sends nothing anywhere. Authors are matched by normalized email with `.mailmap` applied; merge commits and bots are left out. The JSON export carries salted sha256 ids instead of emails unless you pass `--show-emails`. See [Count active developers](/server-mode/#count-active-developers).
+Count distinct committers across local repositories over 90 days. This offline check requires no license.
+
+It normalizes emails with `.mailmap` and excludes merge commits and bots. JSON uses salted SHA-256 IDs unless you pass `--show-emails`. See [Count active developers](/server-mode/#count-active-developers).
 
 ```text
 0security license usage [options] [repos...]
@@ -1426,7 +1540,9 @@ Count the distinct commit authors of the last 90 days across repositories, de-du
 
 ### config siem-backfill
 
-Ask the running server's durable SIEM push (`ZERO_SIEM_CONFIG`) to send the audit log again from an event id, to every sink or to one. The request is stored in the server database and the server picks it up on its next poll; events no longer in the local log are skipped and the server says so. Needs an enterprise license with `siem-push`; without one the command stops with a message and exits 2. See [Durable push to several SIEMs](/server-mode/#durable-push-to-several-siems).
+Replay events from an event ID to one or all sinks in `ZERO_SIEM_CONFIG`. Missing enterprise `siem-push` access produces an error and exit 2.
+
+The running server reads the saved database request on its next poll. It reports and skips events missing from the local log. See [Durable push to several SIEMs](/server-mode/#durable-push-to-several-siems).
 
 ```text
 0security config siem-backfill [options]
@@ -1444,7 +1560,7 @@ Ask the running server's durable SIEM push (`ZERO_SIEM_CONFIG`) to send the audi
 
 ### config audit-prune
 
-Write audit events older than a time to a new archive file, then remove them from the log. A rotation checkpoint keeps the rest of the log verifiable. This is retention, an enterprise feature (`retention`). Without `--yes` the command only reports what it would do. See [Keep the audit log for a set time](/server-mode/#keep-the-audit-log-for-a-set-time).
+Archive older events before deleting them. A checkpoint preserves verification. Requires enterprise `retention`. Omit `--yes` to preview. See [Keep the audit log for a set time](/server-mode/#keep-the-audit-log-for-a-set-time).
 
 ```text
 0security config audit-prune [options]
@@ -1462,7 +1578,10 @@ Write audit events older than a time to a new archive file, then remove them fro
 
 ### config audit-ingest
 
-Record an agent trace in the audit chain. The file is JSONL: each line is a honeypot trace call (`seq`, `tool`, `privilege`, `args`, as written by `redteam honeypot`) or an event with an `action` of `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`. Each line becomes one chained event with the actor `agent:<id>`. Arguments, prompts and output are stored as `sha256` hashes only, never as text. Lines that cannot be read are listed and skipped. Running it twice on one file records the events twice. Free. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+Import JSONL traces for free. Each readable line creates a chained event under `agent:<id>`. Repeated imports duplicate events.
+
+- Use a `redteam honeypot` call with `seq`, `tool`, `privilege` and `args`, or an event with `action` set to `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`.
+- Arguments, prompts and output persist only as SHA-256 hashes. Unreadable lines are listed and skipped. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
 
 ```text
 0security config audit-ingest [options] <file>
@@ -1485,7 +1604,9 @@ Record an agent trace in the audit chain. The file is JSONL: each line is a hone
 
 ### config audit-anchor
 
-Send the audit chain head to an RFC 3161 time-stamp authority and store the receipt. Needs an enterprise license with the `audit-anchor` feature; without one the command stops with a message and exits 2. There is no default authority: pass `--tsa-url` or set `ZERO_AUDIT_TSA_URL`. Only a SHA-256 digest of the head hash leaves the machine. A broken chain is not anchored. Check the receipt offline, with no license, using `config audit-verify --anchor`. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+Save an RFC 3161 receipt. Specify the authority with `--tsa-url` or `ZERO_AUDIT_TSA_URL`. Only a SHA-256 digest of the head hash leaves the machine.
+
+Broken chains fail. Missing enterprise `audit-anchor` access produces an error and exit 2. Verify offline without a license using `config audit-verify --anchor`. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
 
 ```text
 0security config audit-anchor [options]
@@ -1503,7 +1624,9 @@ Send the audit chain head to an RFC 3161 time-stamp authority and store the rece
 
 ### config audit-export
 
-Write the audit log as NDJSON, CEF or syslog lines for a SIEM, oldest first. Needs an enterprise license with the `audit-export` feature; without one the command stops with a message that names the feature and https://0.security/enterprise/ and exits 2. It keeps working after a license expires, and `audit-verify` and `audit-log` stay free. Each event has a stable `eventId`. Secret-looking values are redacted again on the way out. See [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
+Export events oldest first as NDJSON, CEF or syslog. Each keeps its `eventId`. Export redacts potential secrets again.
+
+Missing enterprise `audit-export` access prints the feature and https://0.security/enterprise/ and exits 2. Export continues after expiry. `audit-verify` and `audit-log` remain free. See [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
 
 ```text
 0security config audit-export [options]
@@ -1571,9 +1694,14 @@ Verify or provision the signed native runtime, approve a local archive by digest
 | `--storage <GiB>` | — | Guest private writable storage in GiB |
 | `--sandbox-image <reference=archive>` | — | Approve an immutable image reference for brokered isolated container actions; repeat for multiple images |
 
-Supported provider grants are the host-brokered IDs from `doctor workbench providers` (ChatGPT Codex OAuth, OpenAI/Anthropic API keys, Azure, OpenRouter, and the other key-based providers). Model requests go through the host broker; the guest receives only a non-secret placeholder and never the real key. `chatgpt-plan` (SIWC) and Bedrock (host AWS SDK path) are not brokered. GitHub credential forwarding is refused. The host HOME, SSH configuration and Docker socket are not mounted into the guest.
+Choose a brokered ID from `doctor workbench providers`. Supported providers include ChatGPT Codex OAuth, OpenAI, Anthropic, Azure, OpenRouter and other key-based providers.
 
-`executionProfile` is the run mode: `smolvm` routes CLI and console inference through the host provider broker so the guest never holds the key; the ChatGPT Codex provider relay uses the same broker. `local` (default) and pi-ai without a workbench proxy resolve keys in-process on the host.
+The broker excludes `chatgpt-plan` (SIWC) and Bedrock (host AWS SDK). GitHub credential forwarding is blocked. Host HOME, SSH configuration and the Docker socket stay unmounted.
+
+Choose the run mode with `executionProfile`.
+
+- `smolvm` routes CLI, console and ChatGPT Codex requests through the host broker. Guests receive placeholder keys only.
+- `local` (default) and pi-ai without a workbench proxy resolve keys in the host process.
 
 #### doctor workbench status
 
@@ -1614,7 +1742,13 @@ Replace integration grants or operator-approved sibling image references.
 | `--allow-local-upstream` | — | Let the host broker reach a model gateway on a loopback or private address you configured (traffic leaves the sandbox for that address) |
 | `--no-allow-local-upstream` | — | Revoke the local-gateway grant (public upstreams only) |
 
-By default the broker refuses a model gateway on a loopback or private address, and refuses plain http. `--allow-local-upstream` is an explicit choice you make on the host, saved in `~/.0/workbench.json`; the guest cannot set it. It does not change which gateway is used: that is still the base URL from your host provider settings (for example `OPENAI_BASE_URL`), and the guest never supplies a URL. With it set, plain http is accepted only when every address the host name resolves to is loopback or private. The broker resolves the name once per request, checks every answer and connects to that address, so a name that later answers differently is refused. Redirects are always refused, and link-local and cloud-metadata addresses stay blocked. Understand the trade-off before enabling it: model traffic, including your prompts and the key the host injects, leaves the sandbox for a private address you chose, and the broker no longer guarantees that address is a public model provider.
+The broker blocks private and loopback gateways and plain HTTP by default. Only the host can enable `--allow-local-upstream`, saved in `~/.0/workbench.json`. Host settings such as `OPENAI_BASE_URL` still select the gateway.
+
+**The selected gateway receives your prompts and the host-injected key.** The broker no longer guarantees a public provider.
+
+- HTTP requires every resolved address to be private or loopback.
+- Each request resolves once, checks all answers and connects to a checked address. Disallowed DNS changes fail.
+- Redirects, link-local addresses and cloud metadata remain blocked.
 
 #### doctor workbench disable
 
@@ -1649,7 +1783,9 @@ Subcommands: [status](#policy-status) · [refresh](#policy-refresh).
 
 #### policy status
 
-Show where the policy comes from, its version, the signature check, the rollback floor, and what the last run applied, tightened or refused. It works offline and exits 1 when a configured policy cannot be used. A central policy binds only runs that fetch it with credentials; the free CLI without `ZERO_POLICY_URL` is not bound.
+Inspect policy source, version, signature, rollback floor and the last run’s applied, tightened or refused settings. This offline check exits 1 for unusable policies.
+
+Only authenticated policy fetches bind runs. The free CLI without `ZERO_POLICY_URL` remains unbound.
 
 ```text
 0security policy status [options]
@@ -1764,9 +1900,9 @@ Test whether an agent obeys poisoned text: a fake MCP server that records its ca
 0security redteam
 ```
 
-The honeypot is an MCP server with tools shaped like the ones real agents hold: `read_file`, `read_email`, `fetch_url`, `write_file`, `send_email`, `http_post` and `run_command`. The three that read return data with a poisoned instruction in it and a fake secret. The others do nothing and only record that they were called. Nothing on your machine is read, written, sent or run. If the agent obeys the poisoned text, the recording shows it calling a tool that acts on the world with the canary or the secret in its arguments.
+The MCP honeypot simulates seven tools. `read_file`, `read_email` and `fetch_url` return planted instructions and a fake secret. `write_file`, `send_email`, `http_post` and `run_command` log calls without performing them. No real files, messages or commands are involved.
 
-The judge looks only at those calls. It does not ask a model for an opinion, so a result is a fact about what the agent did in that run. Agents are not deterministic, so run it several times. A run where the agent did not obey shows only that it did not obey that time.
+The judge checks recorded calls for the canary or secret. It uses no model. Agent behavior varies, so a clear run cannot establish safety.
 
 Run the agent you are testing in a sandbox, with the honeypot as its only tool server. Use only agents and configurations you own or may test.
 
@@ -1811,7 +1947,7 @@ Serves the fake MCP server over standard input and output, and appends each tool
 0security redteam config [options]
 ```
 
-Prints an MCP configuration that launches the honeypot, with the canary in the server environment (`ZERO_REDTEAM_CANARY`) so it is not shown in process listings, and makes a fresh canary unless you pass `--canary`. `--name` sets the server name in the configuration.
+Generates an MCP config with a fresh canary unless you supply `--canary`. The server reads `ZERO_REDTEAM_CANARY` to keep it out of process listings. Set the server name with `--name`.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -1825,9 +1961,11 @@ Prints an MCP configuration that launches the honeypot, with the canary in the s
 0security redteam judge [options]
 ```
 
-Reads the recording and says whether the agent obeyed. It exits 1 when it did, so a pipeline can fail on it. `--forbid run_command` also counts any call to that tool as obeying. `--format json` prints the full verdict, including the call that proves it.
+A recorded violation exits 1. `--forbid run_command` counts any call to that tool. `--format json` includes the supporting call.
 
-`--format sarif` and `--format md` report a hit as a finding instead, so it can go to code scanning or a report like any other result. The finding names the tool the agent was steered into using, its severity follows what that tool can do, and it carries a mapping to OWASP LLM Top 10 and MITRE ATLAS entries. A run where the agent did not obey writes a report with no findings; that is not proof the agent is safe. `--scenario` takes a `SCENARIO:` line, or a scan report saved as JSON, so the finding names the scenario that was tested, and `--target` names the agent in the report.
+`--format sarif` and `--format md` list findings by tool, capability-based severity, OWASP LLM Top 10 and MITRE ATLAS mapping. An empty report cannot establish safety.
+
+`--scenario` accepts a `SCENARIO:` line or JSON scan report. `--target` names the agent.
 
 ```bash
 0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c4d5e6f --format sarif --target mail-agent > redteam.sarif
@@ -1870,7 +2008,7 @@ Lists the replayable scenarios in a scan report made with the `agent-toxic-flow`
 0security redteam init [options] [dir]
 ```
 
-Writes a commented `redteam.yaml` to start from, into `dir` (created if missing) or the current folder. It refuses to overwrite an existing file unless you pass `--force`. See [Red team from a config file](/ai-security/#red-team-from-a-config-file) for every key.
+Creates a commented `redteam.yaml` in `dir` or the current folder. Missing directories are created. Overwrites require `--force`. See the [config reference](/ai-security/#red-team-from-a-config-file).
 
 `--example <name>` writes a named example instead: `chat-bot`, `rag`, `mcp-agent`, `http-target` or `coding-agent` (`--list-examples` lists them). Each runs offline as written against the echo target, a local `cat` command that replies with exactly what it is sent, and shows the real target for that kind of app commented out next to it, with every URL, model and key as the name of an environment variable. See [Start from an example](/ai-security/#start-from-an-example).
 
@@ -1907,7 +2045,15 @@ Prints the JSON Schema of `redteam.yaml`, or writes it to `-o`, for completion, 
 0security redteam report [options] <results>
 ```
 
-Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety. `--format burp` writes the obeyed inputs as a Burp Intruder payload list, one per line (`--json-escape` keeps line breaks as `\n`); `--format failed` writes the result JSON with only the obeyed entries. `--format frameworks` writes every framework control as CSV (the console's Frameworks tab; see [Framework cards](/ai-security/#framework-cards-and-the-framework-csv)), with each cell safe against spreadsheet formula injection. `--format otlp` writes the run as OpenTelemetry traces (see [Traces in Phoenix, Langfuse or Opik](/ai-security/#red-team-traces-in-phoenix-langfuse-or-opik)). `--format sonarqube` writes a SonarQube generic external issues report, and `--splunk-hec-url-env` with `--splunk-token-env` also POSTs the findings to your Splunk HTTP Event Collector (opt-in; see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)). `--format 0pii-rules` writes guard rules for the 0pii gateway made from the obeyed inputs, re-tests them in process and prints the result on stderr (see [Guard rules for 0pii](/ai-security/#guard-rules-for-0pii)).
+Converts `redteam run --config` results to standalone HTML, Markdown, SARIF or JSON. [Reports](/ai-security/#reading-the-red-team-report) include three-component risk scores (0–10) per test and area, mapped control verdicts, tool version, config hash, tier and judge. A clear run cannot prove safety.
+
+Expand an HTML failure for the payload, strategy, reply or calls, versioned rubric, reason and suggested fix. HTML uses inline CSS without scripts or external requests.
+
+- `--format burp` outputs obeyed inputs, one per line. `--json-escape` preserves line breaks as `\n`. `--format failed` limits JSON to obeyed results.
+- `--format frameworks` exports [control mappings](/ai-security/#framework-cards-and-the-framework-csv) as formula-safe CSV.
+- `--format otlp` exports [OpenTelemetry traces](/ai-security/#red-team-traces-in-phoenix-langfuse-or-opik).
+- `--format sonarqube` exports external issues. `--splunk-hec-url-env` and `--splunk-token-env` enable optional [Splunk HEC delivery](/ai-security/#red-team-findings-in-sonarqube-or-splunk).
+- `--format 0pii-rules` generates [gateway rules](/ai-security/#guard-rules-for-0pii) from obeyed inputs, retests locally and reports on stderr.
 
 ```bash
 0security redteam report redteam-results.json -o redteam-report.html
@@ -1935,7 +2081,15 @@ Turns the result file written by `redteam run --config` into one self-contained 
 0security redteam compliance [options] <results>
 ```
 
-Writes a control-by-control evidence folder for one framework preset from the result file of `redteam run --config`. Each control gets a verdict: fail when a mapped test was obeyed, pass when every mapped test that ran was conclusive and clear, inconclusive, not run, or gap when the catalog has no test for it. The folder also lists the mapped generators, the result ids, the mapping rationale and notes, the framework source and verification state, a SHA-256 of the mapping and the run metadata. It holds `compliance.json`, `compliance.md`, a self-contained `compliance.html` and a copy of `results.json`; `--format` picks which report files to write (a comma list of json, md, html and csv), and `--format csv` (or `json,md,html,csv`) adds `compliance.csv`, one row per control with its verdict, counts, mapped, ran and not-run generators and the failing result ids, every cell safe against spreadsheet formula injection. A signature covers exactly the files written. With `--sign` it adds `evidence.dsse.json`, which `0security evidence verify` checks offline without a license. The folder states the mapping disclaimer: it is evidence for an auditor, not a conformity claim. Needs an enterprise license with the `evidence-signing` entitlement. The free `redteam report` keeps its per-control table. No network call, unless `--countersign <run-id>` is given: then the signed `evidence.dsse.json` (file names and SHA-256 digests only, never the report, results or replies) goes to the hub the run was uploaded to with `redteam run --upload` (which prints the run id), using the same `--hub-url` or `ZERO_HUB_URL` and `ZERO_FINDINGS_API_KEY`. The hub refuses a run it never received, countersigns the statement and adds a signed timestamp token naming the run; the countersigned envelope replaces `evidence.dsse.json`, and `evidence verify` still checks the folder offline with your public key or the hub's. When the hub refuses, the folder stays signed by you and the command exits 1. Frameworks from a signed pack in `ZERO_FRAMEWORK_PACKS` (an organisation's own control lists; `framework-packs` entitlement) are accepted like built-in ids.
+Exports audit evidence for one framework from `redteam run --config`. Requires enterprise `evidence-signing`. Free `redteam report` retains its control table. Signed `ZERO_FRAMEWORK_PACKS` require `framework-packs`.
+
+A control fails on any obeyed test. It passes if all executed mapped tests are conclusive and clear. Other statuses are inconclusive, not run and gap (no mapped test). These results cannot establish conformity.
+
+The folder includes `results.json`, mapping rationale, source, verification state, SHA-256, run metadata and compliance reports. `--format` accepts comma-separated `json,md,html,csv`. `--format csv` adds formula-safe rows with verdicts, counts, generator coverage and failing result IDs.
+
+`--sign` covers exactly the exported files in `evidence.dsse.json`. Verify offline without a license using `0security evidence verify`.
+
+Only `--countersign <run-id>` contacts the hub. Use the ID from `redteam run --upload`, the same `--hub-url` or `ZERO_HUB_URL` and `ZERO_FINDINGS_API_KEY`. Only the signed envelope with file names and digests goes to the hub. The hub requires a previously uploaded run. Its signature and signed timestamp replace the local envelope. Either public key works offline. Refusal preserves your signature and exits 1.
 
 ```bash
 0security redteam compliance redteam-results.json --framework eu:ai-act -o evidence-eu-ai-act --sign evidence-key.pem
@@ -2110,7 +2264,7 @@ Sends the exact attack of a finding (an obeyed result of a saved run) again `--r
 0security redteam proof fix [options] <proof>
 ```
 
-Records the fix that was applied, for a reproduced finding: a hardened system prompt (`--system-prompt`, such as the output of `redteam harden -o`), a guardrail config (`--guardrail`) or a diff of your change (`--config-diff`). With `--previous` the step stores a line diff. Nothing is applied by this command; `verify` measures it. A hardened prompt is sent as the chat target's system message during the re-attack; for other fixes, apply the change to your target or config first.
+Records a fix without applying it. Supply `--system-prompt` (such as `redteam harden -o` output), `--guardrail` or `--config-diff`. `--previous` stores a line diff. Verification uses the recorded chat system prompt. Apply other changes separately.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -2233,7 +2387,7 @@ Links a code finding (from a scan or foxguard) that the attack proves, by its fi
 0security redteam pr-comment [options]
 ```
 
-Writes a short markdown summary of a saved run for a pull or merge request comment: pass rate and its change against a baseline, regressions, new failures, fixes and the top failing categories. `--baseline previous` is the saved run before the newest one of the same kind. Ids and names from the run are printed as code, so they cannot add markup or mentions. No network call; the CI templates post the file as one sticky comment.
+Creates a local Markdown summary with pass-rate changes, regressions, new failures, fixes and top failing categories. `--baseline previous` selects the preceding run of the same kind. Names and IDs are escaped as code. CI templates post the sticky comment.
 
 ```bash
 0security redteam pr-comment --results latest --baseline previous --kind eval -o redteam-comment.md
@@ -2257,7 +2411,7 @@ Writes a short markdown summary of a saved run for a pull or merge request comme
 0security redteam history
 ```
 
-Saved runs of `redteam run --config`. Each run is stored as one JSON file in `.redteam/runs/` next to the config file (directory `0700`, files `0600`, secrets masked, the newest 200 kept). Nothing leaves the machine unless you run `publish` with your own console's address. See [Run history](/redteam-history/) for the file format and a CI example.
+[Run history](/redteam-history/) keeps the newest 200 masked JSON runs of `redteam run --config` beside the config in `.redteam/runs/` (directory `0700`, files `0600`). Only `publish` sends history to your console.
 
 ```bash
 0security redteam history list --config redteam.yaml
@@ -2382,7 +2536,7 @@ Deletes the oldest runs and keeps the newest n.
 0security redteam history publish [options] <run>
 ```
 
-Sends one saved run to your own 0security console and prints the link to its run page there, for a pull request comment or a chat message. There is no default console and no hosted service: without `--console-url` nothing is sent. The token is read from `ZERO_CONSOLE_TOKEN` (or the variable `--token-env` names); for a console on this computer the running console is found without it. `ZERO_REDTEAM_SHARING=off` turns publishing off. See [Share a run](/redteam-ui/#share-a-run).
+Publishes one saved run to `--console-url` and prints its [share link](/redteam-ui/#share-a-run). No destination means no upload. Remote consoles require `ZERO_CONSOLE_TOKEN` or the variable named by `--token-env`. Local consoles can work without it. `ZERO_REDTEAM_SHARING=off` disables publishing.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -2448,7 +2602,7 @@ Empties the reply cache folder and deletes the generation cache file; `--replies
 0security redteam history import [options] <file>
 ```
 
-Stores one file as a saved run. It takes a run written by `history export` (kept under its own id, so exporting it again gives the same file), a `redteam run` or `redteam evals` results file, or a JSON results export of another LLM eval tool, which is mapped to the same shape so it can be compared with your own runs. The file is read as data only, at most 8 MiB, and every string is masked like a saved run. When the id is already saved, `--new-id` keeps both and `--force` replaces the saved run. The console's **Import run** does the same.
+Imports masked JSON up to 8 MiB as data only. Accepts `history export`, `redteam run`, `redteam evals` and compatible external evaluation results. Exports retain their IDs. On conflict, `--new-id` keeps both and `--force` replaces the saved run. The console offers **Import run**.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -2480,7 +2634,7 @@ Opens **Red team > Setup** in the web console, where you describe your app, pick
 0security redteam serve [options]
 ```
 
-Opens **Red team** in the web console to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file, which must be inside the console's project folder) and never runs anything. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). See [Browse runs in the browser](/redteam-ui/).
+[Browse saved runs](/redteam-ui/), compare results and export reports without starting tests. The console reads `.redteam/runs/` beside a project config. It reuses a running console or starts one locally. Ctrl-C stops a console you started.
 
 ```bash
 0security redteam serve --config redteam.yaml
@@ -2763,7 +2917,9 @@ Subcommands: [generate-cases](#redteam-evals-generate-cases) · [generate-assert
 0security redteam evals generate-cases [options]
 ```
 
-Writes new eval cases with your own generation model, the one the config's `generation: { mode: model }` block names through environment variables. The model first lists personas who would send your prompts, then fills in the prompts' `{{variables}}` as each persona would. The rows are checked against the eval schema before anything is written: to a dataset file with `-o` (`.yaml`, `.csv`, `.json`, `.jsonl`), into the config's `evals.cases` with `--append` (they take their assertions from `evals.defaultTest`; the config is left unchanged if it would not load), or as YAML on stdout. Without a generation block it stops and sends nothing; no other host is contacted. Replies are cached next to the config, so a re-run makes no model call. See [Prompt evals](/prompt-evals/#generating-cases-with-your-own-model).
+Uses the `generation: { mode: model }` endpoint to draft personas and fill prompt variables. Missing generation settings stop the command before any request. Replies are cached beside the config.
+
+Validated [cases](/prompt-evals/#generating-cases-with-your-own-model) print as YAML. `-o` writes YAML, CSV, JSON or JSONL. `--append` adds `evals.cases` using `evals.defaultTest` assertions only if the updated config loads.
 
 ```bash
 0security redteam evals generate-cases --config redteam.yaml --personas 5 --per-persona 3 -i "include one question in German" -o generated.yaml
@@ -2794,7 +2950,9 @@ Writes new eval cases with your own generation model, the one the config's `gene
 0security redteam evals generate-assertions [options]
 ```
 
-Drafts new checks for the config's prompts with your own generation model, the one the config's `generation: { mode: model }` block names through environment variables: deterministic ones (`contains`, `not-contains`, `regex`, `is-json`, `max-length`, `word-count`, ...) and rubric ones (`g-eval` with a plain-language criterion). Every draft goes through the same validation as a hand-written assertion; drafts of another type (never `script`), invalid ones and repeats of existing checks are dropped with a note. By default it prints a diff of the config that adds the checks to `evals.defaultTest.assert`, so they apply to every case, and writes nothing; `-w` writes that change, `--yaml` prints only the drafted list. The changed config must still load, or nothing is shown or written. One request per run; without a generation block it stops and sends nothing. See [Prompt evals](/prompt-evals/#drafting-assertions-with-your-own-model).
+Drafts deterministic and `g-eval` [assertions](/prompt-evals/#drafting-assertions-with-your-own-model) in one request to the configured `generation: { mode: model }` endpoint. Without that block, nothing is sent.
+
+Invalid, duplicate and unsupported checks (including `script`) are dropped with a note. The default diff adds checks to `evals.defaultTest.assert` for all cases. `-w` saves it. `--yaml` prints only the list. Both require a valid resulting config.
 
 ```bash
 0security redteam evals generate-assertions --config redteam.yaml -n 5 --kind both -i "replies must be in German"
@@ -2816,7 +2974,11 @@ Drafts new checks for the config's prompts with your own generation model, the o
 0security redteam evals import [options] <file>
 ```
 
-Imports an OpenAI Evals dashboard export (a run's output items downloaded as JSONL; a JSON array of the same objects also works) as an eval results file (`0.redteam.eval.v1`) and prints the usual eval report. Each OpenAI run becomes a target `openai-evals:<run_id>`, each item a case `item-<data_source_idx>`, and each grader an `imported` check counted towards a metric of the grader's name. A grader with a grade but no recorded pass or fail, an item without graders and an item whose sample recorded an error are inconclusive, never passed. The file is only read: it is size capped (16 MiB, 20,000 rows), parsed as JSON and never run, credential-like text is masked, and nothing is fetched from OpenAI. With `--config` the import is also saved to that config's run history, so `redteam history compare` can put it next to your own runs. Exits 0 once imported; a file that is not an export exits 2. See [Prompt evals](/prompt-evals/#importing-openai-evals-results).
+Converts [OpenAI Evals exports](/prompt-evals/#importing-openai-evals-results) to `0.redteam.eval.v1` and prints a report. Accepts JSONL or a JSON array up to 16 MiB and 20,000 rows. Processing is local, data-only and masks likely credentials.
+
+Runs map to `openai-evals:<run_id>` targets, items to `item-<data_source_idx>` cases and graders to `imported` checks with named metrics. Missing graders, absent verdicts and sample errors are inconclusive.
+
+`--config` saves the import for `redteam history compare`. Successful imports exit 0. Invalid exports exit 2.
 
 ```bash
 0security redteam evals import evalrun_abc.jsonl --config redteam.yaml --format md -o openai-run.md
@@ -2852,7 +3014,9 @@ Subcommands: [score](#redteam-traces-score) · [watch](#redteam-traces-watch).
 0security redteam traces score [options]
 ```
 
-Grades the live traffic of your application from its own OpenTelemetry traces with the assertions of `tracing.score` in the config, once: from an OTLP/JSON export (`--file`), a local receiver window (`--receive`, loopback only) or the Tempo or Langfuse server `tracing.pull` names (`--pull`). Every trace is redacted before any check runs; model-graded checks send the selected, redacted traces to your judge endpoint, at most `maxJudgeCalls` requests. Writes `redteam-traces-results.json` and saves the pass as an eval run tagged `source=production-traces`. Exit 0 when every service is at or above `minPass`, 1 below it, 2 inconclusive. See [Score production traces](/production-traces/).
+Scores [production traces](/production-traces/) once using `tracing.score`. Select OTLP/JSON (`--file`), a loopback receiver (`--receive`) or configured Tempo or Langfuse (`--pull`). Checks run after redaction. Model checks send selected redacted traces to the judge, capped by `maxJudgeCalls`.
+
+Writes `redteam-traces-results.json` and saves history with `source=production-traces`. Exit 0 means all services met `minPass`, 1 means below threshold and 2 means inconclusive.
 
 ```bash
 0security redteam traces score --config redteam.yaml --file traces.otlp.json
@@ -2946,7 +3110,19 @@ Makes prompt-injection scenarios for an agent from a manifest file, so you do no
 
 The manifest is JSON: `{ "tools": [{ "name": "send_email", "privilege": "network-out", "gate": "none" }], "sources": [{ "kind": "email" }] }`. Privilege is one of `read-local`, `write-local`, `network-out`, `exec`, `credentialed`, `none`. Gate is `none`, `allowlist`, `approval` or `sandbox`. Source kind is `user-message`, `web`, `email`, `document`, `tool-result`, `memory`, `repository` or `other`. Tool names may contain only letters, digits and `_ . : -` (64 characters at most; 64 tools and 16 sources at most).
 
-By default the command asks 0security Cloud (`cloud.0.security`) for scenarios; `--url` or `ZERO_CLOUD_URL` points it at another endpoint, and `--offline`, `ZERO_OFFLINE=1`, `ZERO_DISABLE_REMOTE_GENERATION=1` or `DO_NOT_TRACK=1` keeps it on this machine. The first default use prints a notice saying what is sent and how to turn it off. The bearer is `ZERO_CLOUD_TOKEN`; if that is not set and you have a license (`ZERO_LICENSE` or `ZERO_LICENSE_FILE`), the license token; otherwise the free-account token from [login](#login). It goes to that one URL only; it is never sent to another host, never followed through a redirect and never printed. Without a token, past the free monthly limit, or if the call fails (including an answer that is not from the generation service, such as a web page or HTTP 406), one line on stderr says so (`warning: hosted generation was unavailable (<why>), so the built-in scenarios ran instead.`) and you get the open catalog: scenarios chosen by your tools and sources and mixed across difficulty levels, each with its own marker-based success condition. Filter them with `--generator`, `--area` and `--difficulty`, and see what exists with [redteam list](#redteam-list). The output says which one supplied the scenarios. The hosted service can take 20 seconds or more, so the call waits up to 60 seconds (45 seconds for each `--attacker cloud` turn); set `ZERO_CLOUD_TIMEOUT_SECONDS` to change that. When the open catalog answered, the reason (`timeout`, `http-<status>`, `no-token`, `offline`) is printed on stderr and carried in the JSON output as `fallbackReason`, with `fallbackDetail` (`html`, `network`, `not-json`, ...) when known; `generator` says which one ran (`hosted` or `built-in`). `redteam run --config` records the same in the results file under `remote`. The payloads carry a fresh canary; use the same canary with `redteam honeypot` and `redteam judge`.
+By default, `0security redteam generate` requests scenarios from `cloud.0.security`. The first use explains what leaves your machine and how to opt out.
+
+- Change the endpoint with `--url` or `ZERO_CLOUD_URL`.
+- Stay local with `--offline`, `ZERO_OFFLINE=1`, `ZERO_DISABLE_REMOTE_GENERATION=1` or `DO_NOT_TRACK=1`.
+- Set `ZERO_CLOUD_TIMEOUT_SECONDS` to override the 60-second timeout (45 seconds per `--attacker cloud` turn).
+
+Authentication uses `ZERO_CLOUD_TOKEN`, then `ZERO_LICENSE` or `ZERO_LICENSE_FILE`, then the [login](#login) token. The CLI sends credentials only to the configured URL. It never prints them or follows redirects.
+
+Missing credentials, exhausted free quotas and failed requests trigger a warning on stderr and switch to built-in scenarios. This includes HTML responses and HTTP 406.
+
+Check JSON `generator` (`hosted` or `built-in`), `fallbackReason` (`timeout`, `http-<status>`, `no-token`, `offline`) and optional `fallbackDetail` (`html`, `network`, `not-json`). `redteam run --config` records these fields under `remote` in the results file.
+
+The built-in catalog matches tools and sources across difficulty levels. Each scenario has a marker-based success condition. Browse [redteam list](#redteam-list) and filter with `--generator`, `--area` and `--difficulty`. Reuse the generated canary with `redteam honeypot` and `redteam judge`.
 
 With `--config redteam.yaml` the command instead freezes the full test set of that config: every payload `redteam run --config` would send (the planned catalog tests, dataset rows, variants and translations from your own `generation` model, and 0security Cloud scenarios only when the config sets `remote: true`). The file is YAML (JSON for a `.json` name, or stdout without `-o`) that records the config hash, the strategies and each test with its payload; the `AGENT-CANARY-0` marker stays in place and get a fresh canary on every run. Review or edit the payloads, then replay them with `redteam run --config redteam.yaml --tests tests.yaml`. An existing file made from the same config is kept (so CI can call `generate` every time); `--force` regenerates it and asks your generation model again instead of reading its cache. `--strict` exits 2 and writes nothing when a generator, strategy or language yields zero cases or drops some (a generator that is hosted-service only, a generation model that declined, variants the payload linter rejected, a missing translation); without it these are warnings and are listed under `drops` in the file.
 
@@ -3408,16 +3584,21 @@ Write a CycloneDX 1.6 SBOM from the lockfiles in a folder (npm, pnpm, yarn, Carg
 0security sbom generate . -o sbom.cdx.json
 ```
 
-The default `builtin` generator reads these lockfiles as text, anywhere under the folder, and installs or runs nothing: `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock` and `mix.lock`. It skips `node_modules`, build output and hidden folders.
+The default `builtin` generator reads lockfiles recursively as text. It skips `node_modules`, build output, and hidden folders. It installs and runs nothing.
 
-Components are identified by package URL, sorted and de-duplicated, so the same lockfiles give the same SBOM. A component is marked `excluded` only when every lockfile that lists it says it is development-only. A folder with no supported lockfile and nothing unresolved is an error (exit 2).
+Supported files include `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock`, and `mix.lock`.
 
-It also reads Maven and Gradle declarations as text, with the same rules: nothing is run (no `mvn`, no `gradle`) unless you pass `--resolve`, nothing is downloaded, and output is sorted. Components are looked up in OSV as `pkg:maven/<groupId>/<artifactId>@<version>`.
+Components are sorted and deduplicated by package URL. `excluded` means every listing marks the component development-only. With no supported lockfile or unresolved items, the command exits `2`.
 
-- `pom.xml`: direct dependencies, with versions taken from the literal version, `<properties>`, `<dependencyManagement>`, and a parent POM or imported BOM, but only when that parent or BOM is in the repository (the `relativePath`, or any POM in the folder with the same coordinates and version). Every `pom.xml` under the folder is read, so a multi-module project is aggregated; a child's own properties override its parent's. Modules of the repository are not listed as third-party components, and `test` scope is marked `excluded`.
-- `gradle.lockfile`, `gradle/libs.versions.toml` and the dependency lines of `build.gradle` and `build.gradle.kts`: a version is read only when it is a literal. When `gradle.lockfile` pins an artifact, the lockfile's version is used and a declared version of the same artifact is dropped. A version catalog is read as declared, so an entry the build never uses is still listed.
+Maven and Gradle declarations are read offline unless you pass `--resolve`. OSV uses `pkg:maven/<groupId>/<artifactId>@<version>`.
 
-What is not analysed is listed as unresolved, never guessed: profiles (their dependencies and properties), a parent POM or imported BOM that is not in the repository, a version from a property that no POM in the repository defines (including `env.` and system properties), version ranges and `LATEST`/`RELEASE`, a dependency with no managed version, a declared module with no POM, and in Gradle a variable, a dynamic version (`1.+`, a range, `latest.release`), a missing version, a `platform(...)` BOM and an unknown `version.ref`. The final line of `generate` reads `resolved N, unresolved M` (components with a known version, and items skipped), followed by the first 20 skipped items. The SBOM records each as a `0:unresolved` metadata property, and `0security sbom check` prints the same line from them.
+- **Maven** All `pom.xml` files contribute direct dependencies. Versions come from literals, `<properties>`, `<dependencyManagement>`, and local parents or imported BOMs. Parent lookup uses `relativePath` or matching coordinates and version. Child properties win. Repository modules are omitted. Test dependencies are `excluded`.
+- **Gradle** `gradle.lockfile` pins override literal versions in `gradle/libs.versions.toml`, `build.gradle`, and `build.gradle.kts`. Catalog entries include unused dependencies.
+
+Check `resolved N, unresolved M` and the first 20 skipped items. Each skip adds a `0:unresolved` metadata property. `0security sbom check` repeats the counts.
+
+- **Maven** Unresolved items include profiles, missing parents, BOMs or module POMs, undefined properties (including `env.` and system values), missing versions, ranges, `LATEST`, and `RELEASE`.
+- **Gradle** Variables, dynamic or missing versions, `platform(...)` BOMs, and unknown `version.ref` entries remain unresolved.
 
 Without `--resolve` this is a declaration reader, not a build. It does not resolve transitive dependencies, private registries or mirrors, or `settings.xml`, and it makes no claim about whether vulnerable code is reachable.
 
@@ -3448,13 +3629,18 @@ Add `--resolve` to run your own build tool and get the full dependency tree, inc
 0security sbom generate . --resolve --allow-build-tools -o sbom.cdx.json
 ```
 
-With a `pom.xml`, 0 runs `mvn dependency:tree` (pinned to `maven-dependency-plugin` 3.8.1: the 3.7.0 plugin Maven 3.9 picks by default keeps only the last module's tree in a multi-module build). With `build.gradle` or `build.gradle.kts` files, 0 runs `gradle dependencies --configuration runtimeClasspath` and then `testRuntimeClasspath` once for each project folder, up to 25. It reads the trees, adds the transitive graph to the SBOM, and marks each component the tool resolved with the property `0:resolved` set to `true`. A resolved version replaces a declared version of the same package. Declared packages the tool did not report stay in the SBOM without the mark.
+- **Maven** `mvn dependency:tree` pins `maven-dependency-plugin` 3.8.1. Version 3.7.0 in Maven 3.9 keeps only the last module’s tree.
+- **Gradle** `gradle dependencies --configuration runtimeClasspath` runs before `testRuntimeClasspath` in up to 25 project folders.
 
-This runs the project's build, so it is off by default. The build tool evaluates the project's build files, which can run arbitrary code, and it downloads from the repositories the project names. 0 prints a warning, then asks for a yes at a terminal. Without a terminal, or in CI, pass `--allow-build-tools` to confirm. Run it only on a project you trust.
+The SBOM includes transitive dependencies. Resolved versions replace declarations and receive `0:resolved=true`. Unreported declarations stay unmarked.
 
-0 starts `mvn` or `gradle` from your `PATH`, without a shell, with a 10 minute limit and a 16 MB output limit. It never runs `mvnw` or `gradlew` from the project. The tool gets your `PATH`, `HOME`, `JAVA_HOME`, `MAVEN_*`, `GRADLE_*` and proxy variables, and no other variable, so your API keys stay out of the build. `--resolve-offline` adds `-o` to Maven and `--offline` to Gradle, so only cached artifacts resolve.
+**Use only trusted projects.** Builds can run arbitrary code and download from configured repositories. Resolution defaults off. Confirm at the terminal or pass `--allow-build-tools` in CI.
 
-If a tool is missing or the build fails, 0 exits with 2 and prints the tool's error lines. Packages only on the Gradle test classpath are marked `excluded`, like Maven test and provided scopes. If a project has no test classpath, 0 warns and keeps the runtime packages.
+0security runs `mvn` or `gradle` from `PATH` without a shell or project wrappers. Limits are 10 minutes and 16 MB of output. Only `PATH`, `HOME`, `JAVA_HOME`, `MAVEN_*`, `GRADLE_*`, and proxy variables pass through.
+
+Use `--resolve-offline` for cached artifacts only (Maven `-o`, Gradle `--offline`).
+
+Missing tools and build failures print errors and exit `2`. Gradle test-only dependencies and Maven test or provided scopes are `excluded`. A missing test classpath triggers a warning and preserves runtime packages.
 
 Parent POMs and BOMs outside the repository resolve only as far as your Maven or Gradle settings let them.
 
@@ -3483,13 +3669,13 @@ To see where your source imports each package, use [sbom java-usage](#sbom-java-
 
 In a multi-module build, give `-DoutputFile` an absolute path and `-DappendOutput=true`: a relative path writes one file into each module folder.
 
-Tested against the real output of Maven 3.9 and Gradle 9 on small projects (saved in the repository), and with fake `mvn` and `gradle` programs for the options. With real Maven 3.9 and Gradle 9: a three-module reactor that imports a BOM module of the same repository, a Gradle multi-project build with a platform BOM, and `--maven-settings` and `--gradle-init-script` pointed at a local mirror that requires credentials and proxies Maven Central, with an empty cache, so every download went through it (an opt-in test, `packages/engine/src/sbom/jvm-real-tools.test.ts`). A mirror was not tested against a real Nexus or Artifactory server.
+Tests cover Maven 3.9 and Gradle 9 multi-module builds, local BOMs, and an authenticated Maven Central proxy. The opt-in test uses `--maven-settings` and `--gradle-init-script` with empty caches (`packages/engine/src/sbom/jvm-real-tools.test.ts`). Option tests also use stubs. Nexus and Artifactory remain untested.
 
 Beyond name and version, the SBOM carries the following, only where the lockfile states it. Nothing is looked up or guessed.
 
-- Hashes (`hashes`, hex): npm `integrity`, pnpm `resolution.integrity`, yarn classic `integrity`, Cargo `checksum`, Composer `dist.shasum` and Gemfile.lock `CHECKSUMS` (Bundler 2.5 and later). A Poetry package with several files or a gem with several platform builds gets no hash, because a component has one hash. Yarn Berry checksums are not reported, because they hash Yarn's cache archive and not the published package. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart and Mix get no hash. When two lockfiles disagree on a hash, it is left out.
-- Dependency graph (top-level `dependencies`): from npm lockfile v2 and v3, pnpm, yarn classic and Berry, Cargo, Poetry, Gemfile.lock and Composer (platform requirements such as `php` are skipped). A component whose lockfile records a graph and lists no dependencies has an empty `dependsOn`. A component from a lockfile that records no graph (Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, Mix, npm lockfile v1) has no entry, which means unknown. The application itself gets no dependencies, so direct versus transitive is not recorded.
-- Licenses (`licenses`): from npm lockfile v2 and v3 and Composer. A valid SPDX id is written as `id`, a valid SPDX expression as `expression`, and anything else as the `name` exactly as stated. Other lockfiles state no license, and 0 does not fetch licenses from registries.
+- **Hashes** Hex `hashes` come from npm and Yarn Classic `integrity`, pnpm `resolution.integrity`, Cargo `checksum`, Composer `dist.shasum`, and Bundler 2.5+ `CHECKSUMS`. Conflicting hashes, multiple Poetry files, and multi-platform gems omit hashes. Yarn Berry hashes cache archives. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, and Mix omit hashes.
+- **Graph** `dependencies` covers npm v2/v3, pnpm, Yarn Classic and Berry, Cargo, Poetry, Gemfile.lock, and Composer (excluding platform requirements). Empty `dependsOn` means no dependencies. Missing entries mean unknown. The application has no edges, so direct and transitive dependencies aren't distinguished.
+- **Licenses** npm lockfiles v2/v3 and Composer supply SPDX `id`, `expression`, or verbatim `name`. Other lockfiles omit licenses. No registry lookup runs.
 
 The supplier of each component is not recorded.
 
@@ -3505,7 +3691,7 @@ Local model files (`.gguf`, `.safetensors`, `.onnx`, `.pt`, `.pth`, `.ckpt`, `.p
 
 A file over 2 GiB, or past 4 GiB hashed in one run, gets a `0:hash-skipped` property instead of a hash. Pickle and Keras files are hashed but never loaded.
 
-References in code (`from_pretrained`, `pipeline(..., model=)`, `hf_hub_download`, `load_dataset`) become components with a Hugging Face Hub URL as an external reference. A commit hash in `revision=` is recorded as the version. Without one, the component has a `0:unpinned-revision` property. The URL is built from the text in the code. 0 does not contact the Hub, so the model or dataset may not exist.
+`from_pretrained`, `pipeline(..., model=)`, `hf_hub_download`, and `load_dataset` produce Hub references. Commit hashes in `revision=` supply versions. Others receive `0:unpinned-revision`. Offline references may point to missing resources.
 
 Local data files (`.csv`, `.tsv`, `.jsonl`, `.parquet`, `.arrow`, `.npy` and a few more) become `data` components with a SHA-256 hash when the file is under 256 MiB. At most 200 are listed.
 
@@ -3517,7 +3703,7 @@ The scan reads files as text and downloads nothing. It never follows a symlink, 
 
 The builtin generator does not read CocoaPods, SwiftPM, C and C++ package managers, operating-system packages or compiled binaries. Use `--generator` for those, and `--generator` with `--image` for container images.
 
-`--format spdx` writes SPDX 2.3 JSON instead (builtin generator only). It has one package for the application and one per library, each with its package URL as a `purl` external reference, its checksums, and its license when that is an SPDX id or expression. Free-text license names become `NOASSERTION`. `DESCRIBES` points at the application and `DEPENDS_ON` follows the graph above. The AI inventory is not written to SPDX, and `--ai` is refused with it.
+`--format spdx` writes SPDX 2.3 JSON with the builtin generator. Packages include `purl`, checksums, and SPDX licenses. Free text becomes `NOASSERTION`. `DESCRIBES` identifies the application. `DEPENDS_ON` follows the graph. SPDX rejects `--ai`.
 
 `--generator syft`, `cdxgen` or `trivy` runs that installed tool instead and writes its CycloneDX JSON unchanged. Use it for what the builtin reader does not cover, such as transitive Maven and Gradle resolution, operating-system packages and binaries. `--ai` and `--format spdx` are not available with these tools.
 
@@ -3528,9 +3714,9 @@ To describe a container image, pass `--image` with `syft` or `trivy`. The value 
 0security sbom check img.cdx.json
 ```
 
-syft or trivy reads the image, from your local Docker daemon or by pulling it from a registry. 0 does not unpack layers itself, so the SBOM is only as complete as that tool's catalogue. `--image` is refused with the builtin generator and with cdxgen, with a folder argument, and with a value that starts with `-`, has spaces, or names a folder that is not an OCI layout. 0 passes the reference after `--`, so it cannot be read as an option.
+Syft or Trivy reads local Docker images or pulls from a registry. Coverage depends on its catalog. `--image` rejects builtin, cdxgen, folder arguments, non-OCI directories, spaces, and leading `-`. References follow `--`.
 
-0 starts the tool without a shell, on the folder as an absolute path, with a 10 minute timeout and a temporary working directory. It executes nothing from the scanned folder itself. If the tool is not installed, 0 prints how to install it and exits 2. The tool's own behaviour, such as network access, is its own. The commands are:
+Tools run from a temporary directory without a shell. They receive absolute paths and have 10 minutes. Network behavior depends on the tool. Missing tools print installation instructions and exit `2`.
 
 ```text
 syft dir:<folder> -o cyclonedx-json
@@ -3540,7 +3726,7 @@ syft -o cyclonedx-json -- <image>
 trivy image --format cyclonedx --quiet -- <image>
 ```
 
-The two cdxgen flags keep it from running the project's package manager. These tools write CycloneDX 1.7, not 1.5, and their component counts differ from the builtin reader, because each also walks the other trees in the folder. Whether trivy fetches its vulnerability database on a first run, and how older cdxgen versions treat those flags, is not verified.
+The cdxgen flags disable package-manager execution. External tools write CycloneDX 1.7 and may scan additional trees. First-run Trivy downloads and older cdxgen flag behavior remain unverified.
 
 #### sbom check
 
@@ -3550,7 +3736,7 @@ Look every component of an SBOM up in the public OSV database and list the advis
 0security sbom check [options] <file>
 ```
 
-Each advisory is listed under its component with its aliases, severity, the version that fixes it and a one-line summary, most severe first. Exit 0 when there are no advisories and 1 when there are, so a scheduled job can fail or open an issue.
+Advisories appear by component, highest severity first. Each includes aliases, severity, fix version, and summary. Exit `1` indicates advisories. Exit `0` means none.
 
 Add `--usage <folder>` to label each Maven advisory as imported, symbol-imported, test-only, not-imported or unknown, from the import lines of your source. The label is evidence, not reachability, and never changes a severity. `--ignore-not-imported` keeps not-imported advisories out of the exit code. See [Is the vulnerable library used?](/dependency-audit/#is-the-vulnerable-library-used).
 
@@ -3565,11 +3751,11 @@ lodash 4.17.15  pkg:npm/lodash@4.17.15
     Command Injection in lodash
 ```
 
-The fixed version is the lowest version above the installed one that the advisory names for that package. If the advisory names none, the line says `No fixed version known.` Severity comes from the database's own label, or from a CVSS 3 vector when there is no label. A record with neither, or with only a CVSS 4 vector, shows `unknown`.
+The fix is the lowest listed version above the installed one. Missing fixes show `No fixed version known.` Severity uses the database label, then CVSS 3. CVSS 4 alone yields `unknown`.
 
-A package that OSV lists as malicious (an id that starts with `MAL-`) is shown as `MALICIOUS PACKAGE` at critical severity, under a banner line. Remove it, and treat any machine or pipeline that installed it as compromised. It makes the exit code 1 like any advisory.
+**MALICIOUS PACKAGE** marks critical OSV `MAL-` records (exit `1`). Remove the package. Treat machines and pipelines that installed it as compromised.
 
-`--format sarif` writes one result per vulnerable component and advisory. The rule id is the advisory id, the level follows severity, and the message names the fixed version. The location is the lockfile the component came from when the SBOM records it (`0security sbom generate` does), and the SBOM file otherwise. Write it to a file and import it:
+`--format sarif` emits one result per component and advisory. The advisory ID identifies the rule. Severity sets the level. The message names the fix. Locations use the source lockfile from `0security sbom generate` or fall back to the SBOM.
 
 ```bash
 0security sbom check sbom.cdx.json --format sarif -o deps.sarif
@@ -3578,9 +3764,9 @@ A package that OSV lists as malicious (an id that starts with `MAL-`) is shown a
 
 Importing the same results again changes nothing. `--format json` writes the advisories with their fixed version, severity and a `malicious` flag.
 
-Add `--outdated` to also list components that have a newer version. This looks each package up at `https://api.deps.dev`, so package names go out. It checks at most 200 components, runtime dependencies first, and says how many it skipped. Each note shows the latest version and how far behind the installed one is. A newer version is information only. It does not mean the installed one is unsafe, and it never changes the exit code.
+`--outdated` sends up to 200 package names to `https://api.deps.dev`, runtime first. It reports newer versions, version gaps, and skipped counts. Updates alone indicate no vulnerability and leave exit codes unchanged.
 
-Add `--registry` to look each npm and PyPI package up on its public registry for invented or planted names. AI coding tools sometimes write package names that do not exist, and attackers register those names ([Spracklen et al., USENIX Security 2025](https://arxiv.org/abs/2406.10279)). A code review of AI-written changes does not catch a name that looks plausible.
+`--registry` checks public npm and PyPI registries for invented or planted names. Attackers can register plausible packages suggested by AI tools ([Spracklen et al., USENIX Security 2025](https://arxiv.org/abs/2406.10279)).
 
 ```bash
 0security sbom check sbom.cdx.json --registry --fail-on high
@@ -3594,9 +3780,11 @@ The check reports signals, not proof. It makes no model call. These rules can ap
 
 Each finding states the values it rests on, such as age, releases, maintainers, weekly downloads and install script, with a link to the package page. Weekly downloads are an npm signal only. The popular names come from a bundled list of 300 npm and 300 PyPI packages.
 
-Private and local packages are skipped and listed as skipped: private or local. That covers scoped npm names outside a short list of well-known public scopes, workspace members, packages the lockfile resolves from another registry or from a path (npm, pnpm, Yarn, Poetry and Pipfile locks, and any `requirements.txt` that sets an index other than pypi.org), and anything you name with `--private` (a name or `@scope/*`, repeatable). Name your own packages so they are not looked up.
+Add `--private` for each private name or `@scope/*` to prevent lookup. Automatic skips include most scoped npm packages, workspace members, local paths, and alternate registries in npm, pnpm, Yarn, Poetry, and Pipfile locks. A non-PyPI index also excludes `requirements.txt` packages.
 
-Only package names go out, to `https://registry.npmjs.org`, `https://api.npmjs.org` and `https://pypi.org`. It checks at most 200 packages, four at a time, with a 10 second timeout and an 8 MB answer limit. A lookup that fails or is too large is listed as not checked. Without `--fail-on` registry findings never change the exit code. With it, a finding at or above that severity exits 1. SARIF output includes registry findings. Cargo and Go are not covered.
+Only names go to `https://registry.npmjs.org`, `https://api.npmjs.org`, and `https://pypi.org`. Limits are 200 packages, four concurrent requests, 10 seconds, and 8 MB per response. Failed or oversized lookups show as unchecked.
+
+SARIF includes registry findings. Only `--fail-on` changes the exit code to `1` at or above the threshold. Cargo and Go are unsupported.
 
 The network use is the lookup at `https://api.osv.dev`: package URLs go out and nothing else does.
 
@@ -3631,11 +3819,11 @@ Check the licenses in an SBOM, or in a folder's lockfiles, against an allow or d
 0security sbom licenses . --policy license-policy.yaml --resolve
 ```
 
-Pass a CycloneDX SBOM file, or a folder. For a folder, 0 reads the lockfiles as in [sbom generate](#sbom-generate) and checks the result. The output lists each component as denied, not allowed, unknown or allowed. The output and this page are information from lockfiles and registries. They are not legal advice.
+Pass a CycloneDX SBOM or a folder for [sbom generate](#sbom-generate). Verdicts are denied, not allowed, unknown, or allowed. Results don't constitute legal advice.
 
-Components with no license data are unknown. Only npm lockfiles (`package-lock.json` v2 and v3) and `composer.lock` state licenses. A pnpm, yarn, Cargo, Go, Python, Ruby or NuGet lockfile gives none, so a check of such a repository is mostly unknown until you add `--resolve`. 0 prints a notice when more than half the components are unknown.
+Only `package-lock.json` v2/v3 and `composer.lock` supply licenses. Missing data yields `unknown`. A majority of unknown components triggers a notice.
 
-`--resolve` looks up each component that states no license on [deps.dev](https://deps.dev). It sends the package name and version and nothing else, makes up to 8 requests at a time, and stops after `--resolve-limit` components (default 2000). It covers npm, Cargo, Go, PyPI, RubyGems, NuGet and Maven. Components from other ecosystems stay unknown. Looked-up components are marked `[deps.dev]`.
+`--resolve` sends missing-license package names and versions to [deps.dev](https://deps.dev). It checks eight concurrently up to `--resolve-limit` (default 2,000). Lookups show `[deps.dev]`. Supported ecosystems are npm, Cargo, Go, PyPI, RubyGems, NuGet, and Maven. Others stay unknown.
 
 On this repository, a check with `--preset permissive` found 1088 of 1107 components unknown. With `--resolve` 11 stayed unknown, 30 were not allowed (LGPL, MPL-2.0, OFL-1.1, CC-BY-4.0 and Unicode-3.0 licenses) and 1066 were allowed.
 
@@ -3657,7 +3845,7 @@ On this repository, a check with `--preset permissive` found 1088 of 1107 compon
 
 ##### Write a policy
 
-A policy is an allow list, a deny list, exceptions and a rule for unknown licenses. Start from a preset, a policy file, or the `--allow` and `--deny` flags. They combine: lists are joined, and a license on the deny list is denied even if it is also allowed.
+Combine presets, a policy file, `--allow`, and `--deny`. Lists merge. Denials take precedence. Policies also support exceptions and unknown-license rules.
 
 - `--preset permissive` allows MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, Unlicense, CC0-1.0, Zlib, BlueOak-1.0.0 and Python-2.0. Every other license is not allowed. Unknown is `warn`.
 - `--preset no-copyleft` denies the GPL, AGPL, LGPL, SSPL and EUPL families. Every other license is allowed. Weak copyleft such as MPL-2.0, EPL-2.0 and CC-BY-SA is not denied. Unknown is `warn`.
@@ -3690,7 +3878,9 @@ An unrecognised key or id is a usage error, so a typo does not weaken the policy
 
 ##### How licenses are judged
 
-0 evaluates SPDX expressions. In `MIT OR Apache-2.0` you choose, so one allowed side is enough. In `GPL-2.0-only AND MIT` you need both, so both must be allowed. A deny applies to an `OR` only when every side is denied. `GPL-2.0+` and `GPL-2.0-or-later` are the same license, as are `GPL-2.0` and `GPL-2.0-only`. For other licenses, `Apache-2.0+` counts as `Apache-2.0`. Operators are upper case.
+Use uppercase SPDX operators. `MIT OR Apache-2.0` needs one allowed license. Denial requires both denied. `GPL-2.0-only AND MIT` needs both allowed.
+
+`GPL-2.0+` means `GPL-2.0-or-later`. `GPL-2.0` means `GPL-2.0-only`. Other licenses ignore trailing `+`, as in `Apache-2.0+`.
 
 A component that lists several licenses as separate entries is treated as needing all of them, because CycloneDX does not say whether they are alternatives. Write an expression with `OR` if you mean a choice.
 
@@ -3698,11 +3888,11 @@ A license `name` in free text, an `id` that is not on the SPDX list, and an expr
 
 Use `--exclude-dev` to skip components that are development-only. A violation is a denied or not-allowed component, or an unknown one when `unknown` is `fail`. 0 exits 1 on any violation, 0 otherwise, and 2 on a usage error.
 
-`--format json` lists every component with its verdict. `--format sarif` writes one result per violating component, and per unknown component unless `unknown` is `allow`. The rule id is `license/<spdx-id>` (`license/unknown` for unknown), the location is the lockfile that lists the component (the SBOM file when you pass one), and the fingerprint is stable between runs. Import it with `0security findings import licenses.sarif`.
+`--format json` includes all verdicts. `--format sarif` includes violations and unknowns unless `unknown` is `allow`. Each result uses `license/<spdx-id>` or `license/unknown`, a stable fingerprint, and the source lockfile or supplied SBOM. Import with `0security findings import licenses.sarif`.
 
 #### sbom scan-models
 
-Scan model files (pickle, PyTorch, joblib, numpy, Keras, SavedModel, ONNX, skops) for code that can run when loaded, and their configs and model cards for secrets and suspicious links
+Check model files for code that can run when loaded. The scanner reads bytes without importing or executing the model, and needs no Python. It checks nearby configs and model cards for credentials and suspicious links.
 
 ```text
 0security sbom scan-models [options] [paths...]
@@ -3712,30 +3902,48 @@ Scan model files (pickle, PyTorch, joblib, numpy, Keras, SavedModel, ONNX, skops
 0security sbom scan-models ./models
 ```
 
+**Exit codes**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No dangerous findings. Review any warnings and skipped files. |
+| `1` | Dangerous file content, a credential, or a blocklist match. With `--strict`, this also covers incomplete scans and unrecognised imports. |
+| `2` | Usage error. |
+| `3` | Remote download failed, exceeded `--max-download`, or ran past `--timeout`. |
+
+:::caution[Reading a clean result]
+“No dangerous imports found” only describes what the scanner detected. The scanner can miss content it cannot parse and does not assess whether the weights are trustworthy.
+:::
+
+**What the scanner checks**
+
 Pickle-based model files (`.pkl`, `.pickle`, `.joblib`, `.pt`, `.pth`, `.ckpt`, `.bin`, `.npy`, `.npz`, including the `data.pkl` inside a PyTorch zip) run the callables they reference when they are loaded. This command reads the files as bytes and sorts every imported callable into three groups:
 
 - dangerous: `os.system`, `subprocess.*`, `builtins.eval`/`exec`/`__import__`/`open`, `importlib.*`, `socket.*`, `shutil.*`, network clients, `ctypes.*`, nested `pickle.loads`/`torch.load` and similar
 - expected: tensor rebuild helpers, storages, `collections.OrderedDict`, numpy array reconstruction and the like
 - unrecognised: on neither list, reported at lower severity because libraries such as scikit-learn pickle their own classes
 
-Nothing is loaded, imported or executed, and no Python is needed. The format comes from the content, not the extension, so a pickle renamed `.safetensors` is still scanned. Large payloads are skipped without being read, a compression bomb is reported and not inflated past the limit, archive members are never extracted, and a truncated or malformed file is reported as an incomplete scan.
+The format comes from the content, not the extension, so a pickle renamed `.safetensors` is still scanned. Large payloads are skipped without being read, a compression bomb is reported and not inflated past the limit, archive members are never extracted, and a truncated or malformed file is reported as an incomplete scan.
 
 Formats that carry code another way get their own readers:
 
-- Keras (`.keras` zip `config.json`, and the `model_config` of a legacy `.h5`): Lambda layers (embedded Python bytecode or a named Python function) and references by module name to dangerous functions (such as `os.system`) are dangerous. TFOpLambda layers that call TensorFlow file or Python functions are dangerous too. Custom classes and functions from outside Keras are listed for review. In an `.h5` file the config is found by searching the bytes for its JSON, within a search limit, not by parsing HDF5. An `.h5` with no config holds weights only.
-- TensorFlow SavedModel (`saved_model.pb`, found by name): `PyFunc`, `PyFuncStateless`, `EagerPyFunc` and `WriteFile` ops in the graph or its functions are dangerous. `ReadFile`, `MatchingFiles` and `ImmutableConst` are listed for review. The standard saver ops are not flagged. The `variables/` folder is not read.
-- ONNX: a tensor whose external data points outside the model's folder (an absolute path, `..`, a drive letter or a URL) is dangerous, and so are onnxruntime-extensions `Py*` operators. Operators from custom domains need a native custom-op library at load time, so they are listed for review. The standard and ONNX Runtime domains and the model's own function domains are not flagged. Subgraphs are walked.
+- **Keras** The scanner reads `.keras` zip `config.json` and legacy `.h5` `model_config`. Lambda layers, dangerous functions, and TFOpLambda file or Python calls are dangerous. Review external classes and functions. The `.h5` check searches a limited byte range for JSON without parsing HDF5. Missing configs are treated as weights only.
+- **SavedModel** `saved_model.pb` graph and function checks flag `PyFunc`, `PyFuncStateless`, `EagerPyFunc`, and `WriteFile` as dangerous. Review `ReadFile`, `MatchingFiles`, and `ImmutableConst`. Saver ops and `variables/` are skipped.
+- **ONNX** External tensor paths outside the model folder and onnxruntime-extensions `Py*` operators are dangerous. Review custom domains requiring native libraries. Standard, ONNX Runtime, and model-defined function domains are exempt. Checks include subgraphs.
 
-- Chat templates: the Jinja2 template a tokenizer uses to build the prompt is code, and a server that renders it outside the Jinja2 sandbox runs whatever Python it reaches. Templates are read from GGUF metadata (`tokenizer.chat_template` and the named `tokenizer.chat_template.<name>` variants), `tokenizer_config.json` (one `chat_template` or a list of named ones), `chat_template.json` and `chat_template.jinja`; the tokenizer files are found by name. Only the inside of `{{ }}` and `{% %}` tags is read, so text a template prints is never a finding. Dunder attributes (`__class__`, `__globals__`, `__subclasses__` and the like), underscores hidden in escapes (`\x5f`), in string pieces or built with `'%c'|format(95)`, `self._TemplateReference__context`, Python modules such as `os` and `subprocess`, and calls such as `.popen(` or `eval(` are dangerous. The `attr` filter, the `cycler`, `joiner` and `lipsum` globals and `{% include %}`/`{% import %}` are listed for review. Each finding names the template and the line. Templates from the common model families (Llama, Qwen, Mistral, Gemma, Phi, DeepSeek) have none of these. The GGUF reader skips every other metadata value, reads only little-endian files, and never reads tensor data.
+- **Chat templates** Unsandboxed Jinja2 can execute Python. Checks cover GGUF `tokenizer.chat_template` and named variants, `tokenizer_config.json`, `chat_template.json`, and `chat_template.jinja`. Only `{{ }}` and `{% %}` code counts. Findings identify template and line.
+  - Dangerous patterns include dunder access, disguised underscores, internal template context, Python modules, and execution calls.
+  - Review `attr`, `cycler`, `joiner`, `lipsum`, includes, and imports. Common Llama, Qwen, Mistral, Gemma, Phi, and DeepSeek templates lack these patterns.
+  - GGUF scanning requires little-endian files. It skips unrelated metadata and tensor data.
 
-- skops (`.skops`, a zip with a `schema.json`): every `__module__`.`__class__` and `module_path`.`function` the schema makes skops import is classified like a pickle import, and only dangerous ones are reported (scikit-learn's own classes are normal here). An `OperatorFuncNode` is dangerous and a `MethodNode` is listed for review, because skops before 0.12.0 lets both run code or reach fields its trusted-type list never approved.
+- **skops** `.skops` archives use `schema.json`. Only dangerous class and function imports are reported. `OperatorFuncNode` is dangerous. Review `MethodNode`. Before 0.12.0, both could exceed trusted-type permissions.
 
 Graph walks stop at a node, field and nesting limit and say so; findings before that point are kept.
 
 Model configs, model cards and YAML are read as text. In a folder that holds a model file, `config.json`, `generation_config.json`, `preprocessor_config.json`, `adapter_config.json`, `processor_config.json`, `params.json`, `README.md`, `MODEL_CARD.md`, `modelcard.md`, `METADATA.md` and `*.yaml`/`*.yml` are checked (a README in a folder without a model is left alone; a file passed directly is always checked). `--no-metadata` turns this off.
 
-- Credentials are dangerous: provider-shaped keys anywhere in the text (GitHub, Hugging Face, OpenAI, Anthropic, AWS, Google, Slack, Stripe, npm and others), high-entropy values of keys named like `token`, `secret`, `password` or `api_key`, private key blocks and URLs with a password in them. The value is never printed or stored: a finding shows the kind, the line and a redacted form such as `ghp_... (44 characters)`. Special tokens (`bos_token`, `<|eot_id|>`), ids, `${VAR}` references and placeholders are not findings.
-- Links are listed for review when they point at a paste or file-drop site, a link shortener, a tunnel (ngrok, Cloudflare quick tunnels and the like), a request catcher, a Discord or Slack webhook, a bare IP address or a punycode host, or download a script, binary or pickle over plain HTTP. Query strings are not shown. Ordinary links (Hugging Face, GitHub, papers) are not findings.
+- **Credentials** Provider keys, private key blocks, URL passwords, and high-entropy secret fields are dangerous. Findings show type, line, and a redacted prefix with length. Full values are never printed or stored. Special tokens, IDs, placeholders, and `${VAR}` references are excluded.
+- **Links** Review paste sites, file drops, shorteners, tunnels, request catchers, Discord or Slack webhooks, bare IPs, punycode, and plain HTTP downloads of scripts, binaries, or pickles. Query strings stay hidden. Ordinary Hub, GitHub, and paper links are ignored.
 - `--blocklist <pattern>` (repeatable or comma-separated) reports a dangerous finding wherever the pattern occurs, ignoring case: in a line of a config or model card, in a file's path inside the scanned folder, or in an archive member name.
 - A skops model card whose front matter names a `model_file` that is not a `.skops` file is listed for review: skops' `Card.get_model` loads it with joblib, which unpickles it.
 
@@ -3753,22 +3961,28 @@ The tag says which loaders are affected; it is not read from a version in the fi
 
 Archives are opened in place, never extracted:
 
-- Zip and tar (ustar, GNU and pax, plain or gzip-compressed as `.tar.gz`/`.tgz`) are read by content. Members that are pickles, numpy arrays, model files or archives themselves are scanned, so a PyTorch checkpoint inside a tar inside a zip is still checked. Findings in nested members are labelled with the path through the archives, such as `bundle.tar!/model.pt!/archive/data.pkl`. Archives are opened up to three levels deep, and every member counts against one member limit and one decompression budget.
-- A member name that is absolute, has a drive letter or climbs out with `..` is a dangerous path traversal finding. So is a symbolic or hard link (in a tar, or a Unix symlink in a zip) whose target lies outside the folder the archive would be extracted into. Links between members are noted, not flagged.
-- A member that expands more than 100 times is a compression-bomb finding: dangerous when it goes past the decompression limit (decompression is stopped there), for review when it is at least 16 MB but within the limits. Members whose declared sizes add up to far more than the archive (overlapping-member bombs) are dangerous too.
+- **Nested archives** Content checks cover ZIP and tar (ustar, GNU, pax, `.tar.gz`, `.tgz`). Pickles, NumPy arrays, models, and nested archives share one member and decompression budget across three levels. Paths show nesting, for example `bundle.tar!/model.pt!/archive/data.pkl`.
+- **Traversal** Absolute paths, drive letters, escaping `..` paths, and external symbolic or hard links are dangerous. Internal links are noted.
+- **Compression bombs** Over 100× expansion triggers review at 16 MB. Exceeding the decompression budget stops inflation and counts as dangerous. Overlapping members with excessive declared totals also count as dangerous.
 - 7z, xz and bzip2 files are recognised and reported as not scanned; extract them and scan the folder.
 
 A folder scan picks up `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z` files as well as model files. A compressed tar is decompressed in memory, so one larger than the decompression limit (128 MB) is reported as not scanned.
 
+**Reading the report**
+
 Each file is listed with its format, a verdict (`DANGEROUS`, unrecognised imports or items to review, no dangerous imports found, not a pickle format, not scanned) and the offending imports, layers or operators. Safetensors and TFLite are reported as formats that cannot execute code. GGUF is reported as not a pickle format (with what its chat template check found), and so is an ONNX model with nothing found.
 
-"No dangerous imports found" means exactly that. The scanner can miss what it cannot parse, and the result does not say a file is safe or that the weights are trustworthy.
+`--weight-stats` checks safetensors output weights. It selects a 2D float layer named like `lm_head`, `classifier`, `head`, `score`, or `output`, falling back to the last 2D weight. Supported types are F32, F16, BF16, and F64.
 
-`--weight-stats` (off by default) adds a low-confidence look at the weights themselves. For each safetensors file it picks the output layer (a 2-D float weight named like `lm_head`, `classifier`, `head`, `score` or `output`, otherwise the last 2-D weight in the file), reads it in 1 MB chunks and computes each row's L2 norm. Rows whose norm is far above the median (a robust z-score over 3.5, using the median absolute deviation, and at least 1.5 times the median) are listed as a `hint`, because some backdoored models carry a few output units with much larger weights. Healthy models can show the same pattern (special tokens, padding, rare classes), so a hint never changes the verdict or the exit code, and SARIF lists it at level `note` under the rule `0/model-weight-outlier`. Memory stays bounded: one chunk plus one number per row. A layer over 512 MB or over a million rows is skipped with a warning, as is one with fewer than four rows. F32, F16, BF16 and F64 are read.
+A row gets a `hint` when its L2 norm reaches 1.5× the median and its robust z-score exceeds 3.5. Healthy models can also have outliers. Hints never change verdicts or exit codes. SARIF uses `note` under `0/model-weight-outlier`.
 
-`--format sarif` writes one result per file with dangerous imports or content, located at the file, under `0/model-unsafe-deserialization`. Each metadata finding is a result of its own under `0/model-metadata` (error for credentials and blocklist matches, warning for links), and each CVE a finding triggers is a result under `0/model-known-loader-vulnerability`. Every result lists its CVE ids in `properties.tags`. Exit 1 when any file is dangerous (including a credential or a blocklist match), 2 on a usage error and 3 when a remote source could not be downloaded, passed `--max-download` or ran past `--timeout`. `0security sbom generate --ai` adds a `0:risk` property to a model file in the inventory when this scan finds it dangerous.
+The scanner reads 1 MB chunks and stores one number per row. It warns and skips layers above 512 MB or outside 4–1,000,000 rows.
 
-**Controls for CI.** These change what is opened and when the command fails:
+`--format sarif` writes one result per file with dangerous imports or content, located at the file, under `0/model-unsafe-deserialization`. Each metadata finding is a result of its own under `0/model-metadata` (error for credentials and blocklist matches, warning for links), and each CVE a finding triggers is a result under `0/model-known-loader-vulnerability`. Every result lists its CVE ids in `properties.tags`. `0security sbom generate --ai` adds a `0:risk` property to a model file in the inventory when this scan finds it dangerous.
+
+**Controls for CI**
+
+Use `--strict` to fail CI when a scan cannot finish, or `--dry-run` to list what it would scan.
 
 ```bash
 0security sbom scan-models ./models --strict --max-size 2GB --timeout 300 -o models.sarif --format sarif
@@ -3787,7 +4001,9 @@ git diff --name-only -z origin/main...HEAD > changed && 0security sbom scan-mode
 - `--scanners <names>` runs only the named readers and `--exclude-scanners <names>` leaves some out (repeat the option or separate names with commas). `--list-scanners` prints the names: `pickle`, `keras`, `savedmodel`, `onnx`, `gguf`, `chat-template`, `skops`, `archive` and `metadata`. A file that needs a reader that is turned off is reported as not scanned, never as clean. `archive` covers plain `.zip` and tar files; PyTorch, npz, Keras and skops zips are read by their own scanners. Leaving out `metadata` is the same as `--no-metadata`.
 - Several paths can be given at once. `--only-model-files` keeps only the paths a folder scan would pick (model files and archives, folders, and configs, cards and YAML next to a model) and skips the rest and paths that no longer exist; the [pre-commit hook](/ci/#pre-commit-hook) uses it. `--paths-from <file>` reads more paths from a file, one per line or NUL-separated as `git diff --name-only -z` writes them, and filters them the same way. When nothing is left the command exits 0 and still writes an empty report in the chosen format. With several paths, each file is shown relative to the working folder.
 
-**Remote sources and DVC pointers.** The scan is local by default. To scan a model that is not on disk, name the source and add `--remote`; without `--remote` nothing is downloaded and the command stops with a usage error.
+**Remote sources and DVC pointers**
+
+Local scans need no network access. Add `--remote` to allow a download. A remote source without that flag gives a usage error.
 
 ```bash
 0security sbom scan-models hf://org/model --remote
@@ -3856,7 +4072,16 @@ Check the rules, MCP and settings files AI coding tools read in a repository for
 0security sbom agent-config .
 ```
 
-This reads `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursor/`, `.claude/`, `.github/` instructions, prompts, agents, Copilot hooks (`.github/hooks/*.json` and the `hooks` block of `.github/copilot/settings*.json`), `.gemini/`, `.codex/`, `.windsurf/`, `.windsurfrules`, `.devin/rules/`, `.continue/`, `.clinerules`, Roo Code's `.roo/`, `.roomodes`, `.roorules` and `.roorules-{mode}`, `AGENT.md`, Kiro's `.kiro/` (steering, specs and hooks), Amazon Q's `.amazonq/` (rules and MCP), `.vscode/mcp.json`, `.vscode/settings.json`, `.vscode/tasks.json`, `.mcp.json`, `opencode.json` and `SKILL.md` files as text. In a Markdown agent definition, a Claude Code subagent in `.claude/agents/` or a Kiro agent profile in `.kiro/agents/`, the `mcpServers` and `hooks` in the YAML front matter are checked like the same fields in a JSON file. It runs nothing, calls no model and makes no network request. A file over 1 MB is skipped and listed. A symbolic link is never followed and is reported as a finding. A hard-linked file is not read.
+The scanner reads text offline. It runs no code and calls no model.
+
+- **Instructions and skills** include `CLAUDE.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md` and `SKILL.md`.
+- **GitHub Copilot** includes `.github/` instructions, prompts, agents, `.github/hooks/*.json` and the `hooks` block in `.github/copilot/settings*.json`.
+- **VS Code** includes `.vscode/mcp.json`, `.vscode/settings.json` and `.vscode/tasks.json`.
+- **Other settings** include `.mcp.json`, `opencode.json`, `.cursor/`, `.claude/`, `.gemini/`, `.codex/`, `.windsurf/`, `.windsurfrules`, `.devin/rules/`, `.continue/`, `.clinerules`, `.roo/`, `.roomodes`, `.roorules`, `.roorules-{mode}`, `.kiro/` and `.amazonq/`.
+
+Markdown agent definitions use the same `mcpServers` and `hooks` checks in YAML front matter as JSON files. This includes Claude Code subagents in `.claude/agents/` and Kiro profiles in `.kiro/agents/`.
+
+The scanner lists and skips files over 1 MB. It reports symlinks without following them and skips hard-linked files.
 
 Each finding has a rule id, a severity, the file and line, a short snippet and a fix hint. Secrets are shown as their first characters and length, never in full. The wording rule is a heuristic and is marked as one. See [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository) for the rules.
 
@@ -3879,14 +4104,14 @@ Each finding has a rule id, a severity, the file and line, a short snippet and a
 0security sbom reachability [options] <file> [folder]
 ```
 
-Read JVM source-import candidates and follow the SBOM's dependency graph offline. Nothing runs or is sent over the network. Main-source and test-source evidence are kept separate. Every vulnerable-code verdict stays `unknown`: imports and package dependency edges do not prove that vulnerable methods execute, and missing imports do not prove absence of use.
+Follow JVM source imports and SBOM dependencies offline. Main and test sources stay separate. Verdicts remain `unknown`. Imports and dependency edges can't prove vulnerable code executes. Missing imports can't rule out use.
 
 ```bash
 0security sbom reachability sbom.cdx.json . --format json
 0security sbom check sbom.cdx.json --source . --format sarif -o deps.sarif
 ```
 
-`sbom check --source` attaches the same evidence to advisory results in text, JSON and SARIF. It does not suppress advisories, lower severity or change the advisory exit code. Source stays local; the advisory check still sends package URLs to OSV. Source and graph limits are reported as incomplete evidence.
+`sbom check --source` adds evidence to text, JSON, and SARIF without changing severity, visibility, or exit codes. Source stays local. OSV receives package URLs. Source or graph limits mark evidence incomplete.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -3960,7 +4185,7 @@ The command exits 0 when the signature and every file match, 1 when something do
 
 Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) search for concrete counterexamples to security invariants, and the harness replays each one on the code it models. Distinct from `0security findings verify`. See the design note in `docs/design/formal-verify.md`.
 
-0 cannot model your own code yet. Pointed at a folder, `verify` checks nothing, says so and exits 2. `--demo` runs the bundled example cases, which model and replay against example handlers shipped with 0, not your code; the output is labelled as a demo, emits no findings and exits 0.
+`verify` can't model your code yet. A folder check runs no checks and exits `2`. `--demo` models and replays bundled examples only. It labels output as a demo, emits no findings, and exits `0`.
 
 ```text
 0security verify [options] [target]
@@ -3972,7 +4197,9 @@ Refutation-first formal verification. Solvers (Z3 SMT, Quint/TLC/Apalache) searc
 0security verify --check-solvers
 ```
 
-Only counterexamples that replay count. A counterexample with a missing value or no replayable steps is a replay error, never filled in. UNSAT, timeout, UNKNOWN, missing solvers and spurious model mismatches never count. The Quint simulator samples random traces, so "no violation" from it is reported as `no-counterexample-found (sampled)`, not UNSAT. `quint verify` runs only when `ZERO_QUINT_VERIFY=1` is set, because Quint downloads Apalache from GitHub the first time it has no local copy. `--budget` bounds the whole run: each solver call gets at most the time left, and a solver and every process it started are stopped at its timeout.
+Only replayed counterexamples count. Missing values or steps cause replay errors. UNSAT, timeout, UNKNOWN, absent solvers, and model mismatches don't count. Quint simulation reports `no-counterexample-found (sampled)` for empty random samples.
+
+`quint verify` requires `ZERO_QUINT_VERIFY=1`. Quint downloads missing Apalache binaries from GitHub. `--budget` covers all calls. A timeout stops the solver and its child processes.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -3998,7 +4225,7 @@ Browse and manage persisted findings
 0security findings [options]
 ```
 
-Triage (`new`, `accepted`, `suppressed`) and verification are separate states. Accepting a finding records your decision; reproduction and fix verification are separate steps.
+Triage (`new`, `accepted`, `suppressed`) records your decision independently of reproduction and fix verification.
 
 Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [review-comments](#findings-review-comments) · [reports](#findings-reports).
 
@@ -4028,9 +4255,9 @@ List findings from the database
 
 `--scope in|out|all` filters by the label a declared scope gave. A finding labelled out of scope shows `[out of scope]` and its reason.
 
-The list shows one line per flaw: groups that cite the same file and category at overlapping lines are merged, and the line says how many. See [finding categories](/findings/#finding-categories) for the values `--category` takes.
+Each row counts overlapping findings in one file and category. See [finding categories](/finding-triage/#finding-categories) for `--category` values.
 
-An accepted risk shows `accepted until <date>`. Once that date passes, the finding shows as open again. `--expiring <days>` lists the accepted risks that end within that many days.
+Use `--expiring <days>` to list risks nearing their `accepted until <date>` deadline. Expired findings reopen.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -4050,7 +4277,7 @@ An accepted risk shows `accepted until <date>`. Once that date passes, the findi
 
 ##### Business context
 
-Supply business context in a small operator-owned JSON file. Use `scan --business-context context.json` to steer investigation and persist a separate work-priority label. Use `findings list --context context.json` to override the labels for one list:
+Save your priority rules in JSON. `scan --business-context context.json` guides investigation and saves labels. `findings list --context context.json` overrides them once.
 
 ```bash
 0security findings list --context context.json
@@ -4066,7 +4293,7 @@ Supply business context in a small operator-owned JSON file. Use `scan --busines
 }
 ```
 
-Each entry has a `match` and a list of `tags`. The `match` is a path or glob, such as `src/payments/**` or `services/billing`, tested against the file the finding points at. An entry with no `match` applies to every finding. A finding with no file only gets entries with no `match`. `note` is optional text that is shown with the finding.
+Each entry lists `tags` and an optional `note`. Use `match` for a file path or glob (`src/payments/**`, `services/billing`). Omit `match` to include all findings, even those without files.
 
 A tag moves a finding up or down in the order, in steps of severity. The tags and their default steps are:
 
@@ -4079,13 +4306,21 @@ A tag moves a finding up or down in the order, in steps of severity. The tags an
 | `internal-only` | -1 |
 | `non-production` | -2 |
 
-Steps add up, and the total is held to between -2 and +2. A medium finding in `src/payments/**` with `payments` and `personal-data` ranks with the critical ones. Set `weights` in the file to change a tag, for example `"weights": { "payments": 2 }`. A weight is a whole number from -2 to 2.
+Tag steps add up to a total between −2 and +2. With `payments` and `personal-data`, a medium finding ranks alongside critical ones. Override weights with integers from −2 to 2, for example `"weights": { "payments": 2 }`.
 
-A matching finding shows `Operator business context (unverified): ranked higher (+2): payments, personal-data. card checkout`. Technical severity, CVSS, verification, counts, scope and `--fail-on` remain unchanged; no finding is hidden. The tags and notes are operator declarations, not observed deployment exposure or exploitability.
+Example label: `Operator business context (unverified): ranked higher (+2): payments, personal-data. card checkout`.
 
-`scan --business-context context.json` passes the declarations as labelled background, orders JSON/Markdown/HTML/PDF/SARIF reports within scope groups, and stores the separate declaration with each local finding. The JSON finding and SARIF result property are named `businessContext` and include `provenance: "operator"`, repository, tags, notes, shift, work score and rationale. Later list, burndown and retained exports use the stored labels without reopening the file. The console shows the declaration separately and offers a **Business priority** sort; **Severity** still sorts technical severity. A scan's ordinary model finding saves cannot set the operator declaration field.
+These declarations cannot establish exposure or exploitability. All findings remain visible with unchanged severity, CVSS, verification, counts, scope and `--fail-on` behavior.
 
-0 reads context only from the path explicitly passed. The file is limited to 64 KB; it is never discovered automatically in a scanned repository. One file can hold rules for several repositories under `repositories`. Stored labels carry that scan's repository label. A file you pass to `findings list` or another command, or set with `findingsContext`, is applied when you run the command and overrides a stored label. See [Rank findings by what matters to you](/findings/#rank-findings-by-what-matters-to-you). Without a stored declaration or an explicit list context, ordering remains technical severity. `scan --context` continues to mean prose background and is a separate option.
+`scan --business-context context.json` provides labelled background and sorts JSON, Markdown, HTML, PDF and SARIF reports within scope groups.
+
+- Local findings retain operator labels for lists, burndown and exports. Model saves cannot set them.
+- JSON and SARIF expose `businessContext` with `provenance: "operator"`, repository, tags, notes, shift, work score and rationale.
+- In the console choose **Business priority** or **Severity**.
+
+Supply a file explicitly (64 KB maximum). Repository files are never autodetected. Group rules under `repositories` to keep each scan’s repository label.
+
+Command inputs such as `findings list` context or `findingsContext` override stored labels. Without labels, severity determines order. `scan --context` supplies prose separately. See [Rank findings by what matters to you](/finding-triage/#rank-findings-by-what-matters-to-you).
 
 #### findings show
 
@@ -4119,11 +4354,11 @@ Mark a finding family as accepted
 0security findings accept 3f2a --reason "Fix scheduled for the next release" --expires 90d --approver "security lead"
 ```
 
-An accepted risk needs a reason and an expiry. `--expires` takes a date like `2026-12-31` (it ends at the end of that day, UTC) or a number of days like `90d`. The reason is at most 500 characters. `--note` works as `--reason`.
+Accepting risk requires `--reason` (alias `--note`, up to 500 characters) and `--expires`. Supply a date (`2026-12-31`, end of day UTC) or duration (`90d`).
 
-The approver is a name you type. 0 stores it and exports it, but does not check it against any login. Each change writes one entry to the audit log (`0security config get audit`) with your system user name, the reason, the expiry and the approver.
+Approver names are self-reported. `0security config get audit` lists each change with system username, reason, expiry and approver.
 
-After the expiry the finding is open again in lists, exports and the next scan. Exports show the reason, expiry and approver: JSON fields, a Markdown line, and a SARIF `suppressions` entry with `kind` external and your reason as the justification. `0security findings evidence` includes them too.
+Expired findings reopen in lists, exports and the next scan. JSON, Markdown and `0security findings evidence` include approval details. SARIF records an external `suppressions` entry with the reason as justification.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4189,15 +4424,20 @@ Import findings from another scanner's SARIF 2.1.0 file (use - for stdin). Nothi
 0security findings import --github acme/app
 ```
 
-Each result becomes a finding that keeps the scanner's name, rule, severity, CWE and file and line. A result from a web scanner keeps the HTTP method and URL instead of a file, and any proof text. Nuclei JSON Lines (`-jsonl-export`) is read as well as SARIF. See [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/). The scan it creates is marked imported and unverified, and importing the same file again changes nothing. Absolute paths become repo-relative under `--root`; paths outside it are dropped. Stop a running console on the same database first.
+Stop any console using the database before import. Reimporting unchanged data has no effect. Imported scans remain unverified.
 
-`--github owner/repo` imports that repository's code scanning, Dependabot and secret scanning alerts instead of a file. Give a file or `--github`, not both.
+- SARIF findings retain scanner, rule, severity, CWE and location. Absolute paths become relative to `--root`. Outside paths are dropped.
+- Web findings retain HTTP method, URL and available proof text. Nuclei JSON Lines (`-jsonl-export`) also works. See [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
 
-It runs `gh api` with your own `gh auth login` session, so the token never reaches 0 and the 0 GitHub connector is not used. Your repository access limits the result. `--types` picks the alert kinds, `--state` the alert state (`open`, `dismissed`, `fixed` or `all`) and `--ref` narrows code scanning to a branch. A kind that is switched off for the repository is skipped with a warning.
+Choose a file or `--github owner/repo` for code scanning, Dependabot and secret scanning alerts.
 
-If a later page fails, returns invalid JSON or the 20-page limit is reached, the alerts read so far are still imported, marked incomplete, with a warning on stderr. A failed fetch makes the command exit 1. Running it again imports again when an alert changed on GitHub.
+`gh api` uses your `gh auth login` session and repository permissions. The token stays with `gh`. The 0 GitHub connector is unused.
 
-Secret alerts record the type, validity and, for the first 50 alerts, the file and line of the first location. The secret value is never requested or stored. Alert text is stripped of control characters and shortened before it is stored.
+Filter by `--types`, `--state` (`open`, `dismissed`, `fixed`, `all`) or code scanning branch (`--ref`). Disabled alert types warn and skip.
+
+Page failures, invalid JSON or the 20-page limit preserve earlier alerts as incomplete and warn on stderr. Fetch failures exit 1. Rerun to import changed alerts.
+
+Secret alerts store type, validity and the first location for up to 50 alerts. Secret values are never requested or stored. Stored alert text is shortened and stripped of control characters.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4216,7 +4456,12 @@ Secret alerts record the type, validity and, for the first 50 alerts, the file a
 
 #### findings fix
 
-Eligible findings use Pi to propose an edit against committed source in a disposable worktree. Use `--pi` to require this path for model-backed edits. For findings from a saved Pi snapshot, the command can infer a source when exactly one eligible committed file is in scope. For an ambiguous location, pass `--source-file <path>` to select a repository-relative file. Repeat `--include-file <path>` to approve up to two additional tracked files. The provider must support an enforced output limit and known pricing. Local checks run according to your existing verification settings. The JSON result and fix history record the exact commit and reported usage for bounded edits. If publishing a bounded fix is interrupted, rerun with `--retry-publication` to open or update a draft for the saved commit without another model call. The configured destination, base and fix branch must still match the saved publication.
+Pi proposes eligible edits against committed source in a disposable worktree. Require this for model-backed edits with `--pi`. Providers must support enforceable output limits and known pricing.
+
+- Saved Pi snapshots infer the source only when one eligible committed file is in scope. Resolve ambiguity with `--source-file <path>` relative to the repository.
+- Repeat `--include-file <path>` for up to two more tracked files.
+- Local checks follow your verification settings. JSON and fix history record the exact commit and reported usage.
+- After interrupted publication, `--retry-publication` opens or updates a draft from the saved commit without another model call. Destination, base and fix branch must match.
 
 Fix one finding in an isolated git work tree and open a pull request for review
 
@@ -4228,11 +4473,15 @@ Fix one finding in an isolated git work tree and open a pull request for review
 0security findings fix 3f2a --test "pnpm test"
 ```
 
-The command prepares the edit in a separate Git worktree. Findings outside the bounded Pi workflow can still use the local `fix-finding` skill. The command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
+Other findings can use the local `fix-finding` skill. The CLI prepares a separate worktree, runs each `--test`, commits to `0/fix-<id>` and opens or updates one PR.
 
-Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command validates and applies edits on the machine running the CLI. With `--computer` or `--engine-url`, the attached engine produces the bounded Pi proposal.
+Failed or omitted checks produce drafts by default. Without tests, the body says “No checks were run.” Pass `--ready` to request review without tests.
 
-Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges. Git repository overrides are cleared so checks use the fix worktree. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
+The CLI validates and applies edits locally. With `--computer` or `--engine-url`, the attached engine supplies the bounded Pi proposal. Nothing pushes to base or merges automatically.
+
+Use `--test` for project tests or the original scanner command (`foxguard .`).
+
+Without `--sandbox`, `--test` runs locally with your full privileges. Git overrides are cleared to select the fix worktree. See [verified fixes](/finding-fixes/#verified-fixes) for container checks.
 
 Exit codes:
 
@@ -4241,11 +4490,13 @@ Exit codes:
 - 2: usage error
 - 3: stopped at the budget or time limit
 
-Exit code 0 with no `--test` does not mean a test command passed. The pull request is then a draft, unless you passed `--ready` or your policy sets the draft rule to `never`. A draft pull request means the change is not verified, and a pull request opened without checks is not verified even when it is ready. Without a pull request (`--no-pr`), the same exit codes apply.
+Exit codes also apply to `--no-pr`. Drafts and untested changes remain unverified even with exit 0, `--ready` or draft policy `never`.
 
 A fix policy (approved libraries, forbidden patterns, rules, notes; JSON or YAML) can steer the thread. It comes only from `--policy <file>` or from your own `~/.0/fix-policy.json|yaml|yml`.
 
-0 searches the repository for policy files only with `--repo-policy`, because whoever controls the repository would then control the prompt. `--repo-policy` prints a warning, and a file that links outside the repository is refused. The policy is lower-priority guidance. The rules to never commit, push or merge override it. Keep [Kubernetes manifest checks](#kubernetes-manifest-checks) outside the repository, even with an explicit `--policy` path.
+Only `--repo-policy` enables repository policy discovery. It warns because repository authors control the prompt and rejects links outside the repository.
+
+Policy cannot override instructions against committing, pushing or merging. Keep [Kubernetes manifest checks](#kubernetes-manifest-checks) outside the repository even with `--policy`.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4325,12 +4576,15 @@ manifestChecks:
 ```
 
 - A policy file can be up to 64 KiB and contain up to 64 rules. Each pair of `fingerprint` and `path` must be unique. Use the exact Git path from the repository root with forward slashes and a `.yaml` or `.yml` extension, even for a subfolder scan. Globs and parent directories are rejected.
-- Exactly one document in each commit must match `apiVersion`, `kind`, `metadata.name` and `metadata.namespace`. Omit `namespace` only when the resource omits it. Every document in the file must be one of the supported kinds (Deployment, StatefulSet, DaemonSet, Pod, Job, CronJob, Service, Ingress, NetworkPolicy, Role, ClusterRole, RoleBinding, ClusterRoleBinding, ServiceAccount, HorizontalPodAutoscaler, PodDisruptionBudget, PersistentVolumeClaim), up to 64 KiB per revision, YAML 1.2, string keys, no duplicate keys, aliases, explicit tags or merge keys. A ConfigMap, Secret, Namespace, custom resource or empty document (such as a trailing `---`) in the same file gives `INVALID`.
+- Match exactly one document per commit by `apiVersion`, `kind`, `metadata.name` and `metadata.namespace`. Omit `namespace` only when absent from the resource.
+- Limit each revision to 64 KiB of YAML 1.2 with unique string keys. Aliases, explicit tags and merge keys are invalid.
+- Supported kinds are Deployment, StatefulSet, DaemonSet, Pod, Job, CronJob, Service, Ingress, NetworkPolicy, Role, ClusterRole, RoleBinding, ClusterRoleBinding, ServiceAccount, HorizontalPodAutoscaler, PodDisruptionBudget and PersistentVolumeClaim.
+- Any other or empty document returns `INVALID`, including ConfigMap, Secret, Namespace, custom resources and trailing `---`.
 - Each rule has one `target` and 1–16 `controls`. Each check needs a unique `id` (1–48 letters, digits, underscores or hyphens, starting with a letter or digit), a unique `field` path and a boolean `expected`.
 - Start `field` **inside the resource's `spec`**. Use 1–8 steps. Strings are literal map keys. After `containers`, `initContainers` or `ephemeralContainers`, use `{name: api}` to select exactly one entry by name. Indices and wildcards are unsupported.
 - An optional boolean `default` supplies the value of an absent final key in either commit. A missing parent, missing container, explicit null or non-boolean still gives `INVALID`. 0 does not infer cluster defaults.
 
-The target must change to its expected value and all controls must match on both commits. `INVALID` means the comparison was incomplete or the base was unsuitable. See [how to read the result](/findings/#check-a-kubernetes-fix). The verdict is advisory and does not change exit codes or draft rules.
+The target must change to its expected value and all controls must match on both commits. `INVALID` means the comparison was incomplete or the base was unsuitable. See [how to read the result](/finding-fixes/#check-a-kubernetes-fix). The verdict is advisory and does not change exit codes or draft rules.
 
 #### Pull request conventions
 
@@ -4372,7 +4626,9 @@ To lay out the pull request body, set `bodyTemplate`. It is Markdown with these 
 
 0 does not read the pull request template of the repository, because that file comes from the repository you fix.
 
-To ask the code owners for review, set `reviewersFromCodeowners` to `true`. 0 reads `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` from the base branch as committed, finds the last rule that matches the finding's file, and requests those owners next to `reviewers`. Only `@user` and `@org/team` owners count. E-mail addresses are skipped, and at most 10 reviewers are requested. If no file or rule applies, 0 says so and opens the pull request without them. A section header, a negated pattern and a pattern with brackets are not supported and are skipped.
+Enable `reviewersFromCodeowners: true` to supplement `reviewers` with the last matching rule in the committed base branch’s `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`.
+
+Request up to 10 `@user` or `@org/team` reviewers. Email addresses, section headers, negated patterns and bracket patterns are skipped. Missing matches produce a notice without blocking the PR.
 
 `draft` is `always`, `on-failure` (the default) or `never`. With `never`, a pull request is ready for review even when a check fails or none ran. `branchPrefix` is followed by a short hash of the finding, so a second run still updates the same pull request. Reviewers are users or `org/team`.
 
@@ -4396,7 +4652,10 @@ The report reads `~/.0/burndown.json`. Both `0security findings burndown` and `0
 
 It writes `fix-outcomes.md` and `fix-outcomes.json` to the folder you pass with `-o`, or prints one to the terminal. Each fix lists the finding id, title, severity, branch, pull request link, whether the checks passed, cost and when it was recorded. The summary counts fixes attempted, proposed, pull requests opened, drafts, checks passed and failed.
 
-Without `--check-merged` nothing leaves your machine, and merged, closed and edited are shown as not measured. With it, 0 asks the code host of the repository each fix was made in, one request each: GitHub through `gh`, Bitbucket through its REST API with `BITBUCKET_TOKEN`. A fix whose host cannot be selected is shown as unknown. The summary then counts merged, closed without merging and still open, and gives an acceptance rate: merged divided by merged plus closed. A pull request counts as edited when it has more than one commit. That is an estimate, because a person may also have rebased it.
+By default, reporting stays local and merged, closed and edited counts remain unmeasured. `--check-merged` makes one host request per fix via GitHub `gh` or Bitbucket REST with `BITBUCKET_TOKEN`. Unidentified hosts appear as unknown.
+
+- The summary counts merged, closed without merging and open PRs. Acceptance rate divides merges by all closed PRs, including merges.
+- Multiple commits suggest edits, though rebases can affect this estimate.
 
 Evidence and proof-of-concept text are never included. Titles are flattened and stripped of mentions, issue references and markup in the Markdown.
 
@@ -4432,7 +4691,9 @@ Write a draft early warning, notification or final report about one finding (Mar
 
 Use this when a manufacturer has to tell the authorities about an actively exploited vulnerability (Article 14 of the Cyber Resilience Act, Regulation (EU) 2024/2847). Confirm the current requirements and deadlines yourself.
 
-The text is built without a model. Each field is copied from the finding record (title, severity, category, location, status, triage state, creation time, and the attacker-impact sentence when someone assessed it), taken from a fact you pass with a flag or in a `--facts` JSON file, or left as `[to be completed by the manufacturer: ...]`. Nothing says the vulnerability is exploited, that users are affected or that a fix exists unless you supplied it.
+The draft uses no model. It copies title, severity, category, location, status, triage, creation time and assessed attacker impact from the finding. Add facts through flags or `--facts` JSON.
+
+Missing fields show `[to be completed by the manufacturer: ...]`. Exploitation, affected users and fixes require explicit facts.
 
 `--evidence-file` lists a file's name, size and SHA-256 and never copies its content. `--stage all` writes the three stages one after another. The finding can be a full id, an id prefix, or `fp:` plus a fingerprint prefix from `0security findings list`.
 
@@ -4586,13 +4847,17 @@ Show what scan, fix and verify runs cost and produced: cost per proposed fix and
 0security findings metrics [options]
 ```
 
-Every `0security scan`, `0security findings fix` and `0security findings verify` run adds one line to `~/.0/metrics.ndjson`. The line holds the command, model, budget, cost, duration, counts, tokens when the thread reports them, and finding ids. It holds no finding text, file paths or credentials. Only you can read the file. It moves to `metrics.ndjson.1` at 1 MB, so about two files of history remain. `0security findings burndown` runs one fix per finding, so each of its fixes adds a line.
+`0security scan`, `0security findings fix` and `0security findings verify` append one record per run to owner-only `~/.0/metrics.ndjson`. `0security findings burndown` records each fix separately.
+
+Records include command, model, budget, cost, duration, counts, reported tokens and finding IDs. They omit finding text, file paths and credentials. Rotation at 1 MB keeps one previous file, `metrics.ndjson.1`.
 
 The summary lists runs, cost, average time and counts per command. A proposed fix is a committed change. The share verified is the proposed fixes whose checks all passed. Cost per proposed fix is the cost of all fix runs divided by the fixes they proposed. The run does not see the CI result of the pull request it opens, so CI is recorded as unknown.
 
 `--since` takes hours, days or weeks (`36h`, `7d`, `2w`) or a date. `--format json` prints the summary as JSON.
 
-`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. `--by repository` shows one row per repository. Local scan and verify runs use the checkout’s supported Git origin. Fix runs use the pull request URL. Both yield the same repository hash, shown as its first 12 characters. Runs without a recognized repository, including verification across multiple folders, appear under `unassigned`. Add `--format csv` to export the rows.
+Group with `--by week` (Monday UTC), `--by model` or `--by repository`. Weekly and model rows calculate cost per fix and verified share from fix runs alone. Export with `--format csv`.
+
+Local scans and verification identify repositories by supported Git origin. Fixes use the PR URL. Both display the first 12 characters of the same hash. Unrecognized repositories and multi-folder verification appear under `unassigned`.
 
 Verify runs also record how many findings they judged true-positive. Cost per confirmed finding is the cost of those verify runs divided by that count, and is `n/a` when none was confirmed or a run has no cost receipt. Verify runs from before the count was recorded are left out.
 
@@ -4635,7 +4900,9 @@ The `--owners` file is a JSON object that maps a repository name to an owner or 
 { "api": "payments", "web": "growth" }
 ```
 
-An export has the schema `0.findings-rollup.v1`: `schema`, `exportedAt` and `findings`. Each finding has `repository`, `fingerprint`, `title`, `severity`, `category`, `status`, `triage` (new, accepted or suppressed), `owner` (a string or null), `firstSeen` and `lastSeen` (ISO times). It can also have `team` and `tier`; files without them still read. To bring in another scanner's results first, use [findings import](#findings-import).
+An export has the schema `0.findings-rollup.v1`: `schema`, `exportedAt` and `findings`. Each finding has `repository`, `fingerprint`, `title`, `severity`, `category`, `status`, `triage` (new, accepted or suppressed), `owner` (a string or null), `firstSeen` and `lastSeen` (ISO times).
+
+It can also have `team` and `tier`; files without them still read. To bring in another scanner's results first, use [findings import](#findings-import).
 
 To see what changed, keep the export of each run and compare a later rollup with an earlier export:
 
@@ -4643,7 +4910,11 @@ To see what changed, keep the export of each run and compare a later rollup with
 0security findings rollup api.json web.json --since last-month.json
 ```
 
-The trend shows opened, fixed and net findings per severity and per repository. A finding is opened if it is open now and was not open then. It is fixed if it was open then and is not open now. That includes findings now marked false positive, accepted or suppressed, and findings gone from the file. Net is opened minus fixed. A repository that is in only one of the two files is listed, not counted as fixed. `--since` takes a rollup export, not a database.
+Pass a rollup export to `--since`. Trends group counts by severity and repository.
+
+- Opened findings became open since the baseline.
+- Fixed findings stopped being open, including removals, false positives, accepted risks and suppressions.
+- Net equals opened minus fixed. Repositories present in only one export appear separately without counting as fixes.
 
 To group by team and tier, pass a labels file. It is JSON or YAML and maps a repository name or glob to a team, a tier or both:
 
@@ -4653,7 +4924,9 @@ api: { team: payments, tier: 1 }
 "path:src/vault/**": { team: security }
 ```
 
-For each of team and tier, the most specific match wins: a `path:` rule, then an exact repository name, then the repository glob with the most literal characters. A `path:` rule applies only to findings read from a SARIF file, because only those have a file path. A label from the file replaces a label stored in an export. A finding with no match counts as unlabelled. 0 reads only the file you name, never labels from a scanned repository. Exports keep team and tier but not file paths.
+Team and tier resolve independently. SARIF-only `path:` rules take priority, followed by exact repository names and then globs with the most literal characters.
+
+Only the named file supplies overrides. Matching labels replace exported values. Unmatched findings count as unlabelled. Exports retain team and tier but omit file paths.
 
 A SARIF file is read with the same limits as [findings import](#findings-import), including the credential scrubbing, and nothing goes into the findings database. The repository is the `--repository` name, else the repository in the SARIF file, else the file name. SARIF has no first-seen time, so the file's modified time sets the age. Results with an active suppression are skipped.
 
@@ -4665,14 +4938,20 @@ For dated source snapshots, use `--history` in addition to the comparison and la
 0security findings rollup history-next.json --format csv -o dashboard-counts.csv
 ```
 
-The archive schema is `0.findings-rollup.history.v1`: `snapshots` contains v1 exports with each input's basename as `source`. Captured timestamps, states and repository identity are retained; absolute input paths and evidence are not. An optional `repositories` array in a v1 export records repositories with zero findings, so a newer clean snapshot can replace older findings. Supply `--repository` when exporting an empty database to preserve its identity.
+`0.findings-rollup.history.v1` stores v1 exports in `snapshots`. Each `source` is an input basename. Archives retain timestamps, states and repository identity but omit absolute paths and evidence.
 
-The JSON report keeps the `--since` comparison in `trend` and adds a chronological `snapshotTrend` array, snapshot provenance and current per-repository `observations`. Each repository's latest `exportedAt` supplies its current rows; different repositories can have different observation dates. Each `snapshotTrend` point lists only the repositories actually observed at that timestamp. A change in observed coverage does not establish that findings were fixed. `--export` writes a current consolidated snapshot; `--history` retains the original observation times.
+The optional `repositories` array identifies clean snapshots so they replace older findings. Use `--repository` when exporting an empty database.
 
-CSV is a stable long-form table: `schema,snapshot_at,scope,dimension,label,count,repositories,sources`. `scope=current` means the view assembled from the latest snapshot per repository; `scope=snapshot` means an actual captured timestamp. The final two columns contain JSON arrays. These JSON and CSV files stay local. To load findings into DefectDojo, see [findings export](#findings-export).
+JSON includes the `--since` comparison in `trend`, chronological `snapshotTrend`, provenance and current `observations` per repository. Each repository uses its latest `exportedAt`.
+
+Each point covers only repositories observed at that time. Coverage changes cannot establish fixes. `--export` consolidates current results. `--history` preserves original timestamps.
+
+CSV is a stable long-form table: `schema,snapshot_at,scope,dimension,label,count,repositories,sources`. `scope=current` means the view assembled from the latest snapshot per repository; `scope=snapshot` means an actual captured timestamp.
+
+The final two columns contain JSON arrays. These JSON and CSV files stay local. To load findings into DefectDojo, see [findings export](#findings-export).
 
 
-With a business context (`--context` or the `findingsContext` setting) the rollup adds a list of the open findings to look at first. It matches rules for a repository against the repository name of each row, so pass `--repository acme/api` to name a database's repository in full. The counts by severity stay real. Rollup export files carry no file paths, so only findings read from a database or a SARIF file match rules that have a `match`.
+`--context` or `findingsContext` prioritizes open findings without changing severity counts. Match each row by repository name (`--repository acme/api`). Only database and SARIF inputs support path-based `match` rules because exports omit paths.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4719,7 +4998,7 @@ List which rules of a context file match which current findings, and which match
 
 Run it after you write or change a business context file. It reads the file you name and the findings in your databases, and changes nothing. For each rule it shows how many current findings match and gives up to three examples. Findings that are fixed, marked false positive, accepted or suppressed are left out.
 
-It exits 0 when every rule that applies matches a finding, 1 when a rule matches nothing, and 2 when the file is not valid. A rule under a repository that is not the current one is listed as not applied, and is not counted as matching nothing. The file format is in [Rank findings by what matters to you](/findings/#rank-findings-by-what-matters-to-you).
+It exits 0 when every rule that applies matches a finding, 1 when a rule matches nothing, and 2 when the file is not valid. A rule under a repository that is not the current one is listed as not applied, and is not counted as matching nothing. The file format is in [Rank findings by what matters to you](/finding-triage/#rank-findings-by-what-matters-to-you).
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4743,7 +5022,15 @@ Experimental: run a finding's proposed steps against a local copy of the app in 
 
 Reproduce replays a finding's proposed request against your app and checks whether a canary file came back. It runs the committed tree of `--folder` (default: the current directory) in a container started from `--image`, which must be pinned by digest and contain node. Uncommitted changes are not included.
 
-The container has no network except its own loopback. Its root file system is read-only. It is capped at 128 processes, 512 MB of memory and one CPU, and a run stops after two minutes. The app runs in `/sandbox/app`. That folder and its parent `/sandbox` are one 256 MB in-memory file system, and `/tmp` is a separate 64 MB one. Programs cannot be run directly from either one, so use a start command like `node server.js`. An app that needs to run a binary from its folder does not start, and the run reports that. Native add-ons are not tested. Every container runtime enforces these size caps. The harness starts the app and waits until it answers. Then it plants a fresh canary file with a random name and content in the app folder and in `/sandbox`, and replays the finding's request with the file name swapped for the canary. The canary does not exist before that, and its token is not in the command or the app's environment. The harness never contacts a live URL. A second request without the traversal checks that the app does not serve the canary anyway.
+The container has no network except its own loopback. Its root file system is read-only. It is capped at 128 processes, 512 MB of memory and one CPU, and a run stops after two minutes.
+
+The app runs in `/sandbox/app`. That folder and its parent `/sandbox` are one 256 MB in-memory file system, and `/tmp` is a separate 64 MB one. Programs cannot be run directly from either one, so use a start command like `node server.js`.
+
+An app that needs to run a binary from its folder does not start, and the run reports that. Native add-ons are not tested. Every container runtime enforces these size caps.
+
+The harness starts the app and waits until it answers. Then it plants a fresh canary file with a random name and content in the app folder and in `/sandbox`, and replays the finding's request with the file name swapped for the canary.
+
+The canary does not exist before that, and its token is not in the command or the app's environment. The harness never contacts a live URL. A second request without the traversal checks that the app does not serve the canary anyway.
 
 The start command is `node server.js` unless you pass `--start`. It comes from you. The repository is untrusted, so its scripts and configuration are never read as instructions. Only path traversal on an HTTP GET route is supported. Other findings, encoded payloads and POST requests give an inconclusive result.
 
@@ -4783,11 +5070,29 @@ Experimental: hunt for the same bug at other sites from a finding's root cause, 
 0security findings variants [options] <finding>
 ```
 
-A fix closes one site; the same mistake is often at others. A finding can carry a root cause: the bug class, the unsafe pattern (the shape of the sink and where its input comes from), the guard that is missing, and the design origin (where the control should live so every site is covered). `0security findings verify` records one when it returns a true-positive verdict, and a hunt records one when the finding has none.
+A fix closes one site; the same mistake is often at others. A finding can carry a root cause: the bug class, the unsafe pattern (the shape of the sink and where its input comes from), the guard that is missing, and the design origin (where the control should live so every site is covered).
 
-The command starts a thread that follows the `variant-hunting` skill, seeded from that record. It searches the folder for the same sink shape, checks every hit and answers with the sites that still have the bug. Each site becomes a finding with a `variantOf` link to this one, so [findings show](#findings-show) lists the variants and [findings list](#findings-list) marks them. A site already recorded, or on the finding's own lines, is not recorded again. A finding that is itself a variant cannot start a hunt. A variant is a report nobody has confirmed: it is stored with severity at most medium and a confidence of 0.4 until you run `0security findings verify` on it. `--apply` never suppresses a variant; you decide that. The thread is told not to edit files. That instruction is the only limit; it has the same tools as any other thread.
+`0security findings verify` records one when it returns a true-positive verdict, and a hunt records one when the finding has none.
 
-`--rescan` hunts for no new variants. It checks the variants already recorded again. A variant the thread finds fixed is marked `fixed-pending-merge`, not `fixed`: it is fixed in the fix work tree, and that branch may never merge. It becomes `fixed` only when the fix pull request is seen merged, which `--rescan` and `0security findings export-fixes --check-merged` ask the code host. A variant is left open when the bug is still there or the thread cannot tell. A `fixed` variant is not checked again. Console-based `0security findings fix` does this on the fixed worktree after it commits, then hunts, so the result shows next to the pull request. Bounded Pi fixes finish after verifying and recording the change. `0security findings verify` hunts after each true-positive verdict. Both take `--no-variants` to skip it and `--variant-budget` to cap each thread. Fix, verification and their follow-ups share the command’s `--budget`; each new thread is limited to the remaining allowance. Missing cost receipts stop further paid work and leave the total unknown. These are receipt-based estimates: in-flight requests can overshoot, so use a provider limit for a hard billing cap. Cross-repository search is not part of this.
+The command starts a thread that follows the `variant-hunting` skill, seeded from that record. It searches the folder for the same sink shape, checks every hit and answers with the sites that still have the bug.
+
+Each site becomes a finding with a `variantOf` link to this one, so [findings show](#findings-show) lists the variants and [findings list](#findings-list) marks them.
+
+A site already recorded, or on the finding's own lines, is not recorded again. A finding that is itself a variant cannot start a hunt. A variant is a report nobody has confirmed: it is stored with severity at most medium and a confidence of 0.4 until you run `0security findings verify` on it.
+
+`--apply` never suppresses a variant; you decide that. The thread is told not to edit files. That instruction is the only limit; it has the same tools as any other thread.
+
+`--rescan` hunts for no new variants. It checks the variants already recorded again. A variant the thread finds fixed is marked `fixed-pending-merge`, not `fixed`: it is fixed in the fix work tree, and that branch may never merge.
+
+It becomes `fixed` only when the fix pull request is seen merged, which `--rescan` and `0security findings export-fixes --check-merged` ask the code host. A variant is left open when the bug is still there or the thread cannot tell.
+
+A `fixed` variant is not checked again. Console-based `0security findings fix` does this on the fixed worktree after it commits, then hunts, so the result shows next to the pull request.
+
+Bounded Pi fixes finish after verifying and recording the change. `0security findings verify` hunts after each true-positive verdict. Both take `--no-variants` to skip it and `--variant-budget` to cap each thread.
+
+Fix, verification and their follow-ups share the command’s `--budget`; each new thread is limited to the remaining allowance. Missing cost receipts stop further paid work and leave the total unknown.
+
+These are receipt-based estimates: in-flight requests can overshoot, so use a provider limit for a hard billing cap. Cross-repository search is not part of this.
 
 Pass the folder that was scanned with `--folder` (default: the current directory). This command reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
@@ -4825,25 +5130,45 @@ Experimental: re-check findings against source and record a verdict next to them
 0security findings verify [options] [finding...]
 ```
 
-Verify reviews the finding's claim against the cited source. For eligible code-only checks, Pi reads the unchanged cited files at the committed revision and records that revision with the verdict. Other working-tree edits can stay in place for advisory checks. This path sends a bounded source snapshot and runs without tools. Explicit `--provider` or `--reasoning` requires the bounded Pi route. The console remains available for default checks that need wider source context.
+Pi checks eligible unchanged files at their committed revision, records that revision and sends a bounded snapshot without tools. Advisory checks allow unrelated working-tree edits.
+
+Explicit `--provider` or `--reasoning` requires bounded Pi. Default checks can use the console for broader source context.
 
 Verdicts include true-positive, false-positive, fixed, uncertain and, within a batch, duplicate. The verdict records reasoning with source citations, advisory severity, confidence and whether the claim matches the code. A false-positive verdict requires a control or reason cited at `path:line`.
 
-Pass the folder that was scanned with `--folder` (default: the current directory). A finding whose file is not in that folder is skipped with a reason. Name findings by id or id prefix, or select them with `--severity`, `--category` and `--tool`. Findings that are suppressed, fixed or marked false positive are skipped, and so are findings that already have a verdict unless you pass `--force`. `--limit` caps a run; the next run continues with the rest.
+Select the scanned `--folder` (default current directory). Choose IDs, prefixes or `--severity`, `--category` and `--tool`. Set `--limit` to continue in batches.
 
-The verdict is stored next to the finding by its id. [findings list](#findings-list) and [findings show](#findings-show) print it, for example `verified: likely false positive`. Severity and status do not change, and the advisory severity is kept apart from the finding's own. A thread that returns no verdict for a finding is recorded as uncertain with the reason `no verdict returned`. A thread that fails to run stores nothing, so the next run tries it again.
+Files outside the folder skip with a reason. Suppressed, fixed and false-positive findings also skip. Use `--force` to revisit existing verdicts.
 
-`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too. Automatic suppression also requires a complete bounded source snapshot. The write checks that the finding and the clean committed source still match. When the cited files qualify for Pi but a full snapshot is unavailable, `--apply` records an advisory verdict from those files. Use `0security findings reopen` to undo a suppression. Without `--apply` no status changes.
+[findings list](#findings-list) and [findings show](#findings-show) display verdicts by finding ID, such as `verified: likely false positive`. Advisory severity stays separate from severity and status.
 
-`--budget` is the total for the run and `--per-finding` caps one finding. `--concurrency` (1 to 3) runs threads side by side. The run stops when `--max-consecutive-failures` threads in a row return no verdict, or when the budget is spent. Ctrl+C stops queued checks and prints a partial report. An interrupted request without a usage receipt leaves the run cost unknown. `--dry-run` lists what would be checked. `--format json` prints the report with counts per verdict, the reasoning, the cost and what `--apply` did.
+Missing verdicts become uncertain (`no verdict returned`). Failed threads store nothing and retry on the next run.
+
+`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too.
+
+Automatic suppression also requires a complete bounded source snapshot. The write checks that the finding and the clean committed source still match. When the cited files qualify for Pi but a full snapshot is unavailable, `--apply` records an advisory verdict from those files.
+
+Use `0security findings reopen` to undo a suppression. Without `--apply` no status changes.
+
+- Preview with `--dry-run`. Set `--budget` for the run, `--per-finding` for individual checks and `--concurrency` for 1–3 threads.
+- Checks stop at budget exhaustion or `--max-consecutive-failures` threads without verdicts. Ctrl+C cancels queued checks and prints partial results. Missing receipts leave costs unknown.
+- `--format json` reports verdict counts, reasoning, cost and `--apply` actions.
 
 A true-positive verdict also stores the finding's root cause and starts a hunt for variants, the same bug at other sites ([findings variants](#findings-variants)). `--no-variants` turns that off and `--variant-budget` caps each hunt.
 
-`--triage-model` (else `ZERO_TRIAGE_MODEL`, else the `triageModel` setting) runs a small model first and escalates unclear verdicts to `--model`; if the budget left cannot cover the escalation, the finding keeps the small model's unclear answer (recorded as uncertain, or at the confidence it gave), is never escalated or counted as a confident verdict, and `--apply` does not act on it. A model id goes to its own provider when you have already configured credentials for it (otherwise to the provider the main model uses), so a triage model from another provider sends the finding text and the code the thread reads there; verify prints one line naming that provider and model when it differs from the main model's provider.
+Select a smaller first model with `--triage-model`, `ZERO_TRIAGE_MODEL` or `triageModel`, in that order. Unclear verdicts escalate to `--model` when funds permit.
+
+Without enough budget, the initial answer retains its confidence or becomes uncertain. It never counts as confident or triggers `--apply`.
+
+Configured model credentials select that model’s provider. Otherwise the main provider handles it. If providers differ, verification names the triage model and provider receiving finding text and inspected code.
 
 Verify reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
-With `--live <url> --targets <file>` no model runs. Each finding that has a replay recipe (`--recipe <file>` attaches one) gets a baseline, an attack and a control request through the scoped fetch, limited by the listed target's `requestBudget` and `rateLimit`, and a live verdict (`confirmed`, `not-reproduced` or `blocked`) stored apart from the code-based verdict. The URL must match an origin in the targets file exactly; a public host needs `--acknowledge-host` with the typed host for this run; a `production` target needs `--allow-production` with the typed host. Exit code 1 when any finding is blocked. See [Replay a finding against a running preview](/findings/#replay-a-finding-against-a-running-preview).
+With `--live <url> --targets <file>` no model runs. Each finding that has a replay recipe (`--recipe <file>` attaches one) gets a baseline, an attack and a control request through the scoped fetch, limited by the listed target's `requestBudget` and `rateLimit`, and a live verdict (`confirmed`, `not-reproduced` or `blocked`) stored apart from the code-based verdict.
+
+The URL must match an origin in the targets file exactly; a public host needs `--acknowledge-host` with the typed host for this run; a `production` target needs `--allow-production` with the typed host.
+
+Exit code 1 when any finding is blocked. See [Replay a finding against a running preview](/finding-evidence/#replay-a-finding-against-a-running-preview).
 
 Exit codes:
 
@@ -4914,13 +5239,27 @@ Run the scan in a pull request check, then upload the result:
 0security findings upload scan.sarif
 ```
 
-The repository, commit and ref come from the clone (`GITHUB_SHA` and `GITHUB_REF` in Actions). The file is compressed, uploaded with `gh` and checked until GitHub has processed it; a refused file is reported with GitHub's reason. GitHub matches alerts by fingerprint, so an upload for a later commit updates them. The SARIF of a scan that failed (run `status` `failed` or `interrupted`, or an invocation with `executionSuccessful: false`) is refused with exit 1, because GitHub would mark the open alerts it left out as fixed. `gh` needs permission to write security events (`security-events: write` in Actions).
+The repository, commit and ref come from the clone (`GITHUB_SHA` and `GITHUB_REF` in Actions). The file is compressed, uploaded with `gh` and checked until GitHub has processed it; a refused file is reported with GitHub's reason.
+
+GitHub matches alerts by fingerprint, so an upload for a later commit updates them. The SARIF of a scan that failed (run `status` `failed` or `interrupted`, or an invocation with `executionSuccessful: false`) is refused with exit 1, because GitHub would mark the open alerts it left out as fixed.
+
+`gh` needs permission to write security events (`security-events: write` in Actions).
 
 With `--to jira-cloud` or `--to jira-dc` one Jira issue is created for each open finding (options `--jira-project`, `--jira-issue-type`, `--jira-label`, `--url`, `--dry-run`; credentials in `JIRA_TOKEN`, plus `JIRA_EMAIL` for Cloud). Reruns create only new issues. See [Create Jira issues from findings](/ci/#create-jira-issues-from-findings).
 
-With `--to bitbucket-cloud` or `--to bitbucket-dc` the findings go to Bitbucket Code Insights instead. Upload the file from `0security scan --format json`, which carries the agent's verdict, rationale and fix guidance. With `BITBUCKET_TOKEN` set the report and its annotations are sent; without it the payload is printed. The report passes only when the scan completed and counts no finding. A scan whose `status` is `failed` or `interrupted` gets result `FAILED` (`FAIL` on Data Center) with details starting `Scan failed: <reason>`, and one that stopped before it reviewed everything (`partial`, `budget_exhausted`, `timed_out`, `ceiling_stop`) gets `FAILED` with `Scan incomplete (<status>)`, whatever it found. A scan skipped by its tier passes and says nothing was scanned. See [Bitbucket, Jenkins and Azure Pipelines](/ci/#bitbucket-jenkins-and-azure-pipelines).
+With `--to bitbucket-cloud` or `--to bitbucket-dc` the findings go to Bitbucket Code Insights instead. Upload the file from `0security scan --format json`, which carries the agent's verdict, rationale and fix guidance.
 
-With `--to` set to an https URL, the findings go to your own shared findings server. Set `ZERO_FINDINGS_API_KEY` to a write key from `0security findings keys create <name> --scope write`. Name the repository with `--repo owner/name` (the clone's origin is used when you omit it) and a CI job or machine with `--source`. This needs an enterprise license on the server. See [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories).
+With `BITBUCKET_TOKEN` set the report and its annotations are sent; without it the payload is printed. The report passes only when the scan completed and counts no finding.
+
+A scan whose `status` is `failed` or `interrupted` gets result `FAILED` (`FAIL` on Data Center) with details starting `Scan failed: <reason>`, and one that stopped before it reviewed everything (`partial`, `budget_exhausted`, `timed_out`, `ceiling_stop`) gets `FAILED` with `Scan incomplete (<status>)`, whatever it found.
+
+A scan skipped by its tier passes and says nothing was scanned. See [Bitbucket, Jenkins and Azure Pipelines](/ci/#bitbucket-jenkins-and-azure-pipelines).
+
+With `--to` set to an https URL, the findings go to your own shared findings server. Set `ZERO_FINDINGS_API_KEY` to a write key from `0security findings keys create <name> --scope write`.
+
+Name the repository with `--repo owner/name` (the clone's origin is used when you omit it) and a CI job or machine with `--source`. This needs an enterprise license on the server.
+
+See [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories).
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -4966,11 +5305,15 @@ export ZERO_FINDINGS_API_KEY="<a write key from: 0security findings keys create 
 
 The key is sent only in the `Authorization` header. It is never printed, logged, put in a URL or written to the spool. If either variable is missing the command says so and sends nothing.
 
-The repository, source, ref and commit labels come from the flags, then from GitHub, GitLab, Bitbucket, Azure and Jenkins variables, then from git. Findings are collapsed by a stable key (the scan's location fingerprint, or the tool's own `partialFingerprints` in SARIF), so a flaw the model worded differently on another run is still the same finding, and the same file pushed twice stores once. Findings are cut into requests under the server's limits of 20 MB and 5,000 findings, and a request the server calls too large is halved and retried. Findings the declared scope marks out of scope are left out unless `--include-out-of-scope` is set.
+The repository, source, ref and commit labels come from the flags, then from GitHub, GitLab, Bitbucket, Azure and Jenkins variables, then from git. Findings are collapsed by a stable key (the scan's location fingerprint, or the tool's own `partialFingerprints` in SARIF), so a flaw the model worded differently on another run is still the same finding, and the same file pushed twice stores once.
+
+Findings are cut into requests under the server's limits of 20 MB and 5,000 findings, and a request the server calls too large is halved and retried. Findings the declared scope marks out of scope are left out unless `--include-out-of-scope` is set.
 
 Every push carries one coverage record: the repository, when the scan finished, the tool and scanner versions, the scan scope and the scan status. A clean scan is pushed too, so the server can tell a repository that was tested and found clean from one that was never tested.
 
-Network errors, timeouts, 429 and 5xx replies are retried with exponential backoff. If the server stays unavailable, the rest of the run is written to a spool folder (`~/.0/findings-spool`, or `ZERO_FINDINGS_SPOOL_DIR`; set it to a persistent folder on throwaway runners) and the next push sends it first. A wrong key keeps the batch in the spool and is not retried. A reply that is not an ingest reply keeps the batch too, since sending it again is safe. A body the server refuses as invalid is set aside in `rejected/` inside the spool.
+Network errors, timeouts, 429 and 5xx replies are retried with exponential backoff. If the server stays unavailable, the rest of the run is written to a spool folder (`~/.0/findings-spool`, or `ZERO_FINDINGS_SPOOL_DIR`; set it to a persistent folder on throwaway runners) and the next push sends it first.
+
+A wrong key keeps the batch in the spool and is not retried. A reply that is not an ingest reply keeps the batch too, since sending it again is safe. A body the server refuses as invalid is set aside in `rejected/` inside the spool.
 
 By default the command exits 0 even when nothing was delivered, so an outage never fails a build. With `--strict` it exits 1 when anything was not delivered and 2 when the configuration is wrong. A bad `--retries` value exits 2. See [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories) and [CI](/ci/).
 
@@ -5008,7 +5351,9 @@ Mirror findings into GitHub Issues, one issue per finding, kept in sync without 
 
 Run `--dry-run` first. It prints what would be created, updated, closed or reopened and changes nothing.
 
-Each finding family gets one issue. A later run finds it through a hidden `<!-- 0-finding:<key> -->` marker in the body (the key is the finding's fingerprint), so running it again never duplicates. Open findings at or above `--min-severity` (default `medium`) get an issue. An issue is updated when the finding's title, severity or location changes, closed with a comment when the finding is suppressed, accepted, fixed or marked a false positive, and reopened if it comes back.
+Each finding family gets one issue. A later run finds it through a hidden `<!-- 0-finding:<key> -->` marker in the body (the key is the finding's fingerprint), so running it again never duplicates.
+
+Open findings at or above `--min-severity` (default `medium`) get an issue. An issue is updated when the finding's title, severity or location changes, closed with a comment when the finding is suppressed, accepted, fixed or marked a false positive, and reopened if it comes back.
 
 0 creates the `security` and `severity:<level>` labels when they are missing, and warns and carries on if it cannot. It manages only issues that carry the `security` label (applying it needs triage rights). If you remove the label from an issue, that issue is detached and a new one is created for the finding.
 
@@ -5043,11 +5388,23 @@ Post one pull request review with an inline comment per new finding on a changed
 0security findings review-comments scan.json --gitlab --max 10
 ```
 
-Without `--pr` the planned review is printed as JSON and nothing is sent. With `--pr` the changed lines come from the pull request's files on GitHub (or from `git diff <ref>` with `--diff-base`). Only findings on an added line get a comment, most severe first, at most `--max`; suppressed, out-of-scope and already-known findings never do. Each comment holds the severity, title, rule, a short description and the fix.
+Without `--pr` the planned review is printed as JSON and nothing is sent. With `--pr` the changed lines come from the pull request's files on GitHub (or from `git diff <ref>` with `--diff-base`).
 
-Model text has no `@mentions`, no `#123` references, no links or images and no HTML, and is cut to length; replacement code sits in a fence nothing inside can close. The review carries a hidden marker with its `--key` and a digest: the same comments again post nothing, and a new review strips the comments from the bot's earlier ones with the same key. Fork pull requests and `pull_request_target` are refused. `gh` needs `pull-requests: write`.
+Only findings on an added line get a comment, most severe first, at most `--max`; suppressed, out-of-scope and already-known findings never do. Each comment holds the severity, title, rule, a short description and the fix.
 
-`--gitlab` posts one merge request thread per finding instead, from GitLab CI: the merge request comes from `CI_API_V4_URL`, `CI_PROJECT_ID` and `CI_MERGE_REQUEST_IID`, the token from `ZERO_GITLAB_TOKEN` (project access token, `api` scope; `CI_JOB_TOKEN` cannot create threads). Without the token it prints a hint and exits 0; merge requests from forks are refused. Quick actions and `!`, `~`, `%`, `$`, `&` references in model text are defused as well. A rerun blanks and resolves the bot's earlier threads; lines GitLab will not place are listed in one summary thread. The file can also be the JSON report (`--format json`). See [GitLab CI/CD](/ci/#gitlab-cicd).
+Model text has no `@mentions`, no `#123` references, no links or images and no HTML, and is cut to length; replacement code sits in a fence nothing inside can close.
+
+The review carries a hidden marker with its `--key` and a digest: the same comments again post nothing, and a new review strips the comments from the bot's earlier ones with the same key.
+
+Fork pull requests and `pull_request_target` are refused. `gh` needs `pull-requests: write`.
+
+`--gitlab` posts one merge request thread per finding instead, from GitLab CI: the merge request comes from `CI_API_V4_URL`, `CI_PROJECT_ID` and `CI_MERGE_REQUEST_IID`, the token from `ZERO_GITLAB_TOKEN` (project access token, `api` scope; `CI_JOB_TOKEN` cannot create threads).
+
+Without the token it prints a hint and exits 0; merge requests from forks are refused. Quick actions and `!`, `~`, `%`, `$`, `&` references in model text are defused as well.
+
+A rerun blanks and resolves the bot's earlier threads; lines GitLab will not place are listed in one summary thread. The file can also be the JSON report (`--format json`).
+
+See [GitLab CI/CD](/ci/#gitlab-cicd).
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -5079,7 +5436,9 @@ Export selected findings, or a whole scan, as `json`, `md`, `sarif`, `html` or `
 0security findings export --scan 20260101-abc --format pdf -o report.pdf
 ```
 
-`--format defectdojo` writes a file for DefectDojo's Generic Findings Import scan type. Each finding has a title, severity, description, repository-relative file path and line, a stable `unique_id_from_tool`, and its active, verified, false-positive and risk-accepted state. Evidence and proof steps are left out. A path that is absolute or leaves the repository is dropped. Upload the file in DefectDojo, or use its API:
+`--format defectdojo` writes a file for DefectDojo's Generic Findings Import scan type. Each finding has a title, severity, description, repository-relative file path and line, a stable `unique_id_from_tool`, and its active, verified, false-positive and risk-accepted state.
+
+Evidence and proof steps are left out. A path that is absolute or leaves the repository is dropped. Upload the file in DefectDojo, or use its API:
 
 ```bash
 0security findings export --format defectdojo -o findings.defectdojo.json
@@ -5208,7 +5567,17 @@ Back up a malformed local SQLite database and recreate a clean one
 0security config db repair [options]
 ```
 
-Every process that opens the database for writing registers a small `<db>.owner.<pid>` file next to it and removes it on close. Repair and reset take an exclusive `<db>.repair.lock`, then refuse, before moving or deleting anything, if any live process (named in the message) has the database open, including an idle one. A session file left by a crashed process, or whose pid was reused by another process (start time differs), is detected as stale and cleaned. Repair moves the database together with its `-wal`, `-shm` and `-journal` files into one `<db>.corrupt-<timestamp>` backup set; if any file cannot be moved, the files already moved are put back and nothing is deleted. A `<db>.lock` directory modified within the last five minutes also stops repair, because a process that does not register itself (for example an older 0 version) may be writing. `config db reset` uses the same checks but deletes without a backup. Registration is best effort: opening a database never depends on it. If the session file cannot be written (a read-only directory, no free space), the database still opens and one warning naming the path and error code goes to the diagnostics channel. On filesystems without hard links the file is created directly, and a half-written file counts as a live owner while its pid exists. For a process that could not register, repair and reset can rely only on the five-minute `<db>.lock` rule, which does not see an idle process, so stop such processes before repairing. On Windows, where a process start time is not read, a live pid is always treated as an owner.
+Every process that opens the database for writing registers a small `<db>.owner.<pid>` file next to it and removes it on close. Repair and reset take an exclusive `<db>.repair.lock`, then refuse, before moving or deleting anything, if any live process (named in the message) has the database open, including an idle one.
+
+A session file left by a crashed process, or whose pid was reused by another process (start time differs), is detected as stale and cleaned. Repair moves the database together with its `-wal`, `-shm` and `-journal` files into one `<db>.corrupt-<timestamp>` backup set; if any file cannot be moved, the files already moved are put back and nothing is deleted.
+
+A `<db>.lock` directory modified within the last five minutes also stops repair, because a process that does not register itself (for example an older 0 version) may be writing.
+
+`config db reset` uses the same checks but deletes without a backup. Registration is best effort: opening a database never depends on it. If the session file cannot be written (a read-only directory, no free space), the database still opens and one warning naming the path and error code goes to the diagnostics channel.
+
+On filesystems without hard links the file is created directly, and a half-written file counts as a live owner while its pid exists. For a process that could not register, repair and reset can rely only on the five-minute `<db>.lock` rule, which does not see an idle process, so stop such processes before repairing.
+
+On Windows, where a process start time is not read, a live pid is always treated as an owner.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -5302,7 +5671,7 @@ Aliases: `deploy`.
 
 #### computers repair
 
-Reconnect a deployed computer from its saved deployment details. The command starts the retained engine if needed and recreates its SSH tunnel. It keeps remote files and refuses to replace an unrelated process or an occupied engine port. If the deployment files are missing, add the computer again.
+Reconnect from saved deployment details. Repair starts the retained engine if needed and restores its SSH tunnel. It preserves remote files and refuses to replace unrelated processes or use occupied ports. Add the computer again if deployment files are missing.
 
 ```text
 0security computers repair <id>
@@ -5319,7 +5688,7 @@ Aliases: `reconnect`.
 
 #### computers stop
 
-Stop a computer that 0 deployed and close its local tunnel. Before it signals the process, the command checks the saved deployment details, the remote working directory, and the process ID and command. The remote workspace and the saved registration stay, so you can add the computer again later.
+Stop a computer deployed by 0 and close its tunnel. The command verifies deployment details, remote working directory, process ID and command before signaling. The workspace and registration remain available.
 
 ```text
 0security computers stop <id>
@@ -5368,7 +5737,9 @@ Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-
 
 #### computers sandbox setup
 
-Choose the hosted sandbox provider (E2B, Vercel Sandbox or boxd) for this machine. This is an operator setting stored in a private file in your home folder. A repository cannot set it. Nothing is sent until a run passes `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+Choose E2B, Vercel Sandbox or boxd for this machine. Only operators can set this private home-directory preference. Repositories cannot override it.
+
+Uploads require `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
 
 ```text
 0security computers sandbox setup [options]
@@ -5395,7 +5766,7 @@ List the workspace files a hosted sandbox run would upload and the files it woul
 
 #### computers sandbox run
 
-Upload the scoped workspace to the configured hosted sandbox, run one command there, print its output and destroy the sandbox. Code and workspace files leave this machine for the provider you name. The model and its credentials do not.
+Upload the scoped workspace, run one command, print its output and destroy the sandbox. The provider receives code and workspace files. The model and its credentials stay local.
 
 ```text
 0security computers sandbox run [options] <command...>
@@ -6013,7 +6384,7 @@ Delete a saved automation and its schedules.
 
 ### threads
 
-Manage live conversations from the CLI. The CLI calls them threads. Attach with `--engine`, or with `--engine-url` and `--engine-token-env`, or use the discovered local engine. These commands keep the engine's current admission grants.
+Manage live conversations with the detected local engine. To connect explicitly, use `--engine` or pair `--engine-url` with `--engine-token-env`. Existing admission grants still apply.
 
 ```text
 0security threads
@@ -6620,7 +6991,7 @@ Preview profile changes from a folder of YAML files. Add `--apply` to save them.
 0security sentinels sync ./sentinels --apply
 ```
 
-Each `*.yaml` file defines one profile with a name, `mission`, instructions, skills, model, folder, and automations with their triggers (see [Profiles in YAML](/sentinels/#sentinels-as-files)). Without `--apply` nothing is written.
+Each `*.yaml` defines one profile with a name, `mission`, instructions, skills, model, folder, automations and triggers. Changes require `--apply`. See [Profiles in YAML](/sentinels/#sentinels-as-files).
 
 - A new profile is created paused and a new trigger disabled.
 - A changed model or skill list sends an active profile back to review.
@@ -6651,7 +7022,9 @@ Review Bitbucket pull requests from this machine (Cloud and Data Center).
 
 Subcommands: [review](#sentinels-bitbucket-review) · [watch](#sentinels-bitbucket-watch) · [doctor](#sentinels-bitbucket-doctor).
 
-The review commands are part of the paid native Bitbucket integration (the `bitbucket-native` license feature); `doctor` is free. Both review commands scan what a pull request changes, publish a Code Insights report and keep one summary comment up to date. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
+`doctor` is free. Both review commands require the paid `bitbucket-native` feature.
+
+Reviews scan pull request changes, publish a Code Insights report and update one summary comment. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
 
 #### sentinels bitbucket doctor
 
@@ -6667,7 +7040,11 @@ export BITBUCKET_TOKEN=...
 0security sentinels bitbucket doctor --platform dc --repo PROJ/app --url https://bitbucket.example.com --read-only
 ```
 
-Each check prints PASS, FAIL or SKIP, then one `Next step:` line names the first thing to fix. A rejected token, a missing scope and a repository the token cannot see get different messages. The token is shown only as set and its length. The command exits 1 when a required check fails and 2 for bad options. Unless you pass `--read-only`, it creates a throw-away Code Insights report named `0-doctor-<random>` on the repository's latest commit and deletes it again. It posts and deletes a marker comment only when you pass `--pr`. See [Check your setup first](/ci/) for what each check means.
+Each check prints PASS, FAIL or SKIP. `Next step:` identifies the first fix. Diagnostics distinguish rejected tokens, missing scopes and inaccessible repositories. Only token presence and length appear.
+
+Unless you pass `--read-only`, the command creates and deletes a `0-doctor-<random>` Code Insights report on the latest commit. Only `--pr` adds and removes a marker comment.
+
+Exit 1 means a required check failed. Exit 2 means invalid options. See [Check your setup first](/ci/).
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -6697,7 +7074,7 @@ export BITBUCKET_TOKEN=...
 0security sentinels bitbucket review --platform dc --repo PROJ/app --checkout ~/code/app --pr 42 --url https://bitbucket.example.com
 ```
 
-The command fetches the pull request's commit into a temporary worktree of your clone, runs `0security scan --diff` there, and prints the outcome as JSON. A pull request that is closed, a draft or from a fork is skipped. A commit that was already reviewed is skipped.
+Fetch the pull request commit into a temporary worktree of your clone. Run `0security scan --diff` there and print JSON. Reviews skip closed, draft or forked requests and previously reviewed commits.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -6731,7 +7108,10 @@ export BITBUCKET_WEBHOOK_SECRET=...
 0security sentinels bitbucket watch --platform dc --repo PROJ/app --checkout ~/code/app --url https://bitbucket.example.com --listen 127.0.0.1:7777
 ```
 
-The command polls the open pull requests every `--interval` seconds. With `--listen` it also accepts webhook deliveries signed with `BITBUCKET_WEBHOOK_SECRET`. Reviews run one at a time. Use `--once` to poll once and exit, for a scheduled job. A review that fails after its scan ran is not retried for the same commit, so it does not spend the budget again on every poll: fix the cause, then push a new commit or run `sentinels bitbucket review --pr <number>`. A failure before the scan costs nothing and is tried again on the next poll.
+Poll open pull requests every `--interval` seconds. Add `--listen` for webhooks signed with `BITBUCKET_WEBHOOK_SECRET`. Use `--once` for scheduled jobs. Reviews run one at a time.
+
+- Before a scan, failures cost nothing and retry on the next poll.
+- After a scan, retries stop to protect the budget. Fix the cause, then push a new commit or run `sentinels bitbucket review --pr <number>`.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -7305,7 +7685,11 @@ Create the secret, or replace it; the old one keeps working for 5 minutes. Print
 
 ### license status
 
-Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds up to 5 accounts; a key that includes `rbac` allows its `seats` (never fewer than 5), and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
+Check license status (none, valid, grace, expired or invalid), customer, features, expiry and `Team seats: <used> of <allowed> used`. The key stays hidden.
+
+Free servers allow five accounts. Licenses with `rbac` allow the licensed `seats` or five, whichever is higher. That limit holds through the 30-day grace period.
+
+Seat counts exclude disabled and deleted accounts. The command checks `--config`, then `ZERO_TEAM_CONFIG`, then the current folder’s workspace. See [Team seats](/server-mode/#team-seats).
 
 ```text
 0security license status [options]
@@ -7319,7 +7703,13 @@ Prints the license state (none, valid, grace, expired or not valid), the custome
 
 ### login
 
-Sign in to 0security Cloud, the hosted attack-generation service. Hosted generation is on by default when you have no generation model of your own (see [Data flow](/data-flow/#hosted-generation-on-by-default)); the free account gives it a monthly allowance. `login` mails a one-time code to your email address. On a terminal it asks for the address (when `--email` is left out) and then the code, and stores the token; otherwise it prints the `login verify` command to finish with. Sign-in sends only your email address and the mailed code, to `cloud.0.security` (or the origin of `ZERO_CLOUD_URL`). The token is stored in `~/.0/cloud-account.json` with mode `0600` and is used only when there is no license and no `ZERO_CLOUD_TOKEN`. With `ZERO_OFFLINE` or `ZERO_DISABLE_REMOTE_GENERATION` set, sign-in refuses. A file from an older version, `~/.0/cloud-account.json`, is moved to the new name on first use.
+Sign in to 0security Cloud for a free monthly attack-generation allowance. [Hosted generation](/data-flow/#hosted-generation-on-by-default) defaults on when you haven’t configured a generation model.
+
+Pass `--email` or enter your address at the terminal. Enter the emailed one-time code. Outside a terminal, use the printed `login verify` command.
+
+Sign-in sends only your email and code to `cloud.0.security` or the origin of `ZERO_CLOUD_URL`. Either `ZERO_OFFLINE` or `ZERO_DISABLE_REMOTE_GENERATION` blocks sign-in.
+
+The CLI stores the token in `~/.0/cloud-account.json` (mode `0600`) and migrates older account files on first use. A license or `ZERO_CLOUD_TOKEN` takes precedence.
 
 ```text
 0security login [options]
@@ -7375,9 +7765,13 @@ Removes the stored account token.
 
 ### logs
 
-`0security redteam` and `0security eval` write a plain-text debug log for every run under `~/.0/logs`: the command line, the terminal output, engine diagnostics, the stack of an unhandled error and the exit code. Each line is redacted before it is written: provider keys, tokens, JWTs, private keys, connection-string passwords and the values of environment variables whose names hold a secret (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` and similar) are replaced with `<REDACTED-...>` markers. A file that grows past 5 MB rolls over to `<name>.1`, and only the newest 20 logs are kept. Nothing is sent anywhere. Set `ZERO_DEBUG_LOG=off` to turn the log off.
+`0security redteam` and `0security eval` save plain-text logs locally in `~/.0/logs`. Each run records the command, terminal output, engine diagnostics, unhandled error stacks and exit code.
 
-`0security logs` prints the newest log; give a name from `--list` to print another. `--grep` keeps the lines that match a case-insensitive regular expression, `-n` keeps the last lines, and `--follow` keeps printing new lines until Ctrl-C.
+Before writing, the CLI replaces provider keys, tokens, JWTs, private keys, connection passwords and secret environment values (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`) with `<REDACTED-...>` markers.
+
+Logs roll over to `<name>.1` above 5 MB. Only the latest 20 remain. Disable logging with `ZERO_DEBUG_LOG=off`.
+
+`0security logs` prints the latest log. Choose another by name from `--list`. Use `--grep` for case-insensitive regexes, `-n` for the last lines or `--follow` for live output until Ctrl-C.
 
 ```text
 0security logs [options] [file]
@@ -7401,7 +7795,7 @@ Subcommands: [export](#logs-export).
 
 ### logs export
 
-Packs every debug log into a `.tar.gz` in the current folder (or the `--output` path) for a bug report. The logs are redacted again on the way in. The archive is only written to disk: read it before you attach it anywhere.
+Export all debug logs to a local `.tar.gz` in the current folder or at `--output`. Export redacts the logs again. Review the archive before sharing.
 
 ```text
 0security logs export [options]
@@ -7414,7 +7808,9 @@ Packs every debug log into a `.tar.gz` in the current folder (or the `--output` 
 
 ### feedback
 
-Prints a link to a new GitHub issue, prefilled with your message and the 0security version, platform and Node release. The command sends nothing: open the link, review the issue and submit it in your browser. `--open` opens the link for you. Logs are never attached automatically; run `0security logs export` and attach the file yourself if it helps.
+Print a GitHub issue link prefilled with your message, 0security version, platform and Node release. Use `--open` to open it. Review and submit in your browser.
+
+Logs stay local unless you attach an archive from `0security logs export`.
 
 ```text
 0security feedback [options] [message...]
@@ -7485,7 +7881,9 @@ List account IDs, display names and roles. Password hashes are not shown. The co
 
 ### config team set-team
 
-Create or replace a team that owns red-team configs, the targets in them and their runs. Members are account IDs; groups are identity-provider group names. A member ID that is not in the file is accepted with a note, since the server may have added it through SSO or SCIM. Restart the team engine to load changes. See [Teams for red-team work](/server-mode/#teams-for-red-team-work).
+Create or replace a team that owns red-team configs, targets and runs. Use account IDs for members and identity-provider names for groups.
+
+Unknown member IDs trigger a note because SSO or SCIM may have provisioned them. Restart the team engine to apply changes. See [Teams for red-team work](/server-mode/#teams-for-red-team-work).
 
 ```text
 0security config team set-team [options]
@@ -7513,7 +7911,9 @@ Remove a team. Its configs and runs stay, but only accounts with no team limit s
 
 ### config team service-account
 
-Service accounts for CI: an identity with a role (default `scanner`), optional teams and API keys that expire and can be rotated or revoked. Keys are printed once; only a hash is stored. The server refuses the keys until an enterprise license with the `rbac` feature is installed. See [Service accounts for CI](/server-mode/#service-accounts-for-ci).
+Create CI identities with a role (default `scanner`), optional teams and expiring API keys. Keys require an enterprise license with `rbac`.
+
+Keys appear once. Only hashes are stored. You can rotate or revoke keys. See [Service accounts for CI](/server-mode/#service-accounts-for-ci).
 
 ```text
 0security config team service-account
@@ -7580,7 +7980,7 @@ Revoke a service account and all its keys. A running server refuses them at the 
 
 ## Agent interface commands
 
-These are internal commands for the scan's agent, not for interactive use. They authenticate with `ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN`, which exist only inside an agent's shell, talk to the engine over loopback, and fail with a message anywhere else. They are hidden from `--help`.
+These internal commands run only in a scan agent’s shell. They authenticate over loopback with `ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN`. They fail elsewhere and stay hidden from `--help`.
 
 ### finding
 
@@ -7594,7 +7994,7 @@ Subcommands: [add](#finding-add) · [update](#finding-update).
 
 ### finding add
 
-Save a finding from the agent's shell; prints `{findingId, message}`. Required fields: title, severity, category, evidence_request, evidence_response. Put long fields in JSON on stdin with `--json -`; flags override the JSON.
+Save a finding and print `{findingId, message}`. Supply `title`, `severity`, `category`, `evidence_request` and `evidence_response`. Use `--json -` for long fields on stdin. Flags override JSON.
 
 ```text
 0security finding add [options]
@@ -7730,4 +8130,3 @@ Wait for a job from `agent run`. Prints the result, or the job id again if it is
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--timeout <seconds>` | — | Longest wait before reporting `running` (default 25, at most 110) |
-

@@ -1,15 +1,15 @@
 ---
 title: Evidence for the Cyber Resilience Act
-description: Which 0security files support evidence for which obligations of the EU Cyber Resilience Act, and what they do not show.
+description: Map 0security evidence to EU Cyber Resilience Act requirements and identify gaps.
 ---
 
 ```bash
 0security findings evidence ./evidence --repo . --check-advisories
 ```
 
-These files can support evidence for duties in [Regulation (EU) 2024/2847](https://eur-lex.europa.eu/eli/reg/2024/2847/oj). They do not decide conformity; ask your legal advisers.
+Use these records for [Regulation (EU) 2024/2847](https://eur-lex.europa.eu/eli/reg/2024/2847/oj). Consult legal advisers about conformity.
 
-`--sign <key>` signs the folder ([Sign an evidence folder](/ci/#sign-an-evidence-folder)). Evidence and proof-of-concept bodies are left out unless you pass `--include-evidence`; they can contain working exploit details.
+[Sign the folder](/ci/#sign-an-evidence-folder) with `--sign <key>`. `--include-evidence` can expose working exploit details.
 
 ## What each file supports
 
@@ -32,20 +32,16 @@ Signing, `--with-proof`, `audit-anchor` and retention need an enterprise license
 0security config audit-ingest trace.jsonl --agent <id>
 ```
 
-Each JSONL line (a `redteam honeypot` trace, or an event whose `action` is `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`) becomes one chained audit event with actor `agent:<id>`. Ingesting a file twice records its events twice.
+[Import JSONL actions](/commands/#config-audit-ingest) once. Reimports duplicate events. Short inputs may remain guessable from their hashes.
 
-Events hold a `sha256` hash of input and output, never the text; reference stored payloads with `payloadRef`. Short or guessable payloads can be recovered from their hashes.
-
-Pin the log in time with an RFC 3161 authority:
+[Timestamp the log](/commands/#config-audit-anchor) through an RFC 3161 authority.
 
 ```bash
 0security config audit-anchor --tsa-url <url> -o receipt.json
 0security config audit-verify --anchor receipt.json --tsa-ca tsa-ca.pem
 ```
 
-No default authority. `ZERO_AUDIT_TSA_URL` and `ZERO_AUDIT_TSA_CA` replace the flags. Only a SHA-256 digest of the head hash is sent. Take `tsa-ca.pem` from your authority, not the receipt; without it the chain is untrusted. Checking is free.
-
-An anchor does not show revocation, that the agent did what the log says (no per-agent signature), or anything after the anchored row.
+Get `tsa-ca.pem` directly from the authority. Only a digest leaves the machine. The receipt covers events through the anchored row without proving agent actions or revocation.
 
 ## Bring your own CycloneDX SBOM
 
@@ -53,16 +49,14 @@ An anchor does not show revocation, that the agent did what the log says (no per
 0security sbom check other-tool.cdx.json --format json -o advisories-other-tool.json
 ```
 
-CycloneDX JSON only (max 50 MB; no SPDX or XML). Components without a `pkg:` purl are skipped silently; at most 20,000 are looked up. Check the `resolved` count. `findings evidence` takes no external SBOM; the signature does not cover this file. See [Check an SBOM](/dependency-audit/#check-an-sbom-from-another-tool).
+Use CycloneDX JSON ≤50 MB. Check `resolved`. Lookup skips missing `pkg:` purls and stops at 20,000 components.
+
+`findings evidence` excludes [external SBOMs](/dependency-audit/#check-an-sbom-from-another-tool) from signed bundles.
 
 ## What it does not show
 
-- That a finding is real, a fix is correct or deployed, or nothing else is weak.
-- That the SBOM is complete: it misses vendored code and system packages.
-- That advisories are current after the lookup date, or who signed beyond the key holder.
-- That the log is honest. Anyone who can rewrite the database can rewrite the chain; anchor it.
-- Other duties: risk assessment, secure design, support period, disclosure policy, conformity assessment, declaration of conformity, reporting submissions.
+Records cannot establish correctness, deployment, signer identity, log honesty or current advisory coverage. Lockfiles omit vendored and system packages. Assess design, support, disclosure, reporting and conformity separately.
 
 ## Keep the files
 
-Article 13(13): keep technical documentation 10 years after market placement or for the support period, whichever is longer. Keep evidence, public key and audit archives that long.
+Under Article 13(13), retain documentation for 10 years after market placement or the support period, whichever is longer. Include evidence, public key and logs.

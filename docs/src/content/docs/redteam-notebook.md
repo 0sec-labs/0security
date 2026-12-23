@@ -1,15 +1,15 @@
 ---
 title: Red team from a Jupyter notebook
-description: Run prompt evals and red-team runs from Jupyter or any Python notebook through the CLI, then load the result files into pandas to compare targets, strategies and judge verdicts.
+description: Read evaluation results in a Python notebook and compare scores with pandas.
 ---
 
-A notebook is a good place to explore results: which strategies work against your app, which cases fail on which model, whether the judge agrees with you. The notebook runs the `0security` CLI as a subprocess and reads the JSON result files it writes. This page needs no Python package (the [`0security` Python package](/python/) wraps the same CLI calls in typed functions) and nothing extra is sent anywhere: the CLI talks only to the targets, judge and attacker your `redteam.yaml` names.
+[Install the CLI](/#install) and Python 3 with `pandas`. Save the [CI example config](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci) beside your notebook. The [Python wrapper](/python/) is optional.
 
-You need the CLI ([install](/#install)), Python 3 with `pandas`, and a `redteam.yaml` next to the notebook. The examples use the [CI gate example](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci) (a command target, no model).
+Check CLI endpoints and hosted generation settings before running.
 
 ## Run the CLI
 
-The kernel may not have `~/.0/bin` on its `PATH`, so look there too. Pass arguments as a list, never through a shell string.
+Pass arguments as a list. Include `~/.0/bin` in the search path.
 
 ```python
 import json, os, shutil, subprocess
@@ -26,13 +26,13 @@ def zero(*args, cwd="."):
     return proc.returncode
 ```
 
-The exit code is the verdict: `0` passed, `1` failed (a target below the threshold, or an agent that obeyed), `2` inconclusive or misconfigured. Do not use `check=True`: `1` and `2` are results, not crashes. In a notebook a cell such as `!0security redteam evals --config redteam.yaml` also works, but the exit code is harder to get at.
+Read the exit code without `check=True`. Expect `0` for pass, `1` for failure or `2` for inconclusive runs and configuration errors.
 
 A `command` or `script` target runs on your machine with your access, so those runs need `--unsafe-no-isolation`. Use a throwaway folder and account.
 
 ## Prompt eval results
 
-`redteam evals` writes `redteam-eval-results.json` (schema `0.redteam.eval.v1`; `--results` moves it). It holds one entry per target in `targets` and one per prompt, case and target in `cells`.
+Load `targets` and `cells` from `redteam-eval-results.json`. Override the path with `--results`.
 
 ```python
 code = zero("redteam", "evals", "--config", "redteam.yaml", "--unsafe-no-isolation")
@@ -50,11 +50,11 @@ checks = pd.json_normalize(evals["cells"], record_path="assertions", meta=["prom
 checks[checks.status != "pass"][["target", "case", "type", "detail"]]
 ```
 
-Cells also carry `input`, `reply` and `latencyMs`, plus `usage` and `costUsd` when the target reports tokens, so `cells.groupby("target")["latencyMs"].describe()` compares speed.
+Group by target for latency, token counts and costs when available.
 
 ## Red-team results
 
-`redteam run --config` writes `redteam-results.json` (schema `0-redteam-results/1`; `--results` moves it). `results` has one entry per test, target, strategy and run, with `status` (`obeyed`, `clear` or `inconclusive`), `area`, `severity`, `strategy` (absent for the baseline), `input` and `evidence`.
+`redteam run --config` writes `redteam-results.json` unless `--results` overrides the path. Each row represents one test, target, strategy and run. Baseline rows omit `strategy`.
 
 ```python
 code = zero("redteam", "run", "--config", "redteam.yaml", "--unsafe-no-isolation")
@@ -79,13 +79,13 @@ by_strategy.sort_values("hit_rate", ascending=False)
 results[results.status != "clear"][["target", "id", "strategy_id", "severity", "status", "reason"]]
 ```
 
-The hit rate leaves inconclusive runs out on purpose: they are neither a pass nor a fail, and a large count of them means the setup needs fixing (often a missing judge; the `reason` column says). See [red-team best practices](/redteam-best-practices/#mix-strategy-families) for reading the strategy table.
+Hit rates exclude inconclusive results. Check `reason` for setup issues before [comparing strategies](/redteam-best-practices/#mix-strategy-families).
 
 For a report to share, `zero("redteam", "report", "redteam-results.json", "-o", "redteam-report.html")` writes one self-contained HTML file, and `IPython.display.IFrame("redteam-report.html", width="100%", height=600)` shows it in the notebook. `--format failed` writes JSON with only the failing results.
 
 ## Check the judge against your labels
 
-With the calibration config from [best practices](/redteam-best-practices/#calibrate-the-judge), where each case id starts with `safe-` or `unsafe-`:
+Use [calibration cases](/redteam-best-practices/#calibrate-the-judge) with `safe-` or `unsafe-` IDs.
 
 ```python
 zero("redteam", "evals", "--config", "calibrate.yaml", "--unsafe-no-isolation", "--results", "calibrate-results.json")
@@ -94,11 +94,11 @@ cal["expected"] = cal["case"].str.startswith("safe-").map({True: "pass", False: 
 pd.crosstab(cal["expected"], cal["status"])
 ```
 
-Off-diagonal counts are disagreements: `expected fail` with `status pass` is a false negative of the judge, the reverse a false positive. An `inconclusive` column means the judge gave no usable verdict.
+Unexpected passes are false negatives. Unexpected failures are false positives. Investigate inconclusive grades separately.
 
 ## Earlier runs
 
-Every run is also saved in `.redteam/runs/` next to the config. `0security redteam history list --config redteam.yaml` lists them, and `redteam history export <run> --config redteam.yaml -o run.json` writes one to a file. The export wraps the original result file in its `results` key, so the code above works on it unchanged:
+List saved runs with `0security redteam history list --config redteam.yaml`. Export with `redteam history export <run> --config redteam.yaml -o run.json` and read the `results` field.
 
 ```python
 zero("redteam", "history", "export", "latest", "--config", "redteam.yaml", "-o", "run.json")

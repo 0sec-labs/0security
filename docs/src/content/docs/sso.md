@@ -1,9 +1,9 @@
 ---
 title: Single sign-on (OIDC and SAML)
-description: Sign in to a shared 0security console with your identity provider (Okta, Microsoft Entra ID, Google or Keycloak) over OIDC or SAML, map provider groups to roles, and know what was tested for real.
+description: Connect an OIDC or SAML provider and map groups to console roles.
 ---
 
-A shared console ([server mode](/server-mode/#teams)) can let members sign in with your identity provider instead of a password. There are two protocols:
+Choose OIDC or SAML to let members sign in to a [shared console](/server-mode/#teams) with your identity provider.
 
 | | OIDC | SAML |
 | --- | --- | --- |
@@ -12,17 +12,21 @@ A shared console ([server mode](/server-mode/#teams)) can let members sign in wi
 | Roles from groups | `groupRoles` and `groupsClaim` | `groupRoles` and `groupAttribute` |
 | Sign-in URL | `/api/team/auth/sso` | `/api/team/auth/saml/sso` |
 
-Both need the console's public address: the callback or ACS URL must use the console's own origin (`--public-url` in server mode).
+Match callback and ACS origins to `--public-url`.
 
-To create, update and disable accounts from Okta or Entra instead of (or before) first sign-in, use [SCIM provisioning](/server-mode/#provision-accounts-with-scim) with the `scim` license feature. SCIM accounts have no password; the first OIDC sign-in links one by verified email.
+Use [SCIM provisioning](/server-mode/#provision-accounts-with-scim) (`scim`) to manage passwordless accounts from Okta or Entra. First OIDC sign-in links verified email.
 
 ## What 0 checks
 
-**OIDC.** Authorization code flow with PKCE (S256), a one-use `state` bound to the browser that started the sign-in, and a `nonce`. The ID token must be signed by a key from the provider's published JWKS with RS256 or ES256 (never `none`, never an HMAC), name this issuer and this client ID as audience (with several audiences, `azp` must be this client), and be at most ten minutes old. Scopes requested: `openid profile email`, plus any you list in `scopes`.
+**OIDC** uses authorization code flow, PKCE S256, browser-bound single-use `state` and `nonce`. Tokens must pass these checks.
 
-**SAML.** Signed responses or assertions only, checked against the provider's metadata, unreplayed, for this entity ID and ACS URL. A response is bound to the browser that started the sign-in, so a response posted by someone else's browser cannot sign a victim in.
+- Provider JWKS signature with RS256 or ES256.
+- Matching issuer and client audience. Multiple audiences require matching `azp`.
+- Age ≤10 minutes.
 
-**Both.** Names and emails never make anyone a member or grant a role. With a group mapping, the highest mapped role applies; a member with no mapped group cannot sign in (SAML) or gets the `jit` role or viewer (OIDC).
+**SAML** checks signatures, metadata, entity ID, ACS URL, browser binding and replay.
+
+**Group roles** use the highest match for SAML and first match for OIDC. No match denies SAML access or defaults OIDC to `jit` or viewer.
 
 ## OIDC settings
 
@@ -39,20 +43,20 @@ To create, update and disable accounts from Okta or Entra instead of (or before)
 }
 ```
 
-`issuer` must match the provider's discovery document exactly, including any trailing path. Register `redirectUri` with the provider exactly as written. `scopes` adds scopes after `openid profile email`; use it when your provider only sends groups for a scope.
+Match discovery `issuer` and registered `redirectUri` exactly. Add group `scopes` if required.
 
 ### Keycloak
 
-Tested end to end on 2026-12-10 against Keycloak 26.4 in Docker: OIDC sign-in with accounts created at first sign-in, `editor` from a Keycloak group, the default role for a user without one, a replayed callback refused, a forged `state` refused; SAML sign-in with `editor` from the groups attribute and a replayed response refused.
+Tested OIDC and SAML with Keycloak 26.4 in Docker.
 
 - `issuer`: `https://keycloak.example.com/realms/<realm>`
-- Client: OpenID Connect, client authentication on (confidential) or off (public, then omit `clientSecretEnv`), standard flow on, PKCE method `S256`, valid redirect URI = `redirectUri`.
-- Groups: add a **Group Membership** mapper to the client (token claim name `groups`, full group path off, add to ID token on).
-- SAML: a client whose ID is your `entityId`, the ACS URL as the POST binding URL, signed assertions on, a **Group list** mapper with attribute name `groups` and full path off; `metadataUrl` is `https://keycloak.example.com/realms/<realm>/protocol/saml/descriptor`.
+- Enable standard flow and PKCE `S256`. Register `redirectUri`. Omit `clientSecretEnv` for public clients.
+- Map **Group Membership** to `groups` in the ID token. Disable full paths.
+- For SAML, use `entityId`, ACS POST binding and signed assertions. Map **Group list** to `groups` without paths. Set `metadataUrl` to `https://keycloak.example.com/realms/<realm>/protocol/saml/descriptor`.
 
 ### Okta
 
-Documented from Okta's documentation, not tested against a real Okta tenant.
+Untested on a live tenant.
 
 - `issuer`: `https://<your-okta-domain>/oauth2/default` for the default custom authorization server, or `https://<your-okta-domain>` for the org authorization server. Copy it from the discovery document.
 - App: OIDC web application, grant type authorization code, sign-in redirect URI = `redirectUri`.
@@ -60,23 +64,25 @@ Documented from Okta's documentation, not tested against a real Okta tenant.
 
 ### Microsoft Entra ID
 
-Documented from Microsoft's documentation, not tested against a real Entra tenant.
+Untested on a live tenant.
 
 - `issuer`: `https://login.microsoftonline.com/<tenant-id>/v2.0` (the tenant ID, not `common` or `organizations`: the issuer must match exactly).
 - App registration: web platform, redirect URI = `redirectUri`, a client secret in the environment variable named by `clientSecretEnv`.
-- Groups: **Token configuration → Add groups claim**. Entra sends group **object IDs**, not names, so the keys of `groupRoles` are object IDs. To use names, define **app roles**, assign them to groups, and set `"groupsClaim": "roles"`. A user in more groups than Entra puts in a token gets no groups claim (an overage reference instead), so they get the `jit` role or viewer: prefer app roles or assign only the groups that matter to the app.
+- Enable **Token configuration → Add groups claim**. Map object IDs in `groupRoles`.
+- To map names, define **app roles**, assign them to groups and set `"groupsClaim": "roles"`.
+- Avoid group overage with app roles. Missing claims trigger fallback.
 
 ### Google
 
-Documented from Google's documentation, not tested against Google.
+Untested with Google.
 
 - `issuer`: `https://accounts.google.com`
 - OAuth client: web application, authorized redirect URI = `redirectUri`.
-- Groups: Google's ID token carries no groups claim, so `groupRoles` has nothing to map. Use `jit` with one role, or list members with their `oidcSub` and set roles in the console. Restrict who can use the client in Google Workspace.
+- Google omits groups. Use one `jit` role or list `oidcSub` members and assign roles manually. Restrict client access in Google Workspace.
 
 ## SAML settings
 
-See [SAML sign-in](/server-mode/#saml-sign-in) for the team-file fields. Give the provider the entity ID and ACS URL, or the metadata at `/api/team/auth/saml/metadata`. Okta and Entra ID SAML are documented, not tested against a real tenant.
+Follow [SAML sign-in](/server-mode/#saml-sign-in). Supply entity ID and ACS URL or `/api/team/auth/saml/metadata`. Live Okta and Entra SAML remain untested.
 
 Not supported: single logout, encrypted assertions, signed authentication requests.
 
@@ -94,4 +100,4 @@ Not supported: single logout, encrypted assertions, signed authentication reques
 | `audit.read` | Read the audit log | ✓ | | | | ✓ |
 | `users.manage` | Add accounts, change roles and scope | ✓ | | | | |
 
-Custom roles written before managed prompts existed keep their meaning: `workspace.read` includes `prompts.read`, and `threads.run` includes `prompts.write`. Every API route needs exactly one permission; a route without a rule is refused for everyone, and a test in the repository fails when a console route has none.
+Custom roles inherit `prompts.read` from `workspace.read` and `prompts.write` from `threads.run`. Routes require exactly one permission. Missing rules block everyone and fail tests.

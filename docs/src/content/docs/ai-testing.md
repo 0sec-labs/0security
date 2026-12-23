@@ -1,81 +1,86 @@
 ---
 title: AI Testing
-description: Compare recorded replies, then try Auto-improve on live requests.
+description: Compare prompts and models on your own test cases. See which changes improve results and which introduce regressions.
 ---
+
+## Test your own application
+
+1. Choose [inputs](/prompt-evals/#datasets) from real requests or [past failures](/production-traces/).
+2. Define [checks](/prompt-evals/#assertions) for each reply. For example, require valid JSON or a specific tool call.
+3. Add the prompts, targets and cases to [`evaluation.yaml`](/prompt-evals/#write-the-evals). Give each case a stable ID.
+
+:::note[CLI version]
+Use a [source build](/#install) for `0 test`, `0 compare` and `0 improve`. On v0.49.0, use the [live example](/redteam-ci/#five-minutes-locally). That release can’t grade saved replies.
+:::
+
+Run the same cases against [live targets](/prompt-evals/) or [saved replies](/prompt-evals/#grading-recorded-replies-offline). Live calls may cost money.
+
+```bash
+0 test --config evaluation.yaml
+```
+
+Use `0 compare previous latest` for runs with matching prompt and target IDs. [Run in CI](/prompt-evals/#run-it-in-ci) or [use pytest](/python/).
 
 ## Run a test offline
 
-Start in your [repository checkout](https://github.com/0sec-labs/0security). The example uses recorded replies and needs no API key.
+Try the bundled example from the [repository root](https://github.com/0sec-labs/0security). It compares two prompts using saved replies. No API key needed.
 
-:::note[Use a current source build]
-`0 test`, `0 improve` and `0 compare` are not in v0.49.0. That release's `0security redteam evals` cannot read recorded replies with `--model-outputs` or accept the other flags in this offline example. To run these commands, [build from source](/#install) and replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`. To try v0.49.0 offline instead, use the [local stand-in app](/redteam-ci/#five-minutes-locally).
-:::
+```bash wrap
+cli="$PWD/packages/cli/dist/index.js"
+cd examples/support-routing
+node "$cli" test \
+  --prompt prompts/candidate.txt \
+  --model-outputs replies/candidate.json \
+  --require-complete \
+  --no-history
+```
 
-1. **Test the candidate.** Both recorded replies should pass.
+**2/2 pass** (exit `0`). Refresh saved replies when your app changes.
 
-   ```bash
-   cd examples/support-routing
-   0 test --prompt prompts/candidate.txt --model-outputs replies/candidate.json --require-complete --no-history
-   ```
+Compare the candidate with the baseline.
 
-2. **Compare with the baseline.** Expect **3 of 4 replies to pass** and exit code **1**. The baseline routes one password reset to `billing` instead of `access`.
+```bash wrap
+node "$cli" test \
+  --model-outputs replies/comparison.json \
+  --no-history
+```
 
-   ```bash
-   0 test --model-outputs replies/comparison.json --no-history
-   ```
-
-In CI, run only the candidate check. Refresh the recorded replies when your app changes.
+**3/4 pass** (exit `1`). The candidate passes both cases. The baseline fails one.
 
 <details class="docs-agent-prompt" id="offline-agent-prompt">
 <summary>Agent prompt for the offline example</summary>
 
 ```text wrap
-Use the existing 0security checkout and installed CLI to run the offline support-routing example.
-Follow the two commands in https://docs.0.security/ai-testing/#run-a-test-offline.
-
-Report both exit codes, the pass counts, and which reply differs. The candidate should pass
-both replies. The comparison should pass 3 of 4 and exit 1.
-
-Use only the supplied recorded replies. Keep the source files unchanged and use --results to
-write each report to a separate temporary file outside the checkout. Do not install software,
-use credentials, or call a live model. If the checkout or the 0 test command is missing, tell me
-what is missing.
+Run both offline tests from https://docs.0.security/ai-testing/#run-a-test-offline.
+Stop if the source build is missing. No installs, credentials or model calls.
+Use separate --results paths outside the checkout. Leave it unchanged.
+Report pass counts, exit codes and the failed case.
 ```
 
 </details>
 
 ## Try Auto-improve on live replies
 
-Start an OpenAI-compatible endpoint for the [36-ticket example](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live). From `examples/support-routing`, run the commands below.
+For the live version of this example, start the [local endpoint](https://github.com/0sec-labs/0security/tree/main/examples/support-routing/live). Model calls may cost money.
+
+In the same shell, test the original prompt.
 
 ```bash
 cd live
 export ROUTER_URL=http://127.0.0.1:49846/v1 ROUTER_MODEL=routing-local
-0 test --results baseline.json
-0 improve --variants 2 --rounds 2 --results run.json
+node "$cli" test --results baseline.json
 ```
 
-:::note
-Live requests may incur charges. One endpoint answers tickets and suggests prompts by default. You can use separate models.
-:::
-
-Check `improvement` in `run.json` for the result on held-out cases. The best qualifying prompt on development cases must pass on those cases too. A failing baseline can still cause exit code **1**.
-
-Copy a recommended template from `suggestedPrompts` to `candidate.txt` and test it.
+Test two variants per round. Add `--min-savings 30` to require 30% lower inference costs. Without prices, savings are inconclusive.
 
 ```bash
-0 test --prompt candidate.txt --results candidate.json
+node "$cli" improve --variants 2 --rounds 2 --results run.json
 ```
 
-Auto-improve keeps your original prompt. Use `0 compare previous latest` to compare runs with matching prompt and target IDs.
+Check `improvement` in `run.json`. The [winner](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) must pass on held-out cases. A failed baseline can still return `1`.
 
-## Test your own application
+Copy the recommended template from `suggestedPrompts` to `candidate.txt` and retest.
 
-Use `--config` if your file has a name other than `evaluation.yaml`. For a [source build](/#install), replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
-
-1. Give each test case a stable ID. Include known failures from [production traces](/production-traces/) and common tasks that already work.
-2. Add [checks](/prompt-evals/#assertions) for behavior your app depends on, such as a valid tool call or the correct label.
-3. Add `--min-savings 30` to `0 improve` if you require 30% lower target inference cost. Without prices, the savings check is inconclusive.
-4. Run [the candidate in CI](/prompt-evals/#run-it-in-ci). Keep a separate set of unseen cases for the final check.
-
-See the [evaluation reference](/prompt-evals/) for configuration, [Auto-improve](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) for selection rules and [Python](/python/) for pytest integration.
+```bash
+node "$cli" test --prompt candidate.txt --results candidate.json
+```

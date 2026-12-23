@@ -1,9 +1,9 @@
 ---
 import DocsSnippetPanel from './DocsSnippetPanel.astro';
 
-const prompt = `Compare the two 0security support-routing prompts using the recorded replies in my checkout. Tell me which ticket changed queues and how many checks passed.
-Follow the offline guide at https://docs.0.security/ai-testing/#run-a-test-offline and save each report separately.`;
-const cli = String.raw`# From a built 0security checkout
+const prompt = `Help me test my AI app with 0security. Ask me for a sample input and the expected response. Draft an evaluation.yaml with a check for that response.
+Use https://docs.0.security/prompt-evals/#write-the-evals. Show me the config before running anything.`;
+const cli = String.raw`# Offline example from a built checkout
 cli="$PWD/packages/cli/dist/index.js"
 cd examples/support-routing
 node "$cli" test \

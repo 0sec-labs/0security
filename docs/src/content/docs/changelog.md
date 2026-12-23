@@ -1,10 +1,16 @@
 ---
 title: Changelog
-description: Where release notes live and the migration note for the 0.36 extension change.
+description: Release notes and migration steps for 0.36.
 ---
 
-The full history is in [`docs/CHANGELOG.md`](https://github.com/0sec-labs/0security/blob/main/docs/CHANGELOG.md), with a summary per release from v0.11.0 on. Each release also has notes on the [GitHub Releases](https://github.com/0sec-labs/0security/releases) page. This page keeps the migration note that people still need.
+See [GitHub Releases](https://github.com/0sec-labs/0security/releases) or browse the [changelog since v0.11.0](https://github.com/0sec-labs/0security/blob/main/docs/CHANGELOG.md).
 
 ## Moving to extensions (0.36)
 
-Version 0.36 replaced the old plugin system with [extensions](/extensions/): one installable, commit-pinned unit for skills, scripts, MCP servers, and connectors. The first start imports your old data without changing or deleting it, and `0 skills extensions import` prints the report again. Installed GitHub plugins and model-written plugins appear as disabled entries marked "could not migrate" (re-express them as scripts or MCP servers), custom MCP servers become local extensions that need approval, and token-only service connections become connector extensions that need approval and a new token.
+Version 0.36 replaces plugins with [extensions](/extensions/). The first launch imports your data and keeps the originals.
+
+Run `0 skills extensions import` to review the migration report.
+
+- **GitHub and model-written plugins** marked “could not migrate” stay disabled. Replace them with scripts or MCP servers.
+- **Custom MCP servers** need approval as local extensions.
+- **Token-only connections** need approval and a new token.

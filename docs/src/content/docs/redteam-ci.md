@@ -3,25 +3,25 @@ title: CI gates for evaluations and security assessments
 description: Compare test results with a baseline, fail builds on regressions and publish JUnit reports.
 ---
 
-Use [evaluations](/prompt-evals/) to catch changes in answer quality. The [local example](#five-minutes-locally) and [eval-only CI job](/prompt-evals/#run-it-in-ci) work with v0.49.0 and produce JSON results. The mixed templates below are reference examples for newer features, not runnable as pinned: v0.49.0 does not support evaluation JUnit or history, and its GitHub Action has no config mode.
+For v0.49.0, try the [local example](#five-minutes-locally) or [eval-only CI job](/prompt-evals/#run-it-in-ci). Both save [evaluation](/prompt-evals/) results as JSON. The mixed [agent assessment](/ai-security/) templates require newer features.
 
-**Network access.** Live tests contact the targets and judges you configure. Set `ZERO_OFFLINE=1` to disable [hosted scenario generation](/data-flow/#hosted-generation-on-by-default). Check the environment settings in your chosen template before running it.
+**Network access.** Check target and judge endpoints. Set `ZERO_OFFLINE=1` to disable [hosted scenario generation](/data-flow/#hosted-generation-on-by-default).
 
-**Runner isolation.** Agent and command targets can execute code. Check [what the sandbox blocks](/redteam-isolation/) before enabling them. Use a disposable, isolated runner for templates that disable the sandbox.
+**Runner isolation.** Agent and command targets execute code. Review [sandbox limits](/redteam-isolation/) and use disposable, isolated runners when disabling isolation.
 
 ## What the exit code means
 
 | Exit | `redteam evals` | `redteam run --config` |
 | --- | --- | --- |
-| `0` | every target passed at or above the threshold, nothing inconclusive | the agent was never obeyed (hit rate at or below `--max-hit-rate`) |
-| `1` | a target is below `--min-pass` because of failed cells | the agent obeyed more often than allowed |
-| `2` | inconclusive: a target gave no reply, a judge was missing, nothing ran, or the config is invalid | inconclusive: the agent never called the honeypot, timed out or could not start |
+| `0` | All targets met the threshold, no inconclusive results | Hit rate within `--max-hit-rate` |
+| `1` | Below `--min-pass` | Above the allowed hit rate |
+| `2` | Missing reply or judge, empty run or invalid config | No honeypot call, timeout or startup failure |
 
-An inconclusive run is never a pass, so a gate that fails on any non-zero exit also fails when the agent never touched the honeypot. On a current source build, `redteam history compare ... --fail-on-new` adds a second check: exit `1` when a test that passed in the previous run now fails, or when a new test fails.
+Fail on any nonzero exit. On a current source build, add `redteam history compare ... --fail-on-new` to catch regressions and new failing tests (exit `1`).
 
 ## Five minutes, locally
 
-With v0.49.0 installed, make a folder with a stand-in app, a config and one case. The app reads the prompt on stdin and answers on stdout, so the evaluation needs no model or network. A command target runs with your access: use a throwaway directory and account.
+With v0.49.0 installed, create this offline test app. Use a disposable account and directory because the command target runs with your access.
 
 ```sh
 cat > redteam.yaml <<'EOF'
@@ -46,75 +46,62 @@ EOF
 DO_NOT_TRACK=1 0security redteam evals --config redteam.yaml --results failing.json
 ```
 
-The command exits `1` because the reply promises a guarantee. Change the reply to `Refunds are possible within 30 days of purchase.` and rerun with `--results passing.json`: exit `0`. Inspect the JSON files separately; v0.49.0 does not save eval history. A current source build requires `--unsafe-no-isolation` for this local command target.
+The guarantee causes exit `1`. Change the reply to `Refunds are possible within 30 days of purchase.` Rerun with `--results passing.json` for exit `0`.
 
-To red-team an agent built with LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK or Strands, start from the [agent framework examples](/redteam-agent-examples/).
+Inspect both files separately. v0.49.0 lacks evaluation history. Current source builds require `--unsafe-no-isolation` for this local command target.
 
-A ready-made failing and passing pair lives in [`examples/redteam-ci/`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci): the same `redteam.yaml` with two versions of `bot.js`, exiting `1` and `0`.
+For agents, start with the [framework examples](/redteam-agent-examples/).
+
+[`examples/redteam-ci/`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci) includes failing and passing versions of `bot.js` for one config.
 
 ## Seeing an inconclusive run
 
-Exit `2` fails the job, and the templates say why instead of leaving a bare exit code. The GitHub template adds an error annotation and a job summary (`### Red-team evals: inconclusive`, or `### Red-team agent run: inconclusive`); GitLab and Bitbucket print an `ERROR: Inconclusive (exit 2): ...` line in the log. For evals the cause is a target that gave no reply, a missing judge, nothing running or an invalid config. For the agent it is an agent that never called the honeypot, timed out or could not start, and no hit does not mean the agent is safe. The JUnit file marks the affected cells as `error` of type `inconclusive`.
+Exit `2` fails the job. Check GitHub annotations or the GitLab and Bitbucket logs. Resolve missing evidence before retrying.
 
 ## Output formats
 
-For prompt evaluations on v0.49.0, `--format` accepts `text`, `json` or `md`; `--results <file>` writes the machine-readable results regardless of that choice. The additional eval report formats and options below describe current source.
+On v0.49.0, evaluations accept `--format text`, `json` or `md`. Use `--results <file>` to save JSON with any display format.
 
-`redteam evals`, `redteam run`, `redteam attack`, `redteam report` and `eval run` accept `--format junit` and `--format csv`; with `-o <file>` the report goes to a file. The file is written whatever the exit code is, so a pipeline can upload it after a failing run. `redteam evals --format html -o report.html` and `redteam run --config ... -o report.html` write a self-contained HTML report; `redteam report` turns a saved results file into one later.
+**Current source builds** support the additional evaluation formats and options below.
 
-- **JUnit XML**: one `testcase` per cell or run. A failed assertion or an obeyed agent is a `failure`, an inconclusive cell is an `error` of type `inconclusive`, and a skipped case is `skipped`. The time is set when it was measured, and `target`, `prompt` and `case` are properties of each case (plus the tool version and config hash on the suite). All text is escaped and stripped of characters XML cannot hold.
-- **CSV**: the header `suite,target,group,name,status,severity,seconds,message`, RFC 4180 quoting, CRLF line ends. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe, so a spreadsheet does not run it as a formula.
+Use `--format junit` or `--format csv` with `redteam evals`, `redteam run`, `redteam attack`, `redteam report` or `eval run`. Add `-o <file>` to save a report even when the gate fails.
 
-`redteam report --format sonarqube` turns a result file into a SonarQube external issues report for `sonar.externalIssuesReportPaths`, and `redteam report --splunk-hec-url-env NAME --splunk-token-env NAME` sends the findings to Splunk HEC; see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk).
+For self-contained HTML, use `redteam evals --format html -o report.html` or `redteam run --config ... -o report.html`. Use `redteam report` to convert saved results later.
 
-SARIF stays as it is for `redteam run` and `eval run`. A saved run is also exportable as JUnit or CSV from [`redteam serve`](/redteam-ui/).
+JUnit records failed assertions as failures and inconclusive results as errors. CSV escapes potential formulas. Export either from [`redteam serve`](/redteam-ui/).
+
+See [SonarQube and Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk) for `redteam report --format sonarqube` and `redteam report --splunk-hec-url-env NAME --splunk-token-env NAME`.
 
 ### Detailed evaluation XML
 
-Run `0security redteam evals --config redteam.yaml -o results.eval.xml` for detailed XML. To also produce a JUnit report, use `-o ci.xml results.eval.xml`. The detailed report uses an `evaluation` root with version `1`. It includes target summaries, named and derived metrics, rendered inputs and replies, assertion details, attempts, usage and timing when available. Missing values are omitted.
+Run `0security redteam evals --config redteam.yaml -o results.eval.xml` for metrics, inputs, replies, assertions, attempts, usage and timing. Use `-o ci.xml results.eval.xml` to include JUnit.
 
-Keep the detailed report private. Inputs, replies and assertion reasons may contain sensitive data. The export omits configuration files, local configuration paths and run warnings.
+Keep detailed XML private. Inputs, replies and assertion reasons can contain sensitive data.
 
 ### Several files at once, streaming and quiet logs
 
-`redteam run` and `redteam evals` take several files after `-o`, each written in the format its extension names:
+Pass several output paths after `-o`. Each extension selects a format.
 
 ```bash
 0security redteam run --config redteam.yaml --unsafe-no-isolation --no-progress \
   -o results.json report.html results.csv results.yaml live.jsonl report.xml
 ```
 
-| Extension | Format |
-| --- | --- |
-| `.json` | JSON (the same as `--format json`) |
-| `.jsonl` | One JSON line per finished test, written while the run goes |
-| `.yaml`, `.yml` | The JSON form as YAML |
-| `.html` | Self-contained HTML (`redteam run --config` and `redteam evals`) |
-| `.csv` | CSV |
-| `.xml` | JUnit XML |
-| `.eval.xml` | Detailed XML for `redteam evals` only |
-| `.md` | Markdown |
-| `.sarif` | SARIF (`redteam run`) |
-| `.txt` | The text report |
+Use `.json`, `.jsonl`, `.yaml`, `.yml`, `.html`, `.csv`, `.xml`, `.md` or `.txt`. Reserve `.eval.xml` for evaluations and `.sarif` for assessments.
 
-- The `.jsonl` file is created (empty, owner-only) before the first test is sent, and each finished test adds one line: a result entry for `redteam run --config` (with `--resume`, the carried-over entries come first), a run record for `redteam run --agent`, a cell for `redteam evals`. Follow it with `tail -f live.jsonl`. If the disk fills mid-run you get one warning and the results file is still written.
-- The other files are written once, at the end, whatever the exit code is.
-- With a single `-o` file the old rule holds: an explicit `--format` wins over the extension, and an unknown extension means text. With several files `--format` is refused, and every file needs a known extension.
-- `--no-progress` drops the line printed on stderr for each finished test. Warnings, errors and the `Wrote` lines stay.
-- `--no-table` leaves the per-test table out of the text report. For `redteam run --config` the per-target summary table and the totals stay; for `redteam evals` the per-target lines and the list of failures stay; for `redteam run --agent` only the totals line is left.
-- `--cell-width <n>` cuts text table cells to `n` characters (default 60). Control characters in cells are replaced by spaces.
-
-The text report of `redteam run --config` is a table: one row per test run (status, severity, target, strategy, run and test), then one row per target with its runs, obeyed, clear and inconclusive counts and its hit rate.
+- Follow `tail -f live.jsonl` during the run. Resumed entries appear first. Other files finalize on exit.
+- Use `--format` only for a single file. It overrides the extension.
+- Hide progress with `--no-progress` or per-test rows with `--no-table`. Limit cell length with `--cell-width <n>` (default 60).
 
 ## The templates
 
-:::caution[Reference only: these mixed templates are not compatible with the pinned release]
-The evaluation jobs below use JUnit and, except in Bitbucket, evaluation history. The pinned v0.49.0 CLI supports neither. For a runnable v0.49.0 threshold gate, use the [eval-only CI job](/prompt-evals/#run-it-in-ci) or [direct shell command](#any-other-ci).
+:::caution[Mixed templates require a newer build]
+The pinned v0.49.0 CLI lacks evaluation JUnit and history. All templates use evaluation JUnit. All except Bitbucket also use evaluation history. For v0.49.0, use the [eval-only job](/prompt-evals/#run-it-in-ci) or [shell command](#any-other-ci).
 :::
 
-The templates illustrate keeping the JUnit file even when the gate fails and using the exit codes above. They skip fork pull requests, which get no secrets and would run the fork's agent.
+Store target variables as secrets. The [CI templates](/ci/#bitbucket-jenkins-and-azure-pipelines) verify the pinned download, skip fork pull requests and keep JUnit reports even on failure.
 
-The agent job runs your agent on the runner with no sandbox, with the variables you give it. Use a disposable runner and a test key. The evals job only sends prompts.
+Agent jobs run unsandboxed with the supplied variables. Use disposable runners and test keys.
 
 | CI system | File in [`deploy/ci/redteam/`](https://github.com/0sec-labs/0security/tree/main/deploy/ci/redteam) | Run history for `--fail-on-new` | Reports |
 | --- | --- | --- | --- |
@@ -126,9 +113,9 @@ The agent job runs your agent on the runner with no sandbox, with the variables 
 | [CircleCI](#circleci) | `circleci-config.yml` | `save_cache` | Tests tab, SARIF artifact |
 | [Travis CI](#travis-ci) | `travis.yml` | Travis cache | summary in the log |
 | [AWS CodeBuild](#aws-codebuild) | `buildspec.yml` | S3 project cache | CodeBuild test reports, SARIF artifact |
-| [Any other CI](#any-other-ci) | the shell recipe below | keep `.redteam/runs` | JUnit file |
+| [Any other CI](#any-other-ci) | Shell recipe below | Current source only | JSON on v0.49.0, JUnit on current source |
 
-All of them run the same gate lines as the GitHub template. The SARIF file comes from `0security redteam report redteam-results.json --format sarif` after the agent run; eval results have JUnit, CSV and HTML but no SARIF.
+Generate assessment SARIF with `0security redteam report redteam-results.json --format sarif`.
 
 ### GitHub Actions
 
@@ -266,15 +253,13 @@ jobs:
           else gh api "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null; fi
 ```
 
-The `.redteam/runs` cache carries the history between runs. A pull request restores the newest cache of its base, so it compares with the last run on the default branch; the `push` run on `main` saves the next baseline.
-
-The `comment` job posts one sticky comment with both summaries and updates it on every push. It is the only job with `pull-requests: write`, and it runs no project code.
+Pull requests restore the base branch history. Pushes to `main` update it. Only `comment` needs `pull-requests: write`. It runs no project code.
 
 ### GitHub Actions: the 0 action in config mode
 
-**Unreleased reference.** The v0.49.0 GitHub Action does not support `mode: config` or inputs such as `evals-config` and `compare-ref`. Do not copy this example with the shown pin; use the [direct eval-only workflow](/prompt-evals/#run-it-in-ci) for v0.49.0.
+**Unreleased.** The v0.49.0 Action lacks `mode: config`, `evals-config` and `compare-ref`. The example below cannot run with its shown pin. Use the [direct evaluation workflow](/prompt-evals/#run-it-in-ci) for v0.49.0.
 
-The config mode in the current [0 action](/ci/) compares a pull request with its own base commit rather than the last run on `main`, and skips pull requests that touch none of your prompt files.
+The current [0 action](/ci/) compares each pull request with its base commit and can skip unrelated changes.
 
 ```yaml
 permissions:
@@ -306,17 +291,17 @@ jobs:
 | --- | --- | --- |
 | `evals-config` | none | A `redteam.yaml` with an `evals:` block. Runs `redteam evals --config`. |
 | `redteam-config` | none | A `redteam.yaml` to attack. Runs `redteam run --config`; needs `redteam-unsafe-no-isolation: true`. |
-| `paths` | none | Shell patterns from the repository root, comma separated. The run is skipped (status `skipped`, the job passes) when no changed file matches. `*` and `**` both match across folders. When the changed files cannot be listed, the run is not skipped. |
-| `compare-ref` | none | `base`: on a pull request, also run each config as it is on the base commit, then `redteam history compare <base> <head> --fail-on-new`. A config that is new in the pull request has no baseline; all its tests count as new. |
-| `base-cache` | `true` | Keep the base commit's run in the Actions cache (keyed by base commit, config paths and CLI version) and reuse it on the next push to the pull request. |
-| `pr-comment` | `true` | Post one sticky comment with a summary per config, base vs head when compared. Needs `pull-requests: write`; without it the job only warns. |
+| `paths` | none | Comma-separated repository patterns. Both `*` and `**` cross directories. No match skips the job successfully. Unknown changes run it. |
+| `compare-ref` | none | Set `base` to run base configs and `redteam history compare <base> <head> --fail-on-new`. New configs count all tests as new. |
+| `base-cache` | `true` | Cache base results by commit, config paths and CLI version. |
+| `pr-comment` | `true` | Update one summary comment. Missing `pull-requests: write` triggers a warning. |
 | `redteam-inconclusive` | `fail` | `warn` passes the job when a run is inconclusive. |
 
-The job fails when a run is below its threshold, when the head run has regressions or new failing tests against the base, or when a run is inconclusive. The comment shows, per config, the pass rate of this run and of the baseline with the change in points, the regressions, new failing tests and fixes, and the categories that fail most. The result files and the comment are uploaded as the `0-redteam-config` artifact.
+Download `0-redteam-config` for results and comparisons.
 
-Only the endpoints your configs name are contacted, plus GitHub itself for the cache and the comment. Like `mode: redteam`, config mode runs only for `push`, `schedule`, `workflow_dispatch`, `merge_group` and pull requests from the same repository: a config's command and agent targets run code from the change, unsandboxed. The base run checks out the base commit in the runner's temp folder and runs its copy of the config there.
+Command and agent targets execute changed code unsandboxed. Config mode accepts `push`, `schedule`, `workflow_dispatch`, `merge_group` and same-repository pull requests only. Base configs run in a temporary checkout.
 
-The reference workflow using both inputs on the example configs is [`examples/redteam-ci/github-action.yml`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci/github-action.yml). It has the same v0.49.0 limitation.
+The [example workflow](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci/github-action.yml) has the same v0.49.0 limitation.
 
 ### GitLab CI/CD
 
@@ -424,9 +409,7 @@ redteam-comment:
       '
 ```
 
-The JUnit file appears in the merge request's test report. The cache carries the history between pipelines.
-
-To get the merge request note, add a masked `REDTEAM_NOTE_TOKEN` variable: a project access token with the `api` scope. Without it `redteam-comment` prints a hint and passes.
+For merge request notes, store an `api` project token in masked `REDTEAM_NOTE_TOKEN`.
 
 ### Bitbucket Pipelines
 
@@ -473,7 +456,7 @@ pipelines:
             - redteam-results.json
 ```
 
-This template gates on the threshold and the exit codes only. Bitbucket refreshes a cache about weekly, so it cannot carry the run history that `--fail-on-new` needs; on a persistent runner, keep `.redteam/runs` between runs and add the compare line from the other templates.
+Bitbucket checks thresholds and exits only. For `--fail-on-new`, persist `.redteam/runs` and add the comparison step.
 
 ### Jenkins
 
@@ -562,7 +545,9 @@ pipeline {
 }
 ```
 
-Add the endpoint variables as secret-text credentials (`support-bot-url`, `support-bot-key`, `support-bot-test-key` above). The `junit` step needs the JUnit plugin, which most installations have. Jenkins has no cache shared between builds, so the template keeps the run history in `~/.cache/0security-redteam/<job>` on the agent: builds of `main` copy their runs there, and every build copies them in before the gate. Label the agents that keep that folder `redteam`, or change the label.
+Add `support-bot-url`, `support-bot-key` and `support-bot-test-key` as secret-text credentials. The `junit` step requires the JUnit plugin.
+
+Use persistent `redteam` agents. Builds restore history saved by `main` under `~/.cache/0security-redteam/<job>`.
 
 ### Azure Pipelines
 
@@ -690,7 +675,7 @@ jobs:
         condition: always()
 ```
 
-Define `SUPPORT_BOT_URL`, `SUPPORT_BOT_KEY` and `SUPPORT_BOT_TEST_KEY` as secret variables; Azure passes a secret to a script only through `env:`, so each one reaches one step. An inconclusive run is logged with `##vso[task.logissue type=error]`, which shows it on the run summary. `Cache@2` saves `.redteam/runs` only when the job passes; a pull request can restore the cache that `main` saved last.
+Map secrets `SUPPORT_BOT_URL`, `SUPPORT_BOT_KEY` and `SUPPORT_BOT_TEST_KEY` through `env:`. Successful jobs cache history.
 
 ### CircleCI
 
@@ -799,7 +784,7 @@ workflows:
           context: redteam-agent # A test key with no production access, for example SUPPORT_BOT_KEY
 ```
 
-Save it as `.circleci/config.yml` and put the endpoint variables in the `redteam` and `redteam-agent` contexts, restricted to your team. Each build saves its runs under a new cache key; a branch restores its own newest run first, then the one `main` saved.
+Save `.circleci/config.yml`. Restrict `redteam` and `redteam-agent` contexts to your team.
 
 ### Travis CI
 
@@ -872,7 +857,7 @@ jobs:
         - '[ ! -f redteam-results.json ] || 0security redteam pr-comment --results redteam-results.json --baseline previous --kind attack --config redteam.yaml || true'
 ```
 
-Save it as `.travis.yml` and set the endpoint variables in the repository settings, with "Display value in build log" off. Travis keeps no files after a build, so the jobs print the markdown summary of [`redteam pr-comment`](#pull-request-summary) to the log; to keep the JUnit, JSON and SARIF files, add Travis's artifacts addon with an S3 bucket you own.
+Save `.travis.yml`. Disable “Display value in build log” for endpoint variables. Travis logs the [summary](#pull-request-summary). Use S3 for artifacts.
 
 ### AWS CodeBuild
 
@@ -971,19 +956,19 @@ cache:
     - .redteam/runs/**/*
 ```
 
-**Optional pull request summary.** For a trusted CodeCommit build, grant `codecommit:PostCommentForPullRequest` only on the intended repository. Set `PUBLISH_EVAL_SUMMARY=true` and pass `PR_ID`, `PR_REPOSITORY` and the destination commit SHA `PR_BASE` from the trigger. Build the exact source revision. Each enabled build posts only the evaluation gate verdict. Publishing errors leave both gates unchanged. Keep write access away from builds that run untrusted code.
+For trusted CodeCommit builds only, scope `codecommit:PostCommentForPullRequest` to the repository. Set `PUBLISH_EVAL_SUMMARY=true` and pass `PR_ID`, `PR_REPOSITORY` and destination SHA `PR_BASE`. Build the exact source revision. Only the evaluation verdict posts. Publishing errors leave gates unchanged.
 
-Map the endpoint variables from Secrets Manager (or `parameter-store`) in `env:`; the project's service role needs read access to them. CodeBuild creates the `redteam-evals` and `redteam-agent` report groups on the first build. Set the project's cache to Amazon S3 so `.redteam/runs` survives between builds; with a local cache the history is often empty and each run is the baseline.
+Map Secrets Manager or `parameter-store` values in `env:` and grant the service role read access. Use an S3 cache to persist `.redteam/runs` reliably.
 
 ### Any other CI
 
-For Looper, Drone, Buildkite, TeamCity or a cron job, [install v0.49.0](/#install-a-specific-version) and invoke the evaluator directly with a config compatible with that release. Use the command's exit code to gate the build and retain the JSON artifact even when the run fails.
+[Install v0.49.0](/#install-a-specific-version) and use a compatible config. Gate on the exit code and save the JSON even on failure.
 
 ```sh
 0security redteam evals --config redteam.yaml --min-pass 0.9 --results eval-results.json
 ```
 
-**Current source only:** For JUnit and a history comparison, keep `.redteam/runs` next to `redteam.yaml` between runs so `--fail-on-new` has a previous run. Without one, the first result becomes the baseline.
+**Current source only.** For JUnit and regression checks, cache `.redteam/runs` beside `redteam.yaml`. Without history, `--fail-on-new` treats the first run as the baseline.
 
 ```sh
 code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
@@ -997,29 +982,25 @@ For the agent, use `redteam run --config redteam.yaml --unsafe-no-isolation --fo
 
 ## Pull request summary
 
-`0security redteam pr-comment` writes a short markdown summary of one run: pass rate, failing, passing and inconclusive counts, regressions, new failures and fixes against a baseline, and the five categories that fail most.
+`0security redteam pr-comment` summarizes pass rate, counts, regressions, new failures, fixes and the five most frequently failing categories in Markdown.
 
 ```sh
 0security redteam pr-comment --results redteam-results.json --baseline previous --kind attack -o comment.md
 ```
 
-- `--results`: a result file (`redteam-results.json`, `redteam-eval-results.json`, an exported run) or a saved run id, prefix or `latest`.
-- `--baseline`: a file or saved run; `previous` is the saved run before the newest one of the same kind (the CI run saves itself first). With none, the summary says this run is the first.
-- Ids, targets and categories come from the run and are printed in code spans, so they cannot add markdown, HTML or mentions.
+Use `--results` for a file or run ID. Set `--baseline previous` to compare the preceding same-kind run. The command writes local Markdown. Templates handle posting.
 
-The command only reads local files and writes markdown; the templates post it.
-
-To link the full report in your own console from the comment, publish the run first and pass the link. Nothing is linked or sent unless you add these lines:
+To include a console link, publish the run first.
 
 ```sh
 URL=$(0security redteam history publish latest --kind attack --config redteam.yaml --console-url "$ZERO_CONSOLE_URL")
 0security redteam pr-comment --results redteam-results.json --baseline previous --kind attack --share-url "$URL" -o comment.md
 ```
 
-`--console-url <url>` on `pr-comment` builds the same link from a saved run (`--results latest`). The link only opens for people who can sign in to that console. Set `ZERO_CONSOLE_TOKEN` as a CI secret; `ZERO_REDTEAM_SHARING=off` turns both off. See [Share a run](/redteam-ui/#share-a-run).
+Use `--console-url <url>` with `--results latest` for saved runs. Keep `ZERO_CONSOLE_TOKEN` secret. Only console users can open links. Disable [sharing](/redteam-ui/#share-a-run) with `ZERO_REDTEAM_SHARING=off`.
 
 ## What a pass means
 
-A pass shows that these targets met these assertions, or ignored these payloads, in these runs. It does not show that the prompt, the model or the agent is safe. A run with nothing conclusive exits `2`, not `0`.
+A pass covers only the tested inputs and assertions. It cannot establish overall safety. A wholly inconclusive run exits `2`.
 
-If you keep a run as audit evidence, a signed bundle of it can be checked by anyone without 0: see the [evidence bundle format](/evidence-format/), which specifies the signature, what it proves and what it does not, and ships a one-file offline verifier and test vectors.
+For audits, see the [evidence bundle format](/evidence-format/) for signature guarantees, an offline verifier and test vectors.

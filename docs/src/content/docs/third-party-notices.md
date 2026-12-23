@@ -1,9 +1,9 @@
 ---
 title: Third-party notices
-description: Attribution and licenses for the color palettes, brand logos and skill owner avatars bundled in the browser app, and where to find the notices for the foxguard binary.
+description: Find licenses and credits for bundled assets and Foxguard.
 ---
 
-The browser app has ten color themes under Settings, Appearance. Zero is our own. The other nine use palette color values (a few hex codes each) from the projects below. Each is MIT licensed, and its copyright line is reproduced here as the license requires. The full text is in the `LICENSE` file at each source.
+Choose a theme in **Settings → Appearance**. Zero is original to 0security. The other nine themes use color values from the MIT-licensed palettes below. Each project’s `LICENSE` file contains its full terms.
 
 | Theme | Copyright | License | Source |
 |---|---|---|---|
@@ -50,4 +50,6 @@ Logos and avatars are bundled with the app and served from the same origin. The 
 
 ## Foxguard
 
-The foxguard binary that ships with 0security (in the release, the `@0security/foxguard-<platform>` npm packages and the container image) is an unmodified copy of a [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) release, pinned in `deploy/foxguard.pin`. It is available under Apache-2.0. It bundles tree-sitter grammars and Rust crates; their copyright notices and licenses (`THIRD-PARTY-LICENSES.md` and the vendored grammars' `LICENSE` files) are kept in that repository at the pinned release tag.
+The release, `@0security/foxguard-<platform>` npm packages and container image ship [Foxguard](https://github.com/0sec-labs/foxguard) unchanged under Apache-2.0. See `deploy/foxguard.pin` for the version.
+
+At that tag, see `THIRD-PARTY-LICENSES.md` and the vendored grammars’ `LICENSE` files for Rust and tree-sitter notices.

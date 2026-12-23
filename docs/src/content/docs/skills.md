@@ -3,7 +3,7 @@ title: Skills
 description: Give the agent reusable instructions with standard skill folders.
 ---
 
-Save instructions in a skill folder so you can reuse them across conversations. The agent reads the instructions with `load_skill`. To add tools, use [Extensions](/extensions/).
+Reuse instructions with `load_skill`. Add tools through [Extensions](/extensions/).
 
 ## Add a skill
 
@@ -34,7 +34,7 @@ Link a shared folder or remove a skill you no longer need.
 0security skills delete code-review --yes              # workspace skills
 ```
 
-You can add a folder, Git repository, catalog ID or `owner/repo/path`. Use `--preview` to review a skill or `--yes` to install and enable it. See the [CLI reference](/commands/).
+Supply a folder, Git repository, catalog ID or `owner/repo/path`. [Preview](/commands/) with `--preview` or install and enable with `--yes`.
 
 ## Use a skill in a scan
 
@@ -42,19 +42,13 @@ You can add a folder, Git repository, catalog ID or `owner/repo/path`. Use `--pr
 0security scan . --skill my-skill
 ```
 
-The default is the built-in `scan` skill. If two skills share a name, 0 stops and lists ids; use the full id (`extension/my-skill/my-skill`). A [profile](/sentinels/) allow-list matches full ids only.
+Defaults to `scan`. Use full IDs (`extension/my-skill/my-skill`) for ambiguous names and [profile](/sentinels/) allowlists.
 
-Install only skills you have read: `SKILL.md` goes to the model as instructions. Bundled scripts are stored, never run on install, and run only after you approve.
+Review `SKILL.md` before installation. The model follows it. Scripts require approval and never run during installation.
 
 ## Built-in skills
 
-Pass any of these ids to `--skill`, or let the agent load them with `load_skill`. `0security skills list` shows the full set.
-
-- Web frameworks: `nextjs-appsec` (Server Actions, middleware), `python-web-appsec` (Django, Flask), `supabase-appsec` (Row-Level Security, PostgREST), `wordpress-deep`, `graphql-introspection`.
-- Injection and requests: `sqli-advanced`, `structural-sqli`, `blind-exploitation`, `ssti-exploitation`, `ssrf-bypass`, `request-smuggling`, `deserialization-chains`, `jwt-attacks`.
-- LLM apps: `llm-prompt-injection`, `llm-rag-poisoning`, `llm-excessive-agency`, `llm-insecure-output-handling`, `llm-prompt-layer-write`.
-- Code and triage: `secrets-hunting`, `pr-diff-review` (only changed lines), `assumption-mining`, `native-memory-safety`, `cardano-eutxo-validators`, `cloud-iac-review`, `incident-triage`.
-- Reports: `attack-surface-diff` (only what is new), `advisory-disclosure` (advisory draft with CVSS).
+Run `0security skills list`. Pass an ID to `--skill`, such as `pr-diff-review` for changed lines.
 
 ## Folder format
 
@@ -71,21 +65,21 @@ Trace input through the application and verify each finding against its caller.
 
 ## Where skills come from
 
-0 reads `.agents/skills` in the project and your home directory, plus `.claude/skills`. **Link a folder** adds another without copying and is not copied into SmolVM guests. **Customize** copies a built-in or read-only skill into an editable one. Import accepts `SKILL.md` up to 128 KB.
+Use `.agents/skills` or `.claude/skills`. **Customize** copies read-only skills. **Link a folder** keeps files outside SmolVM. Import accepts `SKILL.md` up to 128 KB.
 
 ## Verification and teams
 
-A built-in skill can declare a `verify:` block (command, digest-pinned image, timeout, success rule). The thread then shows **Verified by** or **Not verified**; only built-in skills such as `workflow-hardening` use it today.
+Built-in skills with `verify:` display **Verified by** or **Not verified** in the thread.
 
-In a team workspace, skills are shared: editors edit, viewers browse and export, only owners mount host folders.
+Editors edit shared skills. Viewers browse and export. Only owners mount host folders.
 
 ## Adding skills from GitHub
 
-The agent follows a skill with your permissions, like an extension. **Browse** and **Add from GitHub repository**:
+Skills inherit your permissions. **Browse** and **Add from GitHub repository** apply these checks.
 
-- Pins the repository to a full commit SHA and reads each file with your `gh` login, checked against its git object id.
-- Previews `SKILL.md`, files, licence and commit; flags hidden Unicode, HTML comments and long encoded blocks.
-- Refuses symlinks and submodules. Limits: `SKILL.md` 128 KiB, 128 files, 4 MiB.
-- Never overwrites an existing skill. Skills without a permissive licence are linked, not copied.
+- Pin the full commit and verify file IDs using your `gh` login.
+- Preview files, licence and commit. Flag hidden Unicode, comments and long encoded blocks.
+- Reject symlinks and submodules. Limits are 128 KiB per `SKILL.md`, 128 files and 4 MiB total.
+- Preserve existing skills. Link skills without permissive licences.
 
 Skills stay at their commit; changes are audit-logged.

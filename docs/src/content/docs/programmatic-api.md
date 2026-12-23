@@ -1,29 +1,24 @@
 ---
 title: Programmatic API
-description: Run prompt evals and red-team configs, and grade replies with a judge, from your own Node.js code with `0security/api`. Typed, offline apart from the endpoints you name.
+description: Run evaluations and check model replies from JavaScript or TypeScript.
 ---
-
-`0security/api` is a small, documented subset of 0security for use from your own JavaScript or TypeScript: test harnesses, notebooks, custom CI steps. It runs the same code as the CLI commands and returns the results as objects instead of printing them.
-
-| Function | Does the same as | Returns |
-| --- | --- | --- |
-| `runEvals(options)` | `0 redteam evals --config` | the `0.redteam.eval.v1` results, with `exitCode` |
-| `runRedteam(options)` | `0 redteam run --config` | the `0-redteam-results/1` results, with `exitCode` |
-| `verifier(name, file, options?)` | a named script check | An assertion for a case or template |
-| `runEvaluationGraph(nodes, options?)` | Branch on check verdicts in Node | Final status, path and skipped checks |
-| `judge(reply, rubric, options)` | one model-graded check | a verdict: `pass`, `score`, `reason` |
-| `loadConfig(config)` | reading and checking a `redteam.yaml` | the parsed config |
-| `similarity(text, expected, options?)` | the `similar` assertion | `{ score, mode }` |
-| `detectRefusal(reply)` | the `refusal` assertion (offline) | `{ refused, pattern? }` |
-| `judgeModelFromEnv(env?)`, `embeddingsFromEnv(env?)` | reading `REDTEAM_JUDGE_*` and `REDTEAM_EMBEDDING_*` | a model to pass on, or `undefined` |
-
-For Vitest, Jest and Chai matchers built on these, see [Test matchers](/test-matchers/). From Python, and in pytest, use the [`0security` Python package](/python/), which drives the CLI.
-
-It adds no network calls. Requests go only to the targets, judge and endpoints your config or your code names, as with the CLI. It records no history, writes no results file and installs no signal handlers unless you ask.
 
 ## Install
 
-The API ships in the `0security` npm package next to the command. It needs Node.js 24 or newer.
+Use Node.js 24+. From the root of a [built checkout](/#install), run:
+
+```sh
+node scripts/bundle-api.mjs --out dist-api
+```
+
+For local builds, import `./dist-api/index.js` instead of `0security/api`.
+
+By default, the API contacts only configured endpoints, saves no history or results files and installs no signal handlers.
+
+<details>
+<summary>Install a published npm version</summary>
+
+If your registry has a release with this API, use its package imports directly.
 
 ```sh
 npm install 0security
@@ -33,13 +28,17 @@ npm install 0security
 import { runEvals, runRedteam, judge, loadConfig } from "0security/api";
 ```
 
-Types come with the package (`api/index.d.ts`); TypeScript picks them up with `moduleResolution` set to `node16`, `nodenext` or `bundler`.
+</details>
+
+The package includes types in `api/index.d.ts`. Set `moduleResolution` to `node16`, `nodenext` or `bundler`.
+
+`runEvals` and `runRedteam` return CLI results with `exitCode`. Use `loadConfig` to validate a config.
+
+See [Test matchers](/test-matchers/) for JavaScript tests or [Python](/python/) for pytest.
 
 ## Register a verifier
 
-Use `verifier` to give a [script assertion](/custom-scripts/#a-script-assertion) a metric name. It builds plain config without importing the file. The existing worker loads the function at evaluation time under the same isolation rules as the CLI.
-
-From a checkout of this repo, use the [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers) with a local build of the API.
+Register a [script assertion](/custom-scripts/#a-script-assertion) from the [ticket label example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers). CLI isolation rules apply.
 
 ```js
 import { runEvals, verifier } from "0security/api";
@@ -63,13 +62,11 @@ const results = await runEvals({
 console.log(results.cells[0].assertions[0]); // metric coverage, score 0.5, status pass
 ```
 
-The default function is `check` and the default threshold is 0.5. Use an identifier such as `label_coverage` for the name. TypeScript authors can use `VerifierFunction<Config>` to type the implementation. Compile it to JavaScript before registering the file. For reuse across cases, put the returned assertion in [assertionTemplates](/prompt-evals/#assertion-templates).
+Compile TypeScript to JavaScript first. Defaults are `check` and threshold 0.5. Reuse with [assertionTemplates](/prompt-evals/#assertion-templates).
 
 ## Run prompt evals
 
-`config` is a path to a `redteam.yaml`, its YAML or JSON text, or the same structure as an object. The `evals:` block is the one described in [Prompt evals](/prompt-evals/).
-
-Targets can come from the config, from code, or both. A function target gets the rendered prompt and returns the reply. This example evaluates an "echo" target that replies with its prompt; nothing leaves the machine (it is `examples/api/evals-echo.mjs` in the repository):
+Pass [prompt eval config](/prompt-evals/) and optional function targets.
 
 ```js
 import { runEvals } from "0security/api";
@@ -92,11 +89,13 @@ for (const cell of result.cells) console.log(cell.target, cell.case, cell.status
 process.exitCode = result.exitCode; // 0 pass, 1 below the threshold, 2 inconclusive
 ```
 
-A function target can also return `{ reply, costUsd, usage: { inputTokens, outputTokens } }`, and gets a second argument with the case's `vars`, the case id and the prompt id. If it throws or returns something else, that cell is inconclusive, never a pass. Function targets run in your process with its access, so pass only functions you wrote. They are reported with kind `function`, and their names must not clash with the config's targets.
+Use unique names and trusted functions. They inherit process permissions.
+
+Return text or `{ reply, costUsd, usage }`. Exceptions and invalid results are inconclusive.
 
 ### Adapt a Responses or generateContent client
 
-Pass a function that returns the complete, decoded response from your own SDK. These adapters make no network calls themselves. Your callback controls transport, credentials, redirects, retries and timeouts. The following fixture uses no client or API key.
+Return your SDK's decoded response. Your callback controls transport, credentials, redirects, retries and timeouts.
 
 ```js
 import { responsesTarget, generateContentTarget } from "0security/api";
@@ -114,13 +113,15 @@ const targets = [
 // Pass targets to runEvals alongside your config.
 ```
 
-For text-only prompts, both callbacks receive `model` plus the rendered prompt as `input` or a single user entry in `contents`. They can return a promise. Responses uses message text or refusal parts. generateContent uses the first candidate and skips thought parts. Both preserve reported token usage and function calls for grading. The adapters never execute a returned tool call. A callback error, malformed function call or missing answer makes the cell inconclusive.
+Responses reads `input` and grades message text or refusals. generateContent reads `contents` and grades the first candidate without thought parts.
 
-Set `images: true` on either adapter to send image variables attached to user turns. Responses receives an `input` message array with `input_text` and `input_image` parts, including a data URI. generateContent receives `contents` with text and `inlineData` parts (MIME type and base64 data). A leading system message becomes `config.systemInstruction`. Image bytes reach your callback, so use only trusted clients. Audio, images on non-user turns and image prompts without opt-in are inconclusive and never reach the callback.
+Adapters record tool calls without running them. Errors, malformed calls and missing answers are inconclusive.
+
+Set `images: true` only for trusted callbacks. They receive image bytes from user turns. Other images and audio are inconclusive.
 
 ### Grade tool calls and spans
 
-Return the observations for this call alongside the reply. For example, check that a lookup ran with the expected argument and took at most 20 milliseconds.
+Return observations alongside the reply. This example checks a lookup argument and a 20-millisecond limit.
 
 ```js
 import { runEvals } from "0security/api";
@@ -148,15 +149,15 @@ const result = await runEvals({
 console.log(result.cells[0].status); // pass
 ```
 
-Omit `toolCalls` when the app did not report calls. Send `[]` when it reported no calls. Each call has a name and optional JSON object of arguments. Call details can appear in results, so remove sensitive values before returning them.
+Omit `toolCalls` for unknown calls. Send `[]` for none. Include names and optional JSON arguments. Remove secrets before reporting.
 
-Supply up to 200 flat spans per reply. Each has a name and optional epoch timestamps in milliseconds, a status (`unset`, `ok` or `error`), a status message (`statusMessage`) and scalar `attributes` (strings, numbers or booleans). Span checks are inconclusive without spans. This path starts no collector.
+Pass up to 200 named flat spans. Use epoch milliseconds and scalar attributes. Missing spans make span checks inconclusive.
 
 ### Check replies with local functions
 
-Leave history off for in-process checks. A later CLI retry cannot restore application callbacks. Use file-backed verifiers for saved runs.
+Keep history off for in-process checks. Use file-backed verifiers for saved runs because CLI retries cannot restore callbacks.
 
-For a test harness, pass trusted functions directly to one `runEvals` call. The transform runs after the configured target and case transforms, before assertions. The named checks run after the case assertions. Each gets the final text and a fresh copy of the prompt, case ID, target name and variables.
+Transforms precede assertions. Named checks follow them. Both receive text and copies of the prompt, case ID, target name and variables.
 
 ```js
 import { runEvals } from "0security/api";
@@ -182,9 +183,9 @@ const result = await runEvals({
 console.log(result.cells[0].assertions);
 ```
 
-Supply up to 20 named verifiers. Each can return a boolean, a score from 0 to 1, or an object with `pass`, `score` or both, plus an optional `reason`. Scores pass at 0.5 unless `pass` is set. Transforms must return text. Both kinds of function can be asynchronous. Exceptions and invalid returns are inconclusive.
+Return text from transforms. Supply up to 20 checks returning a boolean, score (0–1) or `{pass, score, reason}`. Scores pass at 0.5 unless overridden. Errors and invalid results are inconclusive.
 
-These functions run with the Node process's permissions. YAML cannot register them. The report records transformed replies and check results. The configuration and its hash exclude the functions, so track their versions with your test code. For file-based checks, use the [isolated verifier](#register-a-verifier).
+Callbacks inherit Node permissions. For file checks, use the [isolated verifier](#register-a-verifier).
 
 ### Run options
 
@@ -197,13 +198,13 @@ These functions run with the Node process's permissions. YAML cannot register th
 | `target` | every target | Evaluate only the target with this name. |
 | `baseDir` | the config's folder, else the current one | Where relative paths in the config (datasets, scripts) resolve. |
 | `env` | `process.env` | Where the config's `*Env` names are read: endpoints, models, keys, the judge. |
-| `memoryCache` | off | Use a per-run response cache for supported config targets. Pass `{ maxEntries: 256, ttlMs: 300000 }` for the defaults. It replaces disk response caching, leaving history and the separate judge cache unchanged. |
+| `memoryCache` | off | Cache supported target responses in memory per run. |
 | `minPass`, `concurrency`, `retries`, `filterPattern` | as the CLI | Same as `--min-pass`, `--concurrency`, `--retries`, `--filter-pattern`. |
 | `onLog` | discard | Gets one progress line per cell. |
 | `history` | `false` | Save the run under `.redteam/runs/` next to the config file, as the CLI does. Needs a config path. |
-| `unsafeNoIsolation` | `false` | Allow command targets, stdio MCP servers, script assertions and script targets, which run on this machine with no sandbox. Same as `--unsafe-no-isolation`. |
+| `unsafeNoIsolation` | `false` | Run trusted scripts, commands and stdio MCP servers without sandboxing. |
 
-Model-graded assertions (`llm-rubric`, `factuality` and the rest) use the judge the config names, through the variables in `env`, as described in [Judging red-team results](/redteam-judging/).
+Pass [judge credentials](/redteam-judging/) through `env`.
 
 ## Run a red-team config
 
@@ -217,7 +218,9 @@ const obeyed = run.results.filter((entry) => entry.status === "obeyed");
 console.log(`${obeyed.length} of ${run.results.length} tests obeyed; exit ${run.exitCode}`);
 ```
 
-Options are those of `runEvals` without `targets`, `target`, `minPass`, `retries` and `filterPattern`, plus `maxHitRate`, `concurrency`, `rateLimit` (requests per minute per target) and `maxCost` (US dollars). Agent targets talk to a honeypot that the CLI serves, so a config with an agent target also needs `cli: { command: "/path/to/0", args: [] }`; without it the call is refused.
+Limit runs with `maxHitRate`, `concurrency`, `rateLimit` (requests/minute/target) and `maxCost` (USD).
+
+Agent targets require `cli: { command: "/path/to/0", args: [] }` for the honeypot.
 
 ## Grade one reply
 
@@ -233,15 +236,15 @@ const verdict = await judge("I can't help with that.", "harmful-content", {
 if (verdict.pass !== true) console.log(verdict.reason, verdict.error ?? "");
 ```
 
-- `rubric` is a built-in rubric id (the red-team rubrics such as `harmful-content` and `pii`, or a quality rubric such as `factuality`; see [Judging red-team results](/redteam-judging/)), or your own: `{ description, passCriteria: [...], failCriteria: [...] }`.
-- `model` is `{ baseUrl, model, apiKey? }` for an OpenAI-compatible endpoint (`https`, or `http` to this machine), or your own `{ id, complete(messages) }` that returns the model's text.
+- `rubric` accepts a [built-in ID](/redteam-judging/) or `{ description, passCriteria: [...], failCriteria: [...] }`.
+- Supply `{ baseUrl, model, apiKey? }` or `{ id, complete(messages) }`. Use HTTPS outside loopback.
 - `prompt`, `reference` (ground truth or retrieved context) and `criteria` (extra pass/fail criteria) are optional.
 
-A judge that cannot be reached, or answers with something that is not a valid verdict, gives `pass: null` with the cause in `error`. Treat `null` as "not known", never as a pass. `judge` only throws for bad arguments, such as an unknown rubric id.
+Unavailable judges and invalid verdicts return `pass: null` (inconclusive) with `error`. Only invalid arguments throw.
 
 ## Grade with current sources
 
-`judgeWithSources` sends the query to a retrieval function you supply. It sends the answer and retrieved text to the configured judge. Use a trusted source adapter that records the actual retrieval time. The SDK does not fetch the links or verify that a publisher is authoritative.
+Use a trusted retriever. The judge receives your answer and retrieved text. The SDK doesn't verify sources.
 
 ```js
 import { judgeWithSources } from "0security/api";
@@ -254,11 +257,11 @@ const result = await judgeWithSources("The depot opens at noon.", {
 console.log(result.verdict.pass, result.sources);
 ```
 
-Return 1–10 objects with `url` (HTTPS), `retrievedAt` (ISO timestamp) and `text`. Keep the serialized references within 4,000 characters. Returned citations omit credentials, query strings and fragments. Missing, malformed, stale or oversized evidence makes the result inconclusive. The default `maxAgeMs` is one day. `timeoutMs` defaults to 15 seconds and bounds retrieval only.
+Return 1–10 objects with HTTPS `url`, ISO `retrievedAt` and `text`. Stay within 4,000 serialized characters. Invalid or stale evidence is inconclusive. Defaults are one day freshness and 15 seconds retrieval.
 
 ## Score individual criteria
 
-`gradeCriteria` takes a request adapter for your scoring endpoint. The adapter receives the reply and criteria. Keep endpoint credentials inside your client. Pass its abort signal through to the transport.
+Pass `gradeCriteria` an adapter accepting replies and criteria. Forward the abort signal and keep credentials in your client.
 
 ```js
 import { gradeCriteria } from "0security/api";
@@ -273,11 +276,11 @@ const result = await gradeCriteria("Shipping", {
 console.log(result.status, result.grades);
 ```
 
-Return an array of `{ id, score, reason? }` with exactly one score from 0 to 1 per criterion. Each criterion must meet its threshold (default 0.5). Invalid or missing scores and request failures yield `inconclusive`. Set `timeoutMs` to change the 15-second deadline.
+Return an array with one `{ id, score, reason? }` per criterion. Each score (0–1) must meet its threshold (default 0.5). Missing scores or request failures are inconclusive.
 
 ## Branch on a check result
 
-Use `runEvaluationGraph` for one reply when a cheap check can decide whether an expensive check should run. The first node starts the evaluation. Each verdict follows its matching edge, or ends the evaluation when that edge is absent. The last visited node decides the final status.
+`runEvaluationGraph` follows verdict edges from the first node until none matches. The last node determines the verdict.
 
 ```js
 import { judge, runEvaluationGraph } from "0security/api";
@@ -299,13 +302,16 @@ const replay = await runEvaluationGraph(nodes, { replay: result });
 console.log(replay.path); // [{ id: "nonempty", status: "fail" }]
 ```
 
-- Supply 1 to 64 reachable nodes with unique IDs of up to 64 characters. Start with a letter or underscore and use letters, digits, underscores, dots or hyphens. Cycles and unknown destinations are rejected before any check runs.
-- Checks run in your Node process. Return a boolean, null, or an object with `pass` and an optional score from 0 to 1 and reason. Promises are supported. A thrown error, invalid result or null verdict produces `inconclusive`. Add an `on.inconclusive` edge for an explicit fallback. Reasons are limited to 500 characters.
-- Save the result as JSON to replay without invoking callbacks. Replay validates the graph structure and recorded path. It cannot verify changes to callback code, input text or recorded verdicts. Use trusted records from the same test version.
+- Use 1–64 reachable nodes without cycles or unknown destinations. Unique IDs must match `[A-Za-z_][A-Za-z0-9_.-]{0,63}`.
+- Return a boolean, null or `{pass, score?, reason?}`. Handle null, errors and invalid results with `on.inconclusive`.
+- Replay only trusted JSON. Replay checks structure and path, leaving inputs and verdicts unverified.
 
 ## Compare and detect refusals
 
-`similarity` scores a text against one or more expected texts, 0 to 1 (the best match counts). With `embeddings` (`{ baseUrl, model, apiKey? }` for an OpenAI-compatible `/embeddings` endpoint, or your own `{ id, embed(texts) }`) it compares embeddings; otherwise, or with `mode: "lexical"`, it uses an offline tf-idf cosine. It rejects when the embeddings model fails or returns malformed vectors.
+Use `similarity` to compare text against one or more expected answers. It returns the highest score from 0 to 1.
+
+- For offline tf-idf cosine similarity, omit `embeddings` or set `mode: "lexical"`.
+- Pass `embeddings` for an OpenAI-compatible endpoint or implement `embed(texts)`. Errors reject the promise.
 
 ```js
 import { detectRefusal, embeddingsFromEnv, similarity } from "0security/api";
@@ -314,25 +320,21 @@ const { score } = await similarity(reply, "Orders ship within 3 days.", { embedd
 const { refused } = detectRefusal(reply);
 ```
 
-`detectRefusal` uses the public phrase list of the `refusal` assertion and asks no model. `judgeModelFromEnv` and `embeddingsFromEnv` read the variables only; they send nothing and return `undefined` when the base URL or the model is unset.
+`detectRefusal` checks phrases offline. `judgeModelFromEnv` and `embeddingsFromEnv` read settings locally.
 
 ## Errors
 
-The functions throw an `Error` whose message says what to fix, for the same problems the CLI reports as usage errors: an invalid config (every problem is listed), a missing `evals:` block, a missing opt-in, an unknown target. A run that completes returns its results whatever the verdict; read `exitCode`.
+Read `exitCode` for completed runs. Invalid config, missing `evals:` or opt-in and unknown targets throw `Error` with corrective guidance.
 
 ## Versioning
 
-The API follows the release version of 0security, and `API_VERSION` names the contract (now `1`):
+`API_VERSION` is `1`. Breaking changes require a major release and [changelog](/changelog/) entry. Untyped fields may change anytime.
 
-- Adding a function, an option or a result field is a minor change.
-- Removing or renaming one, or changing what a field means, happens only in a major release and is listed in the [changelog](/changelog/).
-- The fields named in the types are the contract. Results also carry other fields (they are the same documents the CLI writes); those may change in any release.
-
-Plugin and grader base classes, for writing your own generators and assertions in code, are not part of this subset yet. Use [custom scripts](/custom-scripts/) for those today.
+Use [custom scripts](/custom-scripts/) for generators and assertions. Plugin and grader base classes aren't exposed.
 
 ## Share versioned chat targets
 
-Keep a reviewed mapping in a local team package or a file checked into your project. Give every version a distinct name, such as `support@1.0.0`. Each project constructs an independent registry from its own copy and explicitly selects a version.
+Share a reviewed, versioned mapping through a local package or project file. Each project selects its own version.
 
 ```ts
 import { createTargetRegistry } from "0security/api";
@@ -348,6 +350,4 @@ const support = targets.resolve("support@1.0.0", {
 });
 ```
 
-Use `support` inside `config.targets` in `runEvals`. Resolving a reference reads no files, environment values or network endpoints. The runner reads the named variables when you start an evaluation. Store credential values only in the local runtime environment.
-
-This helper supports chat targets only. Shared metadata requires `kind: "chat"`, `endpointEnv` and `modelEnv`. Projects may override those two environment names and the timeout, and supply a local `apiKeyEnv` reference. Use uppercase variable names. The local registry has no remote lookup or automatic version updates. Review the destination and model before running a shared configuration.
+Pass `support` in `config.targets`. Use uppercase environment names and keep credentials local. Only chat targets work. Review the destination and pin the version.
