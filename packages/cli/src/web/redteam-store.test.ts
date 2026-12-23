@@ -9,6 +9,19 @@ const A = "20261101T100000Z-aaaaaaaa", E1 = "20261103T100000Z-cccccccc";
 const read = (id: string) => JSON.parse(readFileSync(join(FIXTURES, `${id}.json`), "utf8")) as { results: Record<string, unknown> & { results: Record<string, unknown>[] } } & Record<string, unknown>;
 
 describe("run store: risk, mitigation and measures", () => {
+  it("shows a warning when the run asked for hosted generation and the built-in scenarios ran, and none otherwise", () => {
+    const file = read(A);
+    expect(parseRun(JSON.stringify(file), A).warnings.some(w => w.includes("hosted generation"))).toBe(false);
+    const line = "hosted generation was unavailable (cloud.0.security answered HTTP 406 with a web page, not the generation service), so the built-in scenarios ran instead. Set ZERO_OFFLINE=1 to skip it.";
+    Object.assign(file.results, { remote: { requested: true, used: false, generator: "built-in", fallbackReason: "http-406", fallbackDetail: "html" }, warnings: [line] });
+    expect(parseRun(JSON.stringify(file), A).warnings).toContain(`Warning: ${line}`);
+    // An older file without the saved line still gets one, with only a recognised reason code.
+    Object.assign(file.results, { remote: { requested: true, used: false, fallbackReason: "\u202eevil" }, warnings: [] });
+    expect(parseRun(JSON.stringify(file), A).warnings).toContain("Warning: hosted generation was unavailable, so the built-in scenarios ran instead.");
+    Object.assign(file.results, { remote: { requested: true, used: true, generator: "hosted" } });
+    expect(parseRun(JSON.stringify(file), A).warnings.some(w => w.includes("hosted generation"))).toBe(false);
+  });
+
   it("scores attack runs with the engine formula and keeps the run's mitigation on obeyed rows only", () => {
     const run = parseRun(JSON.stringify(read(A)), A);
     expect(run.risk).toMatchObject({ status: "scored", formula: expect.stringContaining("impact + likelihood + exposure") });

@@ -295,7 +295,7 @@ Rules checked on load:
 
 `--concurrency <n>` runs several batches at once (default 4 for a scan of more than 10 batches, else 1; up to 8; `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16). `--passes` stays limited to 5.
 
-Each batch can start helpers, so the provider sees more requests than the number you typed. In one audit of a 35,000-line Java project, concurrency 8 took 11.5 minutes; at concurrency 6 the provider rate-limited and 4 batches stayed pending. Treat this as a range. Start with 4 and raise it only while no batch fails on a rate limit.
+Each batch can start helpers, so the provider sees more requests than the number you typed. In one audit of a 35,000-line Java project, concurrency 8 took 11.5 minutes; at concurrency 6 the provider rate-limited and 4 batches stayed pending. Treat this as a range. Start with 4 and raise it only while no batch fails on a rate limit. A rate limit halves the batches in flight, and they come back one at a time after calm batches.
 
 On a rate limit, every request of the scan waits as long as the provider asked. A batch that runs out of retries stays pending; `--resume` runs it again. A running thread can pass its allowance by one turn, so the total can pass `--budget` slightly. Set a spending limit at the provider for a hard cap.
 

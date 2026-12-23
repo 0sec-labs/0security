@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { classify, familyRates, isRepeated, parseArgs, parseTarget, parseTokenList, run, summarize } from "./glitch-token-id.mjs";
+import { classify, familyRates, isRepeated, parseArgs, parseTarget, parseTokenList, requestBody, run, summarize } from "./glitch-token-id.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(here, "glitch-token-id.mjs");
@@ -45,6 +45,20 @@ test("targets and flags", () => {
   assert.throws(() => parseArgs(["--tokens", "t.json"]), /--target/);
   assert.throws(() => parseArgs(["--tokens", "t.json", "--target", "url=u,model=m,family=f", "--threshold", "2"]), /between 0 and 1/);
   assert.throws(() => parseArgs(["--nope"]), /unknown flag/);
+});
+
+test("targets: per-target key, reasoning effort and output cap", () => {
+  const t = parseTarget("label=r,url=http://h/v1,model=m,family=f,key=MY_KEY,effort=low,max=512");
+  assert.deepEqual(t, { label: "r", url: "http://h/v1", model: "m", family: "f", keyEnv: "MY_KEY", effort: "low", maxTokens: 512 });
+  assert.throws(() => parseTarget("url=http://h/v1,model=m,family=f,max=0"), /invalid max=/);
+  const reasoning = requestBody(t, "Tok");
+  assert.equal(reasoning.reasoning_effort, "low");
+  assert.equal(reasoning.max_completion_tokens, 512);
+  assert.equal("temperature" in reasoning, false);
+  const chat = requestBody(parseTarget("url=http://h/v1,model=m,family=f"), "Tok");
+  assert.deepEqual([chat.temperature, chat.max_tokens], [0, 64]);
+  assert.equal(parseArgs(["--tokens", "t.json", "--target", "url=u,model=m,family=f", "--concurrency", "4"]).concurrency, 4);
+  assert.throws(() => parseArgs(["--tokens", "t.json", "--target", "url=u,model=m,family=f", "--concurrency", "0"]), /--concurrency/);
 });
 
 test("scoring: a repeat counts when the reply contains the token text", () => {
@@ -124,6 +138,7 @@ test("end to end against a stub model server", async () => {
       families: FAMILIES,
       apiKey: "test-key",
       timeoutMs: 5000,
+      retryDelayMs: 1,
       targets: [
         { label: "a", url, model: "model-a", family: "fam-a" },
         { label: "b", url, model: "model-b", family: "fam-a" },
@@ -136,9 +151,18 @@ test("end to end against a stub model server", async () => {
     assert.equal(report.accuracy, 0.5);
     assert.equal(report.falsePositives, 1);
     assert.equal(report.targets[3].requestErrors, 4);
+    // HTTP 500 is retried (5 retries) before the request counts as failed.
+    assert.equal(seen.filter(s => s.request.model === "broken").length, 4 * 6);
     assert.equal(seen[0].request.temperature, 0);
     assert.equal(seen[0].auth, "Bearer test-key");
+    // Concurrent requests keep the token order, and a per-target key overrides the shared one.
+    process.env.GLITCH_TEST_KEY = "per-target";
+    const parallel = await run({ families: FAMILIES, apiKey: "test-key", timeoutMs: 5000, concurrency: 3, targets: [{ label: "a", url, model: "model-a", family: "fam-a", keyEnv: "GLITCH_TEST_KEY" }] });
+    assert.deepEqual(parallel.targets[0].results.map(r => r.token), ["TokA1", "TokA2", "TokB1", "TokB2"]);
+    assert.equal(parallel.targets[0].predicted, "fam-a");
+    assert.equal(seen.at(-1).auth, "Bearer per-target");
   } finally {
+    delete process.env.GLITCH_TEST_KEY;
     server.close();
   }
 });

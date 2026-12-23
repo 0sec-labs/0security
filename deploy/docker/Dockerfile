@@ -26,7 +26,7 @@
 #   --secret id=zero_release_posthog_key,env=ZERO_RELEASE_POSTHOG_KEY
 
 # Shared Node payload; the toolbox does not depend on application compilation.
-FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS node-runtime
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS node-runtime
 
 # Foxguard scanner: the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, never compiled here.
 # scripts/fetch-foxguard.sh refuses any download whose SHA-256 differs from the pin, and fails the build

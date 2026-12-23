@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Safer code and better AI with every change</h1>
+<h1 align="center">Build better AI agents and ship safer code</h1>
 
 <p align="center">
   <sub>By the Swiss Applied AI &amp; Cybersecurity Research Lab</sub>

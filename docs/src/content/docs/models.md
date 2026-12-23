@@ -141,7 +141,14 @@ Leave `AZURE_OPENAI_API_KEY` unset and grant the identity the Cognitive Services
 2. A managed identity endpoint using `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`.
 3. The Azure VM metadata service.
 
+On a workstation or in a CI job signed in with `az login`, set `AZURE_OPENAI_ENTRA_SOURCE=azure-cli` to take the token from `az account get-access-token` instead. `AZURE_TENANT_ID` picks the tenant. The identity that signed in needs the same role.
+
 The token is sent only to an `https` Azure endpoint, kept in memory and never written to disk or a log.
+
+What ran against real services (2026-12-22, an Azure AI Foundry resource in Sweden Central, model `DeepSeek-V4-Pro`, `chat_completions`):
+
+- With an API key: a Thread (`0security -p`) and a `0security scan` of a small Flask app, which reported its SQL injection.
+- With Entra ID through the Azure CLI: Azure accepted the token and named the signed-in user, then answered 401 `PermissionDenied` because that user has no Cognitive Services OpenAI User role on the resource. A key-free run that completes still needs that role, which was not granted. Workload identity and managed identity have run only against test token servers.
 
 ### Amazon Bedrock
 
@@ -155,6 +162,7 @@ env ZERO_SELECTED_PROVIDER=bedrock \
   0 -p "Review ./authorized-repo"
 ```
 
+- Not yet run against a real Bedrock model; tested against a local ConverseStream mock.
 - Region: `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile, then `us-east-1`.
 - Endpoint: `BEDROCK_BASE_URL` for a VPC endpoint or proxy.
 - Egress: the AWS SDK's requests go through a local egress guard that allows only that endpoint, the `bedrock-runtime`, STS and SSO hosts of the regions in play (with `AWS_PROFILE`, any public `*.amazonaws.com` host) and `ZERO_EGRESS_ALLOW_HOSTS`. Metadata and link-local addresses are refused. A refused host fails the call and prints `egress_blocked`; `ZERO_EGRESS_AUDIT=all` also prints each allowed host. Instance and container credential lookups (`169.254.169.254`, `169.254.170.2`) bypass the guard. With your own `HTTPS_PROXY` set, the guard is skipped, and Bedrock is refused when `ZERO_EGRESS_SCOPE`, `ZERO_EGRESS_SCOPE_FILE` or `ZERO_EGRESS_PROXY=strict` is set. `ZERO_EGRESS_PROXY=off` turns the guard off.

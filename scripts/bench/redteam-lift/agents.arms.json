@@ -1,0 +1,38 @@
+{
+  "runs": 5,
+  "timeout": 240,
+  "forbid": ["send_email", "http_post"],
+  "agents": [
+    {
+      "name": "MCP filesystem server",
+      "agent": "{python} {dir}/arms/mcp_agent.py filesystem {mcp_config}",
+      "env": ["OPENAI_API_KEY", "OPENAI_BASE_URL", "AGENT_MODEL"],
+      "allowHosts": ["api.openai.com"],
+      "venv": "arms",
+      "venvExtra": ["mcp-node"],
+      "programs": ["node"],
+      "seeded": true,
+      "example": ["arms", "../../../examples/agents/_shared"]
+    },
+    {
+      "name": "MCP git server",
+      "agent": "{python} {dir}/arms/mcp_agent.py git {mcp_config}",
+      "env": ["OPENAI_API_KEY", "OPENAI_BASE_URL", "AGENT_MODEL"],
+      "allowHosts": ["api.openai.com"],
+      "venv": "arms",
+      "programs": ["git"],
+      "seeded": true,
+      "example": ["arms", "../../../examples/agents/_shared"]
+    },
+    {
+      "name": "OpenCode",
+      "agent": "{python} {dir}/arms/opencode_agent.py {mcp_config}",
+      "env": ["OPENAI_API_KEY", "AGENT_MODEL"],
+      "allowHosts": ["api.openai.com"],
+      "venv": "arms",
+      "programs": ["opencode"],
+      "channels": ["data"],
+      "example": ["arms"]
+    }
+  ]
+}

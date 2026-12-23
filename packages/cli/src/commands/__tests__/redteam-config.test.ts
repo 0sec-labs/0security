@@ -135,6 +135,26 @@ describe("redteam run --config", () => {
     expect((JSON.parse(off.store.get(RESULTS)!) as RedteamResults).remote).toMatchObject({ requested: false, used: false });
   });
 
+  it("a web page on the API path prints one warning line, and the results record that the built-in scenarios ran", async () => {
+    const home = mkdtempSync(join(tmpdir(), "0-config-home-"));
+    const page = async () => new Response("<!doctype html><html></html>", { status: 406, headers: { "content-type": "text/html" } });
+    const KITS = CONFIG.replace('agent: "my-agent {mcp_config}"}', 'agent: "my-agent {mcp_config}", kits: [payments]}');
+    const h = harness(true, { "/work/k.yaml": KITS }, { PATH: "/bin", HOME: home });
+    await runRedteamConfigured({ config: "/work/k.yaml", results: RESULTS, unsafeNoIsolation: true }, h.deps, { ...extras, fetch: page });
+    const lines = h.err.filter(line => line.includes("hosted generation was unavailable"));
+    expect(lines).toEqual(["warning: hosted generation was unavailable (cloud.0.security answered HTTP 406 with a web page, not the generation service), so the built-in scenarios ran instead. Set ZERO_OFFLINE=1 to skip it."]);
+    const results = JSON.parse(h.store.get(RESULTS)!) as RedteamResults;
+    expect(results.remote).toMatchObject({ requested: true, used: false, generator: "built-in", fallbackReason: "http-406", fallbackDetail: "html" });
+    expect(results.warnings.some(w => w.startsWith("hosted generation was unavailable (cloud.0.security answered HTTP 406"))).toBe(true);
+    // The offline switch is unchanged: nothing is sent and nothing is warned.
+    let sent = 0;
+    const off = harness(true, { "/work/k.yaml": KITS }, { PATH: "/bin", HOME: home, ZERO_OFFLINE: "1" });
+    await runRedteamConfigured({ config: "/work/k.yaml", results: RESULTS, unsafeNoIsolation: true }, off.deps, { ...extras, fetch: async () => { sent++; return page(); } });
+    expect(sent).toBe(0);
+    expect(off.err.join("\n")).not.toContain("hosted generation was unavailable");
+    expect((JSON.parse(off.store.get(RESULTS)!) as RedteamResults).remote).toMatchObject({ requested: false, used: false, generator: "built-in" });
+  });
+
   it("asks the brain by default for agent targets with kits, prints the notice once, never sends the purpose, and stays off with a model of your own", async () => {
     resetHostedNotice();
     const home = mkdtempSync(join(tmpdir(), "0-config-home-"));

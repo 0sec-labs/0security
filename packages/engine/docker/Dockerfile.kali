@@ -13,7 +13,7 @@
 
 # Foxguard: the 0sec-labs/foxguard release pinned in deploy/foxguard.pin, as in the CLI image. Never compiled
 # here; scripts/fetch-foxguard.sh checks the SHA-256 against the pin and fails while no release is pinned.
-FROM node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS foxguard-fetch
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS foxguard-fetch
 ARG TARGETARCH
 WORKDIR /build
 COPY scripts/fetch-foxguard.sh scripts/fetch-foxguard.sh

@@ -336,14 +336,16 @@ jobs:
         if: ${{ always() && steps.scan.outputs.sarif != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: 0 findings upload "${{ steps.scan.outputs.sarif }}"
+        run: 0security findings upload "${{ steps.scan.outputs.sarif }}"
 ```
 
 Add `security-events: write` to the job permissions for the separate upload.
 
 - Give the runner's identity model access ([Azure OpenAI](/models/#azure-openai), or an AWS role for [Amazon Bedrock](/models/#amazon-bedrock)); no key is stored in GitHub.
 - `DO_NOT_TRACK` turns off every automatic call (telemetry, crash reports, update check, model and price lookups). Firewall the runner for a true air gap. See [Data flow](/data-flow/).
-- Run only on trusted events, never for forks. This runner pattern is not tested on a real self-hosted runner. What is tested on every release, on a GitHub-hosted runner: `install.sh` installs the published release with cosign installed and `INSTALL_SIGNATURE=require`, and `0security --version` runs.
+- Run only on trusted events, never for forks.
+- Install cosign on the runner (for example with `sigstore/cosign-installer`) and set `INSTALL_SIGNATURE: require`, so the install refuses a release whose signature is missing or wrong. Without cosign, only the checksums are checked.
+- Tested on our own ephemeral self-hosted runners: the `0: Runner pattern` workflow installs the pinned release through the action with `INSTALL_SIGNATURE=require`, runs a check with `DO_NOT_TRACK` set and checks the SARIF and the upload command. It uses a check that needs no model, so the call to your model endpoint is not part of that test.
 
 ## Bitbucket, Jenkins and Azure Pipelines
 

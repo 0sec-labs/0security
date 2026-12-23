@@ -107,6 +107,8 @@ describe("0 redteam generate", () => {
     const served = harness({ ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json", format: "json" }, served.deps);
     expect(JSON.parse(served.out.join(""))).not.toHaveProperty("fallbackReason");
+    expect(JSON.parse(served.out.join("")).generator).toBe("hosted");
+    expect(JSON.parse(h.out.join("")).generator).toBe("built-in");
   });
   it("prints only a fixed reason on stderr and no control character anywhere when the server sends escapes", async () => {
     const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
@@ -114,7 +116,7 @@ describe("0 redteam generate", () => {
     const fetch = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 500, headers: { "x-note": "a" } });
     await runGenerate({ manifest: "/m.json", format: "json" }, { ...h.deps, fetch });
     const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/;
-    expect(h.err.join("\n")).toContain("(http-500)");
+    expect(h.err.join("\n")).toContain("warning: hosted generation was unavailable (brain.example.com answered HTTP 500)");
     expect(h.err.join("\n")).not.toContain("spoof");
     expect(h.err.join("\n")).not.toMatch(bad);
     const out = h.out.join("");
@@ -128,9 +130,23 @@ describe("0 redteam generate", () => {
     const fetch = (_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => { init.signal?.addEventListener("abort", () => rej(new Error("aborted"))); });
     expect(await runGenerate({ manifest: "/m.json", generator: closed!.id, format: "json" }, { ...h.deps, fetch })).toBe(2);
     const err = h.err.join("\n");
-    expect(err.match(/0security Cloud was not used \(timeout\)/g)).toHaveLength(1);
-    expect(err.indexOf("not used (timeout)")).toBeLessThan(err.indexOf("needs the hosted service"));
+    expect(err.match(/hosted generation was unavailable \(brain\.example\.com did not answer in time/g)).toHaveLength(1);
+    expect(err.indexOf("did not answer in time")).toBeLessThan(err.indexOf("needs the hosted service"));
     expect(JSON.parse(h.out.join("")).fallbackReason).toBe("timeout");
+  });
+  it("warns on one line when the default endpoint answers 406 with a web page, records the generator, and stays silent offline", async () => {
+    const h = harness({});
+    const fetch = async () => new Response("<!doctype html><html></html>", { status: 406, headers: { "content-type": "text/html" } });
+    expect(await runGenerate({ manifest: "/m.json", format: "json" }, { ...h.deps, fetch })).toBe(0);
+    const warnings = h.err.filter(line => line.startsWith("warning: hosted generation was unavailable"));
+    expect(warnings).toEqual(["warning: hosted generation was unavailable (cloud.0.security answered HTTP 406 with a web page, not the generation service), so the built-in scenarios ran instead. Set ZERO_OFFLINE=1 to skip it."]);
+    expect(JSON.parse(h.out.join(""))).toMatchObject({ source: "open-catalog", generator: "built-in", fallbackReason: "http-406", fallbackDetail: "html" });
+    const off = harness();
+    let called = false;
+    expect(await runGenerate({ manifest: "/m.json", format: "json" }, { ...off.deps, fetch: async () => { called = true; return new Response("", { status: 406 }); } })).toBe(0);
+    expect(called).toBe(false);
+    expect(off.err.join("\n")).not.toContain("hosted generation was unavailable");
+    expect(JSON.parse(off.out.join(""))).toMatchObject({ generator: "built-in" });
   });
   it("rejects bad input with a UsageError", async () => {
     await expect(runGenerate({}, harness().deps)).rejects.toThrow(UsageError);

@@ -147,6 +147,12 @@ describe("bedrock-connection helpers", () => {
     expect(classifyBedrockFailure("ValidationException: The provided model identifier is invalid.").kind).toBe("model");
     expect(classifyBedrockFailure("getaddrinfo ENOTFOUND bedrock-runtime.eu-central-1.amazonaws.com").summary).toContain("Could not reach AWS");
     expect(classifyBedrockFailure("Protocol error").kind).toBe("unreachable");
+    // A port that contains 429 is not throttling (this flaked the real-request test on main).
+    expect(classifyBedrockFailure("read ECONNRESET 127.0.0.1:54291").kind).toBe("unreachable");
+    expect(classifyBedrockFailure("socket hang up (connect 127.0.0.1:42900)").kind).toBe("unreachable");
+    expect(classifyBedrockFailure("ThrottlingException: Rate exceeded").kind).toBe("throttled");
+    expect(classifyBedrockFailure("HTTP 429 Too Many Requests").kind).toBe("throttled");
+    expect(classifyBedrockFailure("status code 429").kind).toBe("throttled");
     expect(classifyBedrockFailure("something odd").kind).toBe("unknown");
   });
 });

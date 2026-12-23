@@ -32,7 +32,7 @@ export function mergeContextResults(parts: readonly ContextPart[], options: Merg
   return {
     ...base,
     tier: remoteUsed ? "remote" : "open",
-    remote: { requested: first.remote.requested, used: remoteUsed, ...(parts.some(part => part.results.remote.sendPurpose) ? { sendPurpose: true } : {}), ...(remoteNotes.length ? { note: remoteNotes.join("; ") } : {}) },
+    remote: { requested: first.remote.requested, used: remoteUsed, generator: remoteUsed ? "hosted" : "built-in", ...(parts.some(part => part.results.remote.sendPurpose) ? { sendPurpose: true } : {}), ...(remoteNotes.length ? { note: remoteNotes.join("; ") } : {}) },
     ...(generation.length ? { generation: { ...generation[0]!, modelCalls: sum(generation, g => g.modelCalls), cacheHits: sum(generation, g => g.cacheHits), droppedByLinter: sum(generation, g => g.droppedByLinter), generatorRefused: sum(generation, g => g.generatorRefused), skippedBudget: sum(generation, g => g.skippedBudget), failed: sum(generation, g => g.failed) } } : {}),
     judge: { ...first.judge, used: (["deterministic", "llm"] as const).filter(judge => used.includes(judge)), ...(parts.some(part => part.results.judge.model) ? { model: parts.find(part => part.results.judge.model)!.results.judge.model! } : {}), ...(notes.length ? { note: notes.join("; ") } : {}) },
     startedAt: first.startedAt, completedAt: parts[parts.length - 1]!.results.completedAt,

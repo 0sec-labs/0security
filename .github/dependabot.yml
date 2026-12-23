@@ -37,6 +37,10 @@ updates:
   # No maven entry on purpose: every pom.xml in this repository is an intentionally vulnerable test fixture
   # (snakeyaml, log4j2, commons-text planted at known versions; see docs/design/benchmark-ai-security.md).
   # There is no root pom.xml, so the ecosystem only failed each run with "/pom.xml not found".
+  # Alerts on those fixtures (packages/engine/src/sbom/fixtures/**) cannot be stopped from this file:
+  # `exclude-paths` exists but only scopes version updates for an ecosystem entry listed here, while
+  # alerts come from the dependency graph, which reads every manifest. Use a repository-level
+  # auto-triage rule on the manifest path (Settings > Code security) to dismiss them instead.
   - package-ecosystem: docker
     directory: /deploy/docker
     schedule:

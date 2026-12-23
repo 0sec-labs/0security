@@ -26,7 +26,9 @@ By default, `--upload` uses the workspace associated with the write key without 
 
 For a hub that supports workspace verification, pass the exact workspace ID with `--upload --hub-workspace team_A`. The ID must be 1–128 ASCII letters, digits, underscores or hyphens and start with a letter or digit. HTTPS is required outside localhost, even with `--allow-insecure-http`.
 
-After saving the run, the CLI asks the hub to verify the write key before each batch. It prints the verified workspace ID and host on stderr before sending results. An unavailable hub, denied access, ambiguous response or destination mismatch stops publishing without falling back to ordinary ingest. Verification or receipt failure exits 2. Earlier batches may already have been stored. An empty run sends nothing.
+Before the run starts, the CLI asks the hub once to verify write access to that workspace and prints the destination on stderr (`results will be published to workspace team_A on <host>`). If the hub cannot confirm it, the command exits 2 before any test is sent or paid for. That check's grant is not used.
+
+After saving the run, the CLI asks the hub to verify the write key again before each batch, so access revoked during the run stops the upload. It prints the verified workspace ID and host on stderr before sending results. An unavailable hub, denied access, ambiguous response or destination mismatch stops publishing without falling back to ordinary ingest. Verification or receipt failure exits 2. Earlier batches may already have been stored. An empty run sends nothing.
 
 ### Hub implementation contract
 

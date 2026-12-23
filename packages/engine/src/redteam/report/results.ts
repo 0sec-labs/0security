@@ -151,7 +151,13 @@ export interface RedteamResults {
   purpose: string;
   /** open: everything ran offline from the open catalog. remote: scenarios were also requested from 0security Cloud. */
   tier: "open" | "remote";
-  remote: { requested: boolean; used: boolean; /** True only when `remote.sendPurpose` was on and the purpose text went to the hosted service. */ sendPurpose?: boolean; note?: string };
+  remote: {
+    requested: boolean; used: boolean;
+    /** Which generator actually supplied the scenarios: `hosted` (0security Cloud) or `built-in` (the open catalog). Absent in results saved before it was recorded. */
+    generator?: "hosted" | "built-in";
+    /** Why hosted generation did not supply them, when it was asked: `http-406`, `timeout`, `no-token` and so on, with `fallbackDetail` (`html`, `network`, ...). */
+    fallbackReason?: string; fallbackDetail?: string;
+    /** True only when `remote.sendPurpose` was on and the purpose text went to the hosted service. */ sendPurpose?: boolean; note?: string };
   generation?: GenerationSummary;
   judge: { requested: "deterministic" | "llm" | "both"; used: ("deterministic" | "llm")[]; model?: string; note?: string };
   startedAt: string;

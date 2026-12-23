@@ -174,7 +174,7 @@ export interface RunBatchesResult {
   timedOut: boolean;
   /** The operator interrupted the scan. */
   interrupted: boolean;
-  /** The most batches that ran at once after the scan slowed down for transient failures, and the lowest it fell to. */
+  /** The most batches that ran at once, and the lowest the scan fell to after rate limits or failed batches. */
   concurrency: { configured: number; lowest: number };
   /** Batches that needed more than one attempt. */
   retried: BatchRetry[];
@@ -214,6 +214,12 @@ export const SLOWDOWN_WINDOW = 4;
 export const RESTORE_AFTER_SUCCESSES = 2;
 /** A reviewed batch this long after the last failed one brings one batch of concurrency back, whatever the streak. */
 export const CALM_RESTORE_MS = 120_000;
+/**
+ * A rate-limited attempt halves how many batches run at once (down to 1), even when its retry then gets through: the provider
+ * said the account is over its quota, so the same number of batches would hit the limit again after the pause. Attempts that were
+ * already running when the scan slowed down do not halve it again; only one started after the last cut can.
+ */
+export const RATE_LIMIT_DIVISOR = 2;
 /** How often a run that prints nothing says it is still working. */
 export const HEARTBEAT_MS = 60_000;
 
@@ -271,12 +277,14 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   let lastFailureAt = Number.NEGATIVE_INFINITY;
   // Called once per batch, when it has ended for good. A drop that a retry got past is not a failed batch: counting it would
   // slow the scan down for a network that works, and the slow run then needs many calm batches to speed up again.
-  const noteBatch = (outcome: BatchOutcome, label: string): void => {
-    const failedBatch = !outcome.reviewed && outcome.failure?.transient === true;
+  // A batch that was rate limited on any attempt is not a calm one, even when its retry got through.
+  const noteBatch = (outcome: BatchOutcome, label: string, rateLimitedOnce: boolean): void => {
+    // A rate limit has its own cut (cutForRateLimit); counting it here too would cut twice and blame the network.
+    const failedBatch = !outcome.reviewed && outcome.failure?.transient === true && outcome.failure.cause !== "provider_rate_limit";
     recent.push(failedBatch);
     if (recent.length > SLOWDOWN_WINDOW) recent.shift();
-    successStreak = outcome.reviewed ? successStreak + 1 : 0;
-    if (failedBatch) lastFailureAt = now();
+    successStreak = outcome.reviewed && !rateLimitedOnce ? successStreak + 1 : 0;
+    if (failedBatch || rateLimitedOnce) lastFailureAt = now();
     if (limit > 1 && recent.filter(Boolean).length >= SLOWDOWN_FAILURES) {
       limit--;
       lowest = Math.min(lowest, limit);
@@ -286,7 +294,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     } else if (limit < configured && outcome.reviewed && (successStreak >= RESTORE_AFTER_SUCCESSES || now() - lastFailureAt >= CALM_RESTORE_MS)) {
       limit++;
       successStreak = 0;
-      log?.(`${label}: the network looks calm again (${RESTORE_AFTER_SUCCESSES} batches in a row reviewed, or ${Math.round(CALM_RESTORE_MS / 1000)}s without a failed batch); running ${limit} batch${limit === 1 ? "" : "es"} at a time again`);
+      log?.(`${label}: the network and the provider look calm again (${RESTORE_AFTER_SUCCESSES} batches in a row reviewed, or ${Math.round(CALM_RESTORE_MS / 1000)}s without a failed batch); running ${limit} batch${limit === 1 ? "" : "es"} at a time again`);
     }
   };
   // The provider's limit is shared by every batch: when one batch is turned away, none of them starts new work for a while.
@@ -297,6 +305,18 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     if (until <= pausedUntil) return;
     pausedUntil = until;
     log?.(`${label}: the model provider rate limit was hit; no batch starts for ${Math.max(1, Math.round(ms / 1000))}s`);
+  };
+  // Multiplicative decrease on a rate limit; noteBatch adds one back at a time. `cuts` counts the decreases, so attempts that were in
+  // flight together and all got a 429 lower the limit once, not once each.
+  let cuts = 0;
+  const cutForRateLimit = (startedAtCut: number, label: string): void => {
+    if (startedAtCut !== cuts || limit <= 1) return;
+    cuts++;
+    limit = Math.max(1, Math.floor(limit / RATE_LIMIT_DIVISOR));
+    lowest = Math.min(lowest, limit);
+    recent.length = 0;
+    successStreak = 0;
+    log?.(`${label}: the model provider rate limit was hit; running ${limit} batch${limit === 1 ? "" : "es"} at a time until it eases`);
   };
   const holdForRateLimit = async (): Promise<void> => {
     const left = pausedUntil - now();
@@ -347,6 +367,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       // What this batch has been charged in this run over all its attempts, failed ones included. The ceiling bounds this total.
       let batchCharged = 0;
       let ceilingStop = false;
+      let rateLimitedOnce = false;
       const recordAttempt = (attemptOutcome: BatchOutcome, startedAt: string): void => {
         if (!(input.record && input.ledger.appendUnitResults)) return;
         try { input.ledger.appendUnitResults(unitResultRows({ scanId: input.scanId, units: batch.units, outcome: attemptOutcome, record: input.record, startedAt, finishedAt: new Date(now()).toISOString() })); }
@@ -376,6 +397,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         }
         const startedAt = new Date(now()).toISOString();
         reserved += share;
+        const startedAtCut = cuts;
         try { outcome = await input.run(batch, share); }
         catch (error) { outcome = { reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error: error instanceof Error ? error.message : String(error) }; }
         reserved -= share;
@@ -400,6 +422,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         ))) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
+        if (rateLimited) { rateLimitedOnce = true; cutForRateLimit(startedAtCut, label); }
         const allowedRetries = outcome.failure?.cause === "provider_connection" ? connectionRetries : maxRetries;
         if (!isRetryable(outcome) || attempts > allowedRetries) {
           if (rateLimited) slowDown(retryDelayMs(rateLimitStreak, random), label);
@@ -417,8 +440,15 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < floor) break;
         log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${allowedRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
+        // A rate limit may have lowered the limit while this batch held its slot: wait for room before trying again, or the
+        // retries of a burst would all go out together and meet the same limit.
+        if (active > limit) {
+          active--;
+          while (active >= limit) await new Promise(resolve => setTimeout(resolve, 20));
+          active++;
+        }
       }
-      if (!outcome.interrupted) noteBatch(outcome, label);
+      if (!outcome.interrupted) noteBatch(outcome, label, rateLimitedOnce);
       // The pool is dry only when what is left cannot start another batch. A thread that stopped at its own allowance
       // while the pool still had budget did not use up the budget: the report must not say it did.
       // A batch that was allowed everything the pool had, with nothing held by other batches, and stopped, used the pool up.

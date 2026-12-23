@@ -116,7 +116,7 @@
     "drizzle-orm": "^0.45.4",
     "node-sqlite3-wasm": "^0.9.0",
     "pdfkit": "^0.21.0",
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "tree-sitter": "0.22.4",
     "tree-sitter-c": "0.23.6"
   },
@@ -136,6 +136,8 @@
       "js-yaml": "^4.3.2",
       "smol-toml": "^1.9.0",
       "svgo": "^4.0.2",
+      "css-what": "^8.1.0",
+      "domutils@<4.1.0": "^4.1.2",
       "ip-address": "^10.7.4",
       "nanoid@<3.3.18": "3.3.18",
       "devalue@<5.9.2": "^5.9.2",
