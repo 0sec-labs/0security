@@ -3,7 +3,7 @@ title: CI gates for evaluations and security assessments
 description: Compare test results with a baseline, fail builds on regressions and publish JUnit reports.
 ---
 
-For v0.49.0, try the [local example](#five-minutes-locally) or [eval-only CI job](/prompt-evals/#run-it-in-ci). Both save [evaluation](/prompt-evals/) results as JSON. The mixed [agent assessment](/ai-security/) templates require newer features.
+For v0.49.0, try the [local example](#five-minutes-locally) or [eval-only CI job](/eval-ci/#run-it-in-ci). Both save [evaluation](/prompt-evals/) results as JSON. The mixed [agent assessment](/ai-security/) templates require newer features.
 
 **Network access.** Check target and judge endpoints. Set `ZERO_OFFLINE=1` to disable [hosted scenario generation](/data-flow/#hosted-generation-on-by-default).
 
@@ -96,7 +96,7 @@ Use `.json`, `.jsonl`, `.yaml`, `.yml`, `.html`, `.csv`, `.xml`, `.md` or `.txt`
 ## The templates
 
 :::caution[Mixed templates require a newer build]
-The pinned v0.49.0 CLI lacks evaluation JUnit and history. All templates use evaluation JUnit. All except Bitbucket also use evaluation history. For v0.49.0, use the [eval-only job](/prompt-evals/#run-it-in-ci) or [shell command](#any-other-ci).
+The pinned v0.49.0 CLI lacks evaluation JUnit and history. All templates use evaluation JUnit. All except Bitbucket also use evaluation history. For v0.49.0, use the [eval-only job](/eval-ci/#run-it-in-ci) or [shell command](#any-other-ci).
 :::
 
 Store target variables as secrets. The [CI templates](/ci/#bitbucket-jenkins-and-azure-pipelines) verify the pinned download, skip fork pull requests and keep JUnit reports even on failure.
@@ -257,7 +257,7 @@ Pull requests restore the base branch history. Pushes to `main` update it. Only 
 
 ### GitHub Actions: the 0 action in config mode
 
-**Unreleased.** The v0.49.0 Action lacks `mode: config`, `evals-config` and `compare-ref`. The example below cannot run with its shown pin. Use the [direct evaluation workflow](/prompt-evals/#run-it-in-ci) for v0.49.0.
+**Unreleased.** The v0.49.0 Action lacks `mode: config`, `evals-config` and `compare-ref`. The example below cannot run with its shown pin. Use the [direct evaluation workflow](/eval-ci/#run-it-in-ci) for v0.49.0.
 
 The current [0 action](/ci/) compares each pull request with its base commit and can skip unrelated changes.
 

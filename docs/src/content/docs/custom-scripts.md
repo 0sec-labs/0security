@@ -82,7 +82,7 @@ end
 
 ### Named verifiers
 
-Register in [Python](/python/#register-a-verifier), [TypeScript](/programmatic-api/#register-a-verifier) or [YAML templates](/prompt-evals/#assertion-templates). See the [offline example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers).
+Register in [Python](/python/#register-a-verifier), [TypeScript](/programmatic-api/#register-a-verifier) or [YAML templates](/eval-cases/#assertion-templates). See the [offline example](https://github.com/0sec-labs/0security/tree/main/examples/custom-verifiers).
 
 Set `metric` for mean score and pass rate. Scores range from 0 to 1. Explicit `pass` overrides the threshold.
 
@@ -154,7 +154,7 @@ Return up to 50 strings. Keep the canary in each. Set `runsPerTest` to the varia
 
 ## A script prompt and a case generator
 
-Build text with `create_prompt(context)`. Add cases once with `create_cases(config)`. See [Prompt evals](/prompt-evals/#script-prompts-and-case-generators).
+Build text with `create_prompt(context)`. Add cases once with `create_cases(config)`. See [Prompt evals](/eval-config/#script-prompts-and-case-generators).
 
 ```python
 def create_prompt(context):

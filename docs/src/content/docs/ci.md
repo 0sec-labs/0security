@@ -48,7 +48,7 @@ Set `version` to a release. See [all inputs](https://github.com/0sec-labs/0secur
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `mode` | `scan` | Choose `scan`, `sbom`, `agent-config`, `models` or `redteam`. `config` is unreleased. The v0.49.0 Action requires the [direct CLI workflow](/prompt-evals/#run-it-in-ci) for evaluations. |
+| `mode` | `scan` | Choose `scan`, `sbom`, `agent-config`, `models` or `redteam`. `config` is unreleased. The v0.49.0 Action requires the [direct CLI workflow](/eval-ci/#run-it-in-ci) for evaluations. |
 | `target` | `.` | Select a workspace folder |
 | `budget` | `5` | Limit spending in USD |
 | `fail-on` | None | Fail at or above a severity |
@@ -217,7 +217,7 @@ Check `0 redteam` SARIF. The gate uses `redteam-max-hit-rate` instead of `fail-o
 
 ### Red team from a config file, with SARIF
 
-Use the same isolation precautions for [redteam.yaml](/ai-security/#red-team-from-a-config-file). For v0.49.0, run the [CLI gate with JSON results](/prompt-evals/#run-it-in-ci). The [mixed CI templates](/redteam-ci/) require evaluation JUnit and history features unavailable in that release.
+Use the same isolation precautions for [redteam.yaml](/ai-security/#red-team-from-a-config-file). For v0.49.0, run the [CLI gate with JSON results](/eval-ci/#run-it-in-ci). The [mixed CI templates](/redteam-ci/) require evaluation JUnit and history features unavailable in that release.
 
 ## Run on a runner in your network
 

@@ -31,7 +31,7 @@ Select the CLI with `cli=`, pytest's `--zerosecurity-cli` or `ZEROSECURITY_CLI`.
 
 ## Check one reply
 
-Check a saved reply without calling a target. Pass each [assertion](/prompt-evals/#assertions) as a name or a dictionary.
+Check a saved reply without calling a target. Pass each [assertion](/eval-assertions/) as a name or a dictionary.
 
 ```python
 from zerosecurity import check

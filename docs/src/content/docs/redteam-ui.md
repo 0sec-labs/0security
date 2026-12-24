@@ -83,7 +83,7 @@ In **Review assignment**, choose **Quality** or **Safety** and the item to revie
 
 1. On a failure, choose **Add to dataset** and select or create a dataset.
 2. Enter an **Expected answer** for exact matching. Leave it blank to keep recovered checks. Add missing checks manually.
-3. Choose **Add case** and [reference the dataset](/prompt-evals/#datasets). Shared checks still apply.
+3. Choose **Add case** and [reference the dataset](/datasets/). Shared checks still apply.
 
 ### Follow up on a failure
 

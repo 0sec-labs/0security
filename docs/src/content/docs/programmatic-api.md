@@ -62,7 +62,7 @@ const results = await runEvals({
 console.log(results.cells[0].assertions[0]); // metric coverage, score 0.5, status pass
 ```
 
-Compile TypeScript to JavaScript first. Defaults are `check` and threshold 0.5. Reuse with [assertionTemplates](/prompt-evals/#assertion-templates).
+Compile TypeScript to JavaScript first. Defaults are `check` and threshold 0.5. Reuse with [assertionTemplates](/eval-cases/#assertion-templates).
 
 ## Run prompt evals
 

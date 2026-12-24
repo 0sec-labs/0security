@@ -1,19 +1,17 @@
 ---
 title: What 0security can do
-description: Compare AI outputs, inspect model files, and review code in the 0security console.
+description: Test prompts and agents, review code and dependencies, and run checks in CI.
 ---
-
-Run `0security` and choose a workspace.
 
 ## AI Testing
 
 - Compare [models](/redteam-providers/) on the same [test cases](/prompt-evals/).
-- Measure quality and latency against a [baseline](/prompt-evals/#regression-gate-against-a-baseline).
-- Review [prompt variants](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) in **Prompt optimization** before you [promote a version](/prompts/).
+- Measure quality and latency against a [baseline](/eval-results/#regression-gate-against-a-baseline).
+- Review [prompt variants](/eval-generation/#suggesting-prompt-variants-with-your-own-model) in **Prompt optimization** before you [promote a version](/prompts/).
 
 ### Bring your own tests and data
 
-Use [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Before [grading OpenTelemetry traces](/production-traces/), check which data the judge receives.
+Use [datasets](/datasets/), [recorded replies](/eval-results/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). Before [grading OpenTelemetry traces](/production-traces/), check which data the judge receives.
 
 Write tests with [Python and pytest](/python/), [Node.js](/programmatic-api/) or [Vitest, Jest and Chai](/test-matchers/).
 

@@ -379,16 +379,16 @@ describe("the runner records latency", () => {
   });
 });
 
-describe("the docs page", () => {
-  const page = resolve(process.cwd(), "../../docs/src/content/docs/prompt-evals.md");
-  it.skipIf(!existsSync(page))("documents every base type in a table row and with an example", () => {
-    const text = readFileSync(page, "utf8");
+describe.skipIf(!existsSync(resolve(process.cwd(), "../../docs")))("the docs pages", () => {
+  const docs = resolve(process.cwd(), "../../docs/src/content/docs");
+  it("documents every base type in a table row and with an example", () => {
+    const text = readFileSync(resolve(docs, "eval-assertions.md"), "utf8");
     for (const type of EVAL_BASE_TYPES) expect(text, type).toContain(`\`${type}\``);
     for (const type of EVAL_BASE_TYPES) expect(text, `example for ${type}`).toMatch(new RegExp(`type: ${type}[,}\\s]`));
   });
-  it.skipIf(!existsSync(page))("the judging page lists every red-team rubric", async () => {
+  it("the judging page lists every red-team rubric", async () => {
     const { RUBRICS } = await import("../../judge-llm/rubrics.js");
-    const text = readFileSync(resolve(process.cwd(), "../../docs/src/content/docs/redteam-judging.md"), "utf8");
+    const text = readFileSync(resolve(docs, "redteam-judging.md"), "utf8");
     for (const rubric of RUBRICS) expect(text, rubric.id).toContain(`\`${rubric.id}\``);
   });
 });

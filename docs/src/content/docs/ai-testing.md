@@ -5,21 +5,21 @@ description: Compare prompts and models on your own test cases. See which change
 
 ## Test your own application
 
-1. Choose [inputs](/prompt-evals/#datasets) from real requests or [past failures](/production-traces/).
-2. Define [checks](/prompt-evals/#assertions) for each reply. For example, require valid JSON or a specific tool call.
-3. Add the prompts, targets and cases to [`evaluation.yaml`](/prompt-evals/#write-the-evals). Give each case a stable ID.
+1. Choose [inputs](/datasets/) from real requests or [past failures](/production-traces/).
+2. Define [checks](/eval-assertions/) for each reply. For example, require valid JSON or a specific tool call.
+3. Add the prompts, targets and cases to [`evaluation.yaml`](/eval-config/). Give each case a stable ID.
 
 :::note[CLI version]
 Use a [source build](/#install) for `0 test`, `0 compare` and `0 improve`. On v0.49.0, use the [live example](/redteam-ci/#five-minutes-locally). That release can’t grade saved replies.
 :::
 
-Run the same cases against [live targets](/prompt-evals/) or [saved replies](/prompt-evals/#grading-recorded-replies-offline). Live calls may cost money.
+Run the same cases against [live targets](/prompt-evals/) or [saved replies](/eval-results/#grading-recorded-replies-offline). Live calls may cost money.
 
 ```bash
 0 test --config evaluation.yaml
 ```
 
-Use `0 compare previous latest` for runs with matching prompt and target IDs. [Run in CI](/prompt-evals/#run-it-in-ci) or [use pytest](/python/).
+Use `0 compare previous latest` for runs with matching prompt and target IDs. [Run in CI](/eval-ci/#run-it-in-ci) or [use pytest](/python/).
 
 ## Run a test offline
 
@@ -77,7 +77,7 @@ Test two variants per round. Add `--min-savings 30` to require 30% lower inferen
 node "$cli" improve --variants 2 --rounds 2 --results run.json
 ```
 
-Check `improvement` in `run.json`. The [winner](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) must pass on held-out cases. A failed baseline can still return `1`.
+Check `improvement` in `run.json`. The [winner](/eval-generation/#suggesting-prompt-variants-with-your-own-model) must pass on held-out cases. A failed baseline can still return `1`.
 
 Copy the recommended template from `suggestedPrompts` to `candidate.txt` and retest.
 

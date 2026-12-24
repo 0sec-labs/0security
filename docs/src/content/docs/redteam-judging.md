@@ -108,7 +108,7 @@ Check coverage first. The mean excludes missing inputs, invalid grades, replies 
 
 - `judge: {mode: llm}` defaults to `ZERO_JUDGE_URL` and `ZERO_JUDGE_MODEL`.
 - Override variable names for one `redteam run --config` or `redteam evals` run with `--grader ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV]`.
-- [Prompt evals](/prompt-evals/#model-graded) also support custom rubrics, judge prompts and per-case or per-check judges.
+- [Prompt evals](/eval-assertions/#model-graded) also support custom rubrics, judge prompts and per-case or per-check judges.
 
 See [Chat, command, HTTP, Anthropic and Bedrock targets](/ai-security/#chat-command-http-anthropic-and-bedrock-targets).
 

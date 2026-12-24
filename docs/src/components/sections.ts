@@ -7,4 +7,11 @@ export const hasCurrent = (entry: SidebarEntry): boolean =>
 
 export const isExternal = (href: string) => /^https?:\/\//.test(href);
 
-export const sectionLabelFor = (sidebar: SidebarEntry[]) => sidebar.find(hasCurrent)?.label;
+export function sectionLabelFor(sidebar: SidebarEntry[]) {
+  const section = sidebar.find(hasCurrent);
+  if (section?.type === 'group' && section.label === 'Guides') {
+    const topic = section.entries.find(hasCurrent);
+    if (topic?.type === 'group') return topic.label;
+  }
+  return section?.label;
+}

@@ -2919,7 +2919,7 @@ Subcommands: [generate-cases](#redteam-evals-generate-cases) · [generate-assert
 
 Uses the `generation: { mode: model }` endpoint to draft personas and fill prompt variables. Missing generation settings stop the command before any request. Replies are cached beside the config.
 
-Validated [cases](/prompt-evals/#generating-cases-with-your-own-model) print as YAML. `-o` writes YAML, CSV, JSON or JSONL. `--append` adds `evals.cases` using `evals.defaultTest` assertions only if the updated config loads.
+Validated [cases](/eval-generation/#generating-cases-with-your-own-model) print as YAML. `-o` writes YAML, CSV, JSON or JSONL. `--append` adds `evals.cases` using `evals.defaultTest` assertions only if the updated config loads.
 
 ```bash
 0security redteam evals generate-cases --config redteam.yaml --personas 5 --per-persona 3 -i "include one question in German" -o generated.yaml
@@ -2950,7 +2950,7 @@ Validated [cases](/prompt-evals/#generating-cases-with-your-own-model) print as 
 0security redteam evals generate-assertions [options]
 ```
 
-Drafts deterministic and `g-eval` [assertions](/prompt-evals/#drafting-assertions-with-your-own-model) in one request to the configured `generation: { mode: model }` endpoint. Without that block, nothing is sent.
+Drafts deterministic and `g-eval` [assertions](/eval-generation/#drafting-assertions-with-your-own-model) in one request to the configured `generation: { mode: model }` endpoint. Without that block, nothing is sent.
 
 Invalid, duplicate and unsupported checks (including `script`) are dropped with a note. The default diff adds checks to `evals.defaultTest.assert` for all cases. `-w` saves it. `--yaml` prints only the list. Both require a valid resulting config.
 
@@ -2974,7 +2974,7 @@ Invalid, duplicate and unsupported checks (including `script`) are dropped with 
 0security redteam evals import [options] <file>
 ```
 
-Converts [OpenAI Evals exports](/prompt-evals/#importing-openai-evals-results) to `0.redteam.eval.v1` and prints a report. Accepts JSONL or a JSON array up to 16 MiB and 20,000 rows. Processing is local, data-only and masks likely credentials.
+Converts [OpenAI Evals exports](/eval-results/#importing-openai-evals-results) to `0.redteam.eval.v1` and prints a report. Accepts JSONL or a JSON array up to 16 MiB and 20,000 rows. Processing is local, data-only and masks likely credentials.
 
 Runs map to `openai-evals:<run_id>` targets, items to `item-<data_source_idx>` cases and graders to `imported` checks with named metrics. Missing graders, absent verdicts and sample errors are inconclusive.
 

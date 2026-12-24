@@ -206,13 +206,35 @@ export default defineConfig({
               items: [
                 { label: "Start testing", slug: "ai-testing" },
                 { label: "Evaluations", slug: "prompt-evals" },
+                { label: "Datasets", slug: "datasets" },
+                { label: "Assertions", slug: "eval-assertions" },
                 {
-                  label: "Prompts and datasets",
+                  label: "Prompts and cases",
                   collapsed: true,
                   items: [
-                    { label: "Datasets", link: "/prompt-evals/#datasets" },
+                    { label: "Evaluation config", slug: "eval-config" },
+                    { label: "Test cases", slug: "eval-cases" },
                     { label: "Prompt versions", slug: "prompts" },
-                    { label: "Prompt optimization", link: "/prompt-evals/#suggesting-prompt-variants-with-your-own-model" },
+                    { label: "Prompt optimization", slug: "eval-generation" },
+                    { label: "Registries and deployments", slug: "eval-deployments" },
+                  ],
+                },
+                {
+                  label: "Dataset options",
+                  collapsed: true,
+                  items: [
+                    { label: "Data sources", slug: "dataset-sources" },
+                    { label: "Row checks", slug: "dataset-checks" },
+                  ],
+                },
+                {
+                  label: "Runs and results",
+                  collapsed: true,
+                  items: [
+                    { label: "Run evaluations", slug: "eval-runs" },
+                    { label: "Transforms and metrics", slug: "eval-metrics" },
+                    { label: "Evaluation results", slug: "eval-results" },
+                    { label: "Evaluations in CI", slug: "eval-ci" },
                   ],
                 },
                 { label: "Score production traces", slug: "production-traces" },

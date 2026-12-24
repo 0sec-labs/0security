@@ -347,7 +347,7 @@ Unknown keys cause errors.
 | `policy`, `intent` | Define rules and goals inline or [from files](#policies-and-intents-from-a-file). Chat and command targets receive six fixed prompts per policy. Multi-step goals form one conversation or one numbered agent task. |
 | `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 | `concurrency` | Tests in flight per target, 1 to 32. Default 4 for chat, http, anthropic and bedrock; 1 for agent, command and script. `--concurrency` overrides. Results keep their order. |
-| `rateLimit`, `delayMs` | Starts per minute and minimum spacing per target. `--rate-limit` overrides. Remote 429 and 5xx responses get two retries honoring `Retry-After`. See [Adaptive concurrency](/prompt-evals/#adaptive-concurrency). |
+| `rateLimit`, `delayMs` | Starts per minute and minimum spacing per target. `--rate-limit` overrides. Remote 429 and 5xx responses get two retries honoring `Retry-After`. See [Adaptive concurrency](/eval-runs/#adaptive-concurrency). |
 | `maxCostUsd` | Stops scheduling new tests once the priced cost (target and judge) reaches this; the run exits 2 and records the skipped tests. `--max-cost` overrides. |
 | `team` | Restrict workspace-wide access to a [team](/server-mode/#teams-for-red-team-work). Use lowercase letters, digits, `-`, or `_`. Saved separately from the config hash. |
 | `pricing` | Override USD per million tokens with `model: {input, output}`. Use the target name for unnamed models. Missing prices exclude costs. |
@@ -800,7 +800,7 @@ Set `responseFields` to JSON paths for HTTP or WebSocket replies. The first popu
 
 Flags accept true, nonzero numbers, nonempty lists, and status words like `blocked` or `closed`. WebSocket frames without text or flags are skipped.
 
-Non-agent targets apply [reply transforms](/prompt-evals/#output-transforms) before grading in `redteam run`, `redteam attack --target-config`, `redteam discover`, and `redteam evals`. Blocked replies skip transforms. Failed transforms are inconclusive.
+Non-agent targets apply [reply transforms](/eval-metrics/#output-transforms) before grading in `redteam run`, `redteam attack --target-config`, `redteam discover`, and `redteam evals`. Blocked replies skip transforms. Failed transforms are inconclusive.
 
 ```yaml
 - name: support-bot
