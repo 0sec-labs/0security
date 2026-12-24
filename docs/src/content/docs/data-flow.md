@@ -33,7 +33,7 @@ User-initiated requests still work. Firewall isolated networks. Inspect `~/.0/an
 | `update-check` | `api.github.com`, `github.com`, `raw.githubusercontent.com` | Start-up, `0security doctor upgrade`. Latest release tag. Off: `updatePolicy off`. |
 | `model-catalog-sync` | `models.dev` | Console model picker. Public list. |
 | `pricing-discovery` | `openrouter.ai` | A model has no built-in price. Public list. |
-| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`) | `web_search` sends queries. Keenable adds objective (≤1,000 characters) and configured key. Disable with `ZERO_FEATURE_WEB_SEARCH=0`. |
+| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`), `www.searchapi.io` (only with `ZERO_WEB_SEARCH_PROVIDER=searchapi`) | `web_search` sends queries. Keenable adds objective (≤1,000 characters) and configured key; SearchApi adds its key. Disable with `ZERO_FEATURE_WEB_SEARCH=0`. |
 | `osv-advisory-lookup` | `api.osv.dev` | `sbom check`, evidence bundles with advisories. Package URLs. |
 | `foxguard-sca-osv` | `api.osv.dev` | Foxguard `--sca` or `scan.sca` in a `.foxguard.yml` read via `--repo-ignores`; 0 never passes `--sca`. Lockfile packages. |
 | `sbom-outdated-lookup` | `api.deps.dev` | `sbom check --outdated`. Package names (at most 200). |

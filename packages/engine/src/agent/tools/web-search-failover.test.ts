@@ -92,3 +92,43 @@ describe("optional Keenable backend", () => {
     } finally { await executor.cleanup(); }
   });
 });
+
+describe("optional SearchApi backend", () => {
+  const key = ["search", "key"].join("-");
+  const found = { search_metadata: { status: "Success" }, organic_results: [{ title: "S", link: "https://s.test/", snippet: "hit" }] };
+  beforeEach(() => { vi.stubEnv("ZERO_WEB_SEARCH_PROVIDER", "searchapi"); vi.stubEnv("SEARCHAPI_API_KEY", key); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it("uses SearchApi and never Parallel when selected, without target credentials", async () => {
+    mocks.http.mockImplementation(async () => Response.json(found));
+    const executor = new ToolExecutor(context());
+    try {
+      expect(await executor.execute({ name: "web_search", arguments: { ...query.arguments, objective: "not supported" } })).toMatchObject({ success: true, output: { provider: "SearchApi" }, meta: { provider: "SearchApi" } });
+      expect(mocks.parallel).not.toHaveBeenCalled();
+      expect(mocks.http).toHaveBeenCalledOnce();
+      const [url, init, scope] = mocks.http.mock.calls[0]!;
+      expect(url).toBe("https://www.searchapi.io/api/v1/search?engine=google&q=TypeScript+official+documentation");
+      expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${key}`);
+      expect(scope).toMatchObject({ baseUrl: "https://www.searchapi.io" });
+      expect(JSON.stringify(mocks.http.mock.calls)).not.toContain("target-secret");
+    } finally { await executor.cleanup(); }
+  });
+  it("falls back to DuckDuckGo without the key when SearchApi fails", async () => {
+    mocks.http.mockImplementation(async (url: string) => url.includes("searchapi") ? new Response("x", { status: 500 }) : new Response(html));
+    const executor = new ToolExecutor(context());
+    try {
+      expect(await executor.execute(query)).toMatchObject({ success: true, output: { provider: "DuckDuckGo" } });
+      expect(mocks.http).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(mocks.http.mock.calls[1])).not.toContain(key);
+    } finally { await executor.cleanup(); }
+  });
+  it.each(["", "two words"])("refuses the key %j and contacts nothing", async value => {
+    vi.stubEnv("SEARCHAPI_API_KEY", value);
+    const executor = new ToolExecutor(context());
+    try {
+      const result = await executor.execute(query);
+      expect(result.success).toBe(false); expect(result.error).toContain("SEARCHAPI_API_KEY");
+      expect(mocks.http).not.toHaveBeenCalled();
+      expect(mocks.parallel).not.toHaveBeenCalled();
+    } finally { await executor.cleanup(); }
+  });
+});
