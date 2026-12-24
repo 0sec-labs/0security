@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <a href="https://docs.0.security/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/nav-docs-dark.svg"><img src="docs/assets/readme/nav-docs-light.svg" alt="Documentation" height="48"></picture></a>
+  <a href="https://0.security/docs/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/nav-docs-dark.svg"><img src="docs/assets/readme/nav-docs-light.svg" alt="Documentation" height="48"></picture></a>
   <a href="https://0.security/research/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/nav-research-dark.svg"><img src="docs/assets/readme/nav-research-light.svg" alt="Security research" height="48"></picture></a>
   <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/nav-install-dark.svg"><img src="docs/assets/readme/nav-install-light.svg" alt="Install locally" height="48"></picture></a>
   <a href="https://0.security/enterprise/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/enterprise-button-dark.svg"><img src="docs/assets/readme/enterprise-button-light.svg" alt="Enterprise" height="48"></picture></a>
@@ -45,9 +45,9 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 
 | Workspace | What you can test |
 | --- | --- |
-| **Code Security** | [Review code changes](https://docs.0.security/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
-| **AI Testing** | [Compare prompts and models](https://docs.0.security/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://docs.0.security/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
-| **AI Security** | [Red team a model, app or agent](https://docs.0.security/ai-security/#red-team-from-a-config-file). [Inspect model files](https://docs.0.security/ai-security/#check-model-files) before loading them and [review agent permissions](https://docs.0.security/ai-security/#check-agent-configuration). |
+| **Code Security** | [Review code changes](https://0.security/docs/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
+| **AI Testing** | [Compare prompts and models](https://0.security/docs/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://0.security/docs/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
+| **AI Security** | [Red team a model, app or agent](https://0.security/docs/ai-security/#red-team-from-a-config-file). [Inspect model files](https://0.security/docs/ai-security/#check-model-files) before loading them and [review agent permissions](https://0.security/docs/ai-security/#check-agent-configuration). |
 
 ## Quick start
 
@@ -55,7 +55,7 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-The installer needs Node.js 24 or newer. It installs the `0security` npm package (verified against the release checksums) with its short alias `0`, plus the foxguard scanner. [Windows, npm, Docker and source installs](https://docs.0.security/)
+The installer needs Node.js 24 or newer. It installs the `0security` npm package (verified against the release checksums) with its short alias `0`, plus the foxguard scanner. [Windows, npm, Docker and source installs](https://0.security/docs/)
 
 [Auto-improve a prompt](#auto-improve-a-prompt) · [Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 
@@ -72,7 +72,7 @@ Without a model, the local scanner reports unverified leads. For model review, c
 0security models connect
 ```
 
-You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://docs.0.security/models/) · [CLI reference](https://docs.0.security/commands/)
+You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. [Model setup](https://0.security/docs/models/) · [CLI reference](https://0.security/docs/commands/)
 
 To add checks to every pull request, run the following command in your repository. It opens a setup PR on GitHub.
 
@@ -84,7 +84,7 @@ Only scan code you own or are authorized to test.
 
 ### Test and improve an AI application
 
-With the [current source build](https://docs.0.security/ai-testing/) and an `evaluation.yaml` in your project, run the following commands.
+With the [current source build](https://0.security/docs/ai-testing/) and an `evaluation.yaml` in your project, run the following commands.
 
 ```bash
 0 test                           # Measure the current prompt
@@ -114,7 +114,7 @@ On 12 separate tickets, `0 compare` found **12 fixes and no regressions**. The w
 
 A support assistant routes a password reset to `billing`. The queue exists, so a format check passes. A test for the **right queue** catches the mistake.
 
-Try the [support routing suite](examples/support-routing/README.md) from a checkout of this repo. It grades saved replies without a model or API key. This example requires a [current source build](https://docs.0.security/#install): replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
+Try the [support routing suite](examples/support-routing/README.md) from a checkout of this repo. It grades saved replies without a model or API key. This example requires a [current source build](https://0.security/docs/#install): replace `0` with `node /absolute/path/to/0security/packages/cli/dist/index.js`.
 
 ```bash
 cd examples/support-routing
@@ -126,7 +126,7 @@ Both candidate replies pass. [Compare the baseline](examples/support-routing/REA
 
 Need a check specific to your product? [Write a verifier in Python or JavaScript](examples/custom-verifiers/README.md). The example grades the same saved replies in both languages and shows how a 100% pass rate can hide a missing label.
 
-For a live app, [configure a target](https://docs.0.security/prompt-evals/) and run `0 test` from the directory containing `evaluation.yaml`.
+For a live app, [configure a target](https://0.security/docs/prompt-evals/) and run `0 test` from the directory containing `evaluation.yaml`.
 
 ### Compare prompts in the console
 
@@ -156,14 +156,14 @@ Run `0security` and select **AI Testing → Evaluations → View example**. Edit
 
 ## Before you ship
 
-- [Audit dependencies](https://docs.0.security/dependency-audit/) for advisories and license issues. Generate a CycloneDX software inventory without a model key.
+- [Audit dependencies](https://0.security/docs/dependency-audit/) for advisories and license issues. Generate a CycloneDX software inventory without a model key.
 - Check [post-quantum readiness](https://github.com/0sec-labs/foxguard#security-modes) with the separate Foxguard CLI and review the inventory in the console.
 
-- Add [code review](https://docs.0.security/ci/) and [AI regression checks](https://docs.0.security/redteam-ci/) to pull requests.
-- Run evaluations from [Python and pytest](https://docs.0.security/python/) or [TypeScript and Node.js](https://docs.0.security/programmatic-api/). Use [Vitest, Jest or Chai](https://docs.0.security/test-matchers/) in existing test suites. Grade [recorded production traces](https://docs.0.security/production-traces/) with the same assertions.
-- Bundle [release evidence](https://docs.0.security/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and custom roles.
+- Add [code review](https://0.security/docs/ci/) and [AI regression checks](https://0.security/docs/redteam-ci/) to pull requests.
+- Run evaluations from [Python and pytest](https://0.security/docs/python/) or [TypeScript and Node.js](https://0.security/docs/programmatic-api/). Use [Vitest, Jest or Chai](https://0.security/docs/test-matchers/) in existing test suites. Grade [recorded production traces](https://0.security/docs/production-traces/) with the same assertions.
+- Bundle [release evidence](https://0.security/docs/cra-evidence/) for offline verification. [Enterprise](enterprise/README.md) adds signing, shared findings and custom roles.
 
-See [self-hosting](https://docs.0.security/self-hosting/), the [feature guide](https://docs.0.security/features/) and [command reference](https://docs.0.security/commands/).
+See [self-hosting](https://0.security/docs/self-hosting/), the [feature guide](https://0.security/docs/features/) and [command reference](https://0.security/docs/commands/).
 
 [0verse](packages/0verse/README.md) is the research-stage analysis engine for compiled programs with no source. It is a separate install.
 

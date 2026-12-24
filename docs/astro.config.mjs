@@ -5,10 +5,11 @@ import rehypeMermaid from "rehype-mermaid";
 
 export default defineConfig({
   output: "static",
-  outDir: "./dist",
-  site: "https://docs.0.security",
+  outDir: "./dist/docs",
+  site: "https://0.security",
+  base: "/docs",
   // Every URL of a retired page points at the page that now holds its content.
-  redirects: {
+  redirects: Object.fromEntries(Object.entries({
     "/agent-loop": "/threads/",
     "/app": "/threads/",
     "/architecture": "/computers/",
@@ -81,7 +82,7 @@ export default defineConfig({
     "/research/unsolved-eight-investigation": "/findings/",
     "/research/dynamic-routing-design": "/findings/",
     "/research/dynamic-triage-routing": "/findings/",
-  },
+  }).map(([from, to]) => [from, "/docs" + to])),
   // Allow previewing the dev server over Tailscale (dev-only; ignored by the static build).
   vite: {
     server: { allowedHosts: [".ts.net"] },
