@@ -291,6 +291,10 @@ on the GitHub Release tag.
 - The engine and CLI unit suites pass on Windows, and two timing-sensitive tests no longer flake (#1429, #1430, #1431, #1432).
 - CI recipes: `deploy/ci/Jenkinsfile` and the packaged Jenkins library now run unchanged on a real Jenkins LTS controller in Docker, with a local copy of the pinned release, a stand-in `0security` and a fake Bitbucket Code Insights server (`pnpm test:ci-jenkins-controller`). The library's Groovy test now runs in CI with a pinned Groovy jar (`pnpm test:ci-jenkins-groovy`). Both run in the new `Jenkins recipes` Main job when `deploy/ci/` or the installer changes. The CI docs now say what ran against a live Bitbucket Cloud repository (2026-11-25 and 2026-11-26) and what is tested only with stand-ins (#688, #453, #445).
 
+### Fixed
+
+- Version ordering compares numbers in pre-release endings as numbers, so `rc10` is newer than `rc2` for Maven, PyPI, RubyGems and Composer, and `rc.10` is newer than `rc.2` everywhere. npm, Cargo, Go, NuGet, Hex and pub follow SemVer, where `rc10` without a dot stays older than `rc2` (#1650).
+
 ## [0.49.0] - 2026-12-10
 
 ### Highlights

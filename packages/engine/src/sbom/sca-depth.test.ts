@@ -42,6 +42,31 @@ describe("fixed version", () => {
     expect(compareVersions("v0.9.0", "0.10.0")).toBe(-1);
     expect(compareVersions("1.0", "1.0.0")).toBe(0);
   });
+  it("compares the numbers in a pre-release ending as numbers", () => {
+    for (const [newer, older] of [["1.0-rc10", "1.0-rc2"], ["1.0-alpha10", "1.0-alpha2"], ["1.0-rc.10", "1.0-rc.2"]] as const) {
+      expect(compareVersions(newer, older)).toBe(1);
+      expect(compareVersions(older, newer)).toBe(-1);
+    }
+  });
+  it("follows SemVer for the SemVer ecosystems", () => {
+    for (const type of ["npm", "cargo", "golang", "nuget", "hex", "pub"]) {
+      expect(compareVersions("1.0.0-rc10", "1.0.0-rc2", type)).toBe(-1);
+      expect(compareVersions("1.0.0-alpha10", "1.0.0-alpha2", type)).toBe(-1);
+      expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.2", type)).toBe(1);
+      expect(compareVersions("1.0.0-rc.2+build.1", "1.0.0-rc.10", type)).toBe(-1);
+      expect(compareVersions("1.0.0-rc.10", "1.0.0", type)).toBe(-1);
+    }
+  });
+  it("picks the fix version by the package's ecosystem", () => {
+    const record = [{ ranges: [{ type: "ECOSYSTEM", events: [{ fixed: "1.0.0-rc2" }] }] }];
+    expect(fixesFor(record, "pkg:npm/x@1.0.0-rc10").fixedVersion).toBe("1.0.0-rc2");
+    expect(fixesFor(record, "pkg:pypi/x@1.0.0-rc10").fixedVersion).toBeUndefined();
+  });
+  it("finds newer releases by the package's ecosystem", async () => {
+    const fetcher = (async () => new Response(JSON.stringify({ versions: [{ versionKey: { version: "1.0.0-rc2" }, isDefault: true }] }))) as typeof fetch;
+    const { notes } = await checkOutdated({ components: [{ purl: "pkg:npm/x@1.0.0-rc10" }, { purl: "pkg:pypi/x@1.0.0-rc10" }] }, { fetch: fetcher });
+    expect(notes.map(note => note.purl)).toEqual(["pkg:npm/x@1.0.0-rc10"]);
+  });
 });
 
 describe("malicious packages", () => {

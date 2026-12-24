@@ -2,7 +2,7 @@
  * Find components with a newer release, using the public deps.dev API (https://docs.deps.dev/api/v3/). Opt-in: package
  * names go to api.deps.dev. A newer version is information, not a vulnerability; nothing here says an old version is unsafe.
  */
-import { compareVersions, purlVersion } from "./advisory-facts.js";
+import { compareVersions, purlType, purlVersion } from "./advisory-facts.js";
 
 export interface OutdatedNote {
   purl: string;
@@ -91,8 +91,9 @@ export async function checkOutdated(bom: unknown, options: OutdatedOptions = {})
         const versions = isObject(body) && Array.isArray(body.versions) ? body.versions.filter(isObject) : [];
         const name = (entry: Record<string, unknown>): string => isObject(entry.versionKey) && typeof entry.versionKey.version === "string" ? entry.versionKey.version.slice(0, 80) : "";
         const latest = versions.filter(entry => entry.isDefault === true).map(name).find(Boolean);
-        if (!latest || compareVersions(latest, item.installed) <= 0) continue;
-        const releasesBehind = versions.map(name).filter(version => version && !isPre(version) && compareVersions(version, item.installed) > 0).length;
+        const type = purlType(item.purl);
+        if (!latest || compareVersions(latest, item.installed, type) <= 0) continue;
+        const releasesBehind = versions.map(name).filter(version => version && !isPre(version) && compareVersions(version, item.installed, type) > 0).length;
         notes.push({ purl: item.purl, installed: item.installed, latest, behind: gap(item.installed, latest), releasesBehind });
       } catch { failed += 1; }
     }
