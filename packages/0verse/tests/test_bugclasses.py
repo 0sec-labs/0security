@@ -26,6 +26,7 @@ from zeroverse.bugclasses import (
     intoverflow_lens,
     logic_lens,
     loop_oob_lens,
+    overflow_lens,
     prime_bugclasses,
     toctou_lens,
     uaf_lens,
@@ -415,6 +416,25 @@ def test_cmdi_lens_flags_tainted_command_only() -> None:
     out = cmdi_lens({"f": "void f(char*c){system(c);}"})
     assert len(out) == 1 and out[0].origin == "bugclass:cmdi"
     assert cmdi_lens({"g": 'void g(){system("/bin/ls");}'}) == []
+
+
+@pytest.mark.parametrize(
+    ("lens", "call"),
+    [
+        (cmdi_lens, 'popen(c, "r(")'),
+        (overflow_lens, 'sprintf(b, "%s)", c)'),
+        (overflow_lens, 'sprintf(b, "id,%s", c)'),
+        (overflow_lens, 'sprintf(b, "\\"(%s", c)'),
+        (overflow_lens, "strcpy(b + idx(c, '('), c)"),
+    ],
+)
+def test_lenses_read_brackets_and_commas_in_literals_as_text(lens, call) -> None:  # type: ignore[no-untyped-def]
+    assert len(lens({"f": f"void f(char*c){{char b[9];{call};}}"})) == 1
+
+
+def test_overflow_lens_ignores_constant_arg_after_comma_in_format() -> None:
+    # split at the comma inside the format, the tail `x"` looked like a variable
+    assert overflow_lens({"f": 'void f(){char b[9];sprintf(b, "%s, x", "lit");}'}) == []
 
 
 def test_logic_lens_is_hypothesis_only_and_high_recall() -> None:
