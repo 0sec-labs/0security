@@ -2,8 +2,8 @@
  * Reads the files AI coding tools take instructions and configuration from, as text, and reports what could steer or endanger an agent.
  * Nothing is executed, imported or downloaded, there is no model call and no network use, and the walk stays inside the folder.
  */
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync } from "node:fs";
+import { join, parse, resolve, sep } from "node:path";
 import { AGENT_MARKDOWN, scanAgentMarkdown } from "./frontmatter.js";
 import { scanInjection } from "./injection.js";
 import { extractMcpServers, scanMcp } from "./mcp.js";
@@ -22,6 +22,8 @@ export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
 const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin)$/i;
+/** Config subfolders of a tool folder; a scan that starts below one of them is read as part of that tool folder. */
+const TOOL_SUBDIRS = /^(?:agents|skills|commands|rules|rules-[^/]+|prompts|instructions|hooks|steering|specs|workflows|copilot|mcp|mcpservers|assistants|extensions|settings|cli-agents)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
@@ -127,6 +129,21 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   }
   const root = realpathSync(start);
   report.root = root;
+  // A scan started inside a tool folder (`.claude`, `.github/agents`, `.claude/skills/x`) reads its files as they sit in the
+  // repository: the path from the tool folder down is put in front of each relative path when deciding what a file is.
+  // Only a tool folder itself, or a path through one of its config subfolders, counts, so ~/.codex/projects/app or
+  // ~/.vscode/extensions/x is read as an ordinary folder. A git repository (a .git folder, or a .git file in a worktree)
+  // is a boundary: a checkout below the tool folder, or one that is itself named .github, is read as before.
+  const { root: fsRoot } = parse(root);
+  const parts = root.slice(fsRoot.length).split(sep).filter(Boolean);
+  const candidates = parts.flatMap((part, index) => TOOL_DIRS.test(part) && (index === parts.length - 1 || TOOL_SUBDIRS.test(parts[index + 1]!)) ? [index] : []);
+  const prefixes: string[] = [];
+  for (let index = parts.length - 1; candidates.length && index >= candidates[0]!; index--) {
+    if (existsSync(join(fsRoot, ...parts.slice(0, index + 1), ".git"))) break;
+    if (candidates.includes(index)) prefixes.push(`${parts.slice(index).join("/")}/`);
+  }
+  const agentFile = (rel: string): boolean => isAgentFile(rel) || prefixes.some(prefix => isAgentFile(prefix + rel));
+  const inTool = (rel: string): boolean => [...prefixes, ""].some(prefix => (prefix + rel).split("/").some(part => TOOL_DIRS.test(part)));
   let entries = 0;
   const walk = (dir: string, base: string, depth: number): void => {
     if (report.truncated) return;
@@ -145,13 +162,13 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
       const rel = base ? `${base}/${name}` : name;
       let info;
       try { info = lstatSync(full); } catch { continue; }
-      if (info.isSymbolicLink()) { if (isAgentFile(rel) || rel.split("/").some(part => TOOL_DIRS.test(part))) symlink(rel); continue; }
+      if (info.isSymbolicLink()) { if (agentFile(rel) || inTool(rel)) symlink(rel); continue; }
       if (info.isDirectory()) {
-        // Claude Code and Kiro read agent definitions in any subfolder of their agents folder, even one named build or dist.
-        const agents = /(?:^|\/)\.(?:claude|kiro)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
+        // Claude Code, Kiro and GitHub Copilot read agent definitions in any subfolder of their agents folder, even one named build or dist.
+        const agents = [...prefixes, ""].some(prefix => /(?:^|\/)\.(?:claude|kiro|github)\/agents(?:\/|$)/i.test(prefix + (base ? `${base}/` : "")));
         if ((!agents && (SKIP_DIRS.has(name) || name.startsWith(".venv"))) || depth >= MAX_DEPTH) continue;
         walk(full, rel, depth + 1);
-      } else if (isAgentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }
+      } else if (agentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }
     }
   };
   walk(root, "", 0);

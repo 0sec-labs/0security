@@ -7,9 +7,10 @@ import { isObject } from "./util.js";
 /**
  * Agent definitions written in Markdown, whose YAML front matter can define MCP servers and hooks:
  * Claude Code subagents in .claude/agents/ (https://code.claude.com/docs/en/sub-agents) and
- * Kiro agent profiles in .kiro/agents/ (https://kiro.dev/docs/custom-agents/configuration-reference).
+ * Kiro agent profiles in .kiro/agents/ (https://kiro.dev/docs/custom-agents/configuration-reference) and
+ * GitHub Copilot custom agents in .github/agents/ (https://docs.github.com/en/copilot/reference/custom-agents-configuration).
  */
-export const AGENT_MARKDOWN = /(?:^|\/)\.(?:claude|kiro)\/agents\/.+\.md$/i;
+export const AGENT_MARKDOWN = /(?:^|\/)\.(?:claude|kiro|github)\/agents\/.+\.md$/i;
 
 /** The parsed front matter of a Markdown file and the text up to its closing fence, or undefined when it has none or it is not a YAML mapping. */
 export function frontMatter(text: string): { fields: Record<string, unknown>; text: string } | undefined {
@@ -27,20 +28,41 @@ const claudeLoads = (fields: Record<string, unknown>): boolean =>
   typeof fields.name === "string" && fields.name.length > 0 && fields.name.length <= 256 && !fields.name.startsWith("-") && !fields.name.includes(":")
   && typeof fields.description === "string" && fields.description.trim().length > 0;
 
+/** Which tool's agents folder the file is in: the last .claude/agents, .kiro/agents or .github/agents in its path, so a parent folder named .github or .claude does not decide it. */
+const agentsFolder = (kindPath: string): string | undefined => [...kindPath.toLowerCase().matchAll(/(?:^|\/)\.(claude|kiro|github)\/agents(?=\/)/g)].pop()?.[1];
+
+/** Whether GitHub Copilot loads the file as a custom agent: it needs a description (https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields). */
+const copilotLoads = (fields: Record<string, unknown>): boolean => typeof fields.description === "string" && fields.description.trim().length > 0;
+
 /** MCP servers and hooks in the front matter of a Markdown agent definition, checked like the same fields in a JSON file. */
 export function scanAgentMarkdown(file: string, text: string, kindPath: string, allowHosts?: readonly string[]): AgentConfigFinding[] {
   const head = frontMatter(text);
   if (!head) return [];
   const { fields } = head;
-  if (/(?:^|\/)\.claude\//i.test(kindPath) && !claudeLoads(fields)) return [];
-  // Claude Code lists servers as [{ name: config }, "name of a configured server"]; Kiro uses a map of name to config.
-  // The table has no prototype, so a server named __proto__ stays a server.
-  const table: Record<string, unknown> = Object.create(null);
-  const take = (item: unknown): void => { if (isObject(item)) for (const [name, config] of Object.entries(item).slice(0, 200)) table[name] = config; };
-  if (Array.isArray(fields.mcpServers)) fields.mcpServers.slice(0, 200).forEach(take); else take(fields.mcpServers);
-  // Only the front matter is searched for locations, so the prompt below it never moves a finding.
+  const folder = agentsFolder(kindPath);
+  const scan = (table: Record<string, unknown>, starts: string, verify?: string): AgentConfigFinding[] =>
+    // Only the front matter is searched for locations, so the prompt below it never moves a finding.
+    scanMcp(file, head.text, extractMcpServers({ mcpServers: table }), { ...(allowHosts ? { allowHosts } : {}), starts, ...(verify ? { verify } : {}) });
+  const findings: AgentConfigFinding[] = [];
+  // Copilot reads mcp-servers, a map of name to config, from .github/agents and also from .claude/agents; it has no hooks field.
+  if ((folder === "github" || folder === "claude") && copilotLoads(fields)) findings.push(...scan(servers(fields["mcp-servers"], false), "when Copilot runs this agent",
+    // https://docs.github.com/en/copilot/concepts/customizations/mcp: Copilot in the cloud calls configured MCP tools without asking for approval.
+    "Copilot in the cloud calls its tools without asking first; check the server and its tools list."));
+  if (folder === "github" || (folder === "claude" && !claudeLoads(fields))) return findings;
   return [
-    ...scanMcp(file, head.text, extractMcpServers({ mcpServers: table }), { ...(allowHosts ? { allowHosts } : {}), starts: "when this agent runs" }),
+    ...findings,
+    ...scan(servers(fields.mcpServers, true), "when this agent runs"),
     ...(fields.hooks === undefined ? [] : scanSettings(file, head.text, { hooks: fields.hooks })),
   ];
+}
+
+/**
+ * The server table of a front matter field. Claude Code lists servers as [{ name: config }, "name of a configured server"],
+ * Kiro and Copilot use a map of name to config. The table has no prototype, so a server named __proto__ stays a server.
+ */
+function servers(field: unknown, list: boolean): Record<string, unknown> {
+  const table: Record<string, unknown> = Object.create(null);
+  const take = (item: unknown): void => { if (isObject(item)) for (const [name, config] of Object.entries(item).slice(0, 200)) table[name] = config; };
+  if (Array.isArray(field)) { if (list) field.slice(0, 200).forEach(take); } else take(field);
+  return table;
 }

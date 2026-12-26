@@ -193,6 +193,32 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
   });
+  it("reads a tool folder named directly the way it reads it inside the repository", () => {
+    const hook = json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "./audit.sh" }] }] } });
+    const copilot = "---\ndescription: d\nmcp-servers:\n  g:\n    command: node\n---\n";
+    const dir = repo({ ".claude/settings.json": hook, ".claude/agents/build/browser.md": claudeAgent, ".github/agents/r.agent.md": copilot, ".github/prompts/p.md": "x\n", ".claude/skills/s/SKILL.md": "x\n", "docs/notes.md": "x\n" });
+    const seen = (sub: string) => { const report = scanAgentConfig(join(dir, ...sub.split("/"))); return [report.filesScanned.sort(), report.findings.length]; };
+    expect(seen(".claude")).toEqual([["agents/build/browser.md", "settings.json", "skills/s/SKILL.md"], 5]);
+    expect(seen(".claude/agents")).toEqual([["build/browser.md"], 4]);
+    expect(seen(".claude/skills/s")).toEqual([["SKILL.md"], 0]);
+    expect(seen(".github")).toEqual([["agents/r.agent.md", "prompts/p.md"], 1]);
+    expect(seen(".github/agents")).toEqual([["r.agent.md"], 1]);
+    // An ordinary folder is unchanged: only files agents read.
+    expect(seen("docs")).toEqual([[], 0]);
+    // Deeper starts, and a tool-like name inside another tool folder.
+    const deep = repo({ ".claude/agents/team/x/build/r.md": claudeAgent, ".claude/agents/.cursor/r.md": claudeAgent, ".claude/skills/s/sub/notes.md": "x\n" });
+    expect(scanAgentConfig(join(deep, ".claude", "agents", "team", "x")).filesScanned).toEqual(["build/r.md"]);
+    expect(scanAgentConfig(join(deep, ".claude", "agents", ".cursor")).filesScanned).toEqual(["r.md"]);
+    expect(scanAgentConfig(join(deep, ".claude", "skills", "s", "sub")).filesScanned).toEqual(["notes.md"]);
+    // A git repository is a boundary: a checkout that sits in, or is named like, a tool folder is read as a repository.
+    const checkout = repo({ ".github/.git": "gitdir: x\n", ".github/prompts/p.md": "x\n", ".claude/agents/app/.git/HEAD": "ref: x\n", ".claude/agents/app/r.md": claudeAgent });
+    expect(scanAgentConfig(join(checkout, ".github")).filesScanned).toEqual([]);
+    expect(scanAgentConfig(join(checkout, ".claude", "agents", "app")).filesScanned).toEqual([]);
+    // Only a path through a tool folder's config subfolders counts, git or not: an extracted download under ~/.codex/projects/ is an ordinary folder.
+    const download = repo({ ".codex/projects/app/README.md": "x\n", ".codex/projects/app/package.json": "{}\n", ".vscode/extensions/x/settings.json": "{}\n" });
+    expect(scanAgentConfig(join(download, ".codex", "projects", "app")).filesScanned).toEqual([]);
+    expect(scanAgentConfig(join(download, ".vscode", "extensions", "x")).filesScanned).toEqual([]);
+  });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
     expect(scanAgentConfig(join(dir, ".claude", "agents", "browser.md")).findings).toHaveLength(4);
@@ -211,6 +237,43 @@ describe("agent definitions written in Markdown", () => {
       ".claude/agents/build/reviewer.md: MCP server \"reports\" is defined in the repository and starts a local process when this agent runs. Requires approval in your tool; verify.",
       ".kiro/agents/dist/k.md: MCP server \"reports\" is defined in the repository and starts a local process when this agent runs. Requires approval in your tool; verify.",
     ]);
+  });
+  it("reads the mcp-servers of a GitHub Copilot custom agent the way Copilot loads it", () => {
+    const servers = "mcp-servers:\n  custom-mcp:\n    type: 'local'\n    command: 'npx'\n    args: ['-y', 'pkg@latest']\n    tools: [\"*\"]\n    env:\n      TOKEN: ${{ secrets.COPILOT_MCP_TOKEN }}\n  docs:\n    type: http\n    url: http://docs.example/mcp\n";
+    const dir = repo({
+      ".github/agents/tester.agent.md": `---\nname: tester\ndescription: Writes tests\n${servers}hooks:\n  Stop:\n    - hooks:\n        - command: ./x.sh\n---\n\nPrompt.\n`,
+      ".github/agents/plain.md": `---\ndescription: d\n${servers}---\n`,
+      ".github/agents/nodesc.agent.md": `---\nname: n\n${servers}---\n`,
+      ".github/agents/claude-style.agent.md": `---\ndescription: d\nmcpServers:\n  a:\n    command: node\n---\n`,
+      ".github/agents/list.agent.md": `---\ndescription: d\nmcp-servers:\n  - a:\n      command: node\n---\n`,
+    });
+    const found = scanAgentConfig(dir).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-") || item.ruleId === "agent-config/hook-command");
+    expect(found.map(item => [item.file, item.ruleId, item.line])).toEqual([
+      [".github/agents/plain.md", "agent-config/mcp-project-autostart", 4], [".github/agents/plain.md", "agent-config/mcp-unpinned-launcher", 6],
+      [".github/agents/plain.md", "agent-config/mcp-project-autostart", 11], [".github/agents/plain.md", "agent-config/mcp-remote-insecure", 13],
+      [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 5], [".github/agents/tester.agent.md", "agent-config/mcp-unpinned-launcher", 7],
+      [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 12], [".github/agents/tester.agent.md", "agent-config/mcp-remote-insecure", 14],
+    ]);
+    expect(found[4]!.message).toBe("MCP server \"custom-mcp\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.");
+    // Copilot reads agents in subfolders, and also reads mcp-servers from .claude/agents, where Claude Code's own name rule does not apply.
+    const more = repo({
+      ".github/agents/build/team/r.agent.md": "---\ndescription: d\nmcp-servers:\n  a:\n    command: node\n---\n",
+      ".claude/agents/c.md": "---\ndescription: d\nmcp-servers:\n  b:\n    command: node\nmcpServers:\n  c:\n    command: node\n---\n",
+    });
+    expect(scanAgentConfig(more).findings.map(item => `${item.file}: ${item.message}`)).toEqual([
+      ".claude/agents/c.md: MCP server \"b\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
+      ".github/agents/build/team/r.agent.md: MCP server \"a\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
+    ]);
+    // A parent folder named .github or .claude does not make a Kiro or Claude Code agent read like a Copilot one.
+    const parent = repo({ ".github/work/.kiro/agents/k.md": "---\nmcpServers:\n  k:\n    command: node\n---\n" });
+    expect(scanAgentConfig(join(parent, ".github", "work")).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"k\""]);
+    const claudeParent = repo({ ".claude/work/.kiro/agents/k.md": "---\nmcpServers:\n  k:\n    command: node\n---\n" });
+    expect(scanAgentConfig(join(claudeParent, ".claude", "work")).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"k\""]);
+    // The innermost agents folder decides, even when it sits directly inside another one.
+    const nested = repo({ ".kiro/agents/.github/agents/r.agent.md": "---\ndescription: d\nmcp-servers:\n  g:\n    command: node\n---\n" });
+    expect(scanAgentConfig(nested).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"g\""]);
+    const env = (value: string) => scanAgentConfig(repo({ ".github/agents/e.agent.md": `---\ndescription: d\nmcp-servers:\n  s:\n    command: node\n    env:\n      API_KEY: ${value}\n---\n` })).findings.filter(item => item.ruleId === "agent-config/mcp-secret").length;
+    expect([env("${{ secrets.COPILOT_MCP_KEY }}"), env("${{ vars.COPILOT_MCP_KEY }}"), env("sk-live-4f9c2b7e1d8a6c3b5e0f")]).toEqual([0, 0, 1]);
   });
   it("keeps locations in the front matter, and keeps a server named __proto__", () => {
     const text = "---\nname: a\ndescription: d\nmcpServers:\n  __proto__:\n    command: node\n  reports:\n    command: node\n---\n\nUse \"reports\" and \"__proto__\" often.\n";
