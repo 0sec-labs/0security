@@ -263,6 +263,55 @@ describe("bun.lock", () => {
     expect(refsOf(components.find(component => component.version === "2.6.9")!.dependsOn)).toEqual(["ms@2.0.0"]);
     expect(refsOf(components.find(component => component.version === "4.3.4")!.dependsOn)).toEqual(["ms@2.1.2"]);
   });
+  it("marks a package only devDependencies reach as development-only, across workspaces", () => {
+    const workspaces = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "react": "^18.0.0", }, "devDependencies": { "typescript": "^5.0.0", "vitest": "^1.0.0", }, },
+    "packages/ui": { "name": "@app/ui", "dependencies": { "clsx": "^2.0.0", }, "devDependencies": { "vite": "^5.0.0", }, },
+    "packages/docs": { "name": "@app/docs", "dependencies": { "vite": "^6.0.0", }, },
+  },
+  "packages": {
+    "@app/ui": ["@app/ui@workspace:packages/ui"],
+    "@app/docs": ["@app/docs@workspace:packages/docs"],
+    "clsx": ["clsx@2.1.0", "", {}, ""],
+    "loose-envify": ["loose-envify@1.4.0", "", {}, ""],
+    "react": ["react@18.2.0", "", { "dependencies": { "loose-envify": "^1.1.0", }, }, ""],
+    "typescript": ["typescript@5.4.0", "", {}, ""],
+    "vitest": ["vitest@1.0.0", "", { "dependencies": { "loose-envify": "^1.1.0", "tinyspy": "^2.0.0", }, }, ""],
+    "tinyspy": ["tinyspy@2.2.0", "", {}, ""],
+    "vite": ["vite@6.0.0", "", {}, ""],
+    "@app/ui/vite": ["vite@5.0.0", "", { "dependencies": { "rollup": "^4.0.0", }, }, ""],
+    "rollup": ["rollup@4.0.0", "", {}, ""],
+  },
+}`;
+    const dev = parseBunLock(workspaces).filter(component => component.dev).map(component => `${component.name}@${component.version}`).sort();
+    // loose-envify is also reached by react; vite 6 is a dependency of @app/docs; @app/ui's own vite 5 is dev.
+    expect(dev).toEqual(["rollup@4.0.0", "tinyspy@2.2.0", "typescript@5.4.0", "vite@5.0.0", "vitest@1.0.0"]);
+  });
+  it("never marks development-only a peer that production may be bound to, and bounds workspace names", () => {
+    const peers = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "ui-kit": "^1.0.0", }, "devDependencies": { "react": "^17.0.0", "tester": "^1.0.0", }, },
+    "packages/${"x/".repeat(200)}y": { "name": "${"x/".repeat(200)}y", "devDependencies": { "missing": "^1.0.0", }, },
+  },
+  "packages": {
+    "ui-kit": ["ui-kit@1.0.0", "", { "peerDependencies": { "react": "*", }, }, ""],
+    "tester": ["tester@1.0.0", "", { "dependencies": { "react": "^18.0.0", }, }, ""],
+    "react": ["react@17.0.2", "", {}, ""],
+    "tester/react": ["react@18.2.0", "", {}, ""],
+  },
+}`;
+    // ui-kit's peer react is locked as 17 and 18: production may use either, so neither is development-only.
+    expect(parseBunLock(peers).filter(component => component.dev).map(component => `${component.name}@${component.version}`)).toEqual(["tester@1.0.0"]);
+    const library = `{ "lockfileVersion": 1, "workspaces": { "": { "name": "lib", "devDependencies": { "file-type": "^20.0.0", "typescript": "^5.0.0", }, "peerDependencies": { "file-type": ">= 20", "typescript": ">= 5", }, "optionalPeers": ["typescript"], }, },
+  "packages": { "file-type": ["file-type@20.4.1", "", {}, ""], "typescript": ["typescript@5.4.0", "", {}, ""], }, }`;
+    // A required peer is installed by the library's users; an optional one is not.
+    expect(parseBunLock(library).map(component => `${component.name}${component.dev ? " dev" : ""}`)).toEqual(["file-type", "typescript dev"]);
+    const twoCopies = library.replace('"typescript": ["typescript@5.4.0", "", {}, ""],', '"typescript": ["typescript@5.4.0", "", {}, ""], "x": ["x@1.0.0", "", { "dependencies": { "file-type": "^19", }, }, ""], "x/file-type": ["file-type@19.0.0", "", {}, ""],').replace('"typescript": "^5.0.0", }', '"typescript": "^5.0.0", "x": "^1.0.0", }');
+    expect(parseBunLock(twoCopies).filter(component => component.name === "file-type").map(component => `${component.version}${component.dev ? " dev" : ""}`)).toEqual(["20.4.1", "19.0.0"]);
+  });
   it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
     const components = parseBunLock(lock);
     expect(find(components, "express").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
