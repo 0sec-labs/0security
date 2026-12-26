@@ -341,7 +341,8 @@ export function parseYarnLock(source: string): Component[] {
       const names = specs.map(spec => {
         const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
         if (alias) return alias[1]!;
-        const at = spec.lastIndexOf("@"); return at > 0 ? spec.slice(0, at) : "";
+        // The first `@` after a scope's: a range can hold one too (`x@patch:x@npm%3A1.0.0`, `x@git+ssh://git@host/x.git`).
+        const at = spec.indexOf("@", 1); return at > 0 ? spec.slice(0, at) : "";
       }).filter(Boolean);
       if (names.length) { block = { specs, name: names[0]!, version: "", integrity: "", resolved: "", deps: [] }; blocks.push(block); }
       continue;
@@ -368,9 +369,13 @@ export function parseYarnLock(source: string): Component[] {
   }
   const bySpec = new Map<string, { name: string; version: string }>();
   for (const item of blocks) if (item.version) for (const spec of item.specs) bySpec.set(spec, { name: item.name, version: item.version });
+  // Berry locks a patched package twice, as published and as patched (its own compat patches for typescript, resolve and
+  // fsevents included): one component, the published one, so the patch does not mark a public package as local.
+  const isPatch = (item: Block) => item.resolved.startsWith("patch:");
+  const published = new Set(blocks.filter(item => !isPatch(item)).map(item => `${item.name}@${item.version}`));
   const found: Component[] = [];
   for (const item of blocks) {
-    if (!item.version) continue;
+    if (!item.version || (isPatch(item) && published.has(`${item.name}@${item.version}`))) continue;
     const hashes = sriToHashes(item.integrity);
     const dependsOn = new Map<string, { name: string; version: string }>();
     for (const [name, range] of item.deps) {
