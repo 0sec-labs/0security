@@ -364,6 +364,16 @@ describe("composer.lock", () => {
     expect(refsOf(find(components, "monolog/monolog").dependsOn)).toEqual(["psr/log@2.0.0"]);
     expect(find(components, "psr/log").licenses).toEqual(["MIT", "Custom Terms"]);
   });
+  it("marks packages from a path repository as local", () => {
+    const sources = JSON.stringify({ packages: [
+      { name: "acme/internal", version: "dev-main", dist: { type: "path", url: "../internal", reference: "abc" } },
+      { name: "psr/log", version: "2.0.0", source: { type: "git", url: "https://github.com/php-fig/log.git", reference: "abc" }, dist: { type: "zip", url: "https://api.github.com/repos/php-fig/log/zipball/abc" } },
+    ] });
+    const components = parseComposerLock(sources);
+    expect(find(components, "acme/internal").local).toBe("workspace");
+    expect(find(components, "psr/log").local).toBeUndefined();
+    expect(parseComposerLock(lock).some(component => component.local)).toBe(false);
+  });
 });
 
 describe("license classification", () => {
