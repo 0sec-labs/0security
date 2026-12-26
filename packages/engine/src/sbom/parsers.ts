@@ -304,7 +304,8 @@ export function parsePnpmLock(source: string): Component[] {
     const parsed = pnpmKey(key);
     if (!parsed || !/^\d/.test(parsed.version)) continue;
     const resolution = isObject(entry) && isObject(entry.resolution) ? entry.resolution : {};
-    const hashes = sriToHashes(resolution.integrity);
+    // Lockfile v13 (pnpm 12) keeps the integrity beside the resolution, which it leaves out for a registry package.
+    const hashes = sriToHashes(resolution.integrity ?? (isObject(entry) ? entry.integrity : undefined));
     const dev = isObject(entry) && entry.dev === true;
     const local = npmLocalOf(text(resolution.tarball)) ?? (text(resolution.directory) || text(resolution.repo) || text(resolution.commit) || (text(resolution.type) && text(resolution.type) !== "npm") ? "workspace" as const : undefined);
     const previous = found.get(identity(parsed));
