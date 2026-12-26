@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseSarif } from "../shared/sarif-import.js";
 import { checkBomLicenses, judgeComponent, licensesToSarif, mergePolicies, parseLicenseExpression, policyFromDocument, PRESETS, validatePolicy, type LicensePolicy, type Verdict } from "./license-policy.js";
 
 const policy = (extra: Partial<LicensePolicy>): LicensePolicy => ({ allow: [], deny: [], allowByPackage: [], unknown: "warn", ...extra });
@@ -182,6 +183,10 @@ describe("checkBomLicenses and SARIF", () => {
     const again = licensesToSarif(checkBomLicenses(bom, p), options) as typeof sarif;
     expect(again.runs[0]!.results.map(result => result.partialFingerprints)).toEqual(results.map(result => result.partialFingerprints));
     expect(new Set(results.map(result => result.partialFingerprints["0LicensePolicy/v1"])).size).toBe(4);
+    // A lockfile in a folder named with a space, "#" or "%" keeps its path through findings import.
+    const odd = licensesToSarif(report, { toolVersion: "1.2.3", uri: () => "my app #1/a%41/package-lock.json" });
+    expect(JSON.stringify(odd)).toContain('"uri":"my%20app%20%231/a%2541/package-lock.json"');
+    expect(new Set(parseSarif(JSON.stringify(odd)).findings.map(item => item.path))).toEqual(new Set(["my app #1/a%41/package-lock.json"]));
   });
   it("omits unknown results when unknown is allow", () => {
     const sarif = licensesToSarif(checkBomLicenses(bom, { ...p, unknown: "allow" }), { toolVersion: "1", uri: () => "x" }) as { runs: Array<{ results: unknown[] }> };

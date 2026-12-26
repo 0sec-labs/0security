@@ -1,5 +1,6 @@
 /** How `0 sbom check` writes its answer: plain text, and SARIF that `0 findings import` accepts. */
 import { dependencyReachabilityToText } from "./java-reachability.js";
+import { sarifArtifactUri } from "../shared/sarif-uri.js";
 import { createHash } from "node:crypto";
 import { bandOfScore } from "./advisory-facts.js";
 import { scanIsComplete, scanLimitText, type AdvisoryUsage, type UsageScan } from "./advisory-usage.js";
@@ -112,7 +113,7 @@ export function advisoriesToSarif(advisories: Advisory[], options: { toolVersion
           ruleId: advisory.id,
           level: LEVEL[advisory.severity],
           message: { text: `${what} ${fixAdvice(advisory)}` },
-          locations: [{ physicalLocation: { artifactLocation: { uri: options.locate(advisory.purl).split("\\").join("/") }, region: { startLine: 1 } } }],
+          locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(options.locate(advisory.purl)) }, region: { startLine: 1 } } }],
           partialFingerprints: { "0sbomAdvisory/v1": sha(`${advisory.purl}\n${advisory.id}`) },
           properties: { purl: advisory.purl, severity: advisory.severity, ...(score !== undefined ? { "security-severity": String(score) } : {}), ...(advisory.fixedVersion ? { fixedVersion: advisory.fixedVersion } : {}), ...(advisory.aliases.length ? { aliases: advisory.aliases } : {}), malicious: advisory.malicious, ...(advisory.reachability ? { reachability: advisory.reachability } : {}), ...(advisory.usage ? { usage: advisory.usage.status, usageNote: advisory.usage.note, usageLocations: advisory.usage.locations.map(place => `${place.path}:${place.line}`) } : {}), ...(advisory.vulnerableSymbols ? { vulnerableSymbols: advisory.vulnerableSymbols } : {}) },
         };

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { RULES, type AgentConfigFinding, type AgentConfigSeverity } from "./rules.js";
+import { sarifArtifactUri } from "../shared/sarif-uri.js";
 
 const LEVEL: Record<AgentConfigSeverity, string> = { critical: "error", high: "error", medium: "warning", low: "note", info: "note" };
 const SCORE: Record<AgentConfigSeverity, string | undefined> = { critical: "9.5", high: "8.0", medium: "5.0", low: "3.0", info: undefined };
@@ -24,7 +25,7 @@ export function agentConfigToSarif(findings: AgentConfigFinding[], options: { to
       },
       results: findings.map(item => ({
         ruleId: item.ruleId, level: LEVEL[item.severity], message: { text: item.message },
-        locations: [{ physicalLocation: { artifactLocation: { uri: uri(item.file).split("\\").join("/") }, region: { startLine: item.line, ...(item.column ? { startColumn: item.column } : {}), ...(item.snippet ? { snippet: { text: item.snippet } } : {}) } } }],
+        locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(uri(item.file)) }, region: { startLine: item.line, ...(item.column ? { startColumn: item.column } : {}), ...(item.snippet ? { snippet: { text: item.snippet } } : {}) } } }],
         partialFingerprints: { "0AgentConfig/v1": createHash("sha256").update([item.ruleId, item.file, item.message].join("\n")).digest("hex").slice(0, 32) },
         properties: { severity: item.severity, heuristic: item.heuristic, ...(SCORE[item.severity] ? { "security-severity": SCORE[item.severity] } : {}), tags: item.cwe.map(cwe => `external/cwe/${cwe.toLowerCase()}`) },
       })),

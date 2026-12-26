@@ -193,6 +193,10 @@ describe("output", () => {
     const sarif = { version: "2.1.0", runs: [{ tool: { driver: { name: "0 sbom check", rules: parts.rules } }, results: parts.results }] };
     const { findings } = parseSarif(JSON.stringify(sarif));
     expect(findings.map(item => [item.ruleId, item.path, item.severity])).toEqual([["slopsquat/nonexistent", "package-lock.json", "medium"]]);
+    // A lockfile in a folder named with a space, "#" or "%" keeps its path through findings import.
+    const odd = slopsquatSarifParts(result.findings, () => "my app #1/a%41/package-lock.json");
+    expect((odd.results[0] as { locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }).locations[0]!.physicalLocation.artifactLocation.uri).toBe("my%20app%20%231/a%2541/package-lock.json");
+    expect(parseSarif(JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0 sbom check", rules: odd.rules } }, results: odd.results }] })).findings.map(item => item.path)).toEqual(["my app #1/a%41/package-lock.json"]);
   });
 });
 
