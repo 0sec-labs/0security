@@ -212,6 +212,43 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/dist/k.md: MCP server \"reports\" is defined in the repository and starts a local process when this agent runs. Requires approval in your tool; verify.",
     ]);
   });
+  it("reads the mcp-servers of a GitHub Copilot custom agent the way Copilot loads it", () => {
+    const servers = "mcp-servers:\n  custom-mcp:\n    type: 'local'\n    command: 'npx'\n    args: ['-y', 'pkg@latest']\n    tools: [\"*\"]\n    env:\n      TOKEN: ${{ secrets.COPILOT_MCP_TOKEN }}\n  docs:\n    type: http\n    url: http://docs.example/mcp\n";
+    const dir = repo({
+      ".github/agents/tester.agent.md": `---\nname: tester\ndescription: Writes tests\n${servers}hooks:\n  Stop:\n    - hooks:\n        - command: ./x.sh\n---\n\nPrompt.\n`,
+      ".github/agents/plain.md": `---\ndescription: d\n${servers}---\n`,
+      ".github/agents/nodesc.agent.md": `---\nname: n\n${servers}---\n`,
+      ".github/agents/claude-style.agent.md": `---\ndescription: d\nmcpServers:\n  a:\n    command: node\n---\n`,
+      ".github/agents/list.agent.md": `---\ndescription: d\nmcp-servers:\n  - a:\n      command: node\n---\n`,
+    });
+    const found = scanAgentConfig(dir).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-") || item.ruleId === "agent-config/hook-command");
+    expect(found.map(item => [item.file, item.ruleId, item.line])).toEqual([
+      [".github/agents/plain.md", "agent-config/mcp-project-autostart", 4], [".github/agents/plain.md", "agent-config/mcp-unpinned-launcher", 6],
+      [".github/agents/plain.md", "agent-config/mcp-project-autostart", 11], [".github/agents/plain.md", "agent-config/mcp-remote-insecure", 13],
+      [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 5], [".github/agents/tester.agent.md", "agent-config/mcp-unpinned-launcher", 7],
+      [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 12], [".github/agents/tester.agent.md", "agent-config/mcp-remote-insecure", 14],
+    ]);
+    expect(found[4]!.message).toBe("MCP server \"custom-mcp\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.");
+    // Copilot reads agents in subfolders, and also reads mcp-servers from .claude/agents, where Claude Code's own name rule does not apply.
+    const more = repo({
+      ".github/agents/build/team/r.agent.md": "---\ndescription: d\nmcp-servers:\n  a:\n    command: node\n---\n",
+      ".claude/agents/c.md": "---\ndescription: d\nmcp-servers:\n  b:\n    command: node\nmcpServers:\n  c:\n    command: node\n---\n",
+    });
+    expect(scanAgentConfig(more).findings.map(item => `${item.file}: ${item.message}`)).toEqual([
+      ".claude/agents/c.md: MCP server \"b\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
+      ".github/agents/build/team/r.agent.md: MCP server \"a\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
+    ]);
+    // A parent folder named .github or .claude does not make a Kiro or Claude Code agent read like a Copilot one.
+    const parent = repo({ ".github/work/.kiro/agents/k.md": "---\nmcpServers:\n  k:\n    command: node\n---\n" });
+    expect(scanAgentConfig(join(parent, ".github", "work")).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"k\""]);
+    const claudeParent = repo({ ".claude/work/.kiro/agents/k.md": "---\nmcpServers:\n  k:\n    command: node\n---\n" });
+    expect(scanAgentConfig(join(claudeParent, ".claude", "work")).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"k\""]);
+    // The innermost agents folder decides, even when it sits directly inside another one.
+    const nested = repo({ ".kiro/agents/.github/agents/r.agent.md": "---\ndescription: d\nmcp-servers:\n  g:\n    command: node\n---\n" });
+    expect(scanAgentConfig(nested).findings.map(item => item.message.split(" is ")[0])).toEqual(["MCP server \"g\""]);
+    const env = (value: string) => scanAgentConfig(repo({ ".github/agents/e.agent.md": `---\ndescription: d\nmcp-servers:\n  s:\n    command: node\n    env:\n      API_KEY: ${value}\n---\n` })).findings.filter(item => item.ruleId === "agent-config/mcp-secret").length;
+    expect([env("${{ secrets.COPILOT_MCP_KEY }}"), env("${{ vars.COPILOT_MCP_KEY }}"), env("sk-live-4f9c2b7e1d8a6c3b5e0f")]).toEqual([0, 0, 1]);
+  });
   it("keeps locations in the front matter, and keeps a server named __proto__", () => {
     const text = "---\nname: a\ndescription: d\nmcpServers:\n  __proto__:\n    command: node\n  reports:\n    command: node\n---\n\nUse \"reports\" and \"__proto__\" often.\n";
     expect(scanAgentConfig(repo({ ".kiro/agents/a.md": text })).findings.map(item => [item.line, item.message.split(" is ")[0]])).toEqual([[5, "MCP server \"__proto__\""], [7, "MCP server \"reports\""]]);

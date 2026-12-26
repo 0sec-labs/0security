@@ -147,8 +147,8 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
       try { info = lstatSync(full); } catch { continue; }
       if (info.isSymbolicLink()) { if (isAgentFile(rel) || rel.split("/").some(part => TOOL_DIRS.test(part))) symlink(rel); continue; }
       if (info.isDirectory()) {
-        // Claude Code and Kiro read agent definitions in any subfolder of their agents folder, even one named build or dist.
-        const agents = /(?:^|\/)\.(?:claude|kiro)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
+        // Claude Code, Kiro and GitHub Copilot read agent definitions in any subfolder of their agents folder, even one named build or dist.
+        const agents = /(?:^|\/)\.(?:claude|kiro|github)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
         if ((!agents && (SKIP_DIRS.has(name) || name.startsWith(".venv"))) || depth >= MAX_DEPTH) continue;
         walk(full, rel, depth + 1);
       } else if (isAgentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }
