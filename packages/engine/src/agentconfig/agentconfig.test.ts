@@ -8,6 +8,7 @@ import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
 import { scanText } from "./scan.js";
+import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
 import { parseJsonc } from "./util.js";
 import { CASES, cp, fakeGithubToken, fakeOpaqueToken, fakeOpenAiKey, json, SAMPLE_REPO } from "./__fixtures__/cases.js";
@@ -333,6 +334,20 @@ describe("secrets are redacted", () => {
     const everything = JSON.stringify(report) + agentConfigToText(report) + JSON.stringify(agentConfigToSarif(report.findings, { toolVersion: "0" }));
     for (const secret of secrets) { expect(everything).not.toContain(secret); expect(everything).not.toContain(secret.slice(4)); }
     expect(hits[0]!.message).toMatch(/\(\d+ characters\)/);
+  });
+  it("reports a literal default in ${NAME:-default}, which is used when NAME is unset, and never prints it", () => {
+    const secrets = [fakeGithubToken(), fakeOpenAiKey(), fakeOpaqueToken()];
+    const dir = repo({ ".mcp.json": json({ mcpServers: { s: { command: "node", args: ["s.js"], env: { A: `\${GITHUB_TOKEN:-${secrets[0]}}`, B: `\${B_KEY:-${secrets[2]}}`, C: "${C_TOKEN:-}", D: "${D_TOKEN:-changeme}", E: "${E_TOKEN}" }, headers: { Authorization: `Bearer \${OPENAI_API_KEY:-${secrets[1]}}` } } } }) });
+    const report = scanAgentConfig(dir);
+    expect(report.findings.filter(item => item.ruleId === "agent-config/mcp-secret").map(item => item.line)).toEqual([9, 10, 16]);
+    const everything = JSON.stringify(report) + agentConfigToText(report) + JSON.stringify(agentConfigToSarif(report.findings, { toolVersion: "0" }));
+    for (const secret of secrets) { expect(everything).not.toContain(secret); expect(everything).not.toContain(secret.slice(4)); }
+  });
+  it("redacts a secret given as the default of ${NAME:-default} in printed text", () => {
+    const token = fakeGithubToken();
+    expect(scrub(`"A": "\${GITHUB_TOKEN:-${token}}"`)).toBe(`"A": "\${GITHUB_TOKEN:-${token.slice(0, 4)}... (${token.length} characters)}"`);
+    // Base64 padding ends in "=", which must not be read as KEY=value.
+    expect(scrub("${TOKEN:-QWxhZGRpbjpvcGVuIHNlc2FtZQ2x==}")).toBe("${TOKEN:-QWxh... (30 characters)}");
   });
 });
 
