@@ -459,30 +459,65 @@ function mergeToolAndTextSegments(turn: ReducedTurn, entry: ReducedTurn, matched
     turn.segments = incoming;
     return;
   }
-  const firstAnchor = incoming.findIndex(segment => segment.type === "tools" && segments.some(saved => saved.type === "tools" && saved.toolIds.some(id => segment.toolIds.includes(id))));
-  let cursor = entry.id.startsWith("leading-") && firstAnchor < 0 ? segments.length : 0;
+  type Group = { segment: Extract<TurnSegment, { type: "tools" }>; index: number };
+  const groups = new Map<string, Group>();
+  const indexGroup = (segment: TurnSegment, index: number) => {
+    if (segment.type !== "tools") return;
+    const group = { segment, index };
+    for (const id of segment.toolIds) groups.set(id, group);
+  };
+  segments.forEach(indexGroup);
+  let cursor = entry.id.startsWith("leading-") && !savedIds.some(id => incomingIds.has(id)) ? segments.length : 0;
+
+  // One incoming batch may span several saved groups. Text stops at the first,
+  // while the batch itself resumes after the last.
+  const anchorFor = (ids: string[], edge: "first" | "last") => {
+    let anchor: Group | undefined;
+    for (const id of ids) {
+      const group = groups.get(id);
+      if (!group) continue;
+      // Insertions only move groups to the right. Refresh shifted positions on demand.
+      if (segments[group.index] !== group.segment) group.index = segments.indexOf(group.segment, group.index + 1);
+      if (!anchor || (edge === "first" ? group.index < anchor.index : group.index > anchor.index)) anchor = group;
+    }
+    return anchor;
+  };
+  let nextToolIndex = 0;
   for (let index = 0; index < incoming.length; index++) {
     const segment = incoming[index];
     if (segment.type === "tools") {
-      const anchor = segments.findLastIndex(saved => saved.type === "tools" && saved.toolIds.some(id => segment.toolIds.includes(id)));
-      if (anchor >= 0) {
-        const saved = segments[anchor];
-        const existingIds = new Set(segments.flatMap(item => item.type === "tools" ? item.toolIds : []));
-        if (saved.type === "tools") for (const id of segment.toolIds) if (!existingIds.has(id)) saved.toolIds.push(id);
-        cursor = anchor + 1;
+      const anchor = anchorFor(segment.toolIds, "last");
+      if (anchor) {
+        for (const id of segment.toolIds) {
+          if (groups.has(id)) continue;
+          anchor.segment.toolIds.push(id);
+          groups.set(id, anchor);
+        }
+        cursor = anchor.index + 1;
       } else {
-        segments.splice(cursor++, 0, segment);
+        segments.splice(cursor, 0, segment);
+        indexGroup(segment, cursor);
+        cursor++;
       }
       continue;
     }
     if (nativeTextAgrees && segment.type === "assistant") {
-      const anchor = segments.findIndex((saved, index) => index >= cursor && saved.type === "assistant" && saved.text.includes(segment.text));
-      if (anchor >= 0) cursor = anchor + 1;
+      for (let i = cursor; i < segments.length; i++) {
+        const saved = segments[i];
+        if (saved.type === "assistant" && saved.text.includes(segment.text)) {
+          cursor = i + 1;
+          break;
+        }
+      }
       continue;
     }
-    const nextTools = incoming.slice(index + 1).find(item => item.type === "tools");
-    const nextAnchor = nextTools?.type === "tools" ? segments.findIndex(saved => saved.type === "tools" && saved.toolIds.some(id => nextTools.toolIds.includes(id))) : -1;
-    const end = nextAnchor >= cursor ? nextAnchor : segments.length;
+    if (nextToolIndex <= index) {
+      nextToolIndex = index + 1;
+      while (nextToolIndex < incoming.length && incoming[nextToolIndex].type !== "tools") nextToolIndex++;
+    }
+    const nextTools = incoming[nextToolIndex];
+    const nextAnchor = nextTools?.type === "tools" ? anchorFor(nextTools.toolIds, "first") : undefined;
+    const end = nextAnchor && nextAnchor.index >= cursor ? nextAnchor.index : segments.length;
     let match = -1;
     for (let candidate = cursor; candidate < end; candidate++) {
       const saved = segments[candidate];
@@ -494,7 +529,7 @@ function mergeToolAndTextSegments(turn: ReducedTurn, entry: ReducedTurn, matched
       const saved = segments[match];
       if (saved.type === "assistant" || saved.type === "reasoning") saved.text = appendStreamedText(saved.text, segment.text);
       cursor = match + 1;
-    } else if (segment.type === "reasoning" && !incoming.slice(index + 1).some(item => item.type === "tools")) {
+    } else if (segment.type === "reasoning" && !nextTools) {
       // Thinking that no tool follows came before the closing answer. Dropping it after that answer would
       // push the answer into the collapsed work log, so it goes ahead of the committed trailing reply.
       let trailing = segments.length;
