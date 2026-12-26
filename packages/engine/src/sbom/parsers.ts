@@ -809,12 +809,32 @@ export function parseGradleLock(source: string): Component[] {
   return found;
 }
 
+/**
+ * True for pub.dev and the mirrors that serve its packages: pub.dartlang.org (pub.dev's old name, also written with
+ * http in older locks) and the mirrors Flutter documents for China (https://docs.flutter.dev/community/china).
+ */
+function isPubDevUrl(value: string): boolean {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.port) return false;
+  const path = url.pathname.replace(/\/+$/, "");
+  if (["pub.dev", "pub.dartlang.org", "pub.flutter-io.cn"].includes(url.hostname)) return path === "";
+  return ["mirror.sjtu.edu.cn", "mirrors.tuna.tsinghua.edu.cn"].includes(url.hostname) && path === "/dart-pub";
+}
+
+/** pubspec.lock: hosted packages. One hosted anywhere but pub.dev or a mirror of it (`description.url`, such as OnePub or Cloudsmith) is marked `private-registry`. */
 export function parsePubspecLock(source: string): Component[] {
   let lock: unknown;
   try { lock = parseYaml(source, { schema: "core" }); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const found: Component[] = [];
-  for (const [name, entry] of Object.entries(lock.packages)) if (isObject(entry) && text(entry.version) && (entry.source === "hosted" || entry.source === undefined)) found.push({ ecosystem: "pub", name, version: text(entry.version), ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (!isObject(entry) || !text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined)) continue;
+    // A lock without a URL is from pub.dev.
+    const url = isObject(entry.description) ? text(entry.description.url) : "";
+    const local = url && !isPubDevUrl(url) ? { local: "private-registry" as const } : {};
+    found.push({ ecosystem: "pub", name, version: text(entry.version), ...local, ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  }
   return found;
 }
 

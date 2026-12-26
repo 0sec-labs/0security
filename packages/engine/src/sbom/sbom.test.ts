@@ -118,6 +118,16 @@ describe("more ecosystems", () => {
     const lock = 'packages:\n  http:\n    dependency: "direct main"\n    source: hosted\n    version: "1.1.0"\n  flutter:\n    dependency: "direct main"\n    source: sdk\n    version: "0.0.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "3.0.0"\n';
     expect(parsePubspecLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["http@1.1.0", "lints@3.0.0 dev"]);
   });
+  it("Dart: a package hosted anywhere but pub.dev is marked as from a private registry", () => {
+    const hosted = (name: string, url?: string) => `  ${name}:\n    dependency: transitive\n    description:\n      name: ${name}\n${url === undefined ? "" : `      url: "${url}"\n`}    source: hosted\n    version: "1.0.0"\n`;
+    // pub.dev, its old name (with http in older locks), Flutter's documented China mirrors, and no URL at all are public.
+    const lock = "packages:\n" + hosted("http", "https://pub.dev") + hosted("path", "https://pub.dartlang.org") + hosted("meta", "http://pub.dartlang.org") + hosted("args")
+      + hosted("dio", "https://pub.flutter-io.cn") + hosted("intl", "https://mirrors.tuna.tsinghua.edu.cn/dart-pub/") + hosted("crypto", "https://mirror.sjtu.edu.cn/dart-pub")
+      + hosted("rive_gamekit", "https://onepub.dev/api/xuppsdavuh/") + hosted("ban_communication", "https://dart.cloudsmith.io/nyx/nyx_modules/")
+      + hosted("internal", "https://pub.dev.corp.example") + hosted("other", "https://mirrors.tuna.tsinghua.edu.cn/private-pub");
+    expect(parsePubspecLock(lock).filter(component => component.local).map(component => `${component.name} ${component.local}`)).toEqual(["rive_gamekit private-registry", "ban_communication private-registry", "internal private-registry", "other private-registry"]);
+    expect(parsePubspecLock(lock)).toHaveLength(11);
+  });
   it("Mix: hex packages", () => {
     expect(names(parseMixLock('%{\n  "phoenix": {:hex, :phoenix, "1.7.10", "abc", [:mix], [], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.15.2", "x", [:mix], [], "hexpm", "y"},\n}\n'))).toEqual(["phoenix@1.7.10", "plug@1.15.2"]);
   });
