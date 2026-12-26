@@ -40,6 +40,153 @@ describe("lockfile parsers", () => {
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
   });
+  it("pnpm v9: a package only devDependencies reach is dev, as pnpm marked it before v9", () => {
+    // v9 dropped `dev: true` from packages; the importers and snapshots still say what each importer pulls in.
+    const lock = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      react:",
+      "        specifier: ^18.2.0",
+      "        version: 18.2.0",
+      "      shared:",
+      "        specifier: workspace:*",
+      "        version: link:packages/shared",
+      "    devDependencies:",
+      "      vitest:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0(@types/node@20.0.0)",
+      "      both:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0",
+      "  packages/shared:",
+      "    optionalDependencies:",
+      "      fsevents:",
+      "        specifier: ^2.3.0",
+      "        version: 2.3.3",
+      "    devDependencies:",
+      "      typescript:",
+      "        specifier: ^5.0.0",
+      "        version: 5.4.0",
+      "      my-alias:",
+      "        specifier: npm:tinyspy@^2.0.0",
+      "        version: tinyspy@2.2.0",
+      "packages:",
+      "  '@types/node@20.0.0': {resolution: {integrity: sha512-a}}",
+      "  both@1.0.0: {resolution: {integrity: sha512-b}}",
+      "  fsevents@2.3.3: {resolution: {integrity: sha512-c}}",
+      "  js-tokens@4.0.0: {resolution: {integrity: sha512-d}}",
+      "  loose-envify@1.4.0: {resolution: {integrity: sha512-e}}",
+      "  react@18.2.0: {resolution: {integrity: sha512-f}}",
+      "  tinyspy@2.2.0: {resolution: {integrity: sha512-g}}",
+      "  typescript@5.4.0: {resolution: {integrity: sha512-h}}",
+      "  vitest@1.0.0: {resolution: {integrity: sha512-i}}",
+      "snapshots:",
+      "  '@types/node@20.0.0': {}",
+      "  both@1.0.0: {}",
+      "  fsevents@2.3.3: {}",
+      "  js-tokens@4.0.0: {}",
+      "  loose-envify@1.4.0:",
+      "    dependencies:",
+      "      js-tokens: 4.0.0",
+      "  react@18.2.0:",
+      "    dependencies:",
+      "      both: 1.0.0",
+      "      loose-envify: 1.4.0",
+      "  tinyspy@2.2.0: {}",
+      "  typescript@5.4.0: {}",
+      "  vitest@1.0.0(@types/node@20.0.0):",
+      "    dependencies:",
+      "      '@types/node': 20.0.0",
+      "      both: 1.0.0",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual([
+      "@types/node@20.0.0 dev", "both@1.0.0", "fsevents@2.3.3", "js-tokens@4.0.0", "loose-envify@1.4.0", "react@18.2.0", "tinyspy@2.2.0 dev", "typescript@5.4.0 dev", "vitest@1.0.0 dev",
+    ]);
+  });
+  it("pnpm v13 (pnpm 12): the importers are `projects`, and the edges are on the packages", () => {
+    const lock = [
+      "lockfileVersion: '13.0'",
+      "projects:",
+      "  .:",
+      "    dependencies:",
+      "      react: {specifier: ^18.2.0, version: 18.2.0}",
+      "    devDependencies:",
+      "      tsx: {specifier: ^4.0.0, version: 4.0.0}",
+      "packages:",
+      "  esbuild@0.20.0: {integrity: sha512-a}",
+      "  loose-envify@1.4.0: {integrity: sha512-b}",
+      "  react@18.2.0: {integrity: sha512-c, dependencies: {loose-envify: 1.4.0}}",
+      "  tsx@4.0.0: {integrity: sha512-d, dependencies: {esbuild: 0.20.0}}",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["esbuild@0.20.0 dev", "loose-envify@1.4.0", "react@18.2.0", "tsx@4.0.0 dev"]);
+  });
+  it("pnpm v9 dev: peer variants keep their own dependencies, and an alias to a name starting with git is a package", () => {
+    const lock = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      plugin:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0(host@1.0.0)",
+      "      slugger:",
+      "        specifier: npm:github-slugger@^2.0.0",
+      "        version: github-slugger@2.0.0",
+      "    devDependencies:",
+      "      host:",
+      "        specifier: ^2.0.0",
+      "        version: 2.0.0",
+      "      github-slugger:",
+      "        specifier: ^2.0.0",
+      "        version: 2.0.0",
+      "packages:",
+      "  github-slugger@2.0.0: {resolution: {integrity: sha512-a}}",
+      "  host@1.0.0: {resolution: {integrity: sha512-b}}",
+      "  host@2.0.0: {resolution: {integrity: sha512-c}}",
+      "  plugin@1.0.0: {resolution: {integrity: sha512-d}}",
+      "  only-with-host-2@1.0.0: {resolution: {integrity: sha512-e}}",
+      "snapshots:",
+      "  github-slugger@2.0.0: {}",
+      "  host@1.0.0: {}",
+      "  host@2.0.0:",
+      "    dependencies:",
+      "      plugin: 1.0.0(host@2.0.0)",
+      "  plugin@1.0.0(host@1.0.0):",
+      "    dependencies:",
+      "      host: 1.0.0",
+      "  plugin@1.0.0(host@2.0.0):",
+      "    dependencies:",
+      "      host: 2.0.0",
+      "      only-with-host-2: 1.0.0",
+      "  only-with-host-2@1.0.0: {}",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual([
+      "github-slugger@2.0.0", "host@1.0.0", "host@2.0.0 dev", "plugin@1.0.0", "only-with-host-2@1.0.0 dev",
+    ]);
+  });
+  it("pnpm: a package's own dev flag in one document is not overridden by the walk of another", () => {
+    const pinned = "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  a@1.0.0: {resolution: {integrity: sha512-a}}\nsnapshots:\n  a@1.0.0: {}\n";
+    const flagged = "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n";
+    expect(parsePnpmLock(`${flagged}---\n${pinned}`).map(component => component.dev ?? false)).toEqual([false]);
+  });
+  it("pnpm dev: a package another document uses in production is not dev, and an alias may start with a digit", () => {
+    const doc = (field: string, name: string, version: string, extra = "") => `lockfileVersion: '9.0'\nimporters:\n  .:\n    ${field}:\n      ${name}:\n        specifier: ^1.0.0\n        version: ${version}\npackages:\n  shared@1.0.0: {resolution: {integrity: sha512-a}}\n${extra}snapshots:\n  shared@1.0.0: {}\n`;
+    expect(parsePnpmLock(`${doc("dependencies", "shared", "1.0.0")}---\n${doc("devDependencies", "shared", "1.0.0")}`).map(component => component.dev ?? false)).toEqual([false]);
+    const alias = "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      graph:\n        specifier: npm:3d-force-graph@^1.2.3\n        version: 3d-force-graph@1.2.3\npackages:\n  3d-force-graph@1.2.3: {resolution: {integrity: sha512-a}}\n  three@0.160.0: {resolution: {integrity: sha512-b}}\nsnapshots:\n  3d-force-graph@1.2.3:\n    dependencies:\n      three: 0.160.0\n  three@0.160.0: {}\n";
+    expect(parsePnpmLock(alias).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["3d-force-graph@1.2.3 dev", "three@0.160.0 dev"]);
+    expect(parsePnpmLock(alias.replaceAll("3d-force-graph", "3d_graph")).map(component => `${component.name}${component.dev ? " dev" : ""}`)).toEqual(["3d_graph dev", "three dev"]);
+    const v6dev = "lockfileVersion: '6.0'\npackages:\n  /shared@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: true\n";
+    expect(parsePnpmLock(`${v6dev}---\n${doc("dependencies", "shared", "1.0.0")}`).map(component => component.dev ?? false)).toEqual([false]);
+  });
+  it("pnpm v6: the packages' own dev flags are kept as written", () => {
+    const lock = "lockfileVersion: '6.0'\nimporters:\n  .:\n    devDependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  /a@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n";
+    expect(parsePnpmLock(lock).map(component => component.dev ?? false)).toEqual([false]);
+  });
   it("pnpm: keeps packages whose names contain an underscore", () => {
     const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
     expect(names(parsePnpmLock(v9))).toEqual(["@scope/snake_case@2.0.0", "string_decoder@1.3.0"]);

@@ -264,11 +264,14 @@ function pnpmKey(raw: string): { name: string; version: string } | undefined {
   if (slash > 0) return { name: key.slice(0, slash), version: key.slice(slash + 1) };
   return undefined;
 }
+/** A bare pnpm version (`1.2.3`, `1.2.3-rc.1(peer@1)`, v5 `1.2.3_peer@1`), not an alias (`3d-force-graph@1.2.3`, `3d_graph@1.2.3`). */
+const PNPM_BARE_VERSION = /^\d+\.\d+\.\d+[^@(_]*(?:[(_]|$)/;
 /** A pnpm dependency value: a bare version (`1.2.3`, `1.2.3(peer@1)`, v5 `1.2.3_peer`), or `name@version` / `/name@version` for aliases and v6. `link:` and other non-registry values give nothing. */
 function pnpmDependency(name: string, value: unknown): { name: string; version: string } | undefined {
   const raw = text(value);
-  if (!raw || /^(link:|file:|workspace:|https?:|git)/.test(raw)) return undefined;
-  if (/^\d/.test(raw)) return { name, version: cutAt(cutAt(raw, "("), "_") };
+  // `git+…` and `git:` are git sources; an alias such as `github-slugger@2.0.0` is a package.
+  if (!raw || /^(link:|file:|workspace:|https?:|git\+|git:)/.test(raw)) return undefined;
+  if (PNPM_BARE_VERSION.test(raw)) return { name, version: cutAt(cutAt(raw, "("), "_") };
   const parsed = pnpmKey(raw);
   return parsed && /^\d/.test(parsed.version) ? parsed : undefined;
 }
@@ -281,6 +284,68 @@ function yamlDocuments(source: string): unknown[] | undefined {
     const documents = Array.from(parseAllDocuments(source, { schema: "core" }));
     return documents.some(document => document.errors.length) ? undefined : documents.map(document => document.toJS());
   } catch { return undefined; }
+}
+/** A pnpm reference to a package as the walk below keys it: `name@version` with any peer suffix, without a leading `/`. */
+function pnpmReference(name: string, value: unknown): string | undefined {
+  const raw = text(isObject(value) ? value.version : value).replace(/^\//, "");
+  if (!pnpmDependency(name, raw)) return undefined;
+  return PNPM_BARE_VERSION.test(raw) ? `${name}@${raw}` : raw;
+}
+/**
+ * pnpm 9 no longer writes `dev: true` on a package. As pnpm did before, a package is development-only when an importer's
+ * `devDependencies` reach it and no importer's `dependencies` or `optionalDependencies` do. The walk follows each
+ * lockfile's own references: v9 snapshots with their peer suffix, so two peer variants of a package keep their own
+ * dependencies, and v13 (pnpm 12) packages with the dependencies of each of their `snapshots`, under `projects`.
+ * Returns `name@version` of each development-only package. Lockfiles whose packages carry a `dev` of their own are not walked.
+ */
+function pnpmDevOnly(locks: Array<Record<string, unknown>>): Set<string> {
+  // Across every document: a package one document uses in production is not development-only because another does not.
+  const prodIds = new Set<string>();
+  const devIds = new Set<string>();
+  for (const lock of locks) {
+    const importers = isObject(lock.importers) ? lock.importers : isObject(lock.projects) ? lock.projects : undefined;
+    if (!importers || !isObject(lock.packages) || Object.values(lock.packages).some(entry => isObject(entry) && "dev" in entry)) continue;
+    const graph = new Map<string, string[]>();
+    const addEdges = (from: string, entry: unknown): void => {
+      if (!isObject(entry)) return;
+      const list = graph.get(from) ?? [];
+      graph.set(from, list);
+      for (const field of ["dependencies", "optionalDependencies"]) {
+        if (!isObject(entry[field])) continue;
+        for (const [name, value] of Object.entries(entry[field] as Record<string, unknown>)) { const to = pnpmReference(name, value); if (to) list.push(to); }
+      }
+    };
+    for (const [key, entry] of Object.entries(isObject(lock.snapshots) ? lock.snapshots : lock.packages)) {
+      const from = key.replace(/^\//, "");
+      addEdges(from, entry);
+      if (isObject(entry) && Array.isArray(entry.snapshots)) for (const variant of entry.snapshots) addEdges(from, variant);
+    }
+    const roots = { prod: [] as string[], dev: [] as string[] };
+    for (const importer of Object.values(importers)) {
+      if (!isObject(importer)) continue;
+      for (const [field, kind] of [["dependencies", "prod"], ["optionalDependencies", "prod"], ["devDependencies", "dev"]] as const) {
+        if (!isObject(importer[field])) continue;
+        for (const [name, spec] of Object.entries(importer[field] as Record<string, unknown>)) { const ref = pnpmReference(name, spec); if (ref) roots[kind].push(ref); }
+      }
+    }
+
+    // Iterative, each reference once: linear in the lockfile, whatever its cycles.
+    const reach = (start: string[]): Set<string> => {
+      const seen = new Set<string>();
+      const queue = [...start];
+      while (queue.length) {
+        const ref = queue.pop()!;
+        if (seen.has(ref)) continue;
+        seen.add(ref);
+        for (const next of graph.get(ref) ?? []) if (!seen.has(next)) queue.push(next);
+      }
+      return seen;
+    };
+    const identityOf = (ref: string): string | undefined => { const parsed = pnpmKey(ref); return parsed ? `${parsed.name}@${parsed.version}` : undefined; };
+    for (const ref of reach(roots.prod)) { const id = identityOf(ref); if (id) prodIds.add(id); }
+    for (const ref of reach(roots.dev)) { const id = identityOf(ref); if (id) devIds.add(id); }
+  }
+  return new Set([...devIds].filter(id => !prodIds.has(id)));
 }
 export function parsePnpmLock(source: string): Component[] {
   const locks = (yamlDocuments(source) ?? []).filter(lock => isObject(lock) && isObject(lock.packages)) as Array<Record<string, unknown> & { packages: Record<string, unknown> }>;
@@ -299,13 +364,15 @@ export function parsePnpmLock(source: string): Component[] {
       for (const [name, value] of Object.entries(entry[field] as Record<string, unknown>)) { const target = pnpmDependency(name, value); if (target) list.set(identity(target), target); }
     }
   }
+  const devOnly = pnpmDevOnly(locks);
   const found = new Map<string, Component>();
   for (const [key, entry] of locks.flatMap(lock => Object.entries(lock.packages))) {
     const parsed = pnpmKey(key);
     if (!parsed || !/^\d/.test(parsed.version)) continue;
     const resolution = isObject(entry) && isObject(entry.resolution) ? entry.resolution : {};
     const hashes = sriToHashes(resolution.integrity);
-    const dev = isObject(entry) && entry.dev === true;
+    // A package's own `dev` wins over the walk, which only runs for lockfiles without one.
+    const dev = isObject(entry) && "dev" in entry ? entry.dev === true : devOnly.has(identity(parsed));
     const local = npmLocalOf(text(resolution.tarball)) ?? (text(resolution.directory) || text(resolution.repo) || text(resolution.commit) || (text(resolution.type) && text(resolution.type) !== "npm") ? "workspace" as const : undefined);
     const previous = found.get(identity(parsed));
     if (previous) {
@@ -314,6 +381,8 @@ export function parsePnpmLock(source: string): Component[] {
       for (const hash of hashes) { const same = kept.findIndex(other => other.alg === hash.alg); if (same < 0) kept.push(hash); else if (kept[same]!.content !== hash.content) kept.splice(same, 1); }
       if (kept.length) previous.hashes = kept; else delete previous.hashes;
       if (!previous.local && local) previous.local = local;
+      // Development-only only if every document says so, as across lockfiles.
+      if (previous.dev && !dev) delete previous.dev;
       continue;
     }
     found.set(identity(parsed), { ecosystem: "npm", name: parsed.name, version: parsed.version, ...(local ? { local } : {}), ...(dev ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}), ...(edges.has(identity(parsed)) ? { dependsOn: [...edges.get(identity(parsed))!.values()] } : {}) });
