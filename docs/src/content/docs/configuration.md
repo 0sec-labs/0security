@@ -99,7 +99,7 @@ Use `allowDevSourceUpdates` only in trusted checkouts. `./scripts/0dev.sh web` r
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` summarizes messages above `ZERO_COMPACTION_THRESHOLD` (77k tokens). |
-| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable`. Only Keenable receives optional `objective` (≤1,000 characters). `KEENABLE_API_KEY` raises rate limits. |
+| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default), `keenable` or `searchapi`. Only Keenable receives optional `objective` (≤1,000 characters). `KEENABLE_API_KEY` raises rate limits. `searchapi` (Google results) needs `SEARCHAPI_API_KEY`. |
 
 ### Agent loop
 

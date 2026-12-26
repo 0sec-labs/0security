@@ -1,4 +1,5 @@
 import { readWebSearchResponse, type WebSearchResult } from "./web-search-response.js";
+import { searchApiKey } from "./web-search-searchapi.js";
 
 // Opt-in web_search backend. Selected only with ZERO_WEB_SEARCH_PROVIDER=keenable.
 // The request carries the model-written query and, when the model wrote one, its objective. KEENABLE_API_KEY
@@ -8,7 +9,7 @@ export const KEENABLE_PUBLIC_ENDPOINT = `https://${KEENABLE_HOST}/v1/search/publ
 export const KEENABLE_KEYED_ENDPOINT = `https://${KEENABLE_HOST}/v1/search`;
 type SearchResult = { ok: true; results: WebSearchResult[] } | { ok: false; error: string };
 
-export type WebSearchProvider = "parallel" | "keenable";
+export type WebSearchProvider = "parallel" | "keenable" | "searchapi";
 
 /**
  * What each provider accepts beyond the query. `supportsObjective` shows the optional `objective` argument of
@@ -17,6 +18,7 @@ export type WebSearchProvider = "parallel" | "keenable";
 export const WEB_SEARCH_PROVIDER_CAPABILITIES: Record<WebSearchProvider, { supportsObjective: boolean }> = {
   parallel: { supportsObjective: false },
   keenable: { supportsObjective: true },
+  searchapi: { supportsObjective: false },
 };
 
 export const MAX_OBJECTIVE_CHARS = 1000;
@@ -34,12 +36,16 @@ export function cleanObjective(value: unknown): string | undefined {
   return text || undefined;
 }
 
-/** Unset or "parallel" keeps the default. Any other value is an error, never a silent choice. */
+/** Unset or "parallel" keeps the default. Any other value, or "searchapi" without a usable key, is an error, never a silent choice. */
 export function selectedWebSearchProvider(env: NodeJS.ProcessEnv = process.env): { provider: WebSearchProvider } | { error: string } {
   const raw = env["ZERO_WEB_SEARCH_PROVIDER"]?.trim().toLowerCase();
   if (!raw || raw === "parallel") return { provider: "parallel" };
   if (raw === "keenable") return { provider: "keenable" };
-  return { error: `Unknown ZERO_WEB_SEARCH_PROVIDER "${raw.slice(0, 40)}". Use "parallel" or "keenable", or unset it.` };
+  if (raw === "searchapi") {
+    const credential = searchApiKey(env);
+    return "error" in credential ? credential : { provider: "searchapi" };
+  }
+  return { error: `Unknown ZERO_WEB_SEARCH_PROVIDER "${raw.slice(0, 40)}". Use "parallel", "keenable" or "searchapi", or unset it.` };
 }
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
