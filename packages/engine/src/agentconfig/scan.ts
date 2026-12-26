@@ -12,7 +12,7 @@ import { scanAllowedTools, scanSettings } from "./settings.js";
 import { scanTasks, TASKS_FILE } from "./tasks.js";
 import { parseSimpleToml } from "./toml.js";
 import { scanHiddenUnicode } from "./unicode.js";
-import { finding, parseJsonc } from "./util.js";
+import { finding, MAX_FINDINGS_PER_FILE, parseJsonc } from "./util.js";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_ENTRIES = 60_000;
@@ -81,18 +81,19 @@ function readText(path: string, limit: number): { text: string; bytes: number } 
 
 /** Analyses one file's text. Pure: the same text and path give the same findings. */
 export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean } {
-  const findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text)];
+  // concat, not push(...list): a file can make a scanner return more findings than a call takes arguments.
+  let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text)];
   const lower = rel.toLowerCase();
   let invalidJson = false;
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings.push(...scanTasks(rel, text, parsed)); findings.push(...scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), ...scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed)); findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
-    findings.push(...scanAllowedTools(rel, text));
-    if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings.push(...scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
+    findings = findings.concat(scanAllowedTools(rel, text));
+    if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings = findings.concat(scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
   }
-  return { findings: findings.slice(0, 500), invalidJson };
+  return { findings: findings.slice(0, MAX_FINDINGS_PER_FILE), invalidJson };
 }
 
 const order = (a: AgentConfigFinding, b: AgentConfigFinding): number => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : a.message < b.message ? -1 : a.message > b.message ? 1 : 0));

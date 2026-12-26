@@ -65,4 +65,47 @@ export function parseJsonc(text: string): unknown {
   try { return JSON.parse(out.replace(/^﻿/, "")); } catch { return undefined; }
 }
 
+/** Findings kept for one file. */
+export const MAX_FINDINGS_PER_FILE = 500;
+
+/** What plainText may still spend: characters of nested-array text, and array items visited. */
+export interface TextBudget { chars: number; items: number }
+export const textBudget = (): TextBudget => ({ chars: 4000, items: 20_000 });
+
+/**
+ * What String() gives for a value parsed from JSON, YAML or TOML, without calling a toString the file defines:
+ * String() throws on {"toString": null}. As in Array.prototype.join, an array's items are joined with commas, a
+ * null or undefined item is empty and an array that contains itself (through a YAML anchor) is skipped. Nested
+ * arrays stop at 64 levels, and their text and the items visited come out of `budget`, which the caller can share
+ * across the values of one command so that YAML anchors cannot make the work grow with each reuse.
+ */
+export function plainText(value: unknown, budget: TextBudget = textBudget()): string {
+  const active = new Set<unknown>();
+  const scalar = (item: unknown): string =>
+    typeof item !== "object" || item === null ? String(item)
+    : item instanceof Date ? Date.prototype.toString.call(item)
+    : item instanceof Uint8Array ? Buffer.from(item.buffer, item.byteOffset, item.byteLength).toString("utf8")
+    : Object.prototype.toString.call(item);
+  const text = (item: unknown, depth: number): string => {
+    if (item === null || item === undefined) return depth === 0 ? String(item) : "";
+    if (!Array.isArray(item)) {
+      if (depth === 0) return scalar(item);
+      const kept = scalar(item).slice(0, Math.max(0, budget.chars));
+      budget.chars -= kept.length;
+      return kept;
+    }
+    if (active.has(item) || depth >= 64) return "";
+    active.add(item);
+    const parts: string[] = [];
+    for (const element of item) {
+      if (budget.chars <= 0 || --budget.items < 0) break;
+      if (parts.length) budget.chars -= 1;
+      parts.push(text(element, depth + 1));
+    }
+    active.delete(item);
+    return parts.join(",");
+  };
+  return text(value, 0);
+}
+
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

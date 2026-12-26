@@ -1,7 +1,7 @@
 import { launcherIssues } from "./launchers.js";
 import type { AgentConfigFinding } from "./rules.js";
 import { looksLikeSecret, providerShape } from "./secrets.js";
-import { finding, isObject, locator } from "./util.js";
+import { finding, isObject, locator, plainText, textBudget } from "./util.js";
 
 /** One MCP server entry, whatever tool's file it came from. */
 export interface McpServer {
@@ -18,8 +18,11 @@ const strings = (value: unknown): Record<string, string> => Object.fromEntries(O
 
 function entryOf(name: string, raw: unknown): McpServer | undefined {
   if (!isObject(raw)) return undefined;
-  const args = Array.isArray(raw.args) ? raw.args.map(String) : [];
-  const command = Array.isArray(raw.command) ? raw.command.map(String) : typeof raw.command === "string" ? [raw.command, ...args] : undefined;
+  // One budget for the whole command, so a YAML anchor reused in every argument cannot multiply the work.
+  const budget = textBudget();
+  // An array command ignores args, so args are read only for a string command.
+  const command = Array.isArray(raw.command) ? raw.command.map(item => plainText(item, budget))
+    : typeof raw.command === "string" ? [raw.command, ...(Array.isArray(raw.args) ? raw.args.map(item => plainText(item, budget)) : [])] : undefined;
   const url = [raw.url, raw.serverUrl, raw.httpUrl, raw.baseUrl].find((item): item is string => typeof item === "string");
   if (!command && !url) return undefined;
   return { name, ...(command ? { command } : {}), ...(url ? { url } : {}), env: strings(raw.env ?? raw.environment), headers: strings(raw.headers ?? raw.http_headers), disabled: raw.disabled === true || raw.enabled === false };

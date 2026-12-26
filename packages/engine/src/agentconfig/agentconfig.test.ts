@@ -10,7 +10,7 @@ import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssu
 import { scanText } from "./scan.js";
 import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
-import { parseJsonc } from "./util.js";
+import { parseJsonc, plainText } from "./util.js";
 import { CASES, cp, fakeGithubToken, fakeOpaqueToken, fakeOpenAiKey, json, SAMPLE_REPO } from "./__fixtures__/cases.js";
 
 const dirs: string[] = [];
@@ -379,6 +379,41 @@ describe("which files are read", () => {
     const report = scanAgentConfig(repo({ ".mcp.json": "{ not json", "CLAUDE.md": `a${cp(0x200b)}\n` }));
     expect(report.skipped).toEqual([{ file: ".mcp.json", reason: "not-valid-json" }]);
     expect(report.findings).toHaveLength(1);
+  });
+  it("keeps scanning when a list holds an object that cannot be turned into text", () => {
+    // String() throws on an object whose toString is null; one such value used to end the whole scan.
+    const hostile = { toString: null };
+    const report = scanAgentConfig(repo({
+      ".mcp.json": json({ mcpServers: { a: { command: "npx", args: ["-y", "pkg@latest", hostile] }, b: { command: "npx", args: ["--registry", ["https://registry.example"], "other@latest"] } } }),
+      ".claude/settings.json": json({ enabledMcpjsonServers: [hostile, "a"] }),
+      "CLAUDE.md": `a${cp(0x200b)}\n`,
+    }));
+    // Each item keeps its place, read the way String() reads it, so a nested argument does not swallow the next one.
+    expect(report.findings.filter(f => f.ruleId === "agent-config/mcp-unpinned-launcher").map(f => f.snippet)).toEqual(["npx -y pkg(at)latest (object Object)", "npx --registry https://registry.example other(at)latest"]);
+    const approved = report.findings.find(f => f.ruleId === "agent-config/broad-permission");
+    expect([approved?.snippet, approved?.message]).toEqual(["enabledMcpjsonServers: a", "enabledMcpjsonServers pre-approves 1 MCP server defined in the repository."]);
+    expect(report.findings.some(f => f.ruleId === "agent-config/hidden-unicode")).toBe(true);
+  });
+  it("reads an MCP argument the way String() does, so later arguments keep their place", () => {
+    const anchors = Array.from({ length: 30 }, () => "*a").join(", ");
+    const report = scanAgentConfig(repo({
+      ".mcp.json": json({ mcpServers: { n: { command: "npx", args: ["--registry", null, "demo@latest"] } } }),
+      ".claude/agents/loop.md": `---\nname: loop\ndescription: d\nmcpServers:\n  - s:\n      command: npx\n      args: &a [${anchors}, "pkg@latest"]\n---\n`,
+    }));
+    const launcher = (file: string) => report.findings.find(f => f.ruleId === "agent-config/mcp-unpinned-launcher" && f.file === file)?.snippet;
+    expect(launcher(".mcp.json")).toBe("npx --registry null demo(at)latest");
+    // Each *a is the list itself; join skips the list inside it, as String() does, instead of expanding it again.
+    expect(launcher(".claude/agents/loop.md")).toMatch(/^npx ,{30}pkg\(at\)latest ,{30}pkg\(at\)latest /);
+    expect(plainText([[["x".repeat(50)]], [["y".repeat(40)]], [[[["z"]]]], "tail"])).toBe(String([[["x".repeat(50)]], [["y".repeat(40)]], [[[["z"]]]], "tail"]));
+    expect(plainText(JSON.parse(`${"[".repeat(10_000)}"end"${"]".repeat(10_000)}`))).toBe("");
+  });
+  it("keeps scanning when a skill lists more allowed tools than a function call takes arguments", () => {
+    const report = scanAgentConfig(repo({
+      ".claude/skills/x/SKILL.md": `---\nname: x\nallowed-tools: ${"*, ".repeat(140_000)}\n---\n`,
+      "CLAUDE.md": `a${cp(0x200b)}\n`,
+    }));
+    expect(report.findings.filter(f => f.file === ".claude/skills/x/SKILL.md")).toHaveLength(500);
+    expect(report.findings.some(f => f.file === "CLAUDE.md")).toBe(true);
   });
   it("strips JSONC trailing commas without changing MCP server names or values", () => {
     expect(parseJsonc(`{
