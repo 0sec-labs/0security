@@ -50,8 +50,50 @@ export function severityOf(record: Record<string, unknown>): { severity: Advisor
   return { severity: "unknown" };
 }
 
-/** A tolerant version order for npm, Cargo, PyPI, Go, Ruby, NuGet, Composer and Maven versions. Pre-release suffixes sort before the release. */
-export function compareVersions(a: string, b: string): number {
+const textOrder = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+/** Two digit strings by value, without converting them, so a long run is not rounded. */
+const digitOrder = (a: string, b: string): number => {
+  const left = a.replace(/^0+/, ""); const right = b.replace(/^0+/, "");
+  return Math.sign(left.length - right.length) || textOrder(left, right);
+};
+
+/** Text order, except that a run of digits is compared as one number: rc2 sorts before rc10. */
+function numberOrder(a: string, b: string): number {
+  const left: string[] = a.match(/\d+|\D/g) ?? []; const right: string[] = b.match(/\d+|\D/g) ?? [];
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const x = left[index]!; const y = right[index]!;
+    const diff = /^\d/.test(x) && /^\d/.test(y) ? digitOrder(x, y) : textOrder(x, y);
+    if (diff) return diff;
+  }
+  return Math.sign(left.length - right.length) || textOrder(a, b);
+}
+
+/** Package URL types whose registries order pre-releases by SemVer, where rc10 is one word and sorts before rc2. */
+const SEMVER_TYPES = new Set(["npm", "cargo", "golang", "nuget", "hex", "pub"]);
+
+/** SemVer precedence for two `-pre.release` endings: dot-separated parts, all-digit parts by value and below the others. */
+function semverOrder(a: string, b: string): number {
+  const parts = (value: string) => value.slice(1).replace(/\+.*$/s, "").split(".");
+  const left = parts(a); const right = parts(b);
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const x = left[index]!; const y = right[index]!;
+    const xNumber = /^\d+$/.test(x); const yNumber = /^\d+$/.test(y);
+    const diff = xNumber && yNumber ? digitOrder(x, y) : xNumber !== yNumber ? (xNumber ? -1 : 1) : textOrder(x, y);
+    if (diff) return diff;
+  }
+  return Math.sign(left.length - right.length);
+}
+
+/** The type in a package URL (`npm`, `pypi`, ...), or undefined. */
+export function purlType(purl: string): string | undefined {
+  return /^pkg:([^/]+)\//.exec(purl)?.[1];
+}
+
+/**
+ * A tolerant version order for npm, Cargo, PyPI, Go, Ruby, NuGet, Composer and Maven versions. Pre-release suffixes sort
+ * before the release. `type` is the package URL type: SemVer types follow SemVer, others compare digit runs as numbers.
+ */
+export function compareVersions(a: string, b: string, type?: string): number {
   const parse = (value: string) => {
     // `s`: without it a newline stops `(.*)$`, and the digits before it are retried in quadratic time.
     const match = /^v?(?:\d+:)?(\d+(?:[._]\d+)*)(.*)$/is.exec(value.trim());
@@ -65,7 +107,8 @@ export function compareVersions(a: string, b: string): number {
     if (diff) return diff < 0 ? -1 : 1;
   }
   if (left.pre !== right.pre) return left.pre ? -1 : 1;
-  return left.rest < right.rest ? -1 : left.rest > right.rest ? 1 : 0;
+  if (!SEMVER_TYPES.has(type ?? "")) return numberOrder(left.rest, right.rest);
+  return left.rest.startsWith("-") && right.rest.startsWith("-") ? semverOrder(left.rest, right.rest) : textOrder(left.rest, right.rest);
 }
 
 const norm = (value: string): string => { try { return decodeURIComponent(value).toLowerCase().replace(/[._]+/g, "-"); } catch { return value.toLowerCase(); } };
@@ -103,8 +146,9 @@ export function fixesFor(affected: unknown[], purl: string): { fixed: string[]; 
     }
   }
   const installed = purlVersion(purl);
-  const sorted = [...fixed].sort(compareVersions);
-  const above = installed ? sorted.find(version => compareVersions(version, installed) > 0) : sorted[0];
+  const type = purlType(purl);
+  const sorted = [...fixed].sort((a, b) => compareVersions(a, b, type));
+  const above = installed ? sorted.find(version => compareVersions(version, installed, type) > 0) : sorted[0];
   return { fixed: sorted.slice(0, 5), ...(above ? { fixedVersion: above } : {}) };
 }
 
