@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
 import { build } from "esbuild";
 const root=fileURLToPath(new URL("../",import.meta.url));
-test("workers remain attached to launch turns across later messages and status updates",async()=>{
+test("workers remain attached to launch turns across later messages and status updates",async t=>{
   const directory=await mkdtemp("/tmp/0-worker-turns-");
   try {
     const output=resolve(directory,"fixture.mjs");
@@ -29,5 +29,30 @@ test("workers remain attached to launch turns across later messages and status u
     const authoritative=workersForTurn({workers:[{...current,transcript:[{turn:1,ts:1500}]}],events:[]},[turns[0],turn("second",4000,10,[{name:"spawn_agent",result:JSON.stringify({agent_id:"new-worker"})}])]);
     assert.equal(authoritative.get("second")[0].id,"new-worker","spawn receipts override unreliable worker timestamps");
     assert.equal(workersForTurn({workers:[current],events:[]},[]).size,0);
+
+    await t.test("timestamp and sequence lookups keep the last qualifying turn in display order", () => {
+      const history = [turn("one", 1000, 1), turn("two", 5000, 5), turn("three", 3000, 3), turn("four", 3000, 3)];
+      const timed = worker("timed", "completed", 5000);
+      const fallback = worker("fallback", "completed");
+      const events = [{ type: "worker", sequence: 5, worker: fallback }];
+      const grouped = workersForTurn({ workers: [timed, fallback], events }, history);
+      assert.deepEqual(grouped.get("four"), [timed, fallback]);
+    });
+
+    await t.test("reads each turn start and sequence once across all workers", () => {
+      let starts = 0, sequences = 0;
+      const history = Array.from({ length: 64 }, (_, i) => ({
+        id: String(i), toolCalls: [],
+        get startedAt() { starts++; return new Date(i + 1).toISOString(); },
+        user: { get sequence() { sequences++; return i + 1; } },
+      }));
+      const timed = history.map((_, i) => worker("timed-" + i, "completed", i + 1));
+      const fallback = history.map((_, i) => worker("event-" + i, "completed"));
+      const events = fallback.map((worker, i) => ({ type: "worker", worker, sequence: i + 1 }));
+      const grouped = workersForTurn({ workers: [...timed, ...fallback], events }, history);
+      history.forEach(({ id }, i) => assert.deepEqual(grouped.get(id), [timed[i], fallback[i]]));
+      assert.ok(starts <= history.length, `read turn starts ${starts} times`);
+      assert.ok(sequences <= history.length, `read turn sequences ${sequences} times`);
+    });
   } finally {await rm(directory,{recursive:true,force:true});}
 });
