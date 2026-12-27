@@ -38,7 +38,7 @@ function geminiAsBash(entry: string): string | undefined {
 }
 // Kiro custom agent profiles in a workspace (https://kiro.dev/docs/custom-agents/configuration-reference): Kiro loads them once
 // the workspace is trusted, and their permissions.rules apply alongside the user's own (https://kiro.dev/docs/permissions).
-const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/[^/]+\.json$/i;
+const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/.+\.(?:json|md)$/i;
 // Capabilities whose allow rule covers shell commands: shell itself and the meta-capabilities all and builtin.
 const KIRO_SHELL = new Set(["shell", "all", "builtin"]);
 
