@@ -389,7 +389,7 @@ export function parseYarnLock(source: string): Component[] {
 }
 
 /** `[[package]]` tables with `name = "..."` and `version = "..."`, as in Cargo.lock and poetry.lock. */
-interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[] }
+interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[]; groups: string[] }
 function parsePackageTables(source: string): PackageTable[] {
   const tables: PackageTable[] = [];
   let current: PackageTable | undefined;
@@ -402,7 +402,7 @@ function parsePackageTables(source: string): PackageTable[] {
       if (item) array.push(item[1]!);
       continue;
     }
-    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [] }; tables.push(current); section = ""; continue; }
+    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [], groups: [] }; tables.push(current); section = ""; continue; }
     if (line.startsWith("[")) { section = line.trim().replace(/^\[|\]$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
     if (!current) continue;
     if (section === "package.dependencies") { const pair = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=/.exec(line); if (pair) current.sections["dependencies"] = [...(current.sections["dependencies"] ?? []), pair[1]!.replace(/^"|"$/g, "")]; continue; }
@@ -410,9 +410,9 @@ function parsePackageTables(source: string): PackageTable[] {
     if (section) continue;
     const pair = /^(\w+)\s*=\s*"([^"]*)"/.exec(line);
     if (pair) { current.fields[pair[1]!] = pair[2]!; continue; }
-    const open = /^(dependencies|files)\s*=\s*\[\s*(.*)$/.exec(line);
+    const open = /^(dependencies|files|groups)\s*=\s*\[\s*(.*)$/.exec(line);
     if (open) {
-      const target = open[1] === "files" ? current.files : current.dependencies;
+      const target = current[open[1] as "dependencies" | "files" | "groups"];
       array = target;
       // A one-line array: `dependencies = ["a", "b"]` or `files = [{file = "...", hash = "sha256:..."}]`.
       if (open[2]!.includes("]")) {
@@ -457,7 +457,9 @@ export function parseCargoLock(source: string): Component[] {
 }
 /**
  * poetry.lock. A package lists one hash per file (each wheel, the sdist), and a component has one hash, so a hash is
- * reported only for a package with exactly one file. Poetry records no licenses.
+ * reported only for a package with exactly one file. Poetry records no licenses. Every group but `main` holds only
+ * development dependencies, so a package `main` does not need is development-only: Poetry 2 lists a package's `groups`,
+ * Poetry before 1.5 wrote `category = "dev"`, and the versions between wrote neither.
  */
 export function parsePoetryLock(source: string): Component[] {
   const tables = parsePackageTables(source);
@@ -471,7 +473,8 @@ export function parsePoetryLock(source: string): Component[] {
       if (candidates.length === 1) dependsOn.set(`${candidates[0]!.fields.name}@${candidates[0]!.fields.version}`, { name: candidates[0]!.fields.name!, version: candidates[0]!.fields.version! });
     }
     const only = table.files.length === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(table.files[0]!) : null;
-    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
+    const dev = table.groups.length ? !table.groups.includes("main") : table.fields.category === "dev";
+    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(dev ? { dev: true } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
   });
 }
 
