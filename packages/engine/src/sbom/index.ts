@@ -13,7 +13,7 @@ export { bumpJavaDependency, parseDependencyFinding, type BuildTool, type BumpEd
 export { assessResolvedVersion, parseResolutionOutput, planResolutionCheck, resolutionCheckCommand, writeRefreshedLockfiles, type ResolutionCheckPlan, type ResolutionOutput, type ResolvedVersionVerdict } from "./java-bump-check.js";
 export { parseCatalog, parseGradleBuild, parseVersionCatalog } from "./gradle.js";
 export { buildToolEnv, mergeComponents, parseDependencyReport, parseGradleTree, parseMavenTree, ResolveFailedError, resolveJvmDependencies, MAVEN_TREE_GOAL, RESOLVE_TIMEOUT_MS, type ResolveOptions, type ResolveResult } from "./resolve.js";
-export { attachJavaUsage, attachNpmUsage, attachUsage, canIgnoreNotImported, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type UsageLocation, type UsageScan } from "./advisory-usage.js";
+export { attachJavaUsage, attachNpmUsage, attachUsage, canIgnoreNotImported, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type ScanSize, type UsageLocation, type UsageScan } from "./advisory-usage.js";
 export { npmPackageOf, parseModules, scanNpmUsage, type NpmImport, type NpmUsageOptions, type NpmUsageReport } from "./npm-usage.js";
 export { javaUsageToText, parseImports, scanJavaUsage, type JavaSymbolHit, type JavaUsageOptions, type JavaImport, type JavaUsage, type JavaUsageReport, type JavaUsageVerdict } from "./java-usage.js";
 export { checkSlopsquat, editDistance, lookalikeOf, slopsquatFails, slopsquatSarifParts, slopsquatToText, SLOPSQUAT_CAP, SLOPSQUAT_NEW_DAYS, type SlopFinding, type SlopOptions, type SlopResult } from "./slopsquat.js";

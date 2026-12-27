@@ -56,6 +56,7 @@ describe("parseModules", () => {
 describe("attachNpmUsage", () => {
   it("marks imported, with the place and the module as written", () => {
     expect(usageIn({ "src/a.ts": 'import x from "express";\nimport get from "lodash/get";\n' })).toMatchObject({ status: "imported", match: "package", locations: [{ path: "src/a.ts", line: 2, name: "lodash/get", test: false }] });
+    expect(usageIn({ "docs/a.mdx": 'import _ from "lodash";\n\n# Title\n' }).status).toBe("imported");
     expect(usageIn({ "a.vue": '<script setup lang="ts">\nimport { parse } from "@vue/compiler-sfc";\n</script>\n' }, "pkg:npm/%40vue/compiler-sfc@3.0.0").status).toBe("imported");
   });
   it("does not take a package for another whose name it starts, or for its types", () => {
@@ -72,6 +73,17 @@ describe("attachNpmUsage", () => {
     expect(usageIn(files)).toMatchObject({ status: "imported", locations: [{ name: "lodash4/get" }] });
     expect(usageIn(files, "pkg:npm/%40acme/ui@1.0.0").status).toBe("imported");
   });
+  it("follows an alias from a pnpm, Yarn or Bun catalog, an override or a resolution", () => {
+    const app = { "package.json": '{"dependencies":{"lodash4":"catalog:"}}', "a.js": 'require("lodash4");' };
+    expect(usageIn({ ...app, "pnpm-workspace.yaml": "packages:\n  - .\ncatalog:\n  lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
+    expect(usageIn({ ...app, ".yarnrc.yml": "catalogs:\n  old:\n    lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
+    expect(usageIn({ ...app, "package.json": '{"workspaces":{"catalog":{"lodash4":"npm:lodash@^4.0.0"}},"dependencies":{"lodash4":"catalog:"}}' }).status).toBe("imported");
+    for (const field of ["overrides", "resolutions"]) expect(usageIn({ "package.json": JSON.stringify({ [field]: { "underscore@^1": "npm:lodash@4" } }), "a.js": 'require("underscore");' }).status).toBe("imported");
+    expect(usageIn({ "a.js": "x", "package.json": `${'{"a":'.repeat(50_000)}"npm:"${"}".repeat(50_000)}` }).status).not.toBe("imported");
+  });
+  it("reads a manifest that refers to itself once", () => {
+    expect(usageIn({ "a.js": 'require("lodash4");', "pnpm-workspace.yaml": "catalog: &c\n  lodash4: npm:lodash@4\n  self: *c\n" }).status).toBe("imported");
+  });
   it("marks not-imported with the honest wording, and never uses the word unreachable", () => {
     const usage = usageIn({ "a.js": 'import "express";', "node_modules/express/index.js": 'require("lodash");' });
     expect(usage).toEqual({ status: "not-imported", locations: [], note: "No import found in the scanned source: a use through another package, a computed import or a config file is not ruled out." });
@@ -85,6 +97,7 @@ describe("attachNpmUsage", () => {
     expect(attachNpmUsage([advisory()], tree({ "a.js": "x", "b.js": "x", "c.js": "x" }), { maxFiles: 2 }).advisories[0]!.usage!.status).toBe("unknown");
     // An alias may be in the package.json that does not parse.
     expect(usageIn({ "a.js": "x", "package.json": '{"dependencies":{"l":"npm:lodash@4",}' }).status).toBe("unknown");
+    expect(usageIn({ "a.js": "x", "pnpm-workspace.yaml": "catalog:\n  l: npm:lodash@4\n l: [\n" }).status).toBe("unknown");
   });
   it("keeps the severity, and leaves a malicious package and other ecosystems without a label", () => {
     const dir = tree({ "a.js": 'import "lodash";' });

@@ -21,7 +21,8 @@ export interface AdvisoryUsage {
   symbols?: string[];
   note: string;
 }
-interface ScanSize { filesScanned: number; truncated: boolean; skipped: number }
+/** How much one scan read. */
+export interface ScanSize { filesScanned: number; truncated: boolean; skipped: number }
 export interface UsageScan extends ScanSize { mavenAdvisories: number; /** The scan of JavaScript and TypeScript source. Absent when no advisory is for an npm package. */ npm?: ScanSize & { advisories: number } }
 
 const MAX_LOCATIONS = 10;

@@ -1,6 +1,6 @@
 /**
- * Which npm packages does the application's own source import? Reads JavaScript and TypeScript files (and the scripts of
- * Vue, Svelte and Astro files) as text and takes the package name out of each `import`, `export ... from`, `require()`
+ * Which npm packages does the application's own source import? Reads JavaScript and TypeScript files (and Vue, Svelte,
+ * Astro and MDX files) as text and takes the package name out of each `import`, `export ... from`, `require()`
  * and `import()` that names its module in a plain string. Nothing runs and nothing is downloaded.
  *
  * The match is on text, not on a syntax tree, and leans one way on purpose: text that only looks like an import counts as
@@ -8,6 +8,7 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { basename, relative } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { lineOf, lineStarts } from "../code-index/mask.js";
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, walkSource, type SourceKind, type WalkLimit } from "./java-usage.js";
 
@@ -18,9 +19,10 @@ export interface NpmUsageReport {
 }
 export interface NpmUsageOptions { /** Lower limits than the defaults, for tests of a hostile tree. */ limits?: { maxFiles?: number; maxTotalBytes?: number; maxEntries?: number } }
 
-/** `package.json` is walked with the source because it can give a package another name. */
+/** Files that can give a package another name: `package.json`, and the catalogs of pnpm and Yarn. They are walked with the source. */
+const MANIFEST = /^(?:package\.json|pnpm-workspace\.yaml|\.yarnrc\.yml)$/;
 const NPM_SOURCE: SourceKind = {
-  source: /(?:\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|astro)|^package\.json)$/,
+  source: /(?:\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|astro|mdx)|^package\.json|^pnpm-workspace\.yaml|^\.yarnrc\.yml)$/,
   unread: new Set(),
   // Installed packages, and output that a framework writes from source this scan reads anyway.
   ignored: new Set(["node_modules", "bower_components", ".git", ".yarn", ".pnpm-store", ".next", ".nuxt", ".output", ".svelte-kit", ".turbo"]),
@@ -63,19 +65,27 @@ export function parseModules(text: string): Array<{ line: number; name: string }
   return found;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-/** The aliases in a package.json: `"lodash4": "npm:lodash@^4.0.0"` installs `lodash`, and source imports it as `lodash4`. Undefined when the file has one but does not parse. */
-function aliasesOf(text: string): Array<[alias: string, name: string]> | undefined {
+/**
+ * The aliases in a manifest: `"lodash4": "npm:lodash@^4.0.0"` installs `lodash`, and source imports it as `lodash4`. One can
+ * be a dependency, a catalog entry, an override or a resolution, so every `npm:` value counts, wherever it is. Undefined
+ * when the file has one but does not parse.
+ */
+function aliasesOf(text: string, yaml: boolean): Array<[alias: string, name: string]> | undefined {
   if (!text.includes("npm:")) return [];
-  let manifest: unknown;
-  try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { return undefined; }
-  if (!isObject(manifest)) return [];
   const found: Array<[string, string]> = [];
-  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
-    if (!isObject(manifest[field])) continue;
-    for (const [alias, range] of Object.entries(manifest[field])) {
-      const name = typeof range === "string" && range.startsWith("npm:") ? npmPackageOf(range) : undefined;
-      if (name) found.push([alias, name]);
+  let pending: unknown[];
+  try { pending = [yaml ? parseYaml(text, { schema: "core" }) : JSON.parse(text.replace(/^\uFEFF/, ""))]; } catch { return undefined; }
+  // A list of what is left to read, not recursion: a hostile file can nest deeper than the stack. Each object once: YAML can refer to itself.
+  const seen = new Set<unknown>();
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item !== "string") { pending.push(item); continue; }
+      const alias = item.startsWith("npm:") ? npmPackageOf(key) : undefined;
+      const name = alias && npmPackageOf(item);
+      if (alias && name) found.push([alias, name]);
     }
   }
   return found;
@@ -94,8 +104,8 @@ export function scanNpmUsage(folder: string, names: Iterable<string>, options: N
   const byName = new Map<string, { app: NpmImport[]; test: NpmImport[] }>();
   let scanned = 0;
   let bytes = 0;
-  // Every package.json first: an alias has to be known before the source that imports it is read.
-  const isManifest = (file: string): boolean => basename(file) === "package.json";
+  // Every manifest first: an alias has to be known before the source that imports it is read.
+  const isManifest = (file: string): boolean => MANIFEST.test(basename(file));
   const ordered = [...files.filter(isManifest), ...files.filter(file => !isManifest(file))];
   for (const [position, file] of ordered.entries()) {
     let text: string;
@@ -107,7 +117,7 @@ export function scanNpmUsage(folder: string, names: Iterable<string>, options: N
       text = readFileSync(file, "utf8");
     } catch { limit.truncated = true; limit.skipped += 1; continue; }
     if (isManifest(file)) {
-      const found = aliasesOf(text);
+      const found = aliasesOf(text, !file.endsWith(".json"));
       if (!found) { limit.truncated = true; limit.skipped += 1; continue; }
       for (const [alias, name] of found) if (wanted.has(name)) aliases.set(alias, (aliases.get(alias) ?? new Set()).add(name));
       continue;

@@ -74,7 +74,7 @@ Use [license policies](/commands/#sbom-licenses) with a folder or SBOM. Missing 
 0security sbom check sbom.cdx.json --usage .
 ```
 
-Check Maven imports in Java, Kotlin, Scala or Groovy, and npm imports in JavaScript or TypeScript, including Vue, Svelte and Astro files. Results can miss wildcard imports, reflection and computed `require()` calls. Review coverage warnings.
+Check Maven imports in Java, Kotlin, Scala or Groovy, and npm imports in JavaScript or TypeScript, including Vue, Svelte, Astro and MDX files. Results can miss wildcard imports, reflection and computed `require()` calls. Review coverage warnings.
 
 Most npm packages in a lockfile are used through another package, so `not-imported` is common there and doesn't mean a package is unused.
 

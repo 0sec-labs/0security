@@ -3,7 +3,7 @@ import { dependencyReachabilityToText } from "./java-reachability.js";
 import { sarifArtifactUri } from "../shared/sarif-uri.js";
 import { createHash } from "node:crypto";
 import { bandOfScore } from "./advisory-facts.js";
-import { scanIsComplete, scanLimitText, type AdvisoryUsage, type UsageScan } from "./advisory-usage.js";
+import { scanIsComplete, scanLimitText, type AdvisoryUsage, type ScanSize, type UsageScan } from "./advisory-usage.js";
 import type { Advisory, AdvisorySeverity } from "./osv.js";
 
 const ORDER: Record<AdvisorySeverity, number> = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
@@ -47,7 +47,7 @@ const statusCounts = (advisories: Advisory[]): Map<string, number> => {
 /** One line for each ecosystem with advisories, which counts the statuses, for the end of a text report. */
 export function usageSummary(advisories: Advisory[], scan: UsageScan, ignoredNotImported: boolean): string {
   const isNpm = (advisory: Advisory): boolean => advisory.purl.startsWith("pkg:npm/");
-  const summary = (label: string, counts: Map<string, number>, size: Omit<UsageScan, "mavenAdvisories" | "npm">): string => {
+  const summary = (label: string, counts: Map<string, number>, size: ScanSize): string => {
     const parts = ["symbol-imported", "imported", "test-only", "not-imported", "unknown"].filter(key => counts.get(key)).map(key => `${counts.get(key)} ${key}`);
     return `${label} (${size.filesScanned} source files read): ${parts.join(", ")}. This is import evidence, not reachability; severity is unchanged.${scanIsComplete(size) ? "" : ` ${scanLimitText(size)} Advisories with no import found are marked unknown, not not-imported.`}`;
   };
