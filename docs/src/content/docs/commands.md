@@ -3586,7 +3586,7 @@ Write a CycloneDX 1.6 SBOM from the lockfiles in a folder (npm, pnpm, yarn, Carg
 
 The default `builtin` generator reads lockfiles recursively as text. It skips `node_modules`, build output, and hidden folders. It installs and runs nothing.
 
-Supported files include `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock`, and `mix.lock`.
+Supported files include `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `deno.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock`, and `mix.lock`.
 
 Components are sorted and deduplicated by package URL. `excluded` means every listing marks the component development-only. With no supported lockfile or unresolved items, the command exits `2`.
 
@@ -3673,7 +3673,7 @@ Tests cover Maven 3.9 and Gradle 9 multi-module builds, local BOMs, and an authe
 
 Beyond name and version, the SBOM carries the following, only where the lockfile states it. Nothing is looked up or guessed.
 
-- **Hashes** Hex `hashes` come from npm and Yarn Classic `integrity`, pnpm `resolution.integrity`, Cargo `checksum`, Composer `dist.shasum`, and Bundler 2.5+ `CHECKSUMS`. Conflicting hashes, multiple Poetry files, and multi-platform gems omit hashes. Yarn Berry hashes cache archives. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, and Mix omit hashes.
+- **Hashes** Hex `hashes` come from npm, Yarn Classic and Deno `integrity`, pnpm `resolution.integrity`, Cargo `checksum`, Composer `dist.shasum`, and Bundler 2.5+ `CHECKSUMS`. Conflicting hashes, multiple Poetry files, and multi-platform gems omit hashes. Yarn Berry hashes cache archives. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, and Mix omit hashes.
 - **Graph** `dependencies` covers npm v2/v3, pnpm, Yarn Classic and Berry, Cargo, Poetry, Gemfile.lock, and Composer (excluding platform requirements). Empty `dependsOn` means no dependencies. Missing entries mean unknown. The application has no edges, so direct and transitive dependencies aren't distinguished.
 - **Licenses** npm lockfiles v2/v3 and Composer supply SPDX `id`, `expression`, or verbatim `name`. Other lockfiles omit licenses. No registry lookup runs.
 

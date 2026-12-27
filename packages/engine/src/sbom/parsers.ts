@@ -252,6 +252,75 @@ export function parseBunLock(source: string): Component[] {
   return [...found.values()].map(({ edges: _edges, disputed: _disputed, ...component }) => component);
 }
 
+/** A deno.lock npm package: `name@1.2.3`, with the peers it was resolved against after `_` (`a@1.0.0_b@2.0.0`). */
+function denoNpmRef(raw: string): { name: string; version: string } | undefined {
+  const at = raw.indexOf("@", 1);
+  if (at < 0) return undefined;
+  const name = raw.slice(0, at);
+  const version = raw.slice(at + 1).split("_", 1)[0]!;
+  return /^(?:@[^\s/@]+\/)?[^\s/@]+$/.test(name) && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) ? { name, version } : undefined;
+}
+/**
+ * deno.lock (Deno 1.3x and later): the npm packages Deno installed, under `npm` (versions 4 and 5), `packages.npm`
+ * (version 3) or `npm.packages` (version 2). A package resolved against different peers is listed once per peer set
+ * and read as one component. A dependency names the package with its version, or only its name when one version of
+ * it is locked; an alias (`alias@npm:name@1.2.3`) names the package it installs. JSR and remote URL modules are not
+ * npm packages and are not read; a `tarball` from neither npm's nor Yarn's public registry marks the package `private-registry`.
+ */
+export function parseDenoLock(source: string): Component[] {
+  let lock: unknown;
+  try { lock = JSON.parse(source); } catch { return []; }
+  if (!isObject(lock)) return [];
+  const table = isObject(lock.packages) && isObject(lock.packages.npm) ? lock.packages.npm
+    : isObject(lock.npm) && isObject(lock.npm.packages) ? lock.npm.packages
+    : lock.npm;
+  if (!isObject(table)) return [];
+  const versions = new Map<string, Set<string>>();
+  for (const [key, entry] of Object.entries(table)) { const ref = denoNpmRef(key); if (ref && isObject(entry)) versions.set(ref.name, (versions.get(ref.name) ?? new Set()).add(ref.version)); }
+  const target = (raw: unknown): { name: string; version: string } | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const alias = /^(?:@[^\s/@]+\/)?[^\s/@]+@npm:(.+)$/.exec(raw);
+    const spec = alias ? alias[1]! : raw;
+    if (spec.indexOf("@", 1) >= 0) { const ref = denoNpmRef(spec); return ref && versions.get(ref.name)?.has(ref.version) ? ref : undefined; }
+    const only = versions.get(spec);
+    return only?.size === 1 ? { name: spec, version: [...only][0]! } : undefined;
+  };
+  const found = new Map<string, Component & { edges: Set<string>; disputed: Set<string> }>();
+  for (const [key, entry] of Object.entries(table)) {
+    const ref = denoNpmRef(key);
+    if (!ref || !isObject(entry)) continue;
+    const id = `${ref.name}@${ref.version}`;
+    const tarball = text(entry.tarball);
+    const local = tarball && !isPublicUrl(tarball, NPM_HOSTS) ? "private-registry" as const : undefined;
+    const hashes = sriToHashes(entry.integrity);
+    let component = found.get(id);
+    if (!component) {
+      component = { ecosystem: "npm", name: ref.name, version: ref.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
+      found.set(id, component);
+    } else {
+      // The same version resolved against other peers: a hash is kept only where the variants agree, as for bun.lock.
+      const kept = [...(component.hashes ?? [])];
+      for (const hash of hashes) {
+        if (component.disputed.has(hash.alg)) continue;
+        const same = kept.findIndex(other => other.alg === hash.alg);
+        if (same < 0) kept.push(hash); else if (kept[same]!.content !== hash.content) { kept.splice(same, 1); component.disputed.add(hash.alg); }
+      }
+      if (kept.length) component.hashes = kept; else delete component.hashes;
+      if (local) component.local = local;
+    }
+    for (const field of ["dependencies", "optionalDependencies"]) {
+      const deps = entry[field];
+      // Versions 4 and 5 list references; versions 2 and 3 map each dependency name to one.
+      for (const raw of Array.isArray(deps) ? deps : isObject(deps) ? Object.values(deps) : []) {
+        const dep = target(raw);
+        const depId = dep && `${dep.name}@${dep.version}`;
+        if (dep && depId !== id && !component.edges.has(depId!)) { component.edges.add(depId!); component.dependsOn!.push(dep); }
+      }
+    }
+  }
+  return [...found.values()].map(({ edges: _edges, disputed: _disputed, ...component }) => component);
+}
+
 /** `name@1.2.3`, `@scope/name@1.2.3(peer@2)`, `/name@1.2.3`, or the older `/name/1.2.3`. */
 function pnpmKey(raw: string): { name: string; version: string } | undefined {
   let key = cutAt(raw.replace(/^\//, ""), "(");
@@ -835,6 +904,7 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "pnpm-lock.yaml", label: "pnpm", parse: parsePnpmLock },
   { file: "yarn.lock", label: "yarn", parse: parseYarnLock },
   { file: "bun.lock", label: "Bun", parse: parseBunLock },
+  { file: "deno.lock", label: "Deno", parse: parseDenoLock },
   { file: "Cargo.lock", label: "Cargo", parse: parseCargoLock },
   { file: "go.mod", label: "Go", parse: parseGoMod },
   { file: "poetry.lock", label: "Poetry", parse: parsePoetryLock },
