@@ -41,19 +41,24 @@ export function providerShape(raw: string): string | undefined {
 }
 
 /** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
-export function looksLikeSecret(raw: string): SecretMatch | undefined {
+export function looksLikeSecret(raw: string, depth = 0): SecretMatch | undefined {
   const value = strip(raw);
+  if (depth > 4) return undefined;
   const open = value.indexOf("${");
   if (open >= 0 && value.includes("}", open)) {
     // ${NAME:-default} uses the default when NAME is unset (Claude Code .mcp.json, Copilot MCP config), so a literal default is a committed value.
-    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}$]*)\}/g)) { const found = fallback ? looksLikeSecret(fallback) : undefined; if (found) return found; }
-    return undefined;
+    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}/g)) {
+      const found = fallback && fallback !== value ? looksLikeSecret(fallback, depth + 1) : undefined;
+      if (found) return found;
+    }
+    const literal = value.replace(/\$\{[^}]*\}/g, "");
+    return literal && literal !== value ? looksLikeSecret(literal, depth + 1) : undefined;
   }
   if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
-  if (value.length >= 20 && /^[A-Za-z0-9+/=_.~-]+$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
+  if (value.length >= 20 && /^[A-Za-z0-9+/=_.~$-]+$/.test(value) && !/^\$[A-Za-z_][A-Za-z0-9_]*(?:[-_.:/]\$[A-Za-z_][A-Za-z0-9_]*)*$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
   return undefined;
 }
 
