@@ -301,6 +301,7 @@ export async function recoverPiSourceScan(input: {
   let rounds = 0;
   let last: PiSourceScanResult | undefined;
   let error: string | undefined;
+  let failure: PiSourceScanResult["failure"];
   let dropped = 0;
   for (const group of groups) {
     const remaining = budget - spent;
@@ -325,7 +326,7 @@ export async function recoverPiSourceScan(input: {
     for (const path of next.reviewed) reviewed.add(path);
     dropped += next.droppedFindings ?? 0;
     last = next;
-    if (next.error && !next.coverageIncomplete) error ??= next.error;
+    if (next.error && !next.coverageIncomplete && !error) { error = next.error; failure = next.failure; }
     if (next.budgetExhausted || next.timedOut) break;
   }
   if (!last) return;
@@ -336,7 +337,7 @@ export async function recoverPiSourceScan(input: {
     findings: checkFindingLocations([...first.findings, ...findings], files), reviewed: [...reviewed],
     error: error ?? (complete ? undefined : INCOMPLETE_COVERAGE),
     coverageIncomplete: !error && !complete ? true : undefined,
-    outputCapped: undefined, failure: last.failure,
+    outputCapped: undefined, failure: failure ?? last.failure,
     ...(dropped ? { droppedFindings: dropped } : {}),
   } };
 }
