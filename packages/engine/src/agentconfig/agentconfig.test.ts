@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
+import { words } from "./launchers.js";
 import { scanText } from "./scan.js";
 import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
@@ -306,6 +307,30 @@ describe("launcher analysis", () => {
     expect(launcherIssues("docker run -i --rm acme/x")[0]!.reason).toContain("latest");
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
+  });
+  it("skips redirections, which are not packages", () => {
+    // From a real .mcp.json: sh -c "command -v ulsp >/dev/null && exec ulsp serve --mcp; exec $(command -v bunx >/dev/null && echo bunx || echo npx -y) ..."
+    expect(launcherIssues("command -v bunx >/dev/null && echo bunx")).toEqual([]);
+    for (const command of ["npx -y x@1.2.3 >/dev/null", "npx -y x@1.2.3 2>&1 | tee out.log", "npx -y >> out.log x@1.2.3", "npx -y 2> err.log x@1.2.3", "npx -y &>/dev/null x@1.2.3", "npx -y >\"$(mktemp)\" x@1.2.3", "uvx 2>/dev/null y==1.0"]) expect(launcherIssues(command), command).toEqual([]);
+    expect(launcherIssues("npx -y >/dev/null x").map(issue => issue.spec)).toEqual(["x"]);
+    expect(launcherIssues("uvx --from y 2>&1 y").map(issue => issue.spec)).toEqual(["y"]);
+    // Inside a word, > is text: an args array joined with spaces keeps a version range such as ruff>=0.8.
+    expect(launcherIssues("uvx ruff>=0.8").map(issue => issue.spec)).toEqual(["ruff>=0.8"]);
+    expect(words('node s.js "123">out.log')).toEqual(["node", "s.js", "123>out.log"]); // a quoted number is an argument, not a file descriptor
+  });
+  it("keeps $(...) inside its word, and checks the command it runs", () => {
+    // From a real .mcp.json: the image was reported as "(".
+    const docker = 'docker run --rm -i -v "$(pwd):/workspace:ro" -e REPO_NAME="$(basename "$(pwd)")" acme/server python -m src.server';
+    expect(launcherIssues(docker).map(issue => issue.spec)).toEqual(["acme/server"]);
+    expect(launcherIssues(`sh -c '${docker.replace("acme/server", "acme/server:1.2.3@sha256:" + "a".repeat(64))}'`)).toEqual([]);
+    expect(launcherIssues("exec $(npx -y x) --flag").map(issue => issue.spec)).toEqual(["x"]);
+    expect(launcherIssues('node "$(npx -y y@latest)" && echo "$(echo ")")"').map(issue => issue.spec)).toEqual(["y@latest"]);
+    expect(launcherIssues("echo $(echo $(echo $(npx -y deep)))").map(issue => issue.spec)).toEqual(["deep"]);
+    expect(() => launcherIssues("echo " + "$(".repeat(3000))).not.toThrow();
+    // From the same real .mcp.json: the launcher is chosen at run time, and the package after it is fetched.
+    const picked = "command -v ulsp >/dev/null && exec ulsp serve --mcp; exec $(command -v bunx >/dev/null && echo bunx || echo npx -y) @acme/ulsp@latest serve --mcp";
+    expect(launcherIssues(picked).map(issue => `${issue.launcher} ${issue.spec}`)).toEqual(["bunx @acme/ulsp@latest"]);
+    expect(launcherIssues(picked.replace("@latest", "@1.2.3"))).toEqual([]);
   });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],
