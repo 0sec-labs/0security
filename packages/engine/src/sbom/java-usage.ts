@@ -26,8 +26,16 @@ const SOURCE = /\.(?:java|kt|kts|scala|groovy)$/;
 const TOOL_FOLDERS = new Set(["node_modules", ".git", ".gradle", ".idea", ".mvn"]);
 /** Build output and vendored folders: not read, and reported when one holds a `src` tree. Hidden folders are read. */
 const SKIP = new Set(["dist", "build", "target", "vendor", "out"]);
+/** Which files a walk returns and which folders it stays out of. */
+export interface SourceKind {
+  source: RegExp;
+  /** Folders not read, and counted as not scanned when one holds a source file. */ unread: ReadonlySet<string>;
+  /** Folders not read and not counted: they never hold the application's own source. */ ignored?: ReadonlySet<string>;
+}
+const JVM_SOURCE: SourceKind = { source: SOURCE, unread: new Set([...TOOL_FOLDERS, ...SKIP]) };
+export interface WalkLimit { left: number; truncated: boolean; skipped: number; entries: number }
 /** A bounded look (at most 200 entries, four levels, no links) in a folder that is not read. True when it holds a source file, and also when the look could not finish: an unfinished look proves nothing. */
-function holdsSource(root: string): boolean {
+function holdsSource(root: string, source: RegExp): boolean {
   let budget = 200;
   const look = (dir: string, depth: number): boolean => {
     let handle;
@@ -37,7 +45,7 @@ function holdsSource(root: string): boolean {
         budget -= 1;
         if (budget < 0) return true;
         if (entry.isSymbolicLink()) continue;
-        if (entry.isFile() && SOURCE.test(entry.name)) return true;
+        if (entry.isFile() && source.test(entry.name)) return true;
         if (entry.isDirectory()) { if (depth >= 4 || look(join(dir, entry.name), depth + 1)) return true; }
       }
     } catch { return true; } finally { handle.closeSync(); }
@@ -45,15 +53,15 @@ function holdsSource(root: string): boolean {
   };
   return look(root, 0);
 }
-const MAX_FILES = 20000;
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_FILES = 20000;
+export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_IMPORTS_PER_COMPONENT = 50;
 const MAX_DEPTH = 40;
-const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 const MAX_SYMBOLS = 200;
 const MAX_HITS_PER_SYMBOL = 20;
 /** Directory entries looked at in one scan, and imports kept (in total and per file), so a hostile tree cannot use unbounded time or memory. */
-const MAX_ENTRIES = 300_000;
+export const MAX_ENTRIES = 300_000;
 const MAX_IMPORTS_TOTAL = 400_000;
 const MAX_IMPORTS_PER_FILE = 5000;
 /** Line-by-symbol comparisons in one scan (lines times symbols), so many symbols over a large tree cannot run unbounded. */
@@ -100,7 +108,8 @@ export function parseImports(text: string): Array<{ line: number; name: string }
   return found;
 }
 
-function walk(folder: string, limit: { left: number; truncated: boolean; skipped: number; entries: number }, maxEntries: number): string[] {
+/** The source files under a folder, in name order. Bounded, and never through a symbolic link; `limit` says what was not read. */
+export function walkSource(folder: string, limit: WalkLimit, maxEntries: number, kind: SourceKind = JVM_SOURCE): string[] {
   const files: string[] = [];
   const visit = (dir: string, depth = 0): void => {
     if (limit.entries > maxEntries) { limit.truncated = true; return; }
@@ -122,11 +131,12 @@ function walk(folder: string, limit: { left: number; truncated: boolean; skipped
       if (entry.isSymbolicLink()) { limit.skipped += 1; continue; }
       if (entry.isDirectory()) {
         // Tool, build-output and dependency folders are not read. One that holds a source file is reported as not scanned.
-        if (TOOL_FOLDERS.has(entry.name) || SKIP.has(entry.name)) { if (holdsSource(join(dir, entry.name))) limit.skipped += 1; continue; }
+        if (kind.ignored?.has(entry.name)) continue;
+        if (kind.unread.has(entry.name)) { if (holdsSource(join(dir, entry.name), kind.source)) limit.skipped += 1; continue; }
         visit(join(dir, entry.name), depth + 1);
         continue;
       }
-      if (!entry.isFile() || !SOURCE.test(entry.name)) continue;
+      if (!entry.isFile() || !kind.source.test(entry.name)) continue;
       if (limit.left <= 0) { limit.truncated = true; limit.skipped += 1; continue; }
       limit.left -= 1;
       files.push(join(dir, entry.name));
@@ -167,7 +177,7 @@ const importNames = (name: string, symbol: string): boolean => name === symbol |
 /** Match the Maven components (`group/artifact` names) against the imports of the sources under `folder`, and optionally look for fully qualified symbols. */
 export function scanJavaUsage(folder: string, components: Array<{ name: string; version: string; purl: string }>, options: JavaUsageOptions = {}): JavaUsageReport {
   const limit = { left: options.limits?.maxFiles ?? MAX_FILES, truncated: false, skipped: 0, entries: 0 };
-  const files = walk(folder, limit, options.limits?.maxEntries ?? MAX_ENTRIES);
+  const files = walkSource(folder, limit, options.limits?.maxEntries ?? MAX_ENTRIES);
   const wanted = [...new Set(options.symbols ?? [])];
   // Symbols beyond the cap are never searched, so the scan cannot call their advisories not imported.
   const maxSymbols = options.limits?.maxSymbols ?? MAX_SYMBOLS;

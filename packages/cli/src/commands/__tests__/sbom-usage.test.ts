@@ -48,8 +48,8 @@ describe("0 sbom check --usage", () => {
     await runCheck("sbom.json", { usage: join(fixtures, "app-symbol"), format: "json" }, io.deps);
     const json = JSON.parse(io.out.join("")) as { advisories: Array<{ id: string; usage?: { status: string } }>; usageScan: { filesScanned: number; ignoreNotImported: boolean } };
     expect(json.advisories.find(item => item.id === "GHSA-jfh8-c2jp-5v3q")?.usage?.status).toBe("symbol-imported");
-    expect(json.advisories.find(item => item.id === "GHSA-lodash")?.usage).toBeUndefined();
-    expect(json.usageScan).toEqual({ filesScanned: 1, truncated: false, skipped: 0, mavenAdvisories: 3, ignoreNotImported: false });
+    expect(json.advisories.find(item => item.id === "GHSA-lodash")?.usage?.status).toBe("not-imported");
+    expect(json.usageScan).toEqual({ filesScanned: 1, truncated: false, skipped: 0, mavenAdvisories: 3, npm: { filesScanned: 0, truncated: false, skipped: 0, advisories: 1 }, ignoreNotImported: false });
   });
   it("adds usage to SARIF properties", async () => {
     const io = run();
@@ -73,6 +73,19 @@ describe("0 sbom check --usage", () => {
     for (const id of ["GHSA-jfh8-c2jp-5v3q", "GHSA-599f-7c49-w659", "GHSA-lodash"]) {
       expect(await runCheck("sbom.json", { usage: join(fixtures, "app"), ignoreNotImported: true }, run([id]).deps)).toBe(1);
     }
+  });
+  it("labels an npm advisory with the line that imports the package, and --ignore-not-imported never ignores one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-usage-npm-"));
+    writeFileSync(join(dir, "app.ts"), 'import express from "express";\nimport get from "lodash/get";\n');
+    const io = run(["GHSA-lodash"]);
+    expect(await runCheck("sbom.json", { usage: dir }, io.deps)).toBe(1);
+    expect(io.out.join("")).toContain("app.ts:2  lodash/get");
+    expect(io.out.join("")).toContain("npm usage (1 source files read): 1 imported.");
+    writeFileSync(join(dir, "app.ts"), 'import express from "express";\n');
+    const absent = run(["GHSA-lodash"]);
+    expect(await runCheck("sbom.json", { usage: dir, ignoreNotImported: true }, absent.deps)).toBe(1);
+    expect(absent.out.join("")).toContain("usage: not-imported");
+    expect(absent.out.join("")).toContain("--ignore-not-imported is for Maven advisories only");
   });
   it("--ignore-not-imported is not applied when the scan skipped a file, so a hidden import cannot turn the exit code to 0", async () => {
     const dir = mkdtempSync(join(tmpdir(), "0-usage-cli-"));

@@ -4299,10 +4299,11 @@ Options:
                          repeat the option or separate names with commas
   --fail-on <severity>   With --registry: exit 1 when a registry finding is at or above this
                          severity: critical, high, medium, low or info
-  --usage <folder>       Add import evidence to each Maven advisory: read the Java, Kotlin, Scala
-                         and Groovy source in this folder as text (nothing is sent anywhere)
-  --ignore-not-imported  With --usage: advisories with no import found are still listed but do not
-                         set the exit code (default off)
+  --usage <folder>       Add import evidence to each Maven and npm advisory: read the Java, Kotlin,
+                         Scala, Groovy, JavaScript and TypeScript source in this folder as text
+                         (nothing is sent anywhere)
+  --ignore-not-imported  With --usage: Maven advisories with no import found are still listed but do
+                         not set the exit code (default off)
   -h, --help             display help for command
 
 ### 0security sbom generate

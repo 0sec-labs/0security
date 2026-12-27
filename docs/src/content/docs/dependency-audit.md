@@ -74,7 +74,11 @@ Use [license policies](/commands/#sbom-licenses) with a folder or SBOM. Missing 
 0security sbom check sbom.cdx.json --usage .
 ```
 
-Check Maven imports in Java, Kotlin, Scala or Groovy. Results can miss wildcard imports and reflection. Review coverage warnings. `--ignore-not-imported` never excludes malicious packages or unknown usage from exit codes.
+Check Maven imports in Java, Kotlin, Scala or Groovy, and npm imports in JavaScript or TypeScript, including Vue, Svelte and Astro files. Results can miss wildcard imports, reflection and computed `require()` calls. Review coverage warnings.
+
+Most npm packages in a lockfile are used through another package, so `not-imported` is common there and doesn't mean a package is unused.
+
+`--ignore-not-imported` applies to Maven advisories only. It never excludes malicious packages or unknown usage from exit codes.
 
 Inspect [imports](/commands/#sbom-java-usage) and [dependency paths](/commands/#sbom-reachability) offline. Neither proves vulnerable code is reachable.
 
