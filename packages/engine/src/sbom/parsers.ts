@@ -189,7 +189,8 @@ const BUN_MAX_DEPTH = 64;
  */
 export function parseBunLock(source: string): Component[] {
   let lock: unknown;
-  try { lock = JSON.parse(bunJson(source)); } catch { return []; }
+  const body = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  try { lock = JSON.parse(bunJson(body)); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const packages = lock.packages;
   const identityOf = (key: string): { name: string; version: string } | undefined => {
