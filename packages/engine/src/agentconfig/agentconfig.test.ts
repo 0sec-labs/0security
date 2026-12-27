@@ -307,6 +307,19 @@ describe("launcher analysis", () => {
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
+  it("accepts an archive of one commit as pinned, but not of a tag, a branch or a short commit id", () => {
+    const sha = "68a9a1a914cbf3ca8737b8f467cb505e6e445092";
+    // From a real .mcp.json: uvx --from a GitHub archive of one commit, with a subdirectory.
+    expect(launcherIssues(`uvx --python 3.12 --from https://github.com/acme/keeper/archive/${sha}.tar.gz#subdirectory=mcp-server keeper-mcp`)).toEqual([]);
+    for (const url of [`https://codeload.github.com/acme/x/tar.gz/${sha}`, `https://gitlab.com/group/sub/x/-/archive/${sha}/x-${sha}.tar.gz`, `https://gitlab.com/group/x/-/archive/${sha}/x-${sha}.tar.bz2`, `https://bitbucket.org/acme/x/get/${sha}.zip`, `https://github.com/acme/x/archive/${sha.toUpperCase()}.zip`]) {
+      expect(launcherIssues(`uvx --from ${url} x`), url).toEqual([]);
+      expect(launcherIssues(`npx -y ${url}`), url).toEqual([]);
+    }
+    for (const url of ["https://github.com/acme/x/archive/refs/tags/v1.0.0.tar.gz", "https://github.com/acme/x/archive/main.zip", `https://github.com/acme/x/archive/${sha.slice(0, 12)}.tar.gz`, `http://github.com/acme/x/archive/${sha}.tar.gz`, `https://github.com.evil.example/acme/x/archive/${sha}.tar.gz`, `https://evil.example/github.com/acme/x/archive/${sha}.tar.gz`, `https://gitlab.com/group/x/-/archive/${sha}/readme.txt`]) {
+      expect(launcherIssues(`uvx --from ${url} x`).map(issue => issue.reason), url).toEqual(["a git or URL source that is not pinned to a commit"]);
+      expect(launcherIssues(`npx -y ${url}`).map(issue => issue.reason), url).toEqual(["a git or URL source that is not pinned to a commit"]);
+    }
+  });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],
     ["go run github.com/acme/mcp/cmd/server@latest", "go run"], ["go run -tags x github.com/acme/mcp@main", "go run"],

@@ -41,9 +41,16 @@ function npmSpec(rest: string[], flagsWithValue: readonly string[]): string | un
   return undefined;
 }
 
+/**
+ * An archive of one commit, which cannot change: GitHub's /archive/<sha>.tar.gz or .zip and codeload.github.com/.../<sha>,
+ * GitLab's /-/archive/<sha>/<name>.tar.gz (or .tar.bz2, .tar, .zip), and Bitbucket's /get/<sha>.tar.gz, with a full 40-character commit id. A tag or branch archive
+ * (/archive/refs/tags/v1.tar.gz) is not one.
+ */
+const COMMIT_ARCHIVE = /^https:\/\/(?:github\.com\/[^/?#]+\/[^/?#]+\/archive\/[0-9a-f]{40}\.(?:tar\.gz|zip)|codeload\.github\.com\/[^/?#]+\/[^/?#]+\/(?:tar\.gz|zip|legacy\.tar\.gz|legacy\.zip)\/[0-9a-f]{40}|gitlab\.com\/(?:[^/?#]+\/)+-\/archive\/[0-9a-f]{40}\/[^/?#]+\.(?:tar\.gz|tar\.bz2|tar|zip)|bitbucket\.org\/[^/?#]+\/[^/?#]+\/get\/[0-9a-f]{40}\.(?:tar\.gz|tar\.bz2|zip))(?:#[^\s]*)?$/i;
+
 function npmPinned(spec: string): string | undefined {
   if (/^(?:\.{0,2}\/|~\/|file:|[a-zA-Z]:[\\/])/.test(spec)) return undefined; // a local path is not fetched
-  if (/^(?:git\+|github:|gitlab:|bitbucket:|https?:|git:)/.test(spec) || /^[\w.-]+\/[\w.-]+(?:#|$)/.test(spec)) return /#[0-9a-f]{40}$/i.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
+  if (/^(?:git\+|github:|gitlab:|bitbucket:|https?:|git:)/.test(spec) || /^[\w.-]+\/[\w.-]+(?:#|$)/.test(spec)) return /#[0-9a-f]{40}$/i.test(spec) || COMMIT_ARCHIVE.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
   const at = spec.lastIndexOf("@");
   if (at <= 0) return "no version, so the newest release runs";
   const version = spec.slice(at + 1);
@@ -64,7 +71,7 @@ function pythonSpec(rest: string[], fromFlags: readonly string[]): string | unde
 
 function pythonPinned(spec: string): string | undefined {
   if (/^(?:\.{0,2}\/|~\/|file:)/.test(spec)) return undefined;
-  if (/^(?:git\+|https?:)/.test(spec)) return /@[0-9a-f]{40}(?:#|$)/i.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
+  if (/^(?:git\+|https?:)/.test(spec)) return /@[0-9a-f]{40}(?:#|$)/i.test(spec) || COMMIT_ARCHIVE.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
   const eq = /(==[^\s,;]+)$/.exec(spec.replace(/\[[^\]]*\]/, ""));
   if (eq && EXACT_PY.test(eq[1]!)) return undefined;
   const at = /@([^\s]+)$/.exec(spec);
