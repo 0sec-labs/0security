@@ -339,7 +339,7 @@ export function parseYarnLock(source: string): Component[] {
       const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
-        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
+        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)(?:@|$)/.exec(spec);
         if (alias) return alias[1]!;
         // The first `@` after a scope's: a range can hold one too (`x@patch:x@npm%3A1.0.0`, `x@git+ssh://git@host/x.git`).
         const at = spec.indexOf("@", 1); return at > 0 ? spec.slice(0, at) : "";
