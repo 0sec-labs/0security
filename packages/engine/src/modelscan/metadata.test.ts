@@ -61,6 +61,10 @@ describe("metadata text", () => {
     expect(suspiciousUrl("https://x.webhook.site/")).toMatch(/request catcher/);
     expect(suspiciousUrl("https://discord.com/api/webhooks/1/abc")).toMatch(/Discord webhook/);
     expect(suspiciousUrl("http://203.0.113.7/payload")).toMatch(/IP address/);
+    // Serving examples in model cards (vLLM, llama.cpp) call the model on this machine.
+    for (const local of ["http://0.0.0.0:8000/v1", "http://0:8080/", "http://127.0.1.1:5000/v1", "http://127.1/x", "http://[::]:8000/v1", "http://localhost:8000/v1"]) expect(suspiciousUrl(local)).toBeUndefined();
+    expect(suspiciousUrl("http://0.0.0.1/payload")).toMatch(/IP address/);
+    expect(suspiciousUrl("http://128.0.0.1/payload")).toMatch(/IP address/);
     expect(suspiciousUrl("http://example.org/model.pkl")).toMatch(/without TLS/);
     expect(suspiciousUrl("https://xn--hggingface-7lb.co/model")).toMatch(/punycode/);
     expect(suspiciousUrl("https://huggingface.co/meta-llama/Llama-3.1-8B")).toBeUndefined();

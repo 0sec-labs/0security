@@ -67,7 +67,9 @@ export function suspiciousUrl(raw: string): string | undefined {
   let url: URL;
   try { url = new URL(raw); } catch { return undefined; }
   const host = url.hostname.toLowerCase();
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return undefined;
+  // This machine: localhost, the 127.0.0.0/8 loopback block, and the unspecified address that serving examples print
+  // (`vllm serve` and llama.cpp listen on 0.0.0.0). None of them reaches another host.
+  if (host === "localhost" || /^127(?:\.\d{1,3}){3}$/.test(host) || host === "0.0.0.0" || host === "[::1]" || host === "[::]") return undefined;
   if (ipLiteral(host)) return "points at a bare IP address instead of a named host";
   if (host.split(".").some(label => label.startsWith("xn--"))) return "uses a punycode host name, which can imitate a well-known domain";
   for (const group of SUSPICIOUS_HOSTS) if (group.hosts.some(item => host === item || host.endsWith(`.${item}`))) return group.why;
