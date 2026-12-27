@@ -286,7 +286,7 @@ def _classify_reference(function: str, code: str) -> FleetSeed:
     seed, then a kernel seed; falls back to a logic hypothesis seed."""
     one = {function: code}
     # confirmable userland classes first (they yield real PoVs on the sweep)
-    for cls in ("cmdi", "overflow", "intoverflow", "fmtstring", "uaf"):
+    for cls in ("cmdi", "overflow", "intoverflow", "fmtstring", "uaf", "loop-oob"):
         if _LENS_BY_CLASS[cls](one):
             seed = seed_from_archetype(cls)
             return seed.with_reference(ReferenceShape.from_body(function, code))
@@ -576,8 +576,8 @@ def _confirm_userland(seed: FleetSeed, member: FleetMember, cand: VariantCandida
         f = cand.to_finding("bugclass:fmtstring")
         v = Verdict(True, "fmtstring", "high", "", "")
         return bugclasses.confirm(f, v, binary, control=b"hello")
-    # overflow / intoverflow / uaf: differential oracle needs a candidate trigger.
-    if seed.bug_class in ("overflow", "intoverflow", "uaf"):
+    # overflow / intoverflow / uaf / loop-oob: differential oracle needs a candidate trigger.
+    if seed.bug_class in ("overflow", "intoverflow", "uaf", "loop-oob"):
         f = cand.to_finding(f"bugclass:{seed.bug_class}")
         v = Verdict(True, seed.bug_class, "high", "", "")
         return bugclasses.confirm(f, v, binary, trigger=_GENERIC_TRIGGER)
