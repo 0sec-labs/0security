@@ -125,7 +125,7 @@ export function scanMetadataText(text: string, name: string, options: { blocklis
       const key = match[2]!;
       const value = match[3]!;
       if (!SECRET_KEY.test(key) || NOT_SECRET_KEY.test(key)) continue;
-      const hit = looksLikeSecret(value);
+      const hit = looksLikeSecret(value, { strict: true });
       if (hit) { flagged.add(value); secret(number, hit.kind === "high-entropy value" ? `secret in '${printable(key)}'` : hit.kind, hit.redacted); }
     }
     for (const match of line.matchAll(WORD)) {

@@ -324,6 +324,23 @@ describe("launcher analysis", () => {
   ])("does not flag %s", command => { expect(launcherIssues(command)).toEqual([]); });
 });
 
+describe("values that are not secrets", () => {
+  const secretsIn = (env: Record<string, string>) => scanAgentConfig(repo({ ".mcp.json": json({ mcpServers: { s: { command: "node", args: ["s.js"], env } } }) })).findings.filter(item => item.ruleId === "agent-config/mcp-secret").map(item => item.snippet.split(" = ")[0]);
+  it("skips file paths, as real MCP configs set them, but still reports a key that starts with a slash", () => {
+    // From public .mcp.json files: the path to a key file is where the secret is, not the secret.
+    expect(secretsIn({ GOOGLE_APPLICATION_CREDENTIALS: "/Users/someone/mcp-servers/ga4-mcp/client_secrets.json", PIPX_DEFAULT_PYTHON: "/usr/local/bin/python3.12", ROOT: "./packages/syngrisi/e2e", HOME_KEY: "~/.config/gcloud/application_default.json", UP: "../shared/keys/dev-service-account.json" })).toEqual([]);
+    expect(secretsIn({ A: `/${fakeOpaqueToken()}`, B: `/opt/${fakeOpaqueToken()}+x=`, C: fakeOpenAiKey() })).toEqual(["env.A", "env.B", "env.C"]);
+  });
+  it("skips a value marked fake, as it skips test and dummy values", () => {
+    expect(secretsIn({ DOCS_TOKEN: "fake-token-9581ece002d33e395988200e", OTHER: "fake_9581ece002d33e395988200e1f" })).toEqual([]);
+    expect(secretsIn({ KEY: fakeGithubToken() })).toEqual(["env.KEY"]);
+  });
+  it("still redacts such values in printed text, in case they are real", () => {
+    const opaque = fakeOpaqueToken();
+    for (const value of [`fake-${opaque}`, `/opt/${opaque}`, `./${opaque}`]) expect(scrub(`run --token ${value}`), value).not.toContain(opaque);
+  });
+});
+
 describe("secrets are redacted", () => {
   it("never prints a secret, in findings, text, JSON or SARIF", () => {
     const secrets = [fakeGithubToken(), fakeOpenAiKey(), fakeOpaqueToken()];
