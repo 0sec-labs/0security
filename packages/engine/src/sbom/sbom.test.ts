@@ -121,6 +121,13 @@ describe("more ecosystems", () => {
   it("Mix: hex packages", () => {
     expect(names(parseMixLock('%{\n  "phoenix": {:hex, :phoenix, "1.7.10", "abc", [:mix], [], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.15.2", "x", [:mix], [], "hexpm", "y"},\n}\n'))).toEqual(["phoenix@1.7.10", "plug@1.15.2"]);
   });
+  it("Dart and Mix: git dependencies, marked as not from the registry", () => {
+    // Shapes from real lockfiles: a pubspec.lock git package, and mix.lock git entries.
+    const pub = 'packages:\n  archive:\n    dependency: "direct main"\n    description:\n      path: "."\n      ref: "fix/unix-file-perms"\n      resolved-ref: "92317504d10edd82a4f6d209a84fe504a83eaa68"\n      url: "https://github.com/acme/archive.git"\n    source: git\n    version: "3.4.10"\n  http:\n    dependency: "direct main"\n    description:\n      name: http\n      url: "https://pub.dev"\n    source: hosted\n    version: "1.1.0"\n  mine:\n    dependency: "direct main"\n    description:\n      path: "../mine"\n      relative: true\n    source: path\n    version: "0.1.0"\n';
+    expect(parsePubspecLock(pub).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["archive@3.4.10 workspace", "http@1.1.0"]);
+    const mix = '%{\n  "bunt": {:hex, :bunt, "0.1.6", "5d95", [:mix], []},\n  "dbg": {:git, "https://github.com/acme/dbg.git", "ce8fae0886eabb4944227a640261d6938cf099f2", []},\n  "dio": {:git, "https://github.com/acme/dio.git", "fb2305fae46e4cb27229aed200f04914eaced72f", [branch: "main"]},\n}\n';
+    expect(parseMixLock(mix).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["bunt@0.1.6", "dbg@ce8fae0886eabb4944227a640261d6938cf099f2 workspace", "dio@fb2305fae46e4cb27229aed200f04914eaced72f workspace"]);
+  });
 });
 
 describe("hostile lockfiles", () => {

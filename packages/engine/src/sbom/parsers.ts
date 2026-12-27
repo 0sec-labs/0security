@@ -809,21 +809,33 @@ export function parseGradleLock(source: string): Component[] {
   return found;
 }
 
+/**
+ * pubspec.lock: hosted packages, and git packages marked `workspace` since they come from a repository, not pub.dev (as Cargo
+ * and pnpm git dependencies are). SDK packages (flutter, sky_engine) ship with the SDK and path packages are local folders.
+ */
 export function parsePubspecLock(source: string): Component[] {
   let lock: unknown;
   try { lock = parseYaml(source, { schema: "core" }); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const found: Component[] = [];
-  for (const [name, entry] of Object.entries(lock.packages)) if (isObject(entry) && text(entry.version) && (entry.source === "hosted" || entry.source === undefined)) found.push({ ecosystem: "pub", name, version: text(entry.version), ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (!isObject(entry) || !text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined && entry.source !== "git")) continue;
+    found.push({ ecosystem: "pub", name, version: text(entry.version), ...(entry.dependency === "direct dev" ? { dev: true } : {}), ...(entry.source === "git" ? { local: "workspace" as const } : {}) });
+  }
   return found;
 }
 
-/** mix.lock: `"name": {:hex, :name, "1.2.3", ...}`. */
+/**
+ * mix.lock: `"name": {:hex, :name, "1.2.3", ...}`, and `"name": {:git, "url", "<commit>", ...}`, which has no version: the
+ * commit stands in for it, and the package is marked `workspace` since it comes from a repository, not Hex.
+ */
 export function parseMixLock(source: string): Component[] {
   const found: Component[] = [];
   for (const line of source.split(/\r?\n/)) {
     const match = /^\s*"([A-Za-z0-9_]+)":\s*\{:hex,\s*:[A-Za-z0-9_]+,\s*"([^"]+)"/.exec(line);
-    if (match) found.push({ ecosystem: "hex", name: match[1]!, version: match[2]! });
+    if (match) { found.push({ ecosystem: "hex", name: match[1]!, version: match[2]! }); continue; }
+    const git = /^\s*"([A-Za-z0-9_]+)":\s*\{:git,\s*"[^"]+",\s*"([0-9a-f]{40})"/.exec(line);
+    if (git) found.push({ ecosystem: "hex", name: git[1]!, version: git[2]!, local: "workspace" });
   }
   return found;
 }
