@@ -63,6 +63,7 @@ export function repoRelativePath(uri: unknown, roots: readonly string[] = []): s
   let value = clean(uri, 2048);
   if (!value) return undefined;
   value = value.replace(/^file:\/\/(?:localhost)?/i, "");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) return undefined;
   try { value = decodeURIComponent(value); } catch { return undefined; }
   value = slashPath(value).replace(/^\.\//, "");
   // An absolute path is kept only when it is inside a root the caller named (the folder that was scanned).
@@ -70,7 +71,6 @@ export function repoRelativePath(uri: unknown, roots: readonly string[] = []): s
     const base = slashPath(root).replace(/\/+$/, "");
     if (base && value.startsWith(`${base}/`)) { value = value.slice(base.length + 1); break; }
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;
   if (value.startsWith("/") || /^[a-z]:\//i.test(value)) return undefined;
   const parts = value.split("/").filter(part => part && part !== ".");
   if (!parts.length || parts.includes("..")) return undefined;
