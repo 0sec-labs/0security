@@ -363,6 +363,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- SBOM: the per-lockfile count that `0 sbom generate` prints (`packages.lock.json (NuGet, 24)`) now counts each package once. A `packages.lock.json` lists its packages again under each target framework, so a real lockfile with 4 packages for 6 frameworks printed 24 next to `4 components`. Other lockfiles that list a package twice (a Cargo crate from two sources, a yarn alias of a package also locked under its own name) were off by a few too, as were two spellings of one PyPI name. The count is now taken by package URL, as the SBOM merges components, so it matches the components the SBOM holds for that lockfile; the SBOM itself is unchanged.
 - The Bedrock connection test no longer reports "throttled" when it could not reach AWS and the local port in the error happened to contain 429 (for example `127.0.0.1:54291`); `429` now counts only as a whole number. This also made a CLI test fail on main now and then.
 - Amazon Bedrock works in the released binary and in the image: the Bedrock provider was never packaged, so every Bedrock call failed. `models connect bedrock` uses the AWS credential chain and needs no API key, and `--test` sends one real request. This supersedes the unreleased 0.48.2 prepared on `release/0.48.x`. (#1080, #1081, #1086)
 - `team add-user` counts the seats the server and `license status` count: enabled accounts in the server database (browser, OIDC and SCIM included) plus file accounts not imported yet. Existing accounts are never changed. (#1064, #1088)
