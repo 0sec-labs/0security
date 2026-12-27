@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { pinScanSource, type ReviewSource } from "./scan-pinned-source.js";
+import { readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
 
 /**
  * Related source for a bounded batch review: the files that the batch's files import, up to two hops, so a single
@@ -186,6 +186,13 @@ export async function relatedBatchSource(folder: string, source: ReviewSource, s
   if (!chosen.length) return [];
   // The worktree only told us which files to take; their content comes from the batch's commit.
   const paths = chosen.map(file => file.path);
-  const pinned = await pinScanSource(folder, paths, undefined, { allowUnrelatedChanges: true, protectedPaths: paths });
-  return pinned?.head === source.head ? [...pinned.files] : [];
+  try {
+    const blobs = await readPinnedCommitText(folder, source.head, paths, MAX_RELATED_BYTES);
+    return chosen.flatMap(({ path }) => {
+      const content = blobs.get(path);
+      return content === undefined ? [] : [{ path, content }];
+    });
+  } catch {
+    return [];
+  }
 }
