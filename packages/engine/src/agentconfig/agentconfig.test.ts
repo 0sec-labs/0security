@@ -307,6 +307,17 @@ describe("launcher analysis", () => {
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
+  it("skips the value of every uvx and pipx run option that takes one, to reach the package", () => {
+    // From nteract's .zed/settings.json: the value of --prerelease was taken for the package.
+    expect(launcherIssues("uvx --prerelease allow nteract --nightly").map(issue => issue.spec)).toEqual(["nteract"]);
+    expect(launcherIssues("uvx --prerelease allow nteract==1.2.3")).toEqual([]);
+    expect(launcherIssues("uvx -w httpx --python-platform linux --exclude-newer 2026-01-01 -c constraints.txt mcp-server-fetch").map(issue => issue.spec)).toEqual(["mcp-server-fetch"]);
+    expect(launcherIssues("uv tool run --index-strategy unsafe-best-match --refresh-package x pkg==2.0.0")).toEqual([]);
+    expect(launcherIssues("pipx run --pip-args --pre --spec black black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --fetch-python missing --backend pip --cooldown 7 --with rich black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --backend uv --spec black==24.10.0 black")).toEqual([]);
+    expect(launcherIssues("uvx --prerelease=allow tool").map(issue => issue.spec)).toEqual(["tool"]);
+  });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],
     ["go run github.com/acme/mcp/cmd/server@latest", "go run"], ["go run -tags x github.com/acme/mcp@main", "go run"],
