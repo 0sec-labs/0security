@@ -836,8 +836,25 @@ _TOCTOU_USES: dict[str, tuple[int, ...]] = {
 # on the opened object. It does NOT redo a permission check — fstat says nothing
 # about what the real uid may do — so access(2) leads are kept.
 _TOCTOU_FD_RECHECK = re.compile(
-    r"(?<![\w.>])(?:fstat|fstat64|__fxstat|__fxstat64|_fstat|_fstat64|_fstati64)\s*\("
+    r"(?<![\w.>])(?:fstat|fstat64|__fxstat|__fxstat64|_fstat|_fstat64|_fstati64)\s*\(([^)]*)\)"
 )
+_TOCTOU_FD_USES: frozenset[str] = frozenset({
+    "open", "open64", "openat", "openat64",
+    "__open_2", "__open64_2", "__openat_2", "__openat64_2",
+    "creat", "creat64", "_open", "_wopen",
+})
+_TOCTOU_ASSIGN = re.compile(r"(?<![\w])([A-Za-z_]\w*)\s*=\s*(?:\([^()]*\)\s*)?$")
+
+
+def _toctou_rechecked(code: str, use: str, start: int, end: int) -> bool:
+    if use not in _TOCTOU_FD_USES:
+        return False
+    assigned = _TOCTOU_ASSIGN.search(code, max(0, start - 64), start)
+    fd_var = assigned.group(1) if assigned is not None else None
+    if fd_var is None:
+        return _TOCTOU_FD_RECHECK.search(code, end) is not None
+    fd_pat = re.compile(rf"\b{re.escape(fd_var)}\b")
+    return any(fd_pat.search(m.group(1)) for m in _TOCTOU_FD_RECHECK.finditer(code, end))
 
 
 def _path_operand(arg: str | None) -> str:
@@ -903,7 +920,7 @@ def toctou_lens(decompiled_c: dict[str, str]) -> list[Finding]:
             for start, end, ops in _path_calls(code, use, idxs):
                 if best is not None and start >= best[0]:
                     continue
-                rechecked = _TOCTOU_FD_RECHECK.search(code, end) is not None
+                rechecked = _toctou_rechecked(code, use, start, end)
                 for check_end, check, check_ops in checks:
                     if check_end > start or not check_ops & ops:
                         continue
