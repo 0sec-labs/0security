@@ -100,6 +100,18 @@ describe("yarn.lock", () => {
     expect(refsOf(find(components, "chalk").dependsOn)).toEqual(["ansi-styles@4.3.0"]);
     expect(find(components, "chalk").hashes).toBeUndefined();
   });
+  it("reads a Berry entry whose key is over 1024 characters, which Yarn writes as `? key` and a `:` line", () => {
+    const ranges = Array.from({ length: 80 }, (_, index) => `<3.0.${index + 10}`);
+    const key = ranges.map(range => `ms@npm:${range}`).join(", ");
+    expect(key.length).toBeGreaterThan(1024);
+    const entry = (name: string, version: string, rest = "") => `  version: ${version}\n  resolution: "${name}@npm:${version}"\n${rest}  languageName: node\n  linkType: hard\n`;
+    const lock = `__metadata:\n  version: 8\n\n"debug@npm:4.4.0":\n${entry("debug", "4.4.0", `  dependencies:\n    ms: "npm:${ranges[79]}"\n`)}\n? "${key}"\n:\n${entry("ms", "2.1.3")}\n"zod@npm:^3.0.0":\n${entry("zod", "3.25.0")}`;
+    for (const source of [lock, lock.replaceAll("\n", "\r\n")]) {
+      const components = parseYarnLock(source);
+      expect(refsOf(components)).toEqual(["debug@4.4.0", "ms@2.1.3", "zod@3.25.0"]);
+      expect(refsOf(find(components, "debug").dependsOn)).toEqual(["ms@2.1.3"]);
+    }
+  });
 });
 
 describe("Cargo.lock", () => {
