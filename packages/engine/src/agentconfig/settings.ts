@@ -241,10 +241,20 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     const detail = issues.length ? "downloads a script and runs it" : network ? "uses the network" : setting ? "runs locally" : args && script === undefined ? "runs a program" : "runs a shell command";
     found.push(finding("agent-config/hook-command", file, line, command, `${setting ? `Setting ${event} runs a command that` : `Hook${event ? ` for ${event}` : ""}`} ${detail}: ${command.length > 120 ? `${command.slice(0, 117)}...` : command}`, { severity }));
   };
+  const activeWalk = new Set<unknown>();
+  let visits = 0;
+  const MAX_VISITS = 10_000;
   const walk = (node: unknown, path: string[], depth: number): void => {
-    if (depth > 12 || full()) return;
-    if (Array.isArray(node)) { node.slice(0, 500).forEach((item, index) => walk(item, [...path, String(index)], depth + 1)); return; }
+    if (depth > 12 || full() || ++visits > MAX_VISITS || activeWalk.has(node)) return;
+    if (Array.isArray(node)) {
+      activeWalk.add(node);
+      try { node.slice(0, 500).forEach((item, index) => walk(item, [...path, String(index)], depth + 1)); }
+      finally { activeWalk.delete(node); }
+      return;
+    }
     if (!isObject(node)) return;
+    activeWalk.add(node);
+    try {
     const inHooks = path.includes("hooks");
     for (const [key, value] of Object.entries(node).slice(0, 1000)) {
       const here = [...path, key];
@@ -326,6 +336,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       if (typeof value === "string" && /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--sandbox[ =]danger-full-access|--yolo\b|--trust-all-tools/.test(value)) add(JSON.stringify(value), `${dotted}: ${value.slice(0, 120)}`, `${dotted} passes a flag that turns off the permission check.`);
       walk(value, here, depth + 1);
     }
+    } finally { activeWalk.delete(node); }
   };
   const codeEnv = (env: Record<string, unknown>): void => {
     const envKey = keyAt(text, "env");
@@ -363,10 +374,18 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       }
     }
   };
+  const activeHooks = new Set<unknown>();
   const hookTree = (node: unknown, event: string, depth = 0): void => {
-    if (depth > 12 || full()) return;
-    if (Array.isArray(node)) { node.slice(0, 500).forEach(item => hookTree(item, event, depth + 1)); return; }
+    if (depth > 12 || full() || ++visits > MAX_VISITS || activeHooks.has(node)) return;
+    if (Array.isArray(node)) {
+      activeHooks.add(node);
+      try { node.slice(0, 500).forEach(item => hookTree(item, event, depth + 1)); }
+      finally { activeHooks.delete(node); }
+      return;
+    }
     if (!isObject(node)) return;
+    activeHooks.add(node);
+    try {
     // Kiro lists hooks as an array of { trigger, matcher, action: { type, command } }.
     const named = event || (typeof node.trigger === "string" ? node.trigger : "");
     // GitHub Copilot hook entries give the command as bash and powershell (command is their fallback), or as exec with args
@@ -397,6 +416,7 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
       else if (!(key === "args" && (copilot || typeof node.command === "string"))) hookTree(value, named || key, depth + 1);
     }
     passOver();
+    } finally { activeHooks.delete(node); }
   };
   walk(parsed, [], 0);
   return found;
