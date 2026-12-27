@@ -82,7 +82,7 @@ function readText(path: string, limit: number): { text: string; bytes: number } 
 /** Analyses one file's text. Pure: the same text and path give the same findings. */
 export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean } {
   // concat, not push(...list): a file can make a scanner return more findings than a call takes arguments.
-  let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text)];
+  let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text, options.kindPath)];
   const lower = rel.toLowerCase();
   let invalidJson = false;
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
