@@ -10,7 +10,7 @@ import { SPDX_LICENSE_IDS } from "./spdx-ids.js";
 
 const MAX_LOCKFILE_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 6;
-const SKIP = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage"]);
+const SKIP = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", "Pods", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage"]);
 
 export interface Bom {
   bomFormat: "CycloneDX";
@@ -81,6 +81,8 @@ export function packageUrl(component: Component): string {
     case "hex": return `pkg:hex/${encode(component.name)}@${encode(component.version)}`;
     case "composer": return `pkg:composer/${component.name.toLowerCase().split("/").map(encodeURIComponent).join("/")}@${encode(component.version)}`;
     case "maven": return `pkg:maven/${component.name.split("/").map(encodeURIComponent).join("/")}@${encode(component.version)}`;
+    case "swift": return `pkg:swift/${component.name.split("/").map(encodeURIComponent).join("/")}@${encode(component.version)}`;
+    case "cocoapods": return `pkg:cocoapods/${encodeURIComponent(component.name)}@${encode(component.version)}`;
     case "golang": return `pkg:golang/${component.name.split("/").map(encodeURIComponent).join("/")}@${encodeURIComponent(component.version)}`;
   }
 }
