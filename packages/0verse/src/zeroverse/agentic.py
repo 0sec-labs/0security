@@ -280,14 +280,28 @@ def _memop_score(body: str, *, reachable: bool, calls_sink: bool, params: frozen
     return score
 
 
+# A C string or char literal, with any L/u/U/u8 prefix.
+_C_LITERAL = re.compile(
+    r'''(?:\b(?:u8|[LuU]))?(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')''', re.DOTALL
+)
+
+
+def _blank_literals(code: str) -> str:
+    """``code`` with every string/char literal emptied out: ``f("a,b", n)`` ->
+    ``f("   ", n)``. Text in a literal is data, so it must not be read as calls,
+    commas or variables. The length is kept, so offsets still fit the original."""
+    return _C_LITERAL.sub(lambda m: '"' + " " * (len(m[0]) - 2) + '"', code)
+
+
 def _balanced_args(text: str, open_idx: int) -> str:
     """Return the argument string inside the parenthesis opening at ``open_idx`` in
     ``text``, respecting nesting: ``malloc((n + 1) * 4)`` -> ``(n + 1) * 4``. Falls
     back to the remainder if the parens are unbalanced (truncated decompile line)."""
     depth = 0
     start = open_idx + 1
-    for i in range(open_idx, len(text)):
-        c = text[i]
+    code = _blank_literals(text)
+    for i in range(open_idx, len(code)):
+        c = code[i]
         if c == "(":
             depth += 1
         elif c == ")":
@@ -414,7 +428,7 @@ def _expr_identifiers(expr: str) -> list[str]:
     """Ordered, de-duplicated variable identifiers in a C expression — minus cast/type
     keywords and numeric literals (``(uint)cVar2 + 0x10`` -> ``['cVar2']``). Hex/decimal
     literals are masked first so ``0x20`` never yields a spurious ``x20`` token."""
-    expr = _NUM_LITERAL.sub(" ", expr)
+    expr = _NUM_LITERAL.sub(" ", _blank_literals(expr))
     ids: list[str] = []
     for tok in re.findall(r"[A-Za-z_]\w*", expr):
         if tok in _TYPE_TOKENS or _TYPE_WIDTH_RE.match(tok):
@@ -428,7 +442,7 @@ def _arith_ops(expr: str) -> list[str]:
     """Arithmetic operators present in an argument expression, ignoring the pointer
     ``*`` of a deref/cast. These are the ``+``/``*``/``<<`` the guidance warns about —
     a raw parameter reshaped into an offset/length."""
-    masked = _STAR_NOISE.sub("  ", expr)
+    masked = _STAR_NOISE.sub("  ", _blank_literals(expr))
     ops: list[str] = []
     if "<<" in masked:
         ops.append("left-shift(<<)")
@@ -457,11 +471,13 @@ def _classify_factor(ident: str, body: str, params: frozenset[str]) -> ArgFactor
     """Recover where ``ident`` comes from within ``body`` (one level of tracing)."""
     if ident in params:
         return ArgFactor(ident, "parameter", "a function parameter (caller-controlled)")
-    if _is_loop_induction(ident, body):
+    code = _blank_literals(body)
+    if _is_loop_induction(ident, code):
         return ArgFactor(ident, "loop-induction", "incremented inside a loop (induction variable)")
-    m = re.search(rf"\b{re.escape(ident)}\s*=\s*([^;]+);", body)
-    rhs = m.group(1).strip() if m else None
-    if rhs is not None:
+    m = re.search(rf"\b{re.escape(ident)}\s*=\s*([^;]+);", code)
+    if m is not None:
+        rhs = body[m.start(1) : m.end(1)].strip()  # as written, for the report
+        rhs_code = m.group(1)
         fld = _FIELD_LOAD.match(rhs)
         if fld is not None:
             return ArgFactor(
@@ -470,7 +486,7 @@ def _classify_factor(ident: str, body: str, params: frozenset[str]) -> ArgFactor
                 f"loaded from *({fld.group(1)} {fld.group(2)} {fld.group(3)}) — a "
                 "struct field / caller-provided memory (often a length or count)",
             )
-        if any(re.search(rf"\b{re.escape(p)}\b", rhs) for p in params):
+        if any(re.search(rf"\b{re.escape(p)}\b", rhs_code) for p in params):
             return ArgFactor(ident, "derived-from-parameter", f"= {rhs}")
         cm = re.match(r"\(?\s*[A-Za-z_][\w ]*\*?\s*\)?\s*([A-Za-z_]\w*)\s*\(", rhs)
         if cm is not None:
@@ -498,7 +514,8 @@ def analyze_arg_provenance(
     ``sink_call`` inside ``body`` is derived. Pure text analysis — see
     ``ToolBox.arg_provenance`` for the honesty caveat. No-op-safe: an absent call site
     or out-of-range index returns ``found=False`` with an explanatory ``error``."""
-    starts = [m.end() - 1 for m in re.finditer(rf"\b{re.escape(sink_call)}\s*\(", body)]
+    call_re = rf"\b{re.escape(sink_call)}\s*\("
+    starts = [m.end() - 1 for m in re.finditer(call_re, _blank_literals(body))]
     if not starts:
         return ArgProvenance(
             function,
@@ -571,12 +588,12 @@ def _split_top_level(argstr: str) -> list[str]:
     out: list[str] = []
     depth = 0
     cur: list[str] = []
-    for ch in argstr:
-        if ch in "([":
+    for ch, code in zip(argstr, _blank_literals(argstr), strict=True):
+        if code in "([":
             depth += 1
-        elif ch in ")]":
+        elif code in ")]":
             depth = max(0, depth - 1)
-        if ch == "," and depth == 0:
+        if code == "," and depth == 0:
             out.append("".join(cur).strip())
             cur = []
         else:
