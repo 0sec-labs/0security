@@ -79,9 +79,9 @@ function printableShare(bytes: Buffer): number {
   return bytes.length ? ok / bytes.length : 0;
 }
 
-export function scanInjection(file: string, text: string): AgentConfigFinding[] {
+export function scanInjection(file: string, text: string, kindPath = file): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
-  const rules = isRulesFile(file);
+  const rules = isRulesFile(kindPath);
   const splitStringLines = /\.(?:jsonc?|toml)$/i.test(file) ? stringLineParts(/\.toml$/i.test(file)) : undefined;
   const lines = text.split(/\r\n|\r|\n/);
   const commentLines = new Set<number>();
