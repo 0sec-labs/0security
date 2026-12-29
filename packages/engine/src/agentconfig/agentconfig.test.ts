@@ -301,12 +301,6 @@ describe("GitHub Copilot hooks", () => {
 });
 
 describe("launcher analysis", () => {
-  it("names the launcher and the reason", () => {
-    expect(launcherIssues("npx -y some-mcp")[0]).toMatchObject({ launcher: "npx", spec: "some-mcp" });
-    expect(launcherIssues("docker run -i --rm acme/x")[0]!.reason).toContain("latest");
-    expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
-    expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
-  });
   it("accepts an archive of one commit as pinned, but not of a tag, a branch or a short commit id", () => {
     const sha = "68a9a1a914cbf3ca8737b8f467cb505e6e445092";
     // From a real .mcp.json: uvx --from a GitHub archive of one commit, with a subdirectory.
@@ -319,6 +313,12 @@ describe("launcher analysis", () => {
       expect(launcherIssues(`uvx --from ${url} x`).map(issue => issue.reason), url).toEqual(["a git or URL source that is not pinned to a commit"]);
       expect(launcherIssues(`npx -y ${url}`).map(issue => issue.reason), url).toEqual(["a git or URL source that is not pinned to a commit"]);
     }
+  });
+  it("names the launcher and the reason", () => {
+    expect(launcherIssues("npx -y some-mcp")[0]).toMatchObject({ launcher: "npx", spec: "some-mcp" });
+    expect(launcherIssues("docker run -i --rm acme/x")[0]!.reason).toContain("latest");
+    expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
+    expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],

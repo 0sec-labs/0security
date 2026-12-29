@@ -100,6 +100,18 @@ describe("yarn.lock", () => {
     expect(refsOf(find(components, "chalk").dependsOn)).toEqual(["ansi-styles@4.3.0"]);
     expect(find(components, "chalk").hashes).toBeUndefined();
   });
+  it("reads a Berry entry whose key is over 1024 characters, which Yarn writes as `? key` and a `:` line", () => {
+    const ranges = Array.from({ length: 80 }, (_, index) => `<3.0.${index + 10}`);
+    const key = ranges.map(range => `ms@npm:${range}`).join(", ");
+    expect(key.length).toBeGreaterThan(1024);
+    const entry = (name: string, version: string, rest = "") => `  version: ${version}\n  resolution: "${name}@npm:${version}"\n${rest}  languageName: node\n  linkType: hard\n`;
+    const lock = `__metadata:\n  version: 8\n\n"debug@npm:4.4.0":\n${entry("debug", "4.4.0", `  dependencies:\n    ms: "npm:${ranges[79]}"\n`)}\n? "${key}"\n:\n${entry("ms", "2.1.3")}\n"zod@npm:^3.0.0":\n${entry("zod", "3.25.0")}`;
+    for (const source of [lock, lock.replaceAll("\n", "\r\n")]) {
+      const components = parseYarnLock(source);
+      expect(refsOf(components)).toEqual(["debug@4.4.0", "ms@2.1.3", "zod@3.25.0"]);
+      expect(refsOf(find(components, "debug").dependsOn)).toEqual(["ms@2.1.3"]);
+    }
+  });
 });
 
 describe("Cargo.lock", () => {
@@ -130,6 +142,16 @@ describe("poetry.lock", () => {
     expect(find(components, "requests").hashes).toBeUndefined();   // two files: no single artifact
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "urllib3").dependsOn).toEqual([]);
+  });
+  it("marks a package outside the main group as development-only", () => {
+    const locked = (...packages: Array<[name: string, field: string]>) => packages.map(([name, field]) => `[[package]]\nname = "${name}"\nversion = "1.0.0"\noptional = false\n${field}\nfiles = []\n`).join("\n");
+    const dev = (source: string) => parsePoetryLock(source).map(component => `${component.name}${component.dev ? " dev" : ""}`);
+    // Poetry 2 lists every group that needs the package; one that main needs too ships.
+    expect(dev(locked(["requests", 'groups = ["main"]'], ["pytest", 'groups = ["dev"]'], ["sphinx", 'groups = ["docs", "test"]'], ["idna", 'groups = ["main", "dev"]']))).toEqual(["requests", "pytest dev", "sphinx dev", "idna"]);
+    expect(dev(locked(["pytest", 'groups = [\n    "dev",\n    "test",\n]'], ["idna", 'groups = [\n    "dev",\n    "main",\n]']))).toEqual(["pytest dev", "idna"]);
+    // Poetry before 1.5 wrote one category. 1.5 to 1.8 wrote neither, so nothing is known about the package.
+    expect(dev(locked(["requests", 'category = "main"'], ["pytest", 'category = "dev"'], ["unknown", 'python-versions = "*"']))).toEqual(["requests", "pytest dev", "unknown"]);
+    expect(dev(locked(["unknown", "groups = []"]))).toEqual(["unknown"]);
   });
 });
 
