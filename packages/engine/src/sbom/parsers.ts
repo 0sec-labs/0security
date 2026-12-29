@@ -189,7 +189,8 @@ const BUN_MAX_DEPTH = 64;
  */
 export function parseBunLock(source: string): Component[] {
   let lock: unknown;
-  try { lock = JSON.parse(bunJson(source)); } catch { return []; }
+  const body = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  try { lock = JSON.parse(bunJson(body)); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const packages = lock.packages;
   const identityOf = (key: string): { name: string; version: string } | undefined => {
@@ -380,7 +381,8 @@ export function parsePnpmLock(source: string): Component[] {
     const parsed = pnpmKey(key);
     if (!parsed || !/^\d/.test(parsed.version)) continue;
     const resolution = isObject(entry) && isObject(entry.resolution) ? entry.resolution : {};
-    const hashes = sriToHashes(resolution.integrity);
+    // Lockfile v13 (pnpm 12) keeps the integrity beside the resolution, which it leaves out for a registry package.
+    const hashes = sriToHashes(resolution.integrity ?? (isObject(entry) ? entry.integrity : undefined));
     // A package's own `dev` wins over the walk, which only runs for lockfiles without one.
     const dev = isObject(entry) && "dev" in entry ? entry.dev === true : devOnly.has(identity(parsed));
     const local = npmLocalOf(text(resolution.tarball)) ?? (text(resolution.directory) || text(resolution.repo) || text(resolution.commit) || (text(resolution.type) && text(resolution.type) !== "npm") ? "workspace" as const : undefined);
@@ -413,9 +415,12 @@ export function parseYarnLock(source: string): Component[] {
   for (const line of source.split(/\r?\n/)) {
     if (!line || line.startsWith("#")) continue;
     if (!/^\s/.test(line)) {
+      // Yarn Berry writes a key over 1024 characters as `? "key"`, with its `:` alone on the next line.
+      if (line === ":") continue;
       inDeps = false; block = undefined;
-      if (!line.endsWith(":")) continue;
-      const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
+      const long = line.startsWith("? ");
+      if (!long && !line.endsWith(":")) continue;
+      const specs = (long ? line.slice(2) : line.slice(0, -1)).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
         const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
@@ -430,8 +435,17 @@ export function parseYarnLock(source: string): Component[] {
     const indent = /^\s*/.exec(line)![0].length;
     if (indent <= 2) {
       inDeps = /^\s+(dependencies|optionalDependencies):\s*$/.test(line);
-      const version = /^\s+version:?\s+"?([^"\s]+)"?/.exec(line);
-      if (version && !block.version) block.version = version[1]!;
+      const version = /^\s+version(:?)\s+"?([^"\s]+)"?/.exec(line);
+      if (version && !block.version) {
+        block.version = version[2]!;
+        // Classic writes `version "1.2.3"` and treats `alias@npm:target` as an alias to the target's latest version.
+        // Berry writes `version: 1.2.3` and uses `package@npm:tag` for the package's own dist-tag.
+        if (!version[1]) {
+          const spec = block.specs.find(value => value.indexOf("@", 1) > 0) ?? "";
+          const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[\w.-]+\/)?[\w.-]+)$/.exec(spec);
+          if (alias) block.name = alias[1]!;
+        }
+      }
       const integrity = /^\s+integrity:?\s+"?([^"\s]+)"?/.exec(line);
       if (integrity) block.integrity = integrity[1]!;
       const resolved = /^\s+resolved:?\s+"?([^"\s]+)"?/.exec(line);
@@ -468,7 +482,7 @@ export function parseYarnLock(source: string): Component[] {
 }
 
 /** `[[package]]` tables with `name = "..."` and `version = "..."`, as in Cargo.lock and poetry.lock. */
-interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[] }
+interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[]; groups: string[] }
 function parsePackageTables(source: string): PackageTable[] {
   const tables: PackageTable[] = [];
   let current: PackageTable | undefined;
@@ -481,7 +495,7 @@ function parsePackageTables(source: string): PackageTable[] {
       if (item) array.push(item[1]!);
       continue;
     }
-    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [] }; tables.push(current); section = ""; continue; }
+    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [], groups: [] }; tables.push(current); section = ""; continue; }
     if (line.startsWith("[")) { section = line.trim().replace(/^\[|\]$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
     if (!current) continue;
     if (section === "package.dependencies") { const pair = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=/.exec(line); if (pair) current.sections["dependencies"] = [...(current.sections["dependencies"] ?? []), pair[1]!.replace(/^"|"$/g, "")]; continue; }
@@ -489,9 +503,9 @@ function parsePackageTables(source: string): PackageTable[] {
     if (section) continue;
     const pair = /^(\w+)\s*=\s*"([^"]*)"/.exec(line);
     if (pair) { current.fields[pair[1]!] = pair[2]!; continue; }
-    const open = /^(dependencies|files)\s*=\s*\[\s*(.*)$/.exec(line);
+    const open = /^(dependencies|files|groups)\s*=\s*\[\s*(.*)$/.exec(line);
     if (open) {
-      const target = open[1] === "files" ? current.files : current.dependencies;
+      const target = current[open[1] as "dependencies" | "files" | "groups"];
       array = target;
       // A one-line array: `dependencies = ["a", "b"]` or `files = [{file = "...", hash = "sha256:..."}]`.
       if (open[2]!.includes("]")) {
@@ -536,7 +550,9 @@ export function parseCargoLock(source: string): Component[] {
 }
 /**
  * poetry.lock. A package lists one hash per file (each wheel, the sdist), and a component has one hash, so a hash is
- * reported only for a package with exactly one file. Poetry records no licenses.
+ * reported only for a package with exactly one file. Poetry records no licenses. Every group but `main` holds only
+ * development dependencies, so a package `main` does not need is development-only: Poetry 2 lists a package's `groups`,
+ * Poetry before 1.5 wrote `category = "dev"`, and the versions between wrote neither.
  */
 export function parsePoetryLock(source: string): Component[] {
   const tables = parsePackageTables(source);
@@ -550,7 +566,8 @@ export function parsePoetryLock(source: string): Component[] {
       if (candidates.length === 1) dependsOn.set(`${candidates[0]!.fields.name}@${candidates[0]!.fields.version}`, { name: candidates[0]!.fields.name!, version: candidates[0]!.fields.version! });
     }
     const only = table.files.length === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(table.files[0]!) : null;
-    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
+    const dev = table.groups.length ? !table.groups.includes("main") : table.fields.category === "dev";
+    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(dev ? { dev: true } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
   });
 }
 
@@ -888,21 +905,51 @@ export function parseGradleLock(source: string): Component[] {
   return found;
 }
 
+/**
+ * True for pub.dev and the mirrors that serve its packages: pub.dartlang.org (pub.dev's old name, also written with
+ * http in older locks) and the mirrors Flutter documents for China (https://docs.flutter.dev/community/china).
+ */
+function isPubDevUrl(value: string): boolean {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.port) return false;
+  const path = url.pathname.replace(/\/+$/, "");
+  if (["pub.dev", "pub.dartlang.org", "pub.flutter-io.cn"].includes(url.hostname)) return path === "";
+  return ["mirror.sjtu.edu.cn", "mirrors.tuna.tsinghua.edu.cn"].includes(url.hostname) && path === "/dart-pub";
+}
+
+/** pubspec.lock: hosted packages. One hosted anywhere but pub.dev or a mirror of it (`description.url`, such as OnePub or Cloudsmith) is marked `private-registry`. */
 export function parsePubspecLock(source: string): Component[] {
   let lock: unknown;
   try { lock = parseYaml(source, { schema: "core" }); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const found: Component[] = [];
-  for (const [name, entry] of Object.entries(lock.packages)) if (isObject(entry) && text(entry.version) && (entry.source === "hosted" || entry.source === undefined)) found.push({ ecosystem: "pub", name, version: text(entry.version), ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (!isObject(entry) || !text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined)) continue;
+    // A lock without a URL is from pub.dev.
+    const url = isObject(entry.description) ? text(entry.description.url) : "";
+    const local = url && !isPubDevUrl(url) ? { local: "private-registry" as const } : {};
+    found.push({ ecosystem: "pub", name, version: text(entry.version), ...local, ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  }
   return found;
 }
 
-/** mix.lock: `"name": {:hex, :name, "1.2.3", ...}`. */
+/**
+ * mix.lock: `"app": {:hex, :package, "1.2.3", "checksum", [managers], [deps], "repo", "checksum"}`, one entry a line.
+ * The key is the app name, which `{:app, hex: :package}` can make differ from the Hex package, so the package is named
+ * by the second element. The repository ends the entry: `hexpm` is public Hex, anything else (`hexpm:org` for a private
+ * organization, or a self-hosted repository) serves private packages. The outer checksum after it is `nil` in a lock written
+ * from an older one, and the oldest locks have no repository at all, which is public Hex.
+ */
 export function parseMixLock(source: string): Component[] {
   const found: Component[] = [];
   for (const line of source.split(/\r?\n/)) {
-    const match = /^\s*"([A-Za-z0-9_]+)":\s*\{:hex,\s*:[A-Za-z0-9_]+,\s*"([^"]+)"/.exec(line);
-    if (match) found.push({ ecosystem: "hex", name: match[1]!, version: match[2]! });
+    const match = /^\s*"[A-Za-z0-9_]+":\s*\{:hex,\s*:([A-Za-z0-9_]+),\s*"([^"]+)"/.exec(line);
+    if (!match) continue;
+    // The repository is the last string or the one before the outer checksum, after the deps list, whose own
+    // `repo: "..."` entries name each dependency's repository, not this package's.
+    const repo = /\],\s*"([^"]+)"(?:,\s*(?:"[0-9a-f]*"|nil))?\s*\},?\s*$/.exec(line)?.[1];
+    found.push({ ecosystem: "hex", name: match[1]!, version: match[2]!, ...(repo && repo !== "hexpm" ? { local: "private-registry" as const } : {}) });
   }
   return found;
 }

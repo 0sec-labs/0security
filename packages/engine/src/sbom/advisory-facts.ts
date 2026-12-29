@@ -50,22 +50,80 @@ export function severityOf(record: Record<string, unknown>): { severity: Advisor
   return { severity: "unknown" };
 }
 
-/** A tolerant version order for npm, Cargo, PyPI, Go, Ruby, NuGet, Composer and Maven versions. Pre-release suffixes sort before the release. */
-export function compareVersions(a: string, b: string): number {
-  const parse = (value: string) => {
-    // `s`: without it a newline stops `(.*)$`, and the digits before it are retried in quadratic time.
-    const match = /^v?(?:\d+:)?(\d+(?:[._]\d+)*)(.*)$/is.exec(value.trim());
-    if (!match) return { nums: [] as number[], rest: value.trim().toLowerCase(), pre: false };
-    const rest = match[2]!.replace(/^\+.*$/, "").toLowerCase();
-    return { nums: match[1]!.split(/[._]/).map(Number), rest, pre: /^[-._]?(a|b|c|rc|alpha|beta|pre|preview|dev|snapshot|m\d)/.test(rest) };
-  };
-  const left = parse(a); const right = parse(b);
+const textOrder = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+/** Two digit strings by value, without converting them, so a long run is not rounded. */
+const digitOrder = (a: string, b: string): number => {
+  const left = a.replace(/^0+/, ""); const right = b.replace(/^0+/, "");
+  return Math.sign(left.length - right.length) || textOrder(left, right);
+};
+
+/** Text order, except that a run of digits is compared as one number: rc2 sorts before rc10. */
+function numberOrder(a: string, b: string): number {
+  const left: string[] = a.match(/\d+|\D/g) ?? []; const right: string[] = b.match(/\d+|\D/g) ?? [];
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const x = left[index]!; const y = right[index]!;
+    const diff = /^\d/.test(x) && /^\d/.test(y) ? digitOrder(x, y) : textOrder(x, y);
+    if (diff) return diff;
+  }
+  return Math.sign(left.length - right.length) || textOrder(a, b);
+}
+
+/** Package URL types that use SemVer's dot-separated prerelease identifiers. */
+const SEMVER_TYPES = new Set(["npm", "cargo", "golang", "nuget", "hex", "pub"]);
+
+/** SemVer identifier order: all-digit parts compare by value and sort below other parts. */
+function semverOrder(a: string, b: string): number {
+  const left = a ? a.split(".") : [];
+  const right = b ? b.split(".") : [];
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const x = left[index]!; const y = right[index]!;
+    const xNumber = /^\d+$/.test(x); const yNumber = /^\d+$/.test(y);
+    const diff = xNumber && yNumber ? digitOrder(x, y) : xNumber !== yNumber ? (xNumber ? -1 : 1) : textOrder(x, y);
+    if (diff) return diff;
+  }
+  return Math.sign(left.length - right.length);
+}
+
+/** The type in a package URL (`npm`, `pypi`, ...), or undefined. */
+export function purlType(purl: string): string | undefined {
+  return /^pkg:([^/]+)\//.exec(purl)?.[1];
+}
+
+function versionParts(value: string, type?: string) {
+  const semver = type !== undefined && SEMVER_TYPES.has(type);
+  // `s`: without it a newline stops `(.*)$`, and the digits before it are retried in quadratic time.
+  const trimmed = value.trim();
+  const match = /^v?(?:\d+:)?(\d+(?:[._]\d+)*)(.*)$/is.exec(trimmed);
+  if (!match) return { nums: [], rest: trimmed.toLowerCase(), build: "", pre: false, semver };
+  const nums = match[1]!.split(/[._]/);
+  if (semver) {
+    const suffix = type === "nuget" ? match[2]!.toLowerCase() : match[2]!;
+    const [rest = "", build = ""] = suffix.split("+", 2);
+    return { nums, rest, build, pre: rest.startsWith("-"), semver };
+  }
+  const rest = match[2]!.replace(/^\+.*$/, "").toLowerCase();
+  return { nums, rest, build: "", pre: /^[-._]?(a|b|c|rc|alpha|beta|pre|preview|dev|snapshot|m\d)/.test(rest), semver };
+}
+
+export function isPrerelease(version: string, type?: string): boolean {
+  return versionParts(version, type).pre;
+}
+
+/**
+ * A tolerant version order for npm, Cargo, PyPI, Go, Ruby, NuGet, Composer and Maven versions. Pre-release suffixes sort
+ * before the release. `type` is the package URL type. SemVer-based types compare dot-separated identifiers, with NuGet's
+ * case-insensitive labels and Dart Pub's build suffix ordering. Other types compare digit runs as numbers.
+ */
+export function compareVersions(a: string, b: string, type?: string): number {
+  const left = versionParts(a, type); const right = versionParts(b, type);
   for (let index = 0; index < Math.max(left.nums.length, right.nums.length); index += 1) {
-    const diff = (left.nums[index] ?? 0) - (right.nums[index] ?? 0);
-    if (diff) return diff < 0 ? -1 : 1;
+    const diff = digitOrder(left.nums[index] ?? "0", right.nums[index] ?? "0");
+    if (diff) return diff;
   }
   if (left.pre !== right.pre) return left.pre ? -1 : 1;
-  return left.rest < right.rest ? -1 : left.rest > right.rest ? 1 : 0;
+  if (!left.semver) return numberOrder(left.rest, right.rest);
+  const order = left.pre ? semverOrder(left.rest.slice(1), right.rest.slice(1)) : textOrder(left.rest, right.rest);
+  return order || (type === "pub" ? semverOrder(left.build, right.build) : 0);
 }
 
 const norm = (value: string): string => { try { return decodeURIComponent(value).toLowerCase().replace(/[._]+/g, "-"); } catch { return value.toLowerCase(); } };
@@ -103,8 +161,9 @@ export function fixesFor(affected: unknown[], purl: string): { fixed: string[]; 
     }
   }
   const installed = purlVersion(purl);
-  const sorted = [...fixed].sort(compareVersions);
-  const above = installed ? sorted.find(version => compareVersions(version, installed) > 0) : sorted[0];
+  const type = purlType(purl);
+  const sorted = [...fixed].sort((a, b) => compareVersions(a, b, type));
+  const above = installed ? sorted.find(version => compareVersions(version, installed, type) > 0) : sorted[0];
   return { fixed: sorted.slice(0, 5), ...(above ? { fixedVersion: above } : {}) };
 }
 

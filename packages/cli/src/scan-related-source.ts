@@ -1,6 +1,5 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
-import { pinScanSource, type ReviewSource } from "./scan-pinned-source.js";
+import { posix } from "node:path";
+import { pinnedCommitFileSizes, readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
 
 /**
  * Related source for a bounded batch review: the files that the batch's files import, up to two hops, so a single
@@ -120,38 +119,43 @@ export function importedPaths(path: string, content: string, exists: (path: stri
   return [...new Set(found)].filter(candidate => candidate !== path);
 }
 
+type RelatedFile = { path: string; content: string };
+type FileSizes = ReadonlyMap<string, number>;
+
 /**
  * Pick the related files of a batch: imports of the batch's files first, then their imports, each hop ranked by how
  * many files import the candidate (then by path), within MAX_RELATED_FILES and MAX_RELATED_BYTES.
  */
-export function selectRelatedFiles(
-  files: ReadonlyArray<{ path: string; content: string }>,
-  exists: (path: string) => boolean,
-  read: (path: string) => string | undefined,
+export async function selectRelatedFiles(
+  files: readonly RelatedFile[],
+  fileSizes: (frontier: readonly RelatedFile[]) => FileSizes | Promise<FileSizes>,
+  read: (path: string, size: number) => string | undefined | Promise<string | undefined>,
   limits: { files?: number; bytes?: number; fileBytes?: number; hops?: number } = {},
-): Array<{ path: string; content: string }> {
+): Promise<RelatedFile[]> {
   const maxFiles = limits.files ?? MAX_RELATED_FILES;
   const maxBytes = limits.bytes ?? MAX_RELATED_BYTES;
   const maxFileBytes = limits.fileBytes ?? MAX_RELATED_FILE_BYTES;
   const seen = new Set(files.map(file => file.path));
-  const chosen: Array<{ path: string; content: string }> = [];
+  const chosen: RelatedFile[] = [];
   let bytes = 0;
   let frontier = [...files];
   for (let hop = 0; hop < (limits.hops ?? RELATED_HOPS) && frontier.length && chosen.length < maxFiles; hop++) {
+    const sizes = await fileSizes(frontier);
+    const exists = (path: string) => sizes.has(path);
     const counts = new Map<string, number>();
     for (const file of frontier) {
       for (const path of importedPaths(file.path, file.content, exists)) {
         if (!seen.has(path)) counts.set(path, (counts.get(path) ?? 0) + 1);
       }
     }
-    const next: Array<{ path: string; content: string }> = [];
+    const next: RelatedFile[] = [];
     for (const [path] of [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
       if (chosen.length >= maxFiles) break;
       seen.add(path);
-      const content = read(path);
-      if (content === undefined || content.includes("\0")) continue;
-      const size = Buffer.byteLength(content);
+      const size = sizes.get(path)!;
       if (size > maxFileBytes || bytes + size > maxBytes) continue;
+      const content = await read(path, size);
+      if (content === undefined || content.includes("\0")) continue;
       bytes += size;
       const file = { path, content };
       chosen.push(file);
@@ -170,22 +174,32 @@ const safePath = (path: string) => Boolean(path) && !path.startsWith("/") && !pa
  * directory snapshot when there is one (only files inside it), else from the batch's git commit. Empty when the
  * files cannot be pinned to that same source.
  */
-export async function relatedBatchSource(folder: string, source: ReviewSource, snapshot?: ReviewSource): Promise<Array<{ path: string; content: string }>> {
+export async function relatedBatchSource(folder: string, source: ReviewSource, snapshot?: ReviewSource): Promise<RelatedFile[]> {
   if (snapshot) {
     const captured = new Map(snapshot.files.filter(file => !file.baseRevision).map(file => [file.path, file.content]));
-    return selectRelatedFiles(source.files, path => captured.has(path), path => captured.get(path));
+    const sizes = new Map([...captured].map(([path, content]) => [path, Buffer.byteLength(content)]));
+    return selectRelatedFiles(source.files, () => sizes, path => captured.get(path));
   }
-  if (!source.head) return [];
-  const isFile = (path: string) => {
-    if (!safePath(path)) return false;
-    try { return lstatSync(join(folder, path)).isFile(); } catch { return false; }
+  const head = source.head;
+  if (!head) return [];
+  const fileSizes = (frontier: readonly RelatedFile[]) => {
+    const candidates = new Set<string>();
+    for (const file of frontier) {
+      // Enumerate the alternatives without picking one until the pinned tree has confirmed it exists.
+      importedPaths(file.path, file.content, path => {
+        if (safePath(path)) candidates.add(path);
+        return false;
+      });
+    }
+    return pinnedCommitFileSizes(folder, head, candidates);
   };
-  const chosen = selectRelatedFiles(source.files.filter(file => !file.baseRevision), isFile, path => {
-    try { return readFileSync(join(folder, path), "utf8"); } catch { return undefined; }
-  });
-  if (!chosen.length) return [];
-  // The worktree only told us which files to take; their content comes from the batch's commit.
-  const paths = chosen.map(file => file.path);
-  const pinned = await pinScanSource(folder, paths, undefined, { allowUnrelatedChanges: true, protectedPaths: paths });
-  return pinned?.head === source.head ? [...pinned.files] : [];
+  const read = async (path: string, size: number) => {
+    try { return (await readPinnedCommitText(folder, head, [path], size)).get(path); }
+    catch { return undefined; }
+  };
+  try {
+    return await selectRelatedFiles(source.files.filter(file => !file.baseRevision), fileSizes, read);
+  } catch {
+    return [];
+  }
 }

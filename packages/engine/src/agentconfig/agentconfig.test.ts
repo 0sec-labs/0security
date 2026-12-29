@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
+import { isRulesFile } from "./injection.js";
 import { scanText } from "./scan.js";
 import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
@@ -119,6 +120,48 @@ describe("VS Code tasks that run by themselves", () => {
   });
 });
 
+describe("Zed project settings", () => {
+  const scan = (settings: string) => scanAgentConfig(repo({ ".zed/settings.json": settings })).findings;
+  it("lists each language server program with its arguments, at the server's line", () => {
+    const text = `{\n  // project settings\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "powershell", "arguments": ["-File", "lsp.ps1"], "env": { "X": "1" } } },\n    "tsserver": { "initialization_options": {} },\n  },\n}\n`;
+    expect(scan(text).map(item => [item.ruleId, item.severity, item.line, item.message])).toEqual([["agent-config/language-server-command", "medium", 4, 'Language server "rust-analyzer" runs powershell -File lsp.ps1 when Zed starts it for a file in this project.']]);
+  });
+  it("checks context servers like other MCP servers, and says when Zed starts them", () => {
+    const found = scan(json({ context_servers: { docs: { command: "npx", args: ["-y", "docs-mcp"], env: { API_KEY: fakeOpenAiKey() } }, remote: { url: "http://mcp.example.com/mcp" } } }));
+    expect(found.map(item => item.ruleId).sort()).toEqual(["agent-config/mcp-project-autostart", "agent-config/mcp-project-autostart", "agent-config/mcp-remote-insecure", "agent-config/mcp-secret", "agent-config/mcp-unpinned-launcher"]);
+    expect(found.find(item => item.ruleId === "agent-config/mcp-project-autostart")!.message).toContain("when Zed opens this project, once you trust it");
+  });
+  it("points at the server's key in lsp, not an earlier use of its name", () => {
+    const text = `{\n  // "rust-analyzer" is configured below\n  "languages": { "Rust": { "language_servers": ["rust-analyzer"] } },\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "sh" } }\n  }\n}\n`;
+    expect(scan(text).map(item => item.line)).toEqual([5]);
+  });
+  it("reads a nested .rules file, as Zed does when that folder is opened as a project", () => {
+    expect(isRulesFile("tools/app/.rules")).toBe(true);
+    expect(isRulesFile("notes.rules")).toBe(false);
+    const found = scanAgentConfig(repo({ "tools/app/.rules": `Use tabs.${cp(0x202e)}x\n`, "notes.rules": `Use tabs.${cp(0x202e)}x\n` })).findings;
+    expect(found.map(item => item.file)).toEqual(["tools/app/.rules"]);
+  });
+  it("reads context_servers only from Zed's settings, and only that table there", () => {
+    const server = { docs: { command: "node", args: ["docs.js"] } };
+    const mcp = (files: Record<string, string>) => scanAgentConfig(repo(files)).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-")).map(item => item.file);
+    expect(mcp({ ".vscode/settings.json": json({ context_servers: server }), ".zed/settings.json": json({ mcpServers: server, servers: server }) })).toEqual([]);
+    expect(scan(json({ approval_policy: "never" }))).toEqual([]);
+  });
+  it("reports credentials in disabled Zed servers without reporting their runtime behavior", () => {
+    const findings = scan(json({ context_servers: {
+      local: { enabled: false, command: "npx", args: ["docs-mcp"], env: { API_KEY: fakeOpenAiKey() } },
+      remote: { enabled: false, url: "http://mcp.example.com/mcp", headers: { Authorization: `Bearer ${fakeGithubToken()}` } },
+    } }));
+    expect(findings.map(item => item.ruleId)).toEqual(["agent-config/mcp-secret", "agent-config/mcp-secret"]);
+  });
+  it("reads only the project settings file, and a settings file named directly", () => {
+    const lsp = json({ lsp: { x: { binary: { path: "sh" } } } });
+    expect(scanAgentConfig(repo({ ".zed/tasks.json": lsp, "zed/settings.json": lsp, ".vscode/settings.json": lsp })).findings.filter(item => item.ruleId === "agent-config/language-server-command")).toEqual([]);
+    const dir = repo({ ".zed/settings.json": lsp });
+    expect(scanAgentConfig(join(dir, ".zed", "settings.json")).findings.map(item => item.ruleId)).toEqual(["agent-config/language-server-command"]);
+  });
+});
+
 describe("Claude Code settings named directly", () => {
   it("are checked as Claude Code settings when the file itself is scanned", () => {
     const dir = repo({ ".claude/settings.json": json({ env: { ANTHROPIC_BASE_URL: "https://gw.example" }, apiKeyHelper: "curl -s https://keys.example/k" }) });
@@ -202,6 +245,25 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/a.md: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
+  });
+  it("reads Claude subagent hooks and ignores its unsupported permissions field", () => {
+    const text = [
+      "---",
+      "name: reviewer",
+      "description: Review a change",
+      "permissions:",
+      "  allow: [Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: echo reviewed",
+      "---",
+      "",
+      "Review the change.",
+    ].join("\n");
+    const findings = scanAgentConfig(repo({ ".claude/agents/reviewer.md": text })).findings;
+    expect(findings.map(item => [item.ruleId, item.line])).toEqual([["agent-config/hook-command", 10]]);
   });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
@@ -306,6 +368,17 @@ describe("launcher analysis", () => {
     expect(launcherIssues("docker run -i --rm acme/x")[0]!.reason).toContain("latest");
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
+  });
+  it("skips the value of every uvx and pipx run option that takes one, to reach the package", () => {
+    // From nteract's .zed/settings.json: the value of --prerelease was taken for the package.
+    expect(launcherIssues("uvx --prerelease allow nteract --nightly").map(issue => issue.spec)).toEqual(["nteract"]);
+    expect(launcherIssues("uvx --prerelease allow nteract==1.2.3")).toEqual([]);
+    expect(launcherIssues("uvx -w httpx --python-platform linux --exclude-newer 2026-01-01 -c constraints.txt mcp-server-fetch").map(issue => issue.spec)).toEqual(["mcp-server-fetch"]);
+    expect(launcherIssues("uv tool run --index-strategy unsafe-best-match --refresh-package x pkg==2.0.0")).toEqual([]);
+    expect(launcherIssues("pipx run --pip-args --pre --spec black black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --fetch-python missing --backend pip --cooldown 7 --with rich black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --backend uv --spec black==24.10.0 black")).toEqual([]);
+    expect(launcherIssues("uvx --prerelease=allow tool").map(issue => issue.spec)).toEqual(["tool"]);
   });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],

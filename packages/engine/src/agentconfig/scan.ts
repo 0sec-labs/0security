@@ -12,7 +12,8 @@ import { scanAllowedTools, scanSettings } from "./settings.js";
 import { scanTasks, TASKS_FILE } from "./tasks.js";
 import { parseSimpleToml } from "./toml.js";
 import { scanHiddenUnicode } from "./unicode.js";
-import { finding, MAX_FINDINGS_PER_FILE, parseJsonc } from "./util.js";
+import { finding, isObject, MAX_FINDINGS_PER_FILE, parseJsonc } from "./util.js";
+import { scanZedLanguageServers, ZED_SETTINGS } from "./zed.js";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_ENTRIES = 60_000;
@@ -21,7 +22,7 @@ export const MAX_FILES = 1500;
 export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
-const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin)$/i;
+const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin|zed)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
@@ -35,6 +36,8 @@ const AGENT_FILES: RegExp[] = [
   // .roo/rules*/, .roomodes, the fallback .roorules and .roorules-{mode} files and a root AGENT.md; Kiro reads .kiro/;
   // Amazon Q reads .amazonq/ (each the project location its own documentation gives).
   /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.devin\/rules\/.+/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.roorules(?:-[^/]+)?$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
+  // Zed reads MCP servers and language server settings from .zed/settings.json, and a root .rules file as instructions.
+  /(?:^|\/)\.zed\/settings\.json$/, /(?:^|\/)\.rules$/,
   /(?:^|\/)\.vscode\/(?:mcp|settings|tasks)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));
@@ -88,7 +91,17 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed)); findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else if (ZED_SETTINGS.test(options.kindPath ?? rel)) {
+      const servers = extractMcpServers({ mcpServers: isObject(parsed) ? parsed.context_servers : undefined });
+      findings = findings.concat(scanZedLanguageServers(rel, text, parsed), scanMcp(rel, text, servers, {
+        ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}),
+        starts: "when Zed opens this project, once you trust it",
+        skipDisabledRuntimeChecks: true,
+      }));
+    } else {
+      if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed));
+      findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {}));
+    }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
     findings = findings.concat(scanAllowedTools(rel, text));
     if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings = findings.concat(scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));

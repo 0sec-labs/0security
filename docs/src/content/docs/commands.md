@@ -4077,6 +4077,7 @@ The scanner reads text offline. It runs no code and calls no model.
 - **Instructions and skills** include `CLAUDE.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md` and `SKILL.md`.
 - **GitHub Copilot** includes `.github/` instructions, prompts, agents, `.github/hooks/*.json` and the `hooks` block in `.github/copilot/settings*.json`.
 - **VS Code** includes `.vscode/mcp.json`, `.vscode/settings.json` and `.vscode/tasks.json`.
+- **Zed** includes `.zed/settings.json` (its `context_servers` and language server programs) and a `.rules` file.
 - **Other settings** include `.mcp.json`, `opencode.json`, `.cursor/`, `.claude/`, `.gemini/`, `.codex/`, `.windsurf/`, `.windsurfrules`, `.devin/rules/`, `.continue/`, `.clinerules`, `.roo/`, `.roomodes`, `.roorules`, `.roorules-{mode}`, `.kiro/` and `.amazonq/`.
 
 Markdown agent definitions use the same `mcpServers` and `hooks` checks in YAML front matter as JSON files. This includes Claude Code subagents in `.claude/agents/` and Kiro profiles in `.kiro/agents/`.
