@@ -303,7 +303,15 @@ export function nextSentinelFire(schedule: SentinelSchedule, afterMs: number): n
     const p = zoned(t, schedule.timezone);
     const domOk = spec.dom.values.has(p.day); const dowOk = spec.dow.values.has(p.weekday);
     const dayOk = spec.dom.any || spec.dow.any ? (spec.dom.any || domOk) && (spec.dow.any || dowOk) : domOk || dowOk;
-    if (!spec.month.values.has(p.month) || !dayOk) { t += (1440 - (p.hour * 60 + p.minute)) * 60_000; continue; }
+    if (!spec.month.values.has(p.month) || !dayOk) {
+      // A 23-hour day overshoots the next midnight: step back to the next day's first minute, unless that
+      // minute does not exist (clocks going forward at midnight) and stepping back would land on this day.
+      const next = t + (1440 - (p.hour * 60 + p.minute)) * 60_000;
+      const q = zoned(next, schedule.timezone);
+      const back = next - (q.hour * 60 + q.minute) * 60_000;
+      t = q.day !== p.day && zoned(back, schedule.timezone).day === q.day ? back : next;
+      continue;
+    }
     if (!spec.hour.values.has(p.hour)) { t += (60 - p.minute) * 60_000; continue; }
     if (!spec.minute.values.has(p.minute)) { t += 60_000; continue; }
     return t;

@@ -18,7 +18,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("supportsObjective capability", () => {
   it("is declared for Keenable only", () => {
-    expect(WEB_SEARCH_PROVIDER_CAPABILITIES).toEqual({ parallel: { supportsObjective: false }, keenable: { supportsObjective: true } });
+    expect(WEB_SEARCH_PROVIDER_CAPABILITIES).toEqual({ parallel: { supportsObjective: false }, keenable: { supportsObjective: true }, searchapi: { supportsObjective: false } });
   });
   it.each([undefined, "parallel"])("leaves the schema exactly as before when the provider is %s", provider => {
     vi.stubEnv("ZERO_WEB_SEARCH_PROVIDER", provider);

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkBomAgainstOsv, generateSbom, packageUrl, parseCargoLock, parseComposerLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock } from "./index.js";
 
 const dirs: string[] = [];
@@ -39,6 +39,194 @@ describe("lockfile parsers", () => {
     expect(names(parsePnpmLock(lock))).toEqual(["@scope/name@1.2.3", "left-pad@1.3.0", "old-style@2.0.1", "react-dom@18.2.0"]);
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
+  });
+  it("pnpm v13 (pnpm 12): the integrity beside the resolution is the package's hash", () => {
+    const sri = "sha512-" + Buffer.alloc(64, 1).toString("base64");
+    const lock = `lockfileVersion: '13.0'\nprojects:\n  .:\n    dependencies:\n      react: {specifier: ^18.2.0, version: 18.2.0}\npackages:\n  react@18.2.0: {integrity: ${sri}, dependencies: {loose-envify: 1.4.0}}\n  loose-envify@1.4.0:\n    integrity: ${sri}\n    resolution: {tarball: https://corp.example/loose-envify-1.4.0.tgz}\n`;
+    const parsed = parsePnpmLock(lock);
+    expect(parsed.map(component => `${component.name} ${component.hashes?.map(hash => hash.alg).join(",")}${component.local ? ` ${component.local}` : ""}`)).toEqual(["react SHA-512", "loose-envify SHA-512 private-registry"]);
+    expect(parsed[0]!.dependsOn).toEqual([{ name: "loose-envify", version: "1.4.0" }]);
+  });
+  it("pnpm v9: a package only devDependencies reach is dev, as pnpm marked it before v9", () => {
+    // v9 dropped `dev: true` from packages; the importers and snapshots still say what each importer pulls in.
+    const lock = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      react:",
+      "        specifier: ^18.2.0",
+      "        version: 18.2.0",
+      "      shared:",
+      "        specifier: workspace:*",
+      "        version: link:packages/shared",
+      "    devDependencies:",
+      "      vitest:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0(@types/node@20.0.0)",
+      "      both:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0",
+      "  packages/shared:",
+      "    optionalDependencies:",
+      "      fsevents:",
+      "        specifier: ^2.3.0",
+      "        version: 2.3.3",
+      "    devDependencies:",
+      "      typescript:",
+      "        specifier: ^5.0.0",
+      "        version: 5.4.0",
+      "      my-alias:",
+      "        specifier: npm:tinyspy@^2.0.0",
+      "        version: tinyspy@2.2.0",
+      "packages:",
+      "  '@types/node@20.0.0': {resolution: {integrity: sha512-a}}",
+      "  both@1.0.0: {resolution: {integrity: sha512-b}}",
+      "  fsevents@2.3.3: {resolution: {integrity: sha512-c}}",
+      "  js-tokens@4.0.0: {resolution: {integrity: sha512-d}}",
+      "  loose-envify@1.4.0: {resolution: {integrity: sha512-e}}",
+      "  react@18.2.0: {resolution: {integrity: sha512-f}}",
+      "  tinyspy@2.2.0: {resolution: {integrity: sha512-g}}",
+      "  typescript@5.4.0: {resolution: {integrity: sha512-h}}",
+      "  vitest@1.0.0: {resolution: {integrity: sha512-i}}",
+      "snapshots:",
+      "  '@types/node@20.0.0': {}",
+      "  both@1.0.0: {}",
+      "  fsevents@2.3.3: {}",
+      "  js-tokens@4.0.0: {}",
+      "  loose-envify@1.4.0:",
+      "    dependencies:",
+      "      js-tokens: 4.0.0",
+      "  react@18.2.0:",
+      "    dependencies:",
+      "      both: 1.0.0",
+      "      loose-envify: 1.4.0",
+      "  tinyspy@2.2.0: {}",
+      "  typescript@5.4.0: {}",
+      "  vitest@1.0.0(@types/node@20.0.0):",
+      "    dependencies:",
+      "      '@types/node': 20.0.0",
+      "      both: 1.0.0",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual([
+      "@types/node@20.0.0 dev", "both@1.0.0", "fsevents@2.3.3", "js-tokens@4.0.0", "loose-envify@1.4.0", "react@18.2.0", "tinyspy@2.2.0 dev", "typescript@5.4.0 dev", "vitest@1.0.0 dev",
+    ]);
+  });
+  it("pnpm v13 (pnpm 12): the importers are `projects`, and the edges are on the packages", () => {
+    const lock = [
+      "lockfileVersion: '13.0'",
+      "projects:",
+      "  .:",
+      "    dependencies:",
+      "      react: {specifier: ^18.2.0, version: 18.2.0}",
+      "    devDependencies:",
+      "      tsx: {specifier: ^4.0.0, version: 4.0.0}",
+      "packages:",
+      "  esbuild@0.20.0: {integrity: sha512-a}",
+      "  loose-envify@1.4.0: {integrity: sha512-b}",
+      "  react@18.2.0: {integrity: sha512-c, dependencies: {loose-envify: 1.4.0}}",
+      "  tsx@4.0.0: {integrity: sha512-d, dependencies: {esbuild: 0.20.0}}",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["esbuild@0.20.0 dev", "loose-envify@1.4.0", "react@18.2.0", "tsx@4.0.0 dev"]);
+  });
+  it("pnpm v13: bound production peers and their dependencies are required", () => {
+    const lock = JSON.stringify({
+      lockfileVersion: "13.0",
+      projects: {
+        ".": {
+          dependencies: {
+            plugin: { specifier: "^1.0.0", version: "1.0.0", with: { "variant-host": "1.0.0" } },
+          },
+          devDependencies: {
+            host: { specifier: "^1.0.0", version: "1.0.0" },
+            "variant-host": { specifier: "^1.0.0", version: "1.0.0" },
+            "declared-peer": { specifier: "^1.0.0", version: "1.0.0" },
+          },
+        },
+      },
+      packages: {
+        "plugin@1.0.0": {
+          peerDependencies: {
+            host: { specifier: "^1.0.0", version: "1.0.0" },
+            "declared-peer": "1.0.0",
+          },
+          snapshots: [
+            { peerDependencies: { "variant-host": { version: "1.0.0", below: true } } },
+            { unboundPeerDependencies: ["variant-host"] },
+          ],
+        },
+        "host@1.0.0": { dependencies: { helper: "1.0.0" } },
+        "variant-host@1.0.0": {},
+        "helper@1.0.0": {},
+        "declared-peer@1.0.0": {},
+      },
+    });
+    expect(parsePnpmLock(lock).filter(component => component.dev).map(component => component.name)).toEqual(["declared-peer"]);
+  });
+  it("pnpm v9 dev: peer variants keep their own dependencies, and an alias to a name starting with git is a package", () => {
+    const lock = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      plugin:",
+      "        specifier: ^1.0.0",
+      "        version: 1.0.0(host@1.0.0)",
+      "      slugger:",
+      "        specifier: npm:github-slugger@^2.0.0",
+      "        version: github-slugger@2.0.0",
+      "    devDependencies:",
+      "      host:",
+      "        specifier: ^2.0.0",
+      "        version: 2.0.0",
+      "      github-slugger:",
+      "        specifier: ^2.0.0",
+      "        version: 2.0.0",
+      "packages:",
+      "  github-slugger@2.0.0: {resolution: {integrity: sha512-a}}",
+      "  host@1.0.0: {resolution: {integrity: sha512-b}}",
+      "  host@2.0.0: {resolution: {integrity: sha512-c}}",
+      "  plugin@1.0.0: {resolution: {integrity: sha512-d}}",
+      "  only-with-host-2@1.0.0: {resolution: {integrity: sha512-e}}",
+      "snapshots:",
+      "  github-slugger@2.0.0: {}",
+      "  host@1.0.0: {}",
+      "  host@2.0.0:",
+      "    dependencies:",
+      "      plugin: 1.0.0(host@2.0.0)",
+      "  plugin@1.0.0(host@1.0.0):",
+      "    dependencies:",
+      "      host: 1.0.0",
+      "  plugin@1.0.0(host@2.0.0):",
+      "    dependencies:",
+      "      host: 2.0.0",
+      "      only-with-host-2: 1.0.0",
+      "  only-with-host-2@1.0.0: {}",
+      "",
+    ].join("\n");
+    expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual([
+      "github-slugger@2.0.0", "host@1.0.0", "host@2.0.0 dev", "plugin@1.0.0", "only-with-host-2@1.0.0 dev",
+    ]);
+  });
+  it("pnpm: a package's own dev flag in one document is not overridden by the walk of another", () => {
+    const pinned = "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  a@1.0.0: {resolution: {integrity: sha512-a}}\nsnapshots:\n  a@1.0.0: {}\n";
+    const flagged = "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n";
+    expect(parsePnpmLock(`${flagged}---\n${pinned}`).map(component => component.dev ?? false)).toEqual([false]);
+  });
+  it("pnpm dev: a package another document uses in production is not dev, and an alias may start with a digit", () => {
+    const doc = (field: string, name: string, version: string, extra = "") => `lockfileVersion: '9.0'\nimporters:\n  .:\n    ${field}:\n      ${name}:\n        specifier: ^1.0.0\n        version: ${version}\npackages:\n  shared@1.0.0: {resolution: {integrity: sha512-a}}\n${extra}snapshots:\n  shared@1.0.0: {}\n`;
+    expect(parsePnpmLock(`${doc("dependencies", "shared", "1.0.0")}---\n${doc("devDependencies", "shared", "1.0.0")}`).map(component => component.dev ?? false)).toEqual([false]);
+    const alias = "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      graph:\n        specifier: npm:3d-force-graph@^1.2.3\n        version: 3d-force-graph@1.2.3\npackages:\n  3d-force-graph@1.2.3: {resolution: {integrity: sha512-a}}\n  three@0.160.0: {resolution: {integrity: sha512-b}}\nsnapshots:\n  3d-force-graph@1.2.3:\n    dependencies:\n      three: 0.160.0\n  three@0.160.0: {}\n";
+    expect(parsePnpmLock(alias).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["3d-force-graph@1.2.3 dev", "three@0.160.0 dev"]);
+    expect(parsePnpmLock(alias.replaceAll("3d-force-graph", "3d_graph")).map(component => `${component.name}${component.dev ? " dev" : ""}`)).toEqual(["3d_graph dev", "three dev"]);
+    const v6dev = "lockfileVersion: '6.0'\npackages:\n  /shared@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: true\n";
+    expect(parsePnpmLock(`${v6dev}---\n${doc("dependencies", "shared", "1.0.0")}`).map(component => component.dev ?? false)).toEqual([false]);
+  });
+  it("pnpm v6: the packages' own dev flags are kept as written", () => {
+    const lock = "lockfileVersion: '6.0'\nimporters:\n  .:\n    devDependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  /a@1.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n";
+    expect(parsePnpmLock(lock).map(component => component.dev ?? false)).toEqual([false]);
   });
   it("pnpm: keeps packages whose names contain an underscore", () => {
     const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
@@ -109,6 +297,18 @@ describe("more ecosystems", () => {
     const lock = JSON.stringify({ version: 1, dependencies: { "net8.0": { "Newtonsoft.Json": { type: "Direct", resolved: "13.0.3" }, "My.Lib": { type: "Project" }, "System.Text.Json": { type: "Transitive", resolved: "8.0.0" } } } });
     expect(names(parseNugetLock(lock))).toEqual(["Newtonsoft.Json@13.0.3", "System.Text.Json@8.0.0"]);
   });
+  it("counts a package locked for several target frameworks once in the lockfile summary", () => {
+    // Shape of a real packages.lock.json: the same packages under each of 6 frameworks, which listed 24 for 4 packages.
+    const frameworks = ["netcoreapp3.1", "net40", "net452", "net462", "net472", "net48"];
+    const deps = { "GitVersion.MsBuild": { type: "Direct", resolved: "5.6.11" }, "Microsoft.SourceLink.GitHub": { type: "Direct", resolved: "1.0.0" }, "Microsoft.Build.Tasks.Git": { type: "Transitive", resolved: "1.0.0" }, "Microsoft.SourceLink.Common": { type: "Transitive", resolved: "1.0.0" } };
+    const lock = JSON.stringify({ version: 1, dependencies: Object.fromEntries(frameworks.map(framework => [framework, deps])) });
+    const result = generateSbom(folder({ "packages.lock.json": lock }), { toolVersion: "0" });
+    expect(result.lockfiles).toEqual([{ path: "packages.lock.json", label: "NuGet", components: 4 }]);
+    expect(result.bom.components).toHaveLength(4);
+    // Two spellings of one PyPI name are one package URL, and one component.
+    const python = generateSbom(folder({ "requirements.txt": "Foo_Bar==1.0\nfoo-bar==1.0\nother==2.0\n" }), { toolVersion: "0" });
+    expect([python.lockfiles[0]!.components, python.bom.components.length]).toEqual([2, 2]);
+  });
   it("Gradle: group, artifact and version from the lockfile", () => {
     const lock = "# This is a Gradle generated file for dependency locking.\ncom.google.guava:guava:32.1.3-jre=compileClasspath,runtimeClasspath\norg.slf4j:slf4j-api:2.0.9=runtimeClasspath\nempty=annotationProcessor\n";
     expect(names(parseGradleLock(lock))).toEqual(["com.google.guava/guava@32.1.3-jre", "org.slf4j/slf4j-api@2.0.9"]);
@@ -118,15 +318,30 @@ describe("more ecosystems", () => {
     const lock = 'packages:\n  http:\n    dependency: "direct main"\n    source: hosted\n    version: "1.1.0"\n  flutter:\n    dependency: "direct main"\n    source: sdk\n    version: "0.0.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "3.0.0"\n';
     expect(parsePubspecLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["http@1.1.0", "lints@3.0.0 dev"]);
   });
+  it("Dart: a package hosted anywhere but pub.dev is marked as from a private registry", () => {
+    const hosted = (name: string, url?: string) => `  ${name}:\n    dependency: transitive\n    description:\n      name: ${name}\n${url === undefined ? "" : `      url: "${url}"\n`}    source: hosted\n    version: "1.0.0"\n`;
+    // pub.dev, its old name (with http in older locks), Flutter's documented China mirrors, and no URL at all are public.
+    const lock = "packages:\n" + hosted("http", "https://pub.dev") + hosted("path", "https://pub.dartlang.org") + hosted("meta", "http://pub.dartlang.org") + hosted("args")
+      + hosted("dio", "https://pub.flutter-io.cn") + hosted("intl", "https://mirrors.tuna.tsinghua.edu.cn/dart-pub/") + hosted("crypto", "https://mirror.sjtu.edu.cn/dart-pub")
+      + hosted("rive_gamekit", "https://onepub.dev/api/xuppsdavuh/") + hosted("ban_communication", "https://dart.cloudsmith.io/nyx/nyx_modules/")
+      + hosted("internal", "https://pub.dev.corp.example") + hosted("other", "https://mirrors.tuna.tsinghua.edu.cn/private-pub");
+    expect(parsePubspecLock(lock).filter(component => component.local).map(component => `${component.name} ${component.local}`)).toEqual(["rive_gamekit private-registry", "ban_communication private-registry", "internal private-registry", "other private-registry"]);
+    expect(parsePubspecLock(lock)).toHaveLength(11);
+  });
   it("Mix: hex packages", () => {
     expect(names(parseMixLock('%{\n  "phoenix": {:hex, :phoenix, "1.7.10", "abc", [:mix], [], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.15.2", "x", [:mix], [], "hexpm", "y"},\n}\n'))).toEqual(["phoenix@1.7.10", "plug@1.15.2"]);
   });
-  it("Dart and Mix: git dependencies, marked as not from the registry", () => {
-    // Shapes from real lockfiles: a pubspec.lock git package, and mix.lock git entries.
-    const pub = 'packages:\n  archive:\n    dependency: "direct main"\n    description:\n      path: "."\n      ref: "fix/unix-file-perms"\n      resolved-ref: "92317504d10edd82a4f6d209a84fe504a83eaa68"\n      url: "https://github.com/acme/archive.git"\n    source: git\n    version: "3.4.10"\n  http:\n    dependency: "direct main"\n    description:\n      name: http\n      url: "https://pub.dev"\n    source: hosted\n    version: "1.1.0"\n  mine:\n    dependency: "direct main"\n    description:\n      path: "../mine"\n      relative: true\n    source: path\n    version: "0.1.0"\n';
-    expect(parsePubspecLock(pub).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["archive@3.4.10 workspace", "http@1.1.0"]);
-    const mix = '%{\n  "bunt": {:hex, :bunt, "0.1.6", "5d95", [:mix], []},\n  "dbg": {:git, "https://github.com/acme/dbg.git", "ce8fae0886eabb4944227a640261d6938cf099f2", []},\n  "dio": {:git, "https://github.com/acme/dio.git", "fb2305fae46e4cb27229aed200f04914eaced72f", [branch: "main"]},\n}\n';
-    expect(parseMixLock(mix).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["bunt@0.1.6", "dbg@ce8fae0886eabb4944227a640261d6938cf099f2 workspace", "dio@fb2305fae46e4cb27229aed200f04914eaced72f workspace"]);
+  it("Mix: the Hex package name, and packages from a private Hex organization or repository marked private", () => {
+    // `{:my_json, hex: :jason}` locks under the app name; OSV and the purl know the package by its Hex name.
+    // A dependency's own `repo: "hexpm"` inside the list must not be read as the package's repository.
+    const lock = '%{\n'
+      + '  "my_json": {:hex, :jason, "1.4.1", "aa", [:mix], [{:decimal, "~> 1.0", [hex: :decimal, repo: "hexpm", optional: true]}], "hexpm", "bb"},\n'
+      + '  "meme": {:hex, :meme, "0.2.3", "cc", [:mix], [{:cachex, "~> 3.2", [hex: :cachex, repo: "hexpm", optional: false]}], "hexpm:coingaming", "dd"},\n'
+      + '  "internal": {:hex, :internal, "0.1.0", "ee", [:mix], [], "acme_repo", "ff"},\n'
+      + '  "old": {:hex, :old, "0.1.0", "11", [:mix], [], "hexpm"},\n'
+      + '  "older": {:hex, :older, "0.2.0", "22", [:mix], [], "hexpm:acme", nil},\n'
+      + '}\n';
+    expect(parseMixLock(lock).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["jason@1.4.1", "meme@0.2.3 private-registry", "internal@0.1.0 private-registry", "old@0.1.0", "older@0.2.0 private-registry"]);
   });
 });
 
@@ -251,6 +466,47 @@ describe("checkBomAgainstOsv", () => {
       { purl: "pkg:npm/lodash@4.17.20", id: "GHSA-2", aliases: [], summary: "", severity: "unknown", malicious: false, fixed: [] },
     ]);
     expect(result.withoutDetails).toBe(1);
+  });
+  it("inventories Dart and Elixir Git revisions without sending them to OSV", async () => {
+    const rev = "a".repeat(40);
+    const directory = folder({
+      "pubspec.lock": [
+        "packages:",
+        "  dart_fork:",
+        "    dependency: direct dev",
+        "    source: git",
+        "    description:",
+        "      url: https://example.test/internal/dart.git",
+        `      resolved-ref: "${rev}"`,
+        "    version: 1.2.3",
+        "  dart_hosted:",
+        "    source: hosted",
+        "    version: 1.2.3",
+        "  unlocked:",
+        "    source: git",
+        "    description: {ref: main}",
+        "    version: 1.0.0",
+      ].join("\n"),
+      "mix.lock": `%{\n  "elixir_fork": {:git, "https://example.test/internal/elixir.git", "${rev}", []},\n  "elixir_hosted": {:hex, :elixir_hosted, "1.2.3"},\n}\n`,
+    });
+    const inventory = generateSbom(directory, {}).bom;
+    expect(inventory.components.map(item => item.purl).sort()).toEqual([
+      `pkg:generic/git-hex/elixir_fork@${rev}`, `pkg:generic/git-pub/dart_fork@${rev}`,
+      "pkg:hex/elixir_hosted@1.2.3", "pkg:pub/dart_hosted@1.2.3",
+    ]);
+    expect(inventory.components.find(item => item.name === "dart_fork")).toMatchObject({ version: rev, scope: "excluded" });
+    expect(JSON.stringify(inventory)).not.toContain("example.test");
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const { queries } = JSON.parse(String(init?.body)) as { queries: Array<{ package: { purl: string } }> };
+      expect(queries.map(query => query.package.purl).sort()).toEqual(["pkg:hex/elixir_hosted@1.2.3", "pkg:pub/dart_hosted@1.2.3"]);
+      return new Response(JSON.stringify({ results: [{}, {}] }));
+    });
+    expect(await checkBomAgainstOsv(inventory, { fetch: fetcher })).toMatchObject({ checked: 2, skippedGit: 2, advisories: [] });
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+    const gitOnly = { components: inventory.components.filter(item => item.purl.startsWith("pkg:generic/")) };
+    expect(await checkBomAgainstOsv(gitOnly, { fetch: fetcher })).toMatchObject({ checked: 0, skippedGit: 2, advisories: [] });
+    expect(fetcher).not.toHaveBeenCalled();
   });
   it("refuses an SBOM with nothing to check, and reports a failed lookup", async () => {
     await expect(checkBomAgainstOsv({ components: [] })).rejects.toThrow("no components");

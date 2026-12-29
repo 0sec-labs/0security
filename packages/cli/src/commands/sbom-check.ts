@@ -93,6 +93,7 @@ export async function runCheckReport(file: string, options: CheckOptions, deps: 
     if (format !== "text" && outdated) deps.err(outdatedToText(outdated).trimEnd());
     if (format !== "text" && registry) deps.err(slopsquatToText(registry).trimEnd());
   } else deps.out(text);
+  if (result.skippedGit) deps.err(`${result.skippedGit} Git-sourced components were inventoried without an OSV registry lookup.`);
   if (reachability && (reachability.graphTruncated || reachability.usage.truncated)) deps.err("Source or dependency evidence is incomplete; vulnerable-code reachability remains unknown.");
   if (registry?.notChecked) deps.err(`Registry check not checked: ${registry.notChecked}.`);
   if (usage && options.ignoreNotImported && !scanIsComplete(usage.scan)) deps.err(`${scanLimitText(usage.scan)} Advisories with no import found are marked unknown, and --ignore-not-imported never ignores unknown.`);

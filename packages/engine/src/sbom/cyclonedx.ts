@@ -25,7 +25,7 @@ export interface Bom {
 /** Metadata property naming one declared dependency, profile, module, parent or BOM that was not analysed, and why. */
 export const UNRESOLVED_PROPERTY = "0:unresolved";
 /** Component property set to `true` when a build tool resolved the component (`0 sbom generate --resolve`). */
-/** Set on a component that is not from the public registry (`workspace` or `private-registry`). */
+/** Set on a component that is not from the public registry (`workspace`, `private-registry`, or `git`). */
 export const LOCAL_PROPERTY = "0:local";
 export const RESOLVED_PROPERTY = "0:resolved";
 export type LicenseChoice = { license: { id: string } } | { license: { name: string } } | { expression: string };
@@ -67,6 +67,10 @@ export interface SbomResult { bom: Bom; lockfiles: Array<{ path: string; label: 
 /** The package URL for a component: how every SBOM consumer and advisory database names it. */
 export function packageUrl(component: Component): string {
   const encode = (value: string) => encodeURIComponent(value).replace(/%2F/gi, "/").replace(/%40/g, "%40");
+  if (component.local === "git") {
+    const name = component.ecosystem === "pub" ? component.name.toLowerCase() : component.name;
+    return `pkg:generic/git-${component.ecosystem}/${encodeURIComponent(name)}@${encodeURIComponent(component.version)}`;
+  }
   switch (component.ecosystem) {
     case "npm": {
       const name = component.name.toLowerCase();
@@ -200,7 +204,9 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     }
     const components = lock.parse(source);
     const lockPath = (relative(folder, lock.path) || lock.path).split("\\").join("/");
-    summary.push({ path: lockPath, label: lock.label, components: components.length });
+    // Counted by package URL, as add() merges them: a package listed more than once (packages.lock.json repeats it under each
+    // target framework) or under two spellings of one name (Foo_Bar and foo-bar) is one component.
+    summary.push({ path: lockPath, label: lock.label, components: new Set(components.map(packageUrl)).size });
     for (const component of components) { add(component, lockPath); if (component.ecosystem === "maven") locked.add(component.name); }
   }
   // Maven and Gradle declarations: read as text, resolved only from what the repository itself says.

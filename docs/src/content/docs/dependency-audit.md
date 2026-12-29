@@ -35,7 +35,7 @@ For Maven or Gradle, start with an existing dependency report.
 0security sbom check sbom.cdx.json
 ```
 
-Check OSV severity and earliest fix. Advisories exit 1, usage errors 2. Export with `--format sarif -o deps.sarif` for [findings import](/finding-reports/#import-findings-from-another-scanner).
+Check OSV severity and earliest fix. Git dependencies from Dart or Elixir lockfiles appear in the SBOM at their locked revision. The advisory check reports how many of these it skipped because a Git revision does not identify a registry release. Advisories exit 1, usage errors 2. Export with `--format sarif -o deps.sarif` for [findings import](/finding-reports/#import-findings-from-another-scanner).
 
 :::caution[Malicious packages]
 The check marks `MAL-` records as critical. Remove the package and treat any machine or pipeline that installed it as compromised.

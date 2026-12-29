@@ -289,7 +289,7 @@ const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk
 export function hostedFallbackLine(results: Record<string, unknown>): string | undefined {
   const remote = isObject(results["remote"]) ? results["remote"] : undefined;
   if (!remote || remote["requested"] !== true || remote["used"] !== false) return undefined;
-  const saved = list(results["warnings"], 200).find((w): w is string => typeof w === "string" && w.startsWith("hosted generation was unavailable"));
+  const saved = list(results["warnings"], 200).find((w): w is string => typeof w === "string" && /^(?:context [^:]+: )?hosted generation was unavailable/.test(w));
   if (saved) return `Warning: ${clip(saved, 400)}`;
   const reason = /^(timeout|no-token|invalid-url|error|http-\d{3})$/.test(String(remote["fallbackReason"])) ? ` (${String(remote["fallbackReason"])})` : "";
   return `Warning: hosted generation was unavailable${reason}, so the built-in scenarios ran instead.`;
