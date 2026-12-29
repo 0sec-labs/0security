@@ -385,8 +385,8 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     const execArgs = !copilot && Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined;
     for (const [key, value] of Object.entries(node)) {
       if (key === "headers" || key === "env") continue;
-      // command is Copilot's fallback for whichever of bash and powershell is missing, so with both it never runs.
-      if (typeof value === "string" && key === "command") { if (!(typeof node.bash === "string" && typeof node.powershell === "string")) hook(value, named, false, execArgs); }
+      // command is Copilot's fallback for whichever of bash and powershell is missing, so with both it never runs in Copilot files.
+      if (typeof value === "string" && key === "command") { if (!(copilotFile && typeof node.bash === "string" && typeof node.powershell === "string")) hook(value, named, false, execArgs); }
       else if (copilot && typeof value === "string" && (key === "bash" || key === "powershell")) hook(value, `${named} (${key})`);
       else if (copilot && typeof value === "string" && key === "exec") {
         // Copilot drops an entry whose args are not all strings.

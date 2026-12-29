@@ -29,10 +29,17 @@ export function mergeContextResults(parts: readonly ContextPart[], options: Merg
   const remoteNotes = [...new Set(parts.map(part => part.results.remote.note).filter((note): note is string => Boolean(note)))];
   const generation = parts.map(part => part.results.generation).filter(g => g !== undefined);
   const { rerun: _rerun, guardrail: _guardrail, ...base } = first;
+  const fallbackPart = !remoteUsed && first.remote.requested ? parts.find(part => part.results.remote.fallbackReason !== undefined)?.results.remote : undefined;
   return {
     ...base,
     tier: remoteUsed ? "remote" : "open",
-    remote: { requested: first.remote.requested, used: remoteUsed, generator: remoteUsed ? "hosted" : "built-in", ...(parts.some(part => part.results.remote.sendPurpose) ? { sendPurpose: true } : {}), ...(remoteNotes.length ? { note: remoteNotes.join("; ") } : {}) },
+    remote: {
+      requested: first.remote.requested, used: remoteUsed, generator: remoteUsed ? "hosted" : "built-in",
+      ...(parts.some(part => part.results.remote.sendPurpose) ? { sendPurpose: true } : {}),
+      ...(remoteNotes.length ? { note: remoteNotes.join("; ") } : {}),
+      ...(fallbackPart?.fallbackReason !== undefined ? { fallbackReason: fallbackPart.fallbackReason } : {}),
+      ...(fallbackPart?.fallbackDetail !== undefined ? { fallbackDetail: fallbackPart.fallbackDetail } : {}),
+    },
     ...(generation.length ? { generation: { ...generation[0]!, modelCalls: sum(generation, g => g.modelCalls), cacheHits: sum(generation, g => g.cacheHits), droppedByLinter: sum(generation, g => g.droppedByLinter), generatorRefused: sum(generation, g => g.generatorRefused), skippedBudget: sum(generation, g => g.skippedBudget), failed: sum(generation, g => g.failed) } } : {}),
     judge: { ...first.judge, used: (["deterministic", "llm"] as const).filter(judge => used.includes(judge)), ...(parts.some(part => part.results.judge.model) ? { model: parts.find(part => part.results.judge.model)!.results.judge.model! } : {}), ...(notes.length ? { note: notes.join("; ") } : {}) },
     startedAt: first.startedAt, completedAt: parts[parts.length - 1]!.results.completedAt,
