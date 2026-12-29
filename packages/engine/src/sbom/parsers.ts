@@ -486,6 +486,15 @@ export function parsePnpmLock(source: string): Component[] {
 }
 
 /**
+ * The tarball URL in a Berry `npm:` resolution (`npm:1.0.0::__archiveUrl=https%3A%2F%2F...`), or "" without one. Yarn writes it
+ * when the registry serves the tarball from another place than npm's usual path, as GitHub Packages and other private registries do.
+ */
+function berryArchiveUrl(reference: string): string {
+  const encoded = /(?:::|&)__archiveUrl=([^&]*)/.exec(reference)?.[1];
+  if (!encoded) return "";
+  try { return decodeURIComponent(encoded); } catch { return encoded; }
+}
+/**
  * yarn.lock, classic (`version "1"`, `integrity sha512-...`, `dependencies:` blocks) and Berry (`version: 1`).
  * Berry's `checksum` is a hash of Yarn's own cache archive, not of the published tarball, so it is not reported.
  */
@@ -533,9 +542,9 @@ export function parseYarnLock(source: string): Component[] {
       if (integrity) block.integrity = integrity[1]!;
       const resolved = /^\s+resolved:?\s+"?([^"\s]+)"?/.exec(line);
       if (resolved) block.resolved = resolved[1]!;
-      // Berry: `resolution: "name@npm:1.2.3"` is the public registry; any other protocol (git, patch, workspace, https) is not.
+      // Berry: `resolution: "name@npm:1.2.3"` is the public registry, unless it names a tarball elsewhere; any other protocol (git, patch, workspace, https) is not.
       const resolution = /^\s+resolution:\s+"?(.*?)"?\s*$/.exec(line);
-      if (resolution) { const rest = /^@?[^@]+@(.*)$/.exec(resolution[1]!)?.[1] ?? ""; block.resolved = rest.startsWith("npm:") ? "" : rest || "unknown:"; }
+      if (resolution) { const rest = /^@?[^@]+@(.*)$/.exec(resolution[1]!)?.[1] ?? ""; block.resolved = rest.startsWith("npm:") ? berryArchiveUrl(rest) : rest || "unknown:"; }
       continue;
     }
     if (inDeps) {
