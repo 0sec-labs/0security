@@ -9,7 +9,7 @@ import { ASSERTION_DOCS, assertionHelp } from "./catalog.js";
 import { createEmbedder } from "./embeddings.js";
 import { schemaProblem, schemaViolation } from "./json-schema.js";
 import { refusalMatch } from "./refusal.js";
-import { bleu, levenshtein, lexicalSimilarity, rougeN } from "./scores.js";
+import { bleu, levenshtein, lexicalSimilarity, rougeN, words } from "./scores.js";
 import { applySelectBest, selectorFromModel } from "./select-best.js";
 import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType } from "./types.js";
@@ -146,6 +146,9 @@ describe("measures and scores", () => {
     expect(rougeN("the cat sat on the mat", "the cat sat on the mat")).toBe(1);
     expect(rougeN("the cat sat", "the dog ran")).toBeCloseTo(1 / 3, 5);
     expect(rougeN("a b", "c d")).toBe(0);
+    // Vowel signs are part of the word: "ki" and "kii" in Hindi are different words
+    expect(rougeN("कि", "की")).toBe(0);
+    expect(words("हिन्दी की किताब, aujourd'hui")).toEqual(["हिन्दी", "की", "किताब", "aujourd'hui"]);
     expect(rougeN("one", "one two", 2)).toBe(0);
     expect(bleu("the cat sat on the mat", ["the cat sat on the mat"])).toBeCloseTo(1, 5);
     expect(bleu("the cat sat on the mat", ["a totally different sentence here"])).toBe(0);
