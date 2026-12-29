@@ -44,10 +44,16 @@ export function scanAgentMarkdown(file: string, text: string, kindPath: string, 
     // Only the front matter is searched for locations, so the prompt below it never moves a finding.
     scanMcp(file, head.text, extractMcpServers({ mcpServers: table }), { ...(allowHosts ? { allowHosts } : {}), starts, ...(verify ? { verify } : {}) });
   const findings: AgentConfigFinding[] = [];
-  // Copilot reads mcp-servers, a map of name to config, from .github/agents and also from .claude/agents; it has no hooks field.
-  if ((folder === "github" || folder === "claude") && copilotLoads(fields)) findings.push(...scan(servers(fields["mcp-servers"], false), "when Copilot runs this agent",
-    // https://docs.github.com/en/copilot/concepts/customizations/mcp: Copilot in the cloud calls configured MCP tools without asking for approval.
-    "Copilot in the cloud calls its tools without asking first; check the server and its tools list."));
+  // Copilot CLI reads mcp-servers from .github/agents and .claude/agents; Copilot in the cloud reads .github/agents.
+  if ((folder === "github" || folder === "claude") && copilotLoads(fields)) {
+    const table = servers(fields["mcp-servers"], false);
+    const cliPermissions = "In Copilot CLI, tool calls follow the session's permissions.";
+    if (folder === "github") {
+      findings.push(...scan(table, "when Copilot runs this agent", `Copilot in the cloud calls its tools without asking first. ${cliPermissions} Check the server and its tools list.`));
+    } else {
+      findings.push(...scan(table, "when Copilot CLI runs this agent", `${cliPermissions} Check the server and its tools list.`));
+    }
+  }
   if (folder === "github" || (folder === "claude" && !claudeLoads(fields))) return findings;
   return [
     ...findings,

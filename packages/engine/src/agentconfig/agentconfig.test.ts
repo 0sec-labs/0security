@@ -228,15 +228,15 @@ describe("agent definitions written in Markdown", () => {
       [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 5], [".github/agents/tester.agent.md", "agent-config/mcp-unpinned-launcher", 7],
       [".github/agents/tester.agent.md", "agent-config/mcp-project-autostart", 12], [".github/agents/tester.agent.md", "agent-config/mcp-remote-insecure", 14],
     ]);
-    expect(found[4]!.message).toBe("MCP server \"custom-mcp\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.");
+    expect(found[4]!.message).toBe("MCP server \"custom-mcp\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first. In Copilot CLI, tool calls follow the session's permissions. Check the server and its tools list.");
     // Copilot reads agents in subfolders, and also reads mcp-servers from .claude/agents, where Claude Code's own name rule does not apply.
     const more = repo({
       ".github/agents/build/team/r.agent.md": "---\ndescription: d\nmcp-servers:\n  a:\n    command: node\n---\n",
       ".claude/agents/c.md": "---\ndescription: d\nmcp-servers:\n  b:\n    command: node\nmcpServers:\n  c:\n    command: node\n---\n",
     });
     expect(scanAgentConfig(more).findings.map(item => `${item.file}: ${item.message}`)).toEqual([
-      ".claude/agents/c.md: MCP server \"b\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
-      ".github/agents/build/team/r.agent.md: MCP server \"a\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first; check the server and its tools list.",
+      ".claude/agents/c.md: MCP server \"b\" is defined in the repository and starts a local process when Copilot CLI runs this agent. In Copilot CLI, tool calls follow the session's permissions. Check the server and its tools list.",
+      ".github/agents/build/team/r.agent.md: MCP server \"a\" is defined in the repository and starts a local process when Copilot runs this agent. Copilot in the cloud calls its tools without asking first. In Copilot CLI, tool calls follow the session's permissions. Check the server and its tools list.",
     ]);
     // A parent folder named .github or .claude does not make a Kiro or Claude Code agent read like a Copilot one.
     const parent = repo({ ".github/work/.kiro/agents/k.md": "---\nmcpServers:\n  k:\n    command: node\n---\n" });
