@@ -12,7 +12,8 @@ import { scanAllowedTools, scanSettings } from "./settings.js";
 import { scanTasks, TASKS_FILE } from "./tasks.js";
 import { parseSimpleToml } from "./toml.js";
 import { scanHiddenUnicode } from "./unicode.js";
-import { finding, MAX_FINDINGS_PER_FILE, parseJsonc } from "./util.js";
+import { finding, isObject, MAX_FINDINGS_PER_FILE, parseJsonc } from "./util.js";
+import { scanZedLanguageServers, ZED_SETTINGS } from "./zed.js";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_ENTRIES = 60_000;
@@ -21,7 +22,7 @@ export const MAX_FILES = 1500;
 export const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 14;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "target", "vendor", ".venv", "venv", "__pycache__", ".next", ".turbo", "coverage", ".cache", ".tox", "bower_components", ".gradle", ".idea"]);
-const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin)$/i;
+const TOOL_DIRS = /^\.(?:cursor|claude|gemini|codex|windsurf|continue|github|vscode|clinerules|roo|kiro|amazonq|devin|zed)$/i;
 const TEXT = /\.(?:md|mdc|markdown|txt|json|jsonc|toml|ya?ml)$/i;
 
 /** Paths (lowercase, forward slashes) of the files agents read. Matched anywhere in the tree, so a monorepo's nested files count. */
@@ -35,6 +36,8 @@ const AGENT_FILES: RegExp[] = [
   // .roo/rules*/, .roomodes, the fallback .roorules and .roorules-{mode} files and a root AGENT.md; Kiro reads .kiro/;
   // Amazon Q reads .amazonq/ (each the project location its own documentation gives).
   /(?:^|\/)\.windsurfrules$/, /(?:^|\/)\.devin\/rules\/.+/, /(?:^|\/)\.roomodes$/, /(?:^|\/)\.roorules(?:-[^/]+)?$/, /(?:^|\/)\.(?:roo|kiro|amazonq)\/.+/,
+  // Zed reads MCP servers and language server settings from .zed/settings.json, and a root .rules file as instructions.
+  /(?:^|\/)\.zed\/settings\.json$/, /(?:^|\/)\.rules$/,
   /(?:^|\/)\.vscode\/(?:mcp|settings|tasks)\.json$/, /(?:^|\/)\.?mcp\.json$/, /(?:^|\/)skill\.md$/, /(?:^|\/)skills\/[^/]+\/.+\.md$/,
 ];
 export const isAgentFile = (rel: string): boolean => AGENT_FILES.some(pattern => pattern.test(rel.toLowerCase())) && (TEXT.test(rel) || !/[^.]\.[a-z0-9]+$/i.test(rel.split("/").pop()!));
@@ -82,19 +85,31 @@ function readText(path: string, limit: number): { text: string; bytes: number } 
 /** Analyses one file's text. Pure: the same text and path give the same findings. */
 export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean; yamlTraversalLimited?: true } {
   // concat, not push(...list): a file can make a scanner return more findings than a call takes arguments.
-  let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text), ...scanInjection(rel, text)];
+  // Keep structured findings ahead of heuristic injection-phrase matches so comment floods cannot evict high-severity rules.
+  let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text)];
   const lower = rel.toLowerCase();
   let invalidJson = false;
   let yamlTraversalLimited = false;
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed)); findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {})); }
+    else if (ZED_SETTINGS.test(options.kindPath ?? rel)) {
+      const servers = extractMcpServers({ mcpServers: isObject(parsed) ? parsed.context_servers : undefined });
+      findings = findings.concat(scanZedLanguageServers(rel, text, parsed), scanMcp(rel, text, servers, {
+        ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}),
+        starts: "when Zed opens this project, once you trust it",
+        skipDisabledRuntimeChecks: true,
+      }));
+    } else {
+      if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed));
+      findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {}));
+    }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
     findings = findings.concat(scanAllowedTools(rel, text));
     const kindPath = options.kindPath ?? rel;
     if (AGENT_MARKDOWN.test(kindPath)) findings = findings.concat(scanAgentMarkdown(rel, text, kindPath, options.allowHosts, () => { yamlTraversalLimited = true; }));
   }
+  findings = findings.concat(scanInjection(rel, text, options.kindPath).slice(0, 50));
   return { findings: findings.slice(0, MAX_FINDINGS_PER_FILE), invalidJson, ...(yamlTraversalLimited ? { yamlTraversalLimited: true } : {}) };
 }
 
@@ -105,13 +120,12 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   const start = resolve(path);
   const report: AgentConfigReport = { root: start, filesScanned: [], findings: [], skipped: [], truncated: false };
   let total = 0;
-  const analyse = (real: string, rel: string): void => {
+  const analyse = (real: string, rel: string, kindPath = rel): void => {
     if (total >= (options.maxTotalBytes ?? MAX_TOTAL_BYTES)) { report.truncated = true; report.skipped.push({ file: rel, reason: "budget" }); return; }
     const got = readText(real, limit);
     if ("reason" in got) { report.skipped.push({ file: rel, reason: got.reason }); return; }
     total += got.bytes;
-    // A file named directly has only its name as rel; its real path still says whether it is in a .claude folder.
-    const { findings, invalidJson, yamlTraversalLimited } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath: real.split(sep).join("/") });
+    const { findings, invalidJson, yamlTraversalLimited } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath });
     report.filesScanned.push(rel);
     report.findings.push(...findings);
     if (invalidJson) report.skipped.push({ file: rel, reason: "not-valid-json" });
@@ -124,8 +138,8 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   const first = lstatSync(start);
   if (first.isSymbolicLink()) { symlink(start.split(sep).pop()!); return report; }
   if (first.isFile()) {
-    // A file named by the operator is scanned whatever its name is.
-    analyse(start, start.split(sep).pop()!);
+    // When a file is named directly its displayed name is only the basename, but its parent directories identify the tool.
+    analyse(start, start.split(sep).pop()!, start.split(sep).join("/"));
     report.findings.sort(order);
     return report;
   }
@@ -151,8 +165,8 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
       try { info = lstatSync(full); } catch { continue; }
       if (info.isSymbolicLink()) { if (isAgentFile(rel) || rel.split("/").some(part => TOOL_DIRS.test(part))) symlink(rel); continue; }
       if (info.isDirectory()) {
-        // Claude Code and Kiro read agent definitions in any subfolder of their agents folder, even one named build or dist.
-        const agents = /(?:^|\/)\.(?:claude|kiro)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
+        // Claude Code, Kiro and GitHub Copilot read agent definitions in any subfolder of their agents folder, even one named build or dist.
+        const agents = /(?:^|\/)\.(?:claude|kiro|github)\/agents(?:\/|$)/i.test(base ? `${base}/` : "");
         if ((!agents && (SKIP_DIRS.has(name) || name.startsWith(".venv"))) || depth >= MAX_DEPTH) continue;
         walk(full, rel, depth + 1);
       } else if (isAgentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }

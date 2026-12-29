@@ -4,7 +4,7 @@ import { porterStem } from "./stem.js";
 /** Longest text (in characters, or words for the overlap scores) a score is computed over. 2,000 x 2,000 keeps edit distance near 4 million steps. */
 export const SCORE_CAP = 2000;
 
-export const words = (text: string): string[] => text.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
+export const words = (text: string): string[] => text.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
 
 /** Edit distance over characters (insert, delete, substitute), two rows of memory. */
 export function levenshtein(a: string, b: string): number {

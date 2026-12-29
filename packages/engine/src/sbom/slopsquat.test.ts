@@ -228,6 +228,15 @@ describe("other lockfiles mark private sources", () => {
     const berry = '"app@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "app@workspace:."\n\n"a@npm:^1.0.0":\n  version: 1.0.0\n  resolution: "a@npm:1.0.0"\n';
     expect(local(parseYarnLock(berry))).toEqual([["app", "workspace"], ["a", undefined]]);
   });
+  it("Yarn Berry: a tarball URL that Yarn records for a registry package", () => {
+    const entry = (name: string, params: string) => `"${name}@npm:^1.0.0":\n  version: 1.0.0\n  resolution: "${name}@npm:1.0.0${params}"\n  languageName: node\n  linkType: hard\n`;
+    const url = (value: string) => `::__archiveUrl=${encodeURIComponent(value)}`;
+    const berry = [
+      entry("priv", url("https://npm.corp.test/download/priv/1.0.0/8f1c2ab")), entry("@acme/ui", url("https://npm.pkg.github.com/download/@acme/ui/1.0.0/8f1c2ab")),
+      entry("pub", url("https://registry.npmjs.org/pub/-/pub-1.0.0-odd.tgz")), entry("bound", `::x=1&${url("https://npm.corp.test/b.tgz").slice(2)}`), entry("broken", "::__archiveUrl=%E0%A4%A"),
+    ].join("\n");
+    expect(local(parseYarnLock(berry))).toEqual([["priv", "private-registry"], ["@acme/ui", "private-registry"], ["pub", undefined], ["bound", "private-registry"], ["broken", "workspace"]]);
+  });
   it("poetry, Pipfile and requirements", () => {
     const poetry = '[[package]]\nname = "pub"\nversion = "1.0"\n\n[[package]]\nname = "priv"\nversion = "1.0"\n\n[package.source]\ntype = "legacy"\nurl = "https://pypi.corp.test/simple"\n';
     expect(local(parsePoetryLock(poetry))).toEqual([["pub", undefined], ["priv", "private-registry"]]);

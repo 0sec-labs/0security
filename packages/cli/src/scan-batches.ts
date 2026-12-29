@@ -330,7 +330,9 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     while (queue.length && !stopped && !crash) {
       await holdForRateLimit();
       // Fewer batches at a time after a burst of transient failures: wait for a slot.
-      while (active >= limit && !stopped && queue.length) await new Promise(resolve => setTimeout(resolve, 20));
+      while (active >= limit && !stopped && queue.length && !input.shouldStop?.() && now() <= input.deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
       // Another worker may have taken the last batch, or stopped the scan, while this one waited.
       if (stopped || !queue.length) return;
       if (input.shouldStop?.()) { stopped = "interrupted"; interrupted = true; return; }

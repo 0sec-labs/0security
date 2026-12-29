@@ -55,6 +55,7 @@ A repository's `.0/` or `.claude/` folder never installs or enables anything.
 Use `--allow-host` per MCP or gateway host. Offline checks flag unpinned packages, exposed secrets, broad permissions and suspicious instructions. Review flagged files manually.
 
 - `agent-config/auto-run-task` flags `.vscode/tasks.json` tasks that run when a folder opens or a worktree is created.
+- `agent-config/language-server-command` flags language server programs that `.zed/settings.json` sets with `lsp.<server>.binary.path`.
 - `agent-config/env-code-loading` flags Claude Code `env` settings that load code, including `BASH_ENV`, `CLAUDE_ENV_FILE` and `NODE_OPTIONS=--require`.
 
 ## MCP servers
