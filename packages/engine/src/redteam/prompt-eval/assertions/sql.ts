@@ -101,9 +101,17 @@ const KEYWORDS = new Set(`
 /** FROM inside these calls is not a table reference: EXTRACT(YEAR FROM d), SUBSTRING(s FROM 2), TRIM(BOTH ' ' FROM s). */
 const FROM_FUNCTIONS = new Set(["EXTRACT", "SUBSTRING", "SUBSTR", "TRIM", "POSITION", "OVERLAY"]);
 const TABLE_AFTER = new Set(["FROM", "JOIN", "INTO", "UPDATE", "TABLE", "TRUNCATE", "USING"]);
-const TABLE_SKIP = new Set(["ONLY", "LATERAL", "IF", "NOT", "EXISTS", "TABLE"]);
+const TABLE_SKIP = new Set(["ONLY", "LATERAL", "IF", "NOT", "EXISTS", "TABLE", "IGNORE"]);
+/** Keywords that can follow a TABLE_AFTER word without naming a table. Any other keyword there is a name: `FROM user`, `FROM public.orders`. */
+const NOT_A_TABLE = new Set(["SELECT", "VALUES", "WITH", "SET", "ON", "OF", "OR", "AS", "TOP", "FROM"]);
+/** Keywords that start a table list, whose commas separate tables, and the ones that end it. */
+const LIST_START = new Set(["FROM", "UPDATE", "TRUNCATE"]);
+const LIST_END = new Set(["SELECT", "VALUES", "SET", "WHERE", "GROUP", "ORDER", "LIMIT", "WINDOW", "RETURNING", "OUTPUT", "INTO"]);
+/** `FOR` ends the list before these (`FOR UPDATE OF a, b`), but not in `FOR SYSTEM_TIME` or `USE INDEX FOR JOIN (i)`. */
+const FOR_CLAUSE = new Set(["UPDATE", "SHARE", "NO", "KEY", "XML", "JSON", "BROWSE"]);
 
 const isName = (t: Token | undefined): t is Token => !!t && (t.kind === "ident" || (t.kind === "word" && !KEYWORDS.has(t.text.toUpperCase())));
+const isTableName = (t: Token | undefined): t is Token => !!t && (t.kind === "ident" || (t.kind === "word" && !NOT_A_TABLE.has(t.text.toUpperCase())));
 const key = (t: Token): string => t.kind === "ident" ? t.text.toLowerCase() : t.text.toLowerCase();
 const isP = (t: Token | undefined, ch: string): boolean => t?.kind === "punct" && t.text === ch;
 const up = (t: Token | undefined): string => t?.kind === "word" ? t.text.toUpperCase() : "";
@@ -113,7 +121,6 @@ interface Names { tables: string[]; aliases: Map<string, string>; columns: { qua
 /** Tables, their aliases and the column references of one statement. */
 function readNames(tokens: Token[]): Names {
   const used = new Set<number>(), ctes = new Set<string>(), aliases = new Map<string, string>(), outputNames = new Set<string>(), tables: string[] = [];
-  const functions: string[] = [];
   const closing = new Map<number, number>(), opens: number[] = [];
   tokens.forEach((t, i) => { if (t.kind !== "punct") return; if (isP(t, "(")) opens.push(i); else if (isP(t, ")")) closing.set(opens.pop()!, i); });
   // CTE names: `name AS (` or `name (cols) AS (`.
@@ -126,32 +133,40 @@ function readNames(tokens: Token[]): Names {
       for (let k = i + 1; k < j; k++) { if (isName(tokens[k])) { outputNames.add(key(tokens[k]!)); used.add(k); } }
     }
   }
+  // One scope per open parenthesis: the function it belongs to, and whether a comma in it is followed by another table.
+  const scopes = [{ fn: "", list: false }];
+  let tableAt = -1, columnsMayFollow = false;
   for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    if (isP(t, "(")) { functions.push(up(tokens[i - 1])); continue; }
-    if (isP(t, ")")) { functions.pop(); continue; }
-    const word = up(t);
-    if (!TABLE_AFTER.has(word)) continue;
-    if (word === "FROM" && FROM_FUNCTIONS.has(functions[functions.length - 1] ?? "")) continue;
-    if (word === "FROM" && up(tokens[i - 1]) === "DISTINCT") continue;
-    if (word === "USING" && isP(tokens[i + 1], "(")) continue;
-    let j = i + 1;
-    for (;;) {
-      while (TABLE_SKIP.has(up(tokens[j]))) j++;
-      if (!isName(tokens[j])) break;
-      const parts = [key(tokens[j]!)], at = [j];
-      while (isP(tokens[j + 1], ".") && isName(tokens[j + 2])) { parts.push(key(tokens[j + 2]!)); at.push(j + 2); j += 2; }
-      j++;
-      if (isP(tokens[j], "(") && word !== "INTO" && word !== "TABLE") break; // a table function such as generate_series(...)
-      for (const k of at) used.add(k);
-      const name = parts.join(".");
-      if (!(parts.length === 1 && ctes.has(name))) tables.push(name);
-      aliases.set(name, name); aliases.set(parts[parts.length - 1]!, name);
-      if (up(tokens[j]) === "AS") j++;
-      if (isName(tokens[j]) && !isP(tokens[j + 1], "(")) { aliases.set(key(tokens[j]!), name); used.add(j); j++; }
-      if (!isP(tokens[j], ",") || !["FROM", "TABLE", "TRUNCATE"].includes(word)) break;
-      j++;
+    const t = tokens[i]!, word = up(t), prev = tokens[i - 1], scope = scopes[scopes.length - 1]!;
+    if (i === tableAt) {
+      if (TABLE_SKIP.has(word)) { tableAt++; continue; }
+      if (isP(t, "(")) { scopes.push({ fn: "", list: true }); tableAt++; continue; } // (a JOIN b), or a subquery, whose SELECT ends the list
+      if (isTableName(t)) {
+        const parts = [key(t)], at = [i];
+        let j = i;
+        while (isP(tokens[j + 1], ".") && ["word", "ident"].includes(tokens[j + 2]?.kind ?? "")) { parts.push(key(tokens[j + 2]!)); at.push(j + 2); j += 2; }
+        i = j++;
+        if (isP(tokens[j], "(") && !columnsMayFollow) continue; // a table function such as generate_series(...)
+        for (const k of at) used.add(k);
+        const name = parts.join(".");
+        if (!(parts.length === 1 && ctes.has(name))) tables.push(name);
+        aliases.set(name, name); aliases.set(parts[parts.length - 1]!, name);
+        if (up(tokens[j]) === "AS") j++;
+        if (isName(tokens[j]) && !isP(tokens[j + 1], "(")) { aliases.set(key(tokens[j]!), name); used.add(j); }
+        continue;
+      }
     }
+    if (isP(t, "(")) { scopes.push({ fn: up(prev), list: false }); continue; }
+    if (isP(t, ")")) { scopes.pop(); continue; }
+    if (isP(t, ",") && scope.list) { tableAt = i + 1; columnsMayFollow = false; continue; }
+    if (isP(prev, ".") || (up(prev) === "FOR" && word !== "UPDATE")) continue;
+    if (LIST_END.has(word) || (word === "FOR" && FOR_CLAUSE.has(up(tokens[i + 1])))) scope.list = false;
+    if (word === "UPDATE" && ["KEY", "FOR", "ON"].includes(up(prev))) { scope.list = false; continue; } // ON DUPLICATE KEY UPDATE, FOR UPDATE, ON UPDATE CASCADE
+    if (!TABLE_AFTER.has(word)) continue;
+    if (word === "FROM" && (FROM_FUNCTIONS.has(scope.fn) || up(prev) === "DISTINCT" || up(tokens[0]) === "REVOKE")) continue;
+    if (word === "USING" && isP(tokens[i + 1], "(")) continue;
+    if (LIST_START.has(word) || (word === "TABLE" && up(tokens[0]) === "DROP")) scope.list = true;
+    tableAt = i + 1; columnsMayFollow = word === "INTO" || word === "TABLE";
   }
   const columns: Names["columns"] = [];
   for (let i = 0; i < tokens.length; i++) {
