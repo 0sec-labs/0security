@@ -29,7 +29,13 @@ export function schemaProblem(schema: unknown, depth = 0): string | undefined {
 
 const typeOf = (value: unknown): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 /** Equal as JSON: the order of keys does not matter, and -0 is 0. */
-const same = (a: unknown, b: unknown): boolean => isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+function same(a: unknown, b: unknown): boolean {
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return isDeepStrictEqual(JSON.parse(left), JSON.parse(right));
+}
 
 /** The first way a value breaks the schema, as a path and a reason, or undefined when it fits. */
 export function schemaViolation(value: unknown, schema: JsonSchemaSubset, path = "$"): string | undefined {

@@ -106,6 +106,8 @@ describe("shape checks", () => {
     expect(schemaViolation([1, 2], { const: [2, 1] })).toContain("required value");
     expect(schemaViolation({ a: 1 }, { const: { a: 1, b: 2 } })).toContain("required value");
     expect(schemaViolation(JSON.parse("-0"), { const: 0 })).toBeUndefined();
+    expect(schemaViolation("ordinary", { const: undefined })).toContain("required value");
+    expect(schemaViolation("ordinary", { enum: [undefined, "ordinary"] })).toBeUndefined();
     expect(schemaViolation("😀😀😀", { minLength: 3, maxLength: 3 })).toBeUndefined();
     expect(schemaViolation("😀", { minLength: 2 })).toContain("shorter");
     expect(schemaProblem({ $ref: "http://x" })).toContain("not supported");
