@@ -180,6 +180,94 @@ const BUN_REGISTRY_SPEC = /^((?:@[^\s/@:]+\/)?[^\s/@:]+)@(\d+\.\d+\.\d+(?:-[0-9A
 /** Deeper nesting than this is not walked for dependency edges, so a hostile key cannot make the walk quadratic. */
 const BUN_MAX_DEPTH = 64;
 /**
+ * bun.lock records no development flag on a package, but each workspace lists its `devDependencies`. A package is
+ * development-only when some workspace's `devDependencies` reach it and no workspace's `dependencies` or
+ * `optionalDependencies` or required peers do. Ordinary dependencies are resolved from each key's place in the
+ * tree as Node resolves them. A workspace's own copies sit under its package name
+ * (`@app/ui/vite`). Returns `name@version` of each development-only package.
+ */
+function bunDevOnly(
+  workspaces: unknown,
+  packages: Record<string, unknown>,
+  resolveKey: (names: string[], dep: string) => string | undefined,
+  identityOf: (key: string) => { name: string; version: string } | undefined,
+): Set<string> {
+  if (!isObject(workspaces)) return new Set();
+  // Every key that locks a package of this name: Bun binds a peer by its resolver, not by place in the tree.
+  const keysByName = new Map<string, string[]>();
+  const versionsByName = new Map<string, Set<string>>();
+  for (const key of Object.keys(packages)) {
+    const identity = identityOf(key);
+    if (!identity) continue;
+    const keys = keysByName.get(identity.name);
+    if (keys) keys.push(key); else keysByName.set(identity.name, [key]);
+    const versions = versionsByName.get(identity.name);
+    if (versions) versions.add(identity.version); else versionsByName.set(identity.name, new Set([identity.version]));
+  }
+  const roots = { prod: [] as string[], dev: [] as string[] };
+  const workspacePeers = new Set<string>();
+  for (const [path, workspace] of Object.entries(workspaces)) {
+    if (!isObject(workspace)) continue;
+    const names = path && text(workspace.name) ? bunKeyNames(text(workspace.name)) : [];
+    if (names.length > BUN_MAX_DEPTH) continue;
+    // A peer the workspace requires (not in `optionalPeers`) is one its users install, so it counts as production.
+    const optionalPeers = new Set(Array.isArray(workspace.optionalPeers) ? workspace.optionalPeers.filter((name): name is string => typeof name === "string") : []);
+    for (const [field, kind] of [["dependencies", "prod"], ["optionalDependencies", "prod"], ["peerDependencies", "prod"], ["devDependencies", "dev"]] as const) {
+      if (!isObject(workspace[field])) continue;
+      for (const dep of Object.keys(workspace[field] as object)) {
+        if (field === "peerDependencies") {
+          if (optionalPeers.has(dep)) continue;
+          workspacePeers.add(dep);
+        }
+        const key = resolveKey(names, dep);
+        if (key !== undefined) roots[kind].push(key);
+      }
+    }
+  }
+  if (!roots.dev.length) return new Set();
+  // Bun can bind production peers outside the requesting package's install path, even with one version locked.
+  // Visit all possible production copies once per peer name. Only follow an unambiguous local copy from development.
+  const reach = (start: string[], production: boolean): Set<string> => {
+    const seen = new Set<string>();
+    const expanded = new Set<string>();
+    const queue = [...start];
+    const enqueuePeerCopies = (name: string): void => {
+      if (expanded.has(name)) return;
+      expanded.add(name);
+      for (const key of keysByName.get(name) ?? []) {
+        if (!seen.has(key)) queue.push(key);
+      }
+    };
+    if (production) {
+      for (const name of workspacePeers) enqueuePeerCopies(name);
+    }
+    while (queue.length) {
+      const key = queue.pop()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = packages[key];
+      if (!Array.isArray(entry) || !isObject(entry[2])) continue;
+      const names = bunKeyNames(key);
+      if (names.length > BUN_MAX_DEPTH) continue;
+      for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+        if (!isObject(entry[2][field])) continue;
+        for (const dep of Object.keys(entry[2][field] as object)) {
+          if (field === "peerDependencies") {
+            if (production) enqueuePeerCopies(dep);
+            else if ((versionsByName.get(dep)?.size ?? 0) > 1) continue;
+          }
+          const next = resolveKey(names, dep);
+          if (next !== undefined && !seen.has(next)) queue.push(next);
+        }
+      }
+    }
+    return seen;
+  };
+  const ids = (keys: Set<string>) => new Set([...keys].flatMap(key => { const identity = identityOf(key); return identity ? [`${identity.name}@${identity.version}`] : []; }));
+  const prod = ids(reach(roots.prod, true));
+  return new Set([...ids(reach(roots.dev, false))].filter(id => !prod.has(id)));
+}
+/**
  * bun.lock (Bun 1.2 and later, text): `packages` maps a key to `[ "name@version", url, { dependencies }, integrity ]`
  * for a package from a registry. A key names the package's place in the install tree (`parent/child` for a copy
  * nested under `parent`), so a dependency is looked up from the package's own place outwards, as Node resolves it.
@@ -199,13 +287,18 @@ export function parseBunLock(source: string): Component[] {
     const spec = BUN_REGISTRY_SPEC.exec(entry[0]);
     return spec ? { name: spec[1]!, version: spec[2]! } : undefined;
   };
-  const resolve = (names: string[], dep: string): { name: string; version: string } | undefined => {
+  const resolveKey = (names: string[], dep: string): string | undefined => {
     for (let depth = names.length; depth >= 0; depth -= 1) {
       const target = depth ? `${names.slice(0, depth).join("/")}/${dep}` : dep;
-      if (Object.hasOwn(packages, target)) return identityOf(target);
+      if (Object.hasOwn(packages, target)) return target;
     }
     return undefined;
   };
+  const resolve = (names: string[], dep: string): { name: string; version: string } | undefined => {
+    const target = resolveKey(names, dep);
+    return target === undefined ? undefined : identityOf(target);
+  };
+  const devOnly = bunDevOnly(lock.workspaces, packages, resolveKey, identityOf);
   // A peer dependency is bound by Bun's resolver, not by place in the tree, so it is an edge only when one version of the peer is locked.
   const versions = new Map<string, Set<string>>();
   for (const key of Object.keys(packages)) { const identity = identityOf(key); if (identity) versions.set(identity.name, (versions.get(identity.name) ?? new Set()).add(identity.version)); }
@@ -231,7 +324,7 @@ export function parseBunLock(source: string): Component[] {
     const hashes = sriToHashes(entry[3]);
     let component = found.get(id);
     if (!component) {
-      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
+      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(devOnly.has(id) ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
       found.set(id, component);
     } else {
       // The same version installed at a second place in the tree: a hash is kept only where the copies agree, as across lockfiles.
