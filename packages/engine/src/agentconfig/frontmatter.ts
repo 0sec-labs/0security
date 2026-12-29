@@ -55,10 +55,17 @@ export function scanAgentMarkdown(file: string, text: string, kindPath: string, 
     }
   }
   if (folder === "github" || (folder === "claude" && !claudeLoads(fields))) return findings;
+  const settingsObj: Record<string, unknown> = {};
+  const settingsKeys = folder === "kiro"
+    ? ["hooks", "permissions", "tools", "excludedTools"]
+    : ["hooks"];
+  for (const key of settingsKeys) {
+    if (fields[key] !== undefined) settingsObj[key] = fields[key];
+  }
   return [
     ...findings,
     ...scan(servers(fields.mcpServers, true), "when this agent runs"),
-    ...(fields.hooks === undefined ? [] : scanSettings(file, head.text, { hooks: fields.hooks })),
+    ...(Object.keys(settingsObj).length === 0 ? [] : scanSettings(file, head.text, settingsObj, kindPath, allowHosts)),
   ];
 }
 

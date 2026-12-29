@@ -193,6 +193,10 @@ describe("output", () => {
     const sarif = { version: "2.1.0", runs: [{ tool: { driver: { name: "0 sbom check", rules: parts.rules } }, results: parts.results }] };
     const { findings } = parseSarif(JSON.stringify(sarif));
     expect(findings.map(item => [item.ruleId, item.path, item.severity])).toEqual([["slopsquat/nonexistent", "package-lock.json", "medium"]]);
+    // A lockfile in a folder named with a space, "#" or "%" keeps its path through findings import.
+    const odd = slopsquatSarifParts(result.findings, () => "my app #1/a%41/package-lock.json");
+    expect((odd.results[0] as { locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }).locations[0]!.physicalLocation.artifactLocation.uri).toBe("my%20app%20%231/a%2541/package-lock.json");
+    expect(parseSarif(JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0 sbom check", rules: odd.rules } }, results: odd.results }] })).findings.map(item => item.path)).toEqual(["my app #1/a%41/package-lock.json"]);
   });
 });
 
@@ -277,6 +281,6 @@ describe("git sources in pnpm and Yarn Berry", () => {
     const pnpm = "lockfileVersion: '9.0'\npackages:\n  g@1.0.0:\n    resolution: {type: git, repo: https://git.corp.test/g.git, commit: abc}\n  ok@1.0.0:\n    resolution: {integrity: sha512-AAAA}\n";
     expect(parsePnpmLock(pnpm).map(item => [item.name, item.local])).toEqual([["g", "workspace"], ["ok", undefined]]);
     const berry = '"g@https://git.corp.test/x/g.git#commit=abc":\n  version: 1.0.0\n  resolution: "g@https://git.corp.test/x/g.git#commit=abc"\n\n"p@patch:p@npm%3A1.0.0#./p.patch":\n  version: 1.0.0\n  resolution: "p@patch:p@npm%3A1.0.0#./p.patch"\n';
-    expect(parseYarnLock(berry).map(item => [item.name, item.local])).toEqual([["g", "private-registry"], ["p@patch:p", "workspace"]]);
+    expect(parseYarnLock(berry).map(item => [item.name, item.local])).toEqual([["g", "private-registry"], ["p", "workspace"]]);
   });
 });

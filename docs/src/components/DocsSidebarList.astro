@@ -7,6 +7,7 @@ import { hasCurrent, isExternal as external, type SidebarEntry } from './section
 
 interface Props { entries: SidebarEntry[]; depth?: number; landing?: boolean }
 const { entries, depth = 0, landing = false } = Astro.props;
+const showIcon = landing || depth === 1;
 const sectionIcons: Partial<Record<string, ComponentProps<typeof Icon>['name']>> = {
   Quickstart: 'rocket',
   'What 0security can do': 'star',
@@ -14,6 +15,54 @@ const sectionIcons: Partial<Record<string, ComponentProps<typeof Icon>['name']>>
   'Code Security': 'code-branch',
   'AI Security': 'padlock',
   'Run and review tests': 'approve-check-circle',
+  'Start testing': 'rocket',
+  'Evaluations': 'analytics',
+  'Datasets': 'database',
+  'Assertions': 'approve-check',
+  'Prompts and cases': 'pencil',
+  'Dataset options': 'setting',
+  'Runs and results': 'list-format',
+  'Score production traces': 'code-branch',
+  'Run Inspect benchmarks': 'clock',
+  'Conversations': 'comment',
+  'Scan code': 'magnifier',
+  'Findings': 'warning',
+  'Work with findings': 'list-format',
+  'Dependency audit': 'puzzle',
+  'Pull request checks': 'code-branch',
+  'Automations': 'clock',
+  'Editors and browsers': 'window',
+  'Scanner guides': 'open-book',
+  'Assessments and model scans': 'magnifier',
+  'Proofs': 'approve-check-circle',
+  'Red-team best practices': 'open-book',
+  'Judging red-team results': 'list-format',
+  'Red-team generators': 'random',
+  'Red-team strategies': 'code-branch',
+  'Agent isolation': 'padlock',
+  'Red-team results in a hub': 'server',
+  'Review results': 'analytics',
+  'Run history': 'clock',
+  'CI gates': 'approve-check-circle',
+  'Model and app targets': 'server',
+  'Custom scripts': 'document',
+  'Programmatic API': 'forward-slash',
+  'Test matchers': 'magnifier',
+  'Python and pytest': 'approve-check',
+  'Agent framework examples': 'puzzle',
+  'Red team from a notebook': 'notes',
+  'Red-team checks from n8n': 'code-branch',
+  'Coding agent integration': 'vscode',
+  'Models': 'puzzle',
+  'Computers': 'laptop',
+  'Server mode and Docker': 'server',
+  'Deployment and teams': 'cloud-download',
+  'Data flow': 'random',
+  'Policies and operations': 'padlock',
+  'CLI reference': 'forward-slash',
+  'Configuration': 'setting',
+  'Changelog': 'clock',
+  'Third-party notices': 'information',
   Guides: 'open-book',
   'Set up': 'setting',
   Reference: 'list-format',
@@ -31,8 +80,8 @@ const sectionIcons: Partial<Record<string, ComponentProps<typeof Icon>['name']>>
           {...entry.attrs}
           {...(external(entry.href) ? { target: '_blank', rel: 'noopener' } : {})}
         >
-          <span class:list={{ 'docs-nav-label': landing }}>
-            {landing && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
+          <span class:list={{ 'docs-nav-label': showIcon }}>
+            {showIcon && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
             {entry.label}
           </span>
           {entry.badge && <Badge variant={entry.badge.variant} text={entry.badge.text} />}
@@ -49,8 +98,8 @@ const sectionIcons: Partial<Record<string, ComponentProps<typeof Icon>['name']>>
       ) : (
         <details class="docs-nav-details" open={hasCurrent(entry) || !entry.collapsed} name={landing && depth === 0 ? "docs-landing-navigation" : undefined}>
           <summary class="docs-nav-link">
-            <span class:list={{ 'docs-nav-label': landing }}>
-              {landing && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
+            <span class:list={{ 'docs-nav-label': showIcon }}>
+              {showIcon && <Icon name={sectionIcons[entry.label] ?? 'document'} size="1rem" class="docs-nav-icon" />}
               {entry.label}
             </span>
             <Icon name="right-caret" class="docs-nav-caret" size="1rem" />

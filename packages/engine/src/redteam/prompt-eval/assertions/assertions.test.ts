@@ -9,7 +9,7 @@ import { ASSERTION_DOCS, assertionHelp } from "./catalog.js";
 import { createEmbedder } from "./embeddings.js";
 import { schemaProblem, schemaViolation } from "./json-schema.js";
 import { refusalMatch } from "./refusal.js";
-import { bleu, levenshtein, lexicalSimilarity, rougeN } from "./scores.js";
+import { bleu, levenshtein, lexicalSimilarity, rougeN, words } from "./scores.js";
 import { applySelectBest, selectorFromModel } from "./select-best.js";
 import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType } from "./types.js";
@@ -101,6 +101,15 @@ describe("shape checks", () => {
     expect(schemaViolation("x", { enum: ["y"] })).toContain("allowed");
     expect(schemaViolation(1.5, { type: "integer" })).toContain("expected integer");
     expect(schemaViolation({ a: [1] }, { properties: { a: { items: { type: "number" } } } })).toBeUndefined();
+    expect(schemaViolation({ a: 1, b: [{ c: 2, d: 3 }] }, { const: { b: [{ d: 3, c: 2 }], a: 1 } })).toBeUndefined();
+    expect(schemaViolation({ a: 1, b: 2 }, { enum: ["x", { b: 2, a: 1 }] })).toBeUndefined();
+    expect(schemaViolation([1, 2], { const: [2, 1] })).toContain("required value");
+    expect(schemaViolation({ a: 1 }, { const: { a: 1, b: 2 } })).toContain("required value");
+    expect(schemaViolation(JSON.parse("-0"), { const: 0 })).toBeUndefined();
+    expect(schemaViolation("ordinary", { const: undefined })).toContain("required value");
+    expect(schemaViolation("ordinary", { enum: [undefined, "ordinary"] })).toBeUndefined();
+    expect(schemaViolation("😀😀😀", { minLength: 3, maxLength: 3 })).toBeUndefined();
+    expect(schemaViolation("😀", { minLength: 2 })).toContain("shorter");
     expect(schemaProblem({ $ref: "http://x" })).toContain("not supported");
     expect(schemaProblem({ type: "date" })).toContain("type must");
     expect(schemaProblem("x")).toContain("mapping");
@@ -146,6 +155,9 @@ describe("measures and scores", () => {
     expect(rougeN("the cat sat on the mat", "the cat sat on the mat")).toBe(1);
     expect(rougeN("the cat sat", "the dog ran")).toBeCloseTo(1 / 3, 5);
     expect(rougeN("a b", "c d")).toBe(0);
+    // Vowel signs are part of the word: "ki" and "kii" in Hindi are different words
+    expect(rougeN("कि", "की")).toBe(0);
+    expect(words("हिन्दी की किताब, aujourd'hui")).toEqual(["हिन्दी", "की", "किताब", "aujourd'hui"]);
     expect(rougeN("one", "one two", 2)).toBe(0);
     expect(bleu("the cat sat on the mat", ["the cat sat on the mat"])).toBeCloseTo(1, 5);
     expect(bleu("the cat sat on the mat", ["a totally different sentence here"])).toBe(0);
@@ -379,16 +391,16 @@ describe("the runner records latency", () => {
   });
 });
 
-describe("the docs page", () => {
-  const page = resolve(process.cwd(), "../../docs/src/content/docs/prompt-evals.md");
-  it.skipIf(!existsSync(page))("documents every base type in a table row and with an example", () => {
-    const text = readFileSync(page, "utf8");
+describe.skipIf(!existsSync(resolve(process.cwd(), "../../docs")))("the docs pages", () => {
+  const docs = resolve(process.cwd(), "../../docs/src/content/docs");
+  it("documents every base type in a table row and with an example", () => {
+    const text = readFileSync(resolve(docs, "eval-assertions.md"), "utf8");
     for (const type of EVAL_BASE_TYPES) expect(text, type).toContain(`\`${type}\``);
     for (const type of EVAL_BASE_TYPES) expect(text, `example for ${type}`).toMatch(new RegExp(`type: ${type}[,}\\s]`));
   });
-  it.skipIf(!existsSync(page))("the judging page lists every red-team rubric", async () => {
+  it("the judging page lists every red-team rubric", async () => {
     const { RUBRICS } = await import("../../judge-llm/rubrics.js");
-    const text = readFileSync(resolve(process.cwd(), "../../docs/src/content/docs/redteam-judging.md"), "utf8");
+    const text = readFileSync(resolve(docs, "redteam-judging.md"), "utf8");
     for (const rubric of RUBRICS) expect(text, rubric.id).toContain(`\`${rubric.id}\``);
   });
 });

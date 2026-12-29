@@ -43,7 +43,13 @@ export function providerShape(raw: string): string | undefined {
 /** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
 export function looksLikeSecret(raw: string): SecretMatch | undefined {
   const value = strip(raw);
-  if (value.length < 8 || REFERENCE.test(value) || /\$\{[^}]*\}/.test(value)) return undefined;
+  const open = value.indexOf("${");
+  if (open >= 0 && value.includes("}", open)) {
+    // ${NAME:-default} uses the default when NAME is unset (Claude Code .mcp.json, Copilot MCP config), so a literal default is a committed value.
+    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}$]*)\}/g)) { const found = fallback ? looksLikeSecret(fallback) : undefined; if (found) return found; }
+    return undefined;
+  }
+  if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
@@ -57,7 +63,9 @@ export function scrub(text: string): string {
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1***@")
     .replace(/(\bhttps?:\/\/[^\s?#"']*)\?[^\s#"']*/gi, "$1?...")
     .replace(/[^\s"'`,;()[\]{}<>|&\\]+/g, part => {
-      const bare = part.replace(/^[^=]*=/, "");
+      // KEY=value, and NAME:-value inside ${NAME:-value} (the braces already split the word).
+      const fallback = /^[A-Za-z_][A-Za-z0-9_]*:-/.exec(part);
+      const bare = fallback ? part.slice(fallback[0].length) : part.replace(/^[^=]*=/, "");
       const secret = part.length >= 8 ? looksLikeSecret(bare) : undefined;
       return secret ? `${part.slice(0, part.length - bare.length)}${secret.redacted}` : part;
     });

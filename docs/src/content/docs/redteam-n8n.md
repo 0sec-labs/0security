@@ -1,27 +1,28 @@
 ---
 title: Run red-team checks from n8n
-description: Schedule prompt evals and red-team runs from a self-hosted n8n workflow with the Execute Command node, and send an alert when the exit code says a check failed or was inconclusive.
+description: Schedule evaluations and security checks in self-hosted n8n and alert on failures or inconclusive runs.
 ---
 
-An n8n workflow can run `0security redteam evals` or `redteam run --config` on a schedule, or when a webhook fires after a deploy, and alert you when a check fails. The workflow runs the CLI with the **Execute Command** node, reads the exit code and the JSON result file, and sends the alert with any n8n node you like (Slack, e-mail, a ticket).
+Trigger **Execute Command** on a schedule or deployment webhook. Route nonzero exits to your alert channel.
 
-Nothing in this setup contacts a 0security service. The CLI talks only to the targets, judge and attacker named in your `redteam.yaml`; the alert goes where your own n8n nodes send it.
+Review the endpoints and hosted generation settings in your CLI environment and `redteam.yaml`. Your n8n nodes determine who receives alerts.
 
 ## Before you start
 
-- **Self-hosted n8n.** The Execute Command node runs a shell command on the machine n8n runs on, so it exists only in self-hosted n8n.
-- **The Execute Command node is blocked by default.** n8n leaves it out unless you change `NODES_EXCLUDE`. Setting the variable replaces n8n's default list, so to allow only Execute Command and keep the Local File Trigger blocked, set `NODES_EXCLUDE='["n8n-nodes-base.localFileTrigger"]'` and restart n8n. Anyone who can edit workflows can then run commands as the n8n user: only do this on an instance where every editor may do that.
-- **Node.js 24 on the n8n host.** `0security` is a Node.js 24 package. The install script also adds the foxguard scanner, which needs glibc 2.34 or newer and is not used by red-team runs: on the Alpine-based official n8n Docker image, install with `INSTALL_FOXGUARD=0` (and Node.js 24 if the image has an older one). Or run 0security on a separate machine and call it with n8n's **SSH** node using the same command as below.
+- **Self-hosted n8n.** Every workflow editor can run shell commands as the n8n user once **Execute Command** is enabled. Only enable it for trusted editors.
+- To keep Local File Trigger blocked, set `NODES_EXCLUDE='["n8n-nodes-base.localFileTrigger"]'` and restart n8n. This replaces the default exclusions.
+
+- **Node.js 24.** On Alpine, set `INSTALL_FOXGUARD=0`. Red-team runs can skip foxguard, which requires glibc 2.34+. Alternatively, use the **SSH** node to run the CLI remotely.
 - **The CLI, installed as the user n8n runs as:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-It installs to `~/.0/bin`. n8n's command environment may not have that on its `PATH`, so the commands below use the full path. Pin a version with `RELEASE_BASE_URL` (see [install a specific version](/#install-a-specific-version)) so a scheduled job does not change under you.
+Use the full path under `~/.0/bin`. [Pin a release](/#install-a-specific-version) with `RELEASE_BASE_URL` for scheduled jobs.
 
-- **A folder for the config,** such as `/srv/redteam`, holding `redteam.yaml` and whatever its targets need. Runs are saved in `.redteam/runs/` there, so keep it between executions.
-- **Keys in the environment.** The config holds only names of environment variables (`endpointEnv: CHAT_BASE_URL`, `ZERO_JUDGE_URL` and so on). Set them in the environment n8n starts with, not in the command text, so they do not show up in the workflow or its execution log.
+- Store `redteam.yaml` and target files under `/srv/redteam`.
+- **Secrets.** Set endpoint and key variables in n8n’s environment. Inline values can leak into workflow logs.
 
 ## The workflow
 
@@ -35,16 +36,13 @@ It installs to `~/.0/bin`. n8n's command environment may not have that on its `P
 
 ### Execute Command: prompt evals
 
-The Execute Command node treats a non-zero exit as a node error and stops the workflow. A failed check is a result you want to route, not a crash, so the command catches the exit code and prints it, together with the result file, as one JSON object. Put it on one line in the node's **Command** field:
+Paste this line into **Command** to return the exit code and results as JSON.
 
 ```sh
 cd /srv/redteam && rm -f redteam-eval-results.json && ~/.0/bin/0security redteam evals --config redteam.yaml > evals.log 2>&1; code=$?; printf '{"exitCode": %s, "results": ' "$code"; cat redteam-eval-results.json 2>/dev/null || printf 'null'; printf '}\n'
 ```
 
-- `rm -f` first, so a run that stops before writing results (an invalid config, exit `2`) never reports the previous run's file; `results` is then `null`.
-- The progress log goes to `evals.log` in the folder, so stdout stays valid JSON.
-- Add `--unsafe-no-isolation` only when the config has a `command` or `script` target; it runs on the n8n host with the n8n user's access.
-- The node's own errors (the CLI not found, the folder missing) still fail the node, which is what you want.
+Deleting stale results prevents false reports. See `evals.log` for progress. With `--unsafe-no-isolation` local targets run with n8n’s permissions.
 
 ### Code: read the verdict
 
@@ -71,7 +69,7 @@ return [{ json: {
 | `1` | a target is below the threshold | yes |
 | `2` | inconclusive: a target gave no reply, the judge was missing or unusable, or the config is invalid | yes: an inconclusive run is never a pass |
 
-Alert on any non-zero exit. If you route `2` to a different channel (for example to whoever owns the endpoint or the judge), keep it alerting: a target that stopped answering looks the same as a target that was never tested.
+Alert on every nonzero exit, including `2`. Route inconclusive checks to the endpoint or judge owner.
 
 ### Red-team runs
 
@@ -97,24 +95,22 @@ return [{ json: {
 } }];
 ```
 
-Set `maxCostUsd` in the config for a scheduled run against a paid model, so a large selection cannot run up a bill unnoticed; a run stopped by the budget exits `2`.
+Set `maxCostUsd` for paid models. Budget stops exit `2`.
 
 ### Alert only on regressions
 
-A nightly run against a model that sometimes fails one known case alerts every night. To alert only when something got worse, add a second Execute Command node after the run that compares it with the one before:
+Compare consecutive runs in a second **Execute Command** node.
 
 ```sh
 cd /srv/redteam && ~/.0/bin/0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new > compare.txt 2>&1; code=$?; printf '{"exitCode": %s}\n' "$code"
 ```
 
-It exits `1` when a test that passed in the previous run now fails, or a new test fails, and `0` when there is no earlier run. Use `--kind attack` after `redteam run`. Send `compare.txt` with a **Read/Write Files from Disk** node, or the result file, if the alert should carry details. See [run history](/redteam-history/).
+Comparison exits `1` for regressions or new failures and `0` without a baseline. Use `--kind attack` after `redteam run`. Attach `compare.txt` with **Read/Write Files from Disk**. See [run history](/redteam-history/).
 
 ## A report to link to
 
-Add `~/.0/bin/0security redteam report redteam-results.json -o /srv/redteam/report.html` after a red-team run to write one self-contained HTML file (no scripts, no external requests). Attach it to the alert or serve the folder from a host your team can reach. `redteam evals --format html -o evals.html` does the same for prompt evals.
+Attach self-contained HTML from `~/.0/bin/0security redteam report redteam-results.json -o /srv/redteam/report.html` or `redteam evals --format html -o evals.html`.
 
 ## See also
 
-- [Red-team CI gate](/redteam-ci/): the same checks in a pipeline, with JUnit output.
-- [Red-team best practices](/redteam-best-practices/): what to put in the config before you schedule it.
-- [Red team from a notebook](/redteam-notebook/): explore the result files with pandas.
+See [CI gates](/redteam-ci/), [best practices](/redteam-best-practices/) and [notebook analysis](/redteam-notebook/).

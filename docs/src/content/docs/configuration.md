@@ -3,11 +3,9 @@ title: Configuration
 description: Settings, environment variables, telemetry, updates and the security model.
 ---
 
-Use the configuration commands to inspect or change the settings for your installation. For provider keys and routing, see [Models](/models/).
+For provider credentials and routing, see [Models](/models/).
 
 ## Quick start
-
-Inspect the effective settings, or export them to reuse on another installation.
 
 ```bash
 0security config get                              # effective settings and their source
@@ -16,75 +14,52 @@ Inspect the effective settings, or export them to reuse on another installation.
 0security config doctor upgrade                   # install the latest release
 ```
 
-When a setting appears in several places, 0 uses the first value it finds in this order.
-
-1. Command-line flag
-2. Environment variable
-3. Project settings
-4. Global settings
-5. Built-in default
-
-On load, 0 drops unknown keys and resets invalid values to the default.
-
-Set one value or reset settings with the following commands.
+Flags override environment variables, then project settings, global settings and defaults. Unknown keys are ignored. Invalid values reset to defaults.
 
 ```bash
 0security config set <key> <value> [--project] [--yes]
 0security config set --reset [keys...] --yes
 ```
 
-A project cannot change: `analyticsLevel`, `diagnosticReporting`, `updatePolicy`, onboarding state, `allowDevSourceUpdates`, `executionProfile`, `approvals`, `archiveIdleDays`, `findingsContext`, `executedPocImage`, `triageModel`, `modelPreference` and `workflows`.
+Set privacy, updates, execution, approvals, model preferences and workflow defaults globally. Projects can't override them.
 
-`config set --from-file` refuses to change `executionProfile`, `allowDevSourceUpdates`, `allowSubagentPeerMessaging` and `allowSubagentOperatorMessaging` unless you pass `--yes`.
+Importing changes to execution, source updates or subagent messaging requires `--yes`.
 
-- `findingsContext`: path of your business context file, used by commands that order findings unless you pass `--context`. See [Rank findings by what matters to you](/findings/#rank-findings-by-what-matters-to-you).
-- `executedPocImage`: container image pinned by digest (`name@sha256:...`) in which `0security scan` runs the proof of concept of each high or critical finding, network off. Empty is off. `scan --poc-image` and `ZERO_POC_IMAGE` win. A tag is refused. See [Executed proof of concept](/findings/#executed-proof-of-concept).
+- Set `findingsContext` to a [ranking file](/finding-triage/#rank-findings-by-what-matters-to-you). Override with `--context`.
+- Pin `executedPocImage` by digest for offline [proofs of concept](/finding-evidence/#executed-proof-of-concept). Leave empty to disable. `scan --poc-image` and `ZERO_POC_IMAGE` take precedence.
 
 ## Execution profile
 
-`executionProfile` sets where the agent and its tools run.
-
-| Value | Meaning |
-| --- | --- |
-| `local` | Default. Helpers, browser and shell run on your computer. |
-| `smolvm` | Everything runs inside a local Kali VM (the workbench). The guest holds only a placeholder, never the real model key. |
-
-On Linux, `smolvm` is the [Linux microVM profile](/linux-microvm/), which refuses sessions and scans instead of running them on the host.
+`executionProfile` defaults to `local`. Choose `smolvm` for a Kali VM on Apple Silicon macOS. The [Linux microVM profile](/linux-microvm/) refuses sessions and scans.
 
 ```bash
 0security config doctor workbench setup --image /absolute/path/0-workbench-linux-arm64.tar --provider chatgpt-codex
 0security config doctor workbench status --json   # read-only, downloads nothing
 ```
 
-Setup approves a local image archive by its digest (limit 8 GiB), never a mutable tag. The native runtime is qualified on Apple Silicon macOS. State is in `~/.0/workbench`; the current directory mounts at `/workspace`. Change options with `workbench configure` ([reference](/commands/#doctor-workbench-configure)), return to local with `workbench disable`.
+Approve an archive by digest (≤8 GiB). The VM mounts this directory at `/workspace`. It gets approved providers without host keys. Failed checks block startup.
 
-- The guest sees only granted providers. Your home folder, SSH keys, Docker sockets and other environment variables are not forwarded.
-- A model gateway on a loopback or private address (for example a local LiteLLM via `OPENAI_BASE_URL`) is refused unless you run `configure --allow-local-upstream`. Model traffic, including the injected key, then leaves the sandbox for that address.
-- If the runtime, image or admission check fails, 0 refuses to launch. It never falls back to the host.
+Use [`workbench configure`](/commands/#doctor-workbench-configure) or `workbench disable`. Private gateways need `configure --allow-local-upstream` and receive the model key.
 
 ## State directory
 
-State lives in `~/.0`; project settings in `<project>/.0/tui-settings.json`.
+Global state lives in `~/.0`. Projects use `<project>/.0/tui-settings.json`.
 
 | Path | Purpose |
 | --- | --- |
 | `tui-settings.json` | Global settings. |
 | `credentials.json` | Stored API keys, mode `0600`. |
 | `console-sessions/` | One transcript JSON per thread. |
-| `engines.json`, `workbench.json` | Registered remote computers ([Computers](/computers/)) and workbench choices. |
-| `metrics.ndjson` | One line per scan, fix and verify run. See [findings metrics](/commands/#findings-metrics). |
+| `engines.json`, `workbench.json` | [Computers](/computers/) and workbench settings. |
+| `metrics.ndjson` | [Findings metrics](/commands/#findings-metrics). |
 | `diagnostics/pending/` | Crash reports awaiting review (`ask` mode), at most 10. |
-| `analytics-id`, `analytics-sent.log` | Random install ID (delete for a new one) and a copy of every usage payload sent. |
+| `analytics-id`, `analytics-sent.log` | Install ID and usage payloads. |
 
-Set the database file with `--db-path` or `ZERO_DB_PATH`; `--db-path` wins.
+Use a separate `HOME` or `--db-path` per process. `--db-path` overrides `ZERO_DB_PATH`.
 
-A console owns its database; a second `0security --headless` on it stops with `A local engine already owns this database`. For parallel runs or benchmarks, give each process its own `HOME` or `--db-path`. A busy database fails after 5 seconds with `database is locked`.
+Stop 0 before copying `0.db`. After a crash, remove only `0.db.lock` while stopped. Keep `0.db-journal` intact.
 
-The npm package and the standalone binaries of v0.49.0 and earlier both keep `0.db` in SQLite's rollback journal, so you can switch between them on one database.
-
-Do not copy `0.db` or a `HOME` while a console or scan runs, delete `0.db-journal` after a crash (remove only the `0.db.lock` directory, with no 0 process running), or open the file from two builds at once or from another SQLite program. If it is damaged, 0 stops and changes nothing; to start empty, move `0.db`, `0.db-journal` and `0.db.lock` aside together (scan history is lost).
-
-Conversation transcripts hold hostnames, findings and raw request and response bodies, including any cookies or tokens a tool echoed. They are not scrubbed or encrypted; file permissions (`0600` files, `0700` directory) are the only protection.
+Protect transcripts. They can contain raw requests, responses and credentials.
 
 ## Set a budget and model per workflow
 
@@ -100,56 +75,52 @@ Add `workflows` to `~/.0/tui-settings.json`:
 }
 ```
 
-The budget (USD) and model become the defaults for `--budget` and `--model` of `0security scan`, `findings fix` and `findings verify`; a flag wins. Project settings cannot set them. `findings burndown` reads the `fix` entry for `--per-fix` and `--model`.
+Flags override these USD budgets and models. `findings burndown` reads `fix` for `--per-fix` and `--model`.
 
 ### Ask before running commands
 
-`approvals` is `auto` (default) or `ask`. With `ask`, 0 asks before each command or change.
-
-Subagents and workers also ask, so approving the spawn does not approve what they run. An unattended automation under `ask` waits on every call; use `auto` for runs nobody watches. Set it under **Settings, Helpers**, or pass `--approvals ask|auto` to `0security -p`.
+Choose **Settings → Helpers** or pass `--approvals ask|auto` to `0security -p`. Use `ask` for each action, including worker actions. Use `auto` (default) for unattended runs.
 
 ### Development source updates
 
-Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads changed computer code between turns, and that code runs with your credentials. Start it with `./scripts/0dev.sh web`.
+Use `allowDevSourceUpdates` only in trusted checkouts. `./scripts/0dev.sh web` reloads code between turns with your credentials.
 
 ## Environment variables
 
 | Variable | Effect |
 | --- | --- |
-| `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
+| `ZERO_LOG_FORMAT=json` | Local NDJSON logs on stderr. |
 | `ZERO_DB_PATH` | Database file. |
-| `ZERO_DB_JOURNAL_MODE=wal` | Standalone binaries (v0.49.0 and earlier) only: keep the database in SQLite WAL mode instead of the default rollback journal. Faster with several busy writers, but the npm package cannot open WAL and converts the file back when it next opens it. Use it only when every process uses the standalone binary. |
-| `ZERO_SHELL` | Windows only: the shell red-team `command`, `agent` and stdio `mcp` targets run through (`bash`, `pwsh`, `cmd`). Default `cmd.exe`. |
-| `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
-| `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
-| `ZERO_REDTEAM_SHARING=off` | Turns red-team run sharing off: the console refuses `redteam history publish` and hides **Share**, and in CI `publish` and the `pr-comment` link do nothing. See [Share a run](/redteam-ui/#share-a-run). |
+| `ZERO_DB_JOURNAL_MODE=wal` | Use WAL only with standalone binaries through v0.49.0. npm converts it back to rollback journaling. |
+| `ZERO_SHELL` | Windows shell for command, agent and stdio MCP targets. Defaults to `cmd.exe`. |
+| `ZERO_SANDBOX_DIR` | Docker-shared worktree folder for `findings fix --sandbox docker`. |
+| `ZERO_RUNTIME_TRACE=1` | Log runtime, provider and model to stderr. |
+| `ZERO_REDTEAM_SHARING=off` | Disables [sharing](/redteam-ui/#share-a-run), `redteam history publish` and CI `pr-comment` links. |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
-| `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` turns on proactive summarising of old messages once the prompt passes `ZERO_COMPACTION_THRESHOLD` (default 77k tokens). Off by default. The request-size check and the recovery from a provider context-overflow error always run. |
-| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). With `keenable`, `web_search` also offers the model an optional `objective` argument (what the search is for, at most 1,000 characters) and sends it to Keenable only. |
+| `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` summarizes messages above `ZERO_COMPACTION_THRESHOLD` (77k tokens). |
+| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable`. Only Keenable receives optional `objective` (≤1,000 characters). `KEENABLE_API_KEY` raises rate limits. |
 
 ### Agent loop
 
-The API provider runtime uses Pi for all provider routes. Finding-impact analysis and console reviews restricted to supported tools also use Pi to schedule turns. Finding-impact analysis resumes without tools, including on host and workbench workers. The host still owns permissions, approvals, saved history, and spend limits.
-
-The general-purpose agent loop adds nothing around the model except a one-line meter at the end of each tool-results message. There are no budget or cost warnings, repeated-call nudges, foothold re-listing or "keep going" prompts. A reply without tool calls ends the run, and a reply with no text and no tool calls is retried up to three times before the run ends with an error.
+A reply without tools ends the run. Empty replies retry three times. Check usage after each tool result.
 
 ```text
 [harness] turn 4 | context 12840 / 200000 tokens | total in 41200 (cached 30000) out 3100 | $0.1234 | 2.3 min elapsed
 ```
 
-The context window, cached-token count and cost are left out when unknown. The meter only ever extends the newest tool-results message, never the system prompt or earlier messages, so prompt caching is unaffected. The hard stop at the cost ceiling and the request-size check stay on.
+The meter omits unknown values.
 
 ### Sandbox
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `ZERO_SANDBOX` | `auto` | OS sandbox for extension scripts and MCP servers: `auto` (extensions that declare a `sandbox` block), `require` (every extension; refuse when none is available) or `off`. See [Sandboxing](/extensions/#sandboxing). |
+| `ZERO_SANDBOX` | `auto` | [Sandboxing](/extensions/#sandboxing) for declared extensions, all (`require`) or none (`off`). |
 | `ZERO_SANDBOX_CPU_SECONDS`, `ZERO_SANDBOX_MEMORY_MB` | unset | CPU-time and memory limits per sandboxed run (memory: Linux only). |
-| `ZERO_EGRESS_ALLOW` | unset | Comma-separated `host:port` list (TCP) narrowing a sandboxed `network: true` extension. Linux only; needs root or passwordless sudo plus `setpriv`, and 0 must not run as root. If it cannot be enforced, the run is refused. See [Network host allowlist](/extensions/#network-host-allowlist-linux). |
+| `ZERO_EGRESS_ALLOW` | unset | Linux [host allowlist](/extensions/#network-host-allowlist-linux). Separate `host:port` entries with commas. Enforcement failures stop the run. |
 | `ZERO_EGRESS_DEFAULT` | unset | `off` disables the gateway-only default for agent-run `network: true` scripts and MCP servers. Host environment only. |
 | `ZERO_EGRESS_GATEWAY` | unset | Model gateway (`host:port` or URL) for that default. |
-| `ZERO_EGRESS_ALLOW_PRIVATE`, `ZERO_EGRESS_ALLOW_LINK_LOCAL` | unset | `1` lets an allowlist name private or link-local addresses (the latter includes the metadata service `169.254.169.254`). |
+| `ZERO_EGRESS_ALLOW_PRIVATE`, `ZERO_EGRESS_ALLOW_LINK_LOCAL` | unset | `1` permits private or link-local entries respectively. Link-local includes cloud metadata. |
 
 ### Retries, timeouts and limits
 
@@ -164,23 +135,20 @@ Auth errors (401, 403) are never retried.
 
 ### Parallel agents
 
-`ZERO_SUBAGENT_MAX_FANOUT` (`1024` helpers per batch), `ZERO_SUBAGENT_MAX_WORKERS` (`4096` per audit tree), `ZERO_SUBAGENT_CONCURRENCY` (`32` at once) and `ZERO_SUBAGENT_MAX_DEPTH` (`8`).
+| Variable | Default | Corresponding setting and range |
+| --- | --- | --- |
+| `ZERO_SUBAGENT_MAX_FANOUT` | 1024 helpers per batch | `subagentFanOut` (1–4096) |
+| `ZERO_SUBAGENT_MAX_WORKERS` | 4096 per audit tree | — |
+| `ZERO_SUBAGENT_CONCURRENCY` | 32 at once | `subagentConcurrency` (1–128) |
+| `ZERO_SUBAGENT_MAX_DEPTH` | 8 levels | `subagentMaxDepth` (1–16) |
 
-Restart after changing them. Concurrency, depth and fan-out are also settings (`subagentConcurrency` 1-128, `subagentMaxDepth` 1-16, `subagentFanOut` 1-4096); variables win and a project can only lower them.
+Restart after changing these limits. Environment variables override settings. Projects can only lower the limits.
 
-`ZERO_SCAN_MAX_CONCURRENCY` (default `8`) is the highest `0security scan --concurrency` accepts; raise it to at most 16.
-
-Deprecated names still work and print one stderr notice (`ZERO_NO_DEPRECATION_WARNINGS=1` silences it): `ZERO_CHATGPT_AUTH_FILE` is now `ZERO_CODEX_AUTH_JSON_PATH`.
+`ZERO_SCAN_MAX_CONCURRENCY` caps `0security scan --concurrency` (default 8, maximum 16).
 
 ## Telemetry
 
-Release builds send anonymous usage counts and crash reports by default.
-
-| Setting | Default | Values |
-| --- | --- | --- |
-| `analyticsLevel` | `usage` | `off`, `usage` |
-| `diagnosticReporting` | `automatic` | `off`, `ask`, `automatic` |
-| `updatePolicy` | `automatic` | `off`, `notify`, `automatic` |
+Release builds send usage metrics and crash reports by default.
 
 ### Opt out
 
@@ -190,87 +158,87 @@ export DO_NOT_TRACK=1                              # everything off; beats every
 0security config set diagnosticReporting off       # crash reports (use ask to review each first)
 ```
 
-Any `DO_NOT_TRACK` value except empty, `0`, `false` or `no` counts. Same switches: Settings, Privacy.
+Or use **Settings → Privacy**.
 
 ### Usage metrics
 
-With `analyticsLevel` `usage`, release builds send anonymous events to 0security's PostHog project in the EU (`https://eu.i.posthog.com`). IP lookup and person profiles are disabled.
+`analyticsLevel=usage` sends anonymous events to PostHog EU (`https://eu.i.posthog.com`). IP lookup and profiles are disabled.
 
-Every event carries version, channel, surface, `ci`, install method, OS, architecture, runtime, a timestamp and a random install UUID (not derived from name, email, hostname or machine ID). `usage` events add counts only: tool runs and failure categories, findings by severity and coarse class, turns, duration and model spend.
-
-Lifecycle events (`first_run`, `command_invoked` with a fixed command name and never arguments, `update`, `error_exit` with a category and never the message, `scan_finished` with outcome, failure category, finding count, duration, target kind and provider) say that something happened, not what it was about. They are not sent for `--help`, `--version`, completion, or the `config`, `reports` and `workbench` commands, nor in CI or with machine output.
-
-Sends time out after 3 seconds, never retry and fail silently.
+Events cover installation and runtime details, command names, scan outcomes, finding counts, duration and spend. Inspect `~/.0/analytics-sent.log` for exact payloads.
 
 ### What is never collected
 
-Targets, URLs, hostnames, IP addresses, file paths, finding titles, descriptions or evidence, prompts, model output, chat messages, tool arguments or results, source code, credentials, environment variables, usernames and error message text. Each event is an explicit field allowlist, and every string passes one redaction step.
+Usage events exclude targets, network addresses, paths, finding content, prompts, replies, tool inputs and outputs, code, credentials, environment variables, usernames and error text.
 
 ### Crash reports
 
-`diagnosticReporting`: `off` drops reports; `ask` stores them in `~/.0/diagnostics/pending/` and sends nothing until you preview the exact body in the browser app (Settings, Feedback) and confirm; `automatic` (default) sends once and ignores failures. A report holds the error class, version, channel, Node version, OS, architecture, surface, command name (never arguments) and scrubbed locations in 0security's own code. `0security config doctor --discard-reports` deletes waiting reports unsent.
+Set `diagnosticReporting` to `automatic` (send once), `off` or `ask`. With `ask`, review reports under **Settings → Feedback** before sending.
+
+Reports include error class, system details, command name and scrubbed code locations. Delete pending reports with `0security config doctor --discard-reports`.
 
 ### Send telemetry to your own projects
 
-Source builds, pull-request builds and a `docker build` without the build secrets embed no PostHog key or Sentry DSN and send nothing. Set `ZERO_ANALYTICS_POSTHOG_KEY` (`phc_...`), `ZERO_ANALYTICS_POSTHOG_HOST` (`https`, or `http` on loopback) and `ZERO_SENTRY_DSN` (HTTPS) to use your own; an empty or invalid value turns that path off.
+Source, PR and secret-free Docker builds send nothing by default. Configure `ZERO_ANALYTICS_POSTHOG_KEY` (`phc_...`), `ZERO_ANALYTICS_POSTHOG_HOST` (HTTPS or loopback HTTP) and `ZERO_SENTRY_DSN` (HTTPS). Invalid or empty values disable delivery.
 
-`/feedback <message>` saves a note in `~/.0/feedback.md`; nothing is sent until you confirm. `ZERO_FEEDBACK_URL` sends to your own HTTPS relay (not a Slack webhook).
+`/feedback <message>` stays local until confirmed. Set `ZERO_FEEDBACK_URL` to an HTTPS relay.
 
 ## Update checks
 
-At startup, 0 checks GitHub for a newer release, at most every 24 hours, then acts on `updatePolicy`.
+Interactive startup checks GitHub daily unless `CI` or `DO_NOT_TRACK` is set. Connection failures don't block startup.
 
-`updatePolicy`: `automatic` (default) installs before starting and tells you to restart; `notify` prints `Update available: <old> → <new>. Run 0security config doctor upgrade.`; `off` makes no request.
-
-The check runs only in an interactive terminal, and not when `CI` or `DO_NOT_TRACK` is set. If GitHub is unreachable, 0 starts normally.
+Set `updatePolicy` to `automatic` (install and prompt for restart, default), `notify` (print upgrade instructions) or `off` (skip checks).
 
 ```bash
 0security config doctor upgrade                    # install the latest release now
 0security config doctor upgrade --version v0.10.0  # pin a release
 ```
 
-Upgrade runs `install.sh` for the new release, replacing the install folder when writable (an older standalone binary's folder moves to the Node.js install; Node.js 24 is needed), else installing to `~/.0/bin` (override: `--install-dir` or `ZERO_INSTALL_DIR`). Windows has no install script: use npm or Docker. For a mirror, set `ZERO_UPDATE_ORIGIN`; it must serve `/latest`, `/install.sh` and `/releases/download/<tag>/<asset>`.
+`install.sh` replaces writable installs or uses `~/.0/bin`. Override with `--install-dir` or `ZERO_INSTALL_DIR`.
+
+- **Older standalone binaries** migrate to the Node.js installation. Install Node.js 24 first.
+- **Windows** has no install script. Use npm or Docker.
+- **Mirrors** must serve `/latest`, `/install.sh` and `/releases/download/<tag>/<asset>`. Set `ZERO_UPDATE_ORIGIN` to your mirror.
 
 ### Update a running console
 
-For an install from the install script (or an older standalone binary) in a writable folder, the console checks every six hours. With **Automatic** it installs in the background only while no thread runs, then shows **Restart to finish updating**. **Update and restart** on the update card runs the installer and restarts with the same port, `--db-path` and `--asset-dir`, asking first if threads run. In [server mode](/server-mode/) it never restarts itself. Under launchd, systemd or pm2 it exits 0 after installing; set `ZERO_SUPERVISED=1` or `0` to override detection.
+Writable script and standalone installs check every six hours.
 
-Docker: `docker pull ghcr.io/0sec-labs/0security:latest` and recreate. Source checkout: `git pull` and rebuild. npm install: `npm install -g 0security@latest`. Read-only folder: `0security config doctor upgrade`.
+Use **Update and restart** to preserve port and paths. Automatic updates wait for idle conversations.
+
+Restart [server mode](/server-mode/) manually. Supervised processes exit 0 after installing. Override detection with `ZERO_SUPERVISED=1` or `0`.
+
+| Installation | How to update |
+| --- | --- |
+| Docker | Run `docker pull ghcr.io/0sec-labs/0security:latest` and recreate the container. |
+| Source checkout | Run `git pull` and rebuild. |
+| npm | Run `npm install -g 0security@latest`. |
+| Read-only folder | Run `0security config doctor upgrade`. |
 
 ## Execution boundary
 
-The default shell executor runs on your host, not in a firewall, container or VM. Use a disposable environment for untrusted targets and artifacts.
+Shell commands run on your host. Use disposable environments for untrusted inputs.
 
 ## Cost estimates
 
-0 estimates model cost per thread from bundled rate tables; an unknown price is unknown, not zero. The first table that knows a model wins: the model catalogue shipped with the runtime, then a generated copy of the public LiteLLM price list, then rates added at run time (the opt-in OpenRouter lookup and the cached Models.dev sync), then a short hand-kept list of models no public catalogue prices (older Claude tiers, Qwen pay-as-you-go rates, free-tier gateway models). All of it is offline except the opt-in lookup. Rates are flat: a higher long-context tier is not modelled, so treat spend on very long prompts as a floor.
-
-Gateway prices can differ from direct-provider prices, subscription routes have their own allowances, and failed or cancelled requests can use capacity without usage reaching the CLI. Check your invoice.
+Rates come from local catalogs and optional OpenRouter lookup. Missing prices stay unknown. Long prompts, gateway rates and failed calls can raise actual costs. Check your invoice.
 
 ## Security model
 
-0 runs as you, with bash. Your defences are approvals, the sandbox, and the controls below for third-party extensions, MCP servers and skills. Setup is in [Extensions](/extensions/).
+0 runs bash as your user. Review [Extensions](/extensions/) before granting access.
 
 ### Extensions and MCP
 
-- Commit pins: git extensions are pinned to a full 40-character commit (branches, tags and short SHAs are refused) and blocked until re-reviewed if the folder hash changes.
-- Install prompt: shows `repo @ commit`, licence, files, hidden-Unicode flags and capabilities. Only you can approve; installs requested by a thread or without a terminal are refused. Updates prompt again with a diff.
-- Per-tool MCP pins: you approve a server's tools on first connect. If any tool changes, is added or removed, the whole server is blocked until you approve again. MCP output is labelled untrusted and capped. See [MCP servers in extensions](/extensions/#servers-bundled-in-an-extension).
-- Environment allowlist: a process gets a scrubbed environment plus only variables you approved. `LD_PRELOAD`, `DYLD_*` and `NODE_OPTIONS` are always rejected.
-- Sandbox: an extension with a `sandbox` block runs with no network, no access to your home folder and writes only to a scratch folder, unless you approved more. `ZERO_SANDBOX=require` applies this to every extension. See [Sandboxing](/extensions/#sandboxing).
-- Repo config is a suggestion: a repository's `.0/` or `.claude/` files cannot install or enable anything.
-- Network: remote MCP servers need https (plain http only to loopback); private, link-local and metadata addresses are refused and redirects are not followed.
-
-Skills from GitHub get a pinned snapshot, a preview and an explicit click. See [Skills](/skills/#adding-skills-from-github).
+Review pinned commits and [MCP tools](/extensions/#servers-bundled-in-an-extension) after changes. Require [sandboxing](/extensions/#sandboxing) with `ZERO_SANDBOX=require`. Review [GitHub skills](/skills/#adding-skills-from-github) before importing.
 
 #### Residual risk
 
-- An approved extension or MCP server without a sandbox can read your files, use your network and run programs as you. Approval is consent, not isolation; use a Computer or SmolVM for isolation.
-- A commit pin proves you got the code you reviewed, not that it is safe. Extensions have no signatures; "verified" means 0 curated it and pinned its commit.
+- Unsandboxed tools inherit your access. Use a Computer or SmolVM for isolation.
+- “Verified” means curated and pinned. Extensions are unsigned and may be unsafe.
+
 - An MCP server's tool names, descriptions and results can contain prompt injection.
 
 ### Who can approve
 
-Approval routes work only from the browser. Agent callers get `403 browser_only`, so an agent cannot approve its own tools. In team mode only the workspace owner can use them (`403 owner_required`).
+Approve in the browser only. Team workspaces require the owner. Agents can't approve their tools.
 
 Report vulnerabilities via the [security policy](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).

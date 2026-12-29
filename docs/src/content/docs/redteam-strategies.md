@@ -3,11 +3,13 @@ title: Red-team strategies
 description: Every attack strategy in the open red-team library, grouped by family, with cost, turns and tier.
 ---
 
-This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
+<!-- This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy. -->
 
-A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 118 strategies in 10 families (97 open, 21 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+The library has 118 strategies in 10 families (97 open, 21 open starter plus hosted, 0 hosted only). Strategies change delivery while keeping the test goal fixed. Grading uses recorded tool calls or a public rubric.
 
-Run `0security redteam list strategies` for the same data in your terminal.
+```bash
+0security redteam list strategies
+```
 
 ## Families and the recommended set
 

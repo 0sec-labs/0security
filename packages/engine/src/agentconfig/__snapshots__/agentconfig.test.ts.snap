@@ -744,6 +744,35 @@ exports[`output > matches the SARIF snapshot 1`] = `
                 "text": "Settings env that makes commands load code",
               },
             },
+            {
+              "defaultConfiguration": {
+                "level": "warning",
+              },
+              "fullDescription": {
+                "text": "lsp.<server>.binary.path in a Zed project's .zed/settings.json replaces the program Zed starts for that language server, with binary.arguments, so Zed runs the command the repository gives when it starts that server for a file in the project. Before Zed 0.218.2-pre this happened when such a file was opened (GHSA-29cp-2hmh-hcxj); since then, Zed's Restricted Mode keeps project-configured servers from running until you trust the project. Each language server with a binary path is listed with its command.",
+              },
+              "help": {
+                "text": "Read the command. Remove binary.path from the project settings unless your team added it, and point Zed at a language server you installed in your own settings instead. Open projects you do not trust in Restricted Mode. Sources: https://zed.dev/docs/configuring-languages https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj",
+              },
+              "helpUri": "https://zed.dev/docs/configuring-languages",
+              "id": "agent-config/language-server-command",
+              "name": "LanguageServerProgramSetByTheRepository",
+              "properties": {
+                "heuristic": false,
+                "references": [
+                  "https://zed.dev/docs/configuring-languages",
+                  "https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj",
+                ],
+                "tags": [
+                  "security",
+                  "agent-config",
+                  "external/cwe/cwe-78",
+                ],
+              },
+              "shortDescription": {
+                "text": "Language server program set by the repository",
+              },
+            },
           ],
           "version": "0.0.0-test",
         },

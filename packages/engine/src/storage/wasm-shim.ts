@@ -278,6 +278,39 @@ export class ShimmedDatabase {
   }
 }
 
+export const WINDOWS_LOCK_RETRY_MS = 5_000;
+
+/**
+ * node-sqlite3-wasm's VFS locks with `mkdir <db>.lock` and unlocks with rmdir. On Windows a directory another process
+ * just removed stays "delete pending" while any handle to it is open, and mkdir then fails with EPERM instead of EEXIST;
+ * the VFS reports that as "disk I/O error" (SQLITE_IOERR_LOCK) instead of busy, so the busy timeout never waits for it.
+ * Taking the first lock happens before anything is read or written, and a failed one-statement autocommit write was
+ * rolled back, so an I/O error raised outside a transaction is retried like busy for a short time. Inside a transaction
+ * the lock is already held and an I/O error is real, so it is thrown at once. Other platforms are unchanged.
+ */
+export function retryWindowsLockIoError<T>(
+  inTransaction: () => boolean,
+  operation: () => T,
+  deps: { platform?: NodeJS.Platform; now?: () => number; sleep?: (ms: number) => void; budgetMs?: number } = {},
+): T {
+  if ((deps.platform ?? process.platform) !== "win32" || inTransaction()) return operation();
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+  const deadline = now() + (deps.budgetMs ?? WINDOWS_LOCK_RETRY_MS);
+  for (let attempt = 0; ; attempt++) {
+    try { return operation(); }
+    catch (error) {
+      if (!/disk I\/O error/i.test(error instanceof Error ? error.message : String(error)) || inTransaction() || now() >= deadline) throw error;
+      sleep(Math.min(5 + attempt * 5, 50));
+    }
+  }
+}
+
+/** True for SQL text that holds at most one statement (a trailing semicolon is allowed). */
+function isSingleStatement(sql: string): boolean {
+  return !/;\s*\S/.test(sql.replace(/'(?:[^']|'')*'/g, "''"));
+}
+
 /**
  * node-sqlite3-wasm engine adapter. Pure pass-through — node-sqlite3-wasm's
  * Statement already returns the row shapes RawStatement requires.
@@ -305,10 +338,10 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
   // A killed process may have left the VFS lock behind; clear it when provably stale, before and when a statement hits it.
   const onDisk = canonical !== ":memory:" && canonical !== "" && !canonical.startsWith("file:");
   if (onDisk) { try { recoverStaleDatabaseLock(canonical); } catch { /* recovery is best effort */ } }
-  const guard = <T>(operation: () => T): T => {
+  const guard = <T>(operation: () => T, retryLockIoError = true): T => {
     if (!onDisk) return operation();
     if (!readOnly) noteLockHolder(canonical);
-    return withStaleLockRecovery(canonical, operation);
+    return withStaleLockRecovery(canonical, retryLockIoError ? () => retryWindowsLockIoError(() => wasm.inTransaction, operation) : operation);
   };
   // Read-only connections take the same lock, so they register too and stale-lock recovery leaves their lock alone.
   const releaseReader = onDisk && readOnly ? registerLockReader(canonical) : () => {};
@@ -366,7 +399,8 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
   return {
     prepare: sql => wrapStatement(sql),
     exec: (sql) => {
-      guard(() => wasm.exec(sql));
+      // A retry re-runs the whole text, so only one statement is retried: earlier statements of a script may have committed.
+      guard(() => wasm.exec(sql), isSingleStatement(sql));
     },
     close: () => {
       for (const statement of prepared) statement.finalize();

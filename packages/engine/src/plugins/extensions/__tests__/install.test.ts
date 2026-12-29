@@ -130,6 +130,12 @@ describe("repo-controlled folders only suggest", () => {
     const r = svc.installer.enable("evil", { project, approve: true }); expect(!r.ok && r.error.code).toBe("not_installed");
     expect(existsSync(join(home, ".0", "extensions", "state.json"))).toBe(false);
   });
+  it("lists a server whose command or URL is an object that cannot be turned into text", () => {
+    const project = tmp("project"); dirs.push(project);
+    const hostile = { toString: null };
+    writeTree(project, { ".mcp.json": JSON.stringify({ mcpServers: { a: { command: hostile }, b: { url: hostile }, c: { command: ["node", [hostile]] } } }) });
+    expect(readRepoSuggestions(project).map(s => [s.source, s.detail])).toEqual([["a", ""], ["b", ""], ["c", "node"]]);
+  });
 });
 
 describe("layouts and built-ins", () => {

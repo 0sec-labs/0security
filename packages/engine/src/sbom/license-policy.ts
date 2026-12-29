@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { SPDX_LICENSE_IDS } from "./spdx-ids.js";
+import { sarifArtifactUri } from "../shared/sarif-uri.js";
 
 export type UnknownMode = "warn" | "fail" | "allow";
 export type Verdict = "denied" | "not-allowed" | "unknown" | "allowed";
@@ -362,7 +363,7 @@ export function licensesToSarif(report: LicenseReport, options: { toolVersion: s
       ruleId,
       level: component.violation ? "error" : "warning",
       message: { text },
-      locations: [{ physicalLocation: { artifactLocation: { uri: options.uri(component).split("\\").join("/") } } }],
+      locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(options.uri(component)) } } }],
       partialFingerprints: { "0LicensePolicy/v1": createHash("sha256").update([component.purl, component.verdict, ...[...component.causes].sort()].join("\n")).digest("hex").slice(0, 32) },
       properties: { purl: component.purl, licenses: component.licenses, verdict: component.verdict },
     };

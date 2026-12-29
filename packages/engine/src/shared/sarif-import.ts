@@ -58,17 +58,25 @@ const positive = (value: unknown): number | undefined => typeof value === "numbe
 /** Forward slashes, and a Windows drive as `C:/` (`/c:/` and `c:\` too), so a path and a root compare as text. */
 const slashPath = (value: string): string => value.replace(/\\/g, "/").replace(/^\/?([a-z]):\//i, (_, drive: string) => `${drive.toUpperCase()}:/`);
 
+const stripFileScheme = (value: string): string =>
+  value.replace(/^file:\/\/(?:localhost(?=\/)|([^/]+)(?=\/)|(?=\/))/i, (_, host?: string) => (host ? `//${host}` : ""));
+
 /** A SARIF artifact URI as a path inside the repository, or undefined when it points anywhere else. */
 export function repoRelativePath(uri: unknown, roots: readonly string[] = []): string | undefined {
   let value = clean(uri, 2048);
   if (!value) return undefined;
-  value = value.replace(/^file:\/\/(?:localhost)?/i, "");
+  value = stripFileScheme(value);
   try { value = decodeURIComponent(value); } catch { return undefined; }
   value = slashPath(value).replace(/^\.\//, "");
   // An absolute path is kept only when it is inside a root the caller named (the folder that was scanned).
   for (const root of roots) {
     const base = slashPath(root).replace(/\/+$/, "");
-    if (base && value.startsWith(`${base}/`)) { value = value.slice(base.length + 1); break; }
+    if (!base) continue;
+    const windows = /^[A-Z]:(?:\/|$)|^\/\//i.test(base);
+    if (windows ? value.toLowerCase().startsWith(`${base.toLowerCase()}/`) : value.startsWith(`${base}/`)) {
+      value = value.slice(base.length + 1);
+      break;
+    }
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;
   if (value.startsWith("/") || /^[a-z]:\//i.test(value)) return undefined;
@@ -117,8 +125,8 @@ function severityOf(level: unknown, rule: Json | undefined, result: Json): Sever
 
 /** The folder a SARIF base id points at, when it is an absolute file URI. */
 function repoUriBase(uri: unknown): string {
-  const value = clean(uri, 2048).replace(/^file:\/\/(?:localhost)?/i, "");
-  try { const decoded = decodeURIComponent(value); return decoded.startsWith("/") || /^[a-z]:[\\/]/i.test(decoded) ? decoded : ""; } catch { return ""; }
+  const value = stripFileScheme(clean(uri, 2048));
+  try { const decoded = decodeURIComponent(value); return decoded.startsWith("/") || decoded.startsWith("\\\\") || /^[a-z]:[\\/]/i.test(decoded) ? decoded : ""; } catch { return ""; }
 }
 
 const SENSITIVE_PARAM = /token|key|secret|pass|pwd|auth|signature|sig$|session|sid$|cookie|credential|bearer|jwt|otp/i;

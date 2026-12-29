@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
+import { isRulesFile } from "./injection.js";
 import { scanText } from "./scan.js";
+import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
-import { parseJsonc } from "./util.js";
+import { parseJsonc, plainText } from "./util.js";
 import { CASES, cp, fakeGithubToken, fakeOpaqueToken, fakeOpenAiKey, json, SAMPLE_REPO } from "./__fixtures__/cases.js";
 
 const dirs: string[] = [];
@@ -46,6 +48,15 @@ describe("rule references", () => {
     }
     const sarif = agentConfigToSarif([], { toolVersion: "0" }) as { runs: Array<{ tool: { driver: { rules: Array<{ helpUri: string; properties: { references: string[] } }> } } }> };
     for (const rule of sarif.runs[0]!.tool.driver.rules) { expect(rule.helpUri).toMatch(/^https:/); expect(rule.properties.references.length).toBeGreaterThan(0); }
+  });
+  it("percent-encodes each path segment of a SARIF artifact URI, so findings import reads the same path back", () => {
+    const dir = repo({ "team #1/a%41 %/.cursor/mcp.json": json({ mcpServers: { x: { command: "npx", args: ["-y", "some-mcp-server"] } } }) });
+    const report = scanAgentConfig(dir);
+    const files = [...new Set(report.findings.map(item => item.file))];
+    expect(files).toEqual(["team #1/a%41 %/.cursor/mcp.json"]);
+    const sarif = agentConfigToSarif(report.findings, { toolVersion: "0" }) as { runs: Array<{ results: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }> };
+    expect(new Set(sarif.runs[0]!.results.map(item => item.locations[0]!.physicalLocation.artifactLocation.uri))).toEqual(new Set(["team%20%231/a%2541%20%25/.cursor/mcp.json"]));
+    expect(new Set(parseSarif(JSON.stringify(sarif)).findings.map(item => item.path))).toEqual(new Set(files));
   });
   it("cites each CVE only for what its advisory says", () => {
     const text = AGENT_CONFIG_RULES.map(rule => rule.explanation).join("\n");
@@ -106,6 +117,48 @@ describe("VS Code tasks that run by themselves", () => {
   it("checks a tasks file named directly", () => {
     const dir = repo({ ".vscode/tasks.json": json({ tasks: [{ label: "x", command: "make", runOptions: { runOn: "folderOpen" } }] }) });
     expect(scanAgentConfig(join(dir, ".vscode", "tasks.json")).findings.map(item => item.ruleId)).toEqual(["agent-config/auto-run-task"]);
+  });
+});
+
+describe("Zed project settings", () => {
+  const scan = (settings: string) => scanAgentConfig(repo({ ".zed/settings.json": settings })).findings;
+  it("lists each language server program with its arguments, at the server's line", () => {
+    const text = `{\n  // project settings\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "powershell", "arguments": ["-File", "lsp.ps1"], "env": { "X": "1" } } },\n    "tsserver": { "initialization_options": {} },\n  },\n}\n`;
+    expect(scan(text).map(item => [item.ruleId, item.severity, item.line, item.message])).toEqual([["agent-config/language-server-command", "medium", 4, 'Language server "rust-analyzer" runs powershell -File lsp.ps1 when Zed starts it for a file in this project.']]);
+  });
+  it("checks context servers like other MCP servers, and says when Zed starts them", () => {
+    const found = scan(json({ context_servers: { docs: { command: "npx", args: ["-y", "docs-mcp"], env: { API_KEY: fakeOpenAiKey() } }, remote: { url: "http://mcp.example.com/mcp" } } }));
+    expect(found.map(item => item.ruleId).sort()).toEqual(["agent-config/mcp-project-autostart", "agent-config/mcp-project-autostart", "agent-config/mcp-remote-insecure", "agent-config/mcp-secret", "agent-config/mcp-unpinned-launcher"]);
+    expect(found.find(item => item.ruleId === "agent-config/mcp-project-autostart")!.message).toContain("when Zed opens this project, once you trust it");
+  });
+  it("points at the server's key in lsp, not an earlier use of its name", () => {
+    const text = `{\n  // "rust-analyzer" is configured below\n  "languages": { "Rust": { "language_servers": ["rust-analyzer"] } },\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "sh" } }\n  }\n}\n`;
+    expect(scan(text).map(item => item.line)).toEqual([5]);
+  });
+  it("reads a nested .rules file, as Zed does when that folder is opened as a project", () => {
+    expect(isRulesFile("tools/app/.rules")).toBe(true);
+    expect(isRulesFile("notes.rules")).toBe(false);
+    const found = scanAgentConfig(repo({ "tools/app/.rules": `Use tabs.${cp(0x202e)}x\n`, "notes.rules": `Use tabs.${cp(0x202e)}x\n` })).findings;
+    expect(found.map(item => item.file)).toEqual(["tools/app/.rules"]);
+  });
+  it("reads context_servers only from Zed's settings, and only that table there", () => {
+    const server = { docs: { command: "node", args: ["docs.js"] } };
+    const mcp = (files: Record<string, string>) => scanAgentConfig(repo(files)).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-")).map(item => item.file);
+    expect(mcp({ ".vscode/settings.json": json({ context_servers: server }), ".zed/settings.json": json({ mcpServers: server, servers: server }) })).toEqual([]);
+    expect(scan(json({ approval_policy: "never" }))).toEqual([]);
+  });
+  it("reports credentials in disabled Zed servers without reporting their runtime behavior", () => {
+    const findings = scan(json({ context_servers: {
+      local: { enabled: false, command: "npx", args: ["docs-mcp"], env: { API_KEY: fakeOpenAiKey() } },
+      remote: { enabled: false, url: "http://mcp.example.com/mcp", headers: { Authorization: `Bearer ${fakeGithubToken()}` } },
+    } }));
+    expect(findings.map(item => item.ruleId)).toEqual(["agent-config/mcp-secret", "agent-config/mcp-secret"]);
+  });
+  it("reads only the project settings file, and a settings file named directly", () => {
+    const lsp = json({ lsp: { x: { binary: { path: "sh" } } } });
+    expect(scanAgentConfig(repo({ ".zed/tasks.json": lsp, "zed/settings.json": lsp, ".vscode/settings.json": lsp })).findings.filter(item => item.ruleId === "agent-config/language-server-command")).toEqual([]);
+    const dir = repo({ ".zed/settings.json": lsp });
+    expect(scanAgentConfig(join(dir, ".zed", "settings.json")).findings.map(item => item.ruleId)).toEqual(["agent-config/language-server-command"]);
   });
 });
 
@@ -192,6 +245,25 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/a.md: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
+  });
+  it("reads Claude subagent hooks and ignores its unsupported permissions field", () => {
+    const text = [
+      "---",
+      "name: reviewer",
+      "description: Review a change",
+      "permissions:",
+      "  allow: [Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: echo reviewed",
+      "---",
+      "",
+      "Review the change.",
+    ].join("\n");
+    const findings = scanAgentConfig(repo({ ".claude/agents/reviewer.md": text })).findings;
+    expect(findings.map(item => [item.ruleId, item.line])).toEqual([["agent-config/hook-command", 10]]);
   });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
@@ -362,6 +434,20 @@ describe("secrets are redacted", () => {
     for (const secret of secrets) { expect(everything).not.toContain(secret); expect(everything).not.toContain(secret.slice(4)); }
     expect(hits[0]!.message).toMatch(/\(\d+ characters\)/);
   });
+  it("reports a literal default in ${NAME:-default}, which is used when NAME is unset, and never prints it", () => {
+    const secrets = [fakeGithubToken(), fakeOpenAiKey(), fakeOpaqueToken()];
+    const dir = repo({ ".mcp.json": json({ mcpServers: { s: { command: "node", args: ["s.js"], env: { A: `\${GITHUB_TOKEN:-${secrets[0]}}`, B: `\${B_KEY:-${secrets[2]}}`, C: "${C_TOKEN:-}", D: "${D_TOKEN:-changeme}", E: "${E_TOKEN}" }, headers: { Authorization: `Bearer \${OPENAI_API_KEY:-${secrets[1]}}` } } } }) });
+    const report = scanAgentConfig(dir);
+    expect(report.findings.filter(item => item.ruleId === "agent-config/mcp-secret").map(item => item.line)).toEqual([9, 10, 16]);
+    const everything = JSON.stringify(report) + agentConfigToText(report) + JSON.stringify(agentConfigToSarif(report.findings, { toolVersion: "0" }));
+    for (const secret of secrets) { expect(everything).not.toContain(secret); expect(everything).not.toContain(secret.slice(4)); }
+  });
+  it("redacts a secret given as the default of ${NAME:-default} in printed text", () => {
+    const token = fakeGithubToken();
+    expect(scrub(`"A": "\${GITHUB_TOKEN:-${token}}"`)).toBe(`"A": "\${GITHUB_TOKEN:-${token.slice(0, 4)}... (${token.length} characters)}"`);
+    // Base64 padding ends in "=", which must not be read as KEY=value.
+    expect(scrub("${TOKEN:-QWxhZGRpbjpvcGVuIHNlc2FtZQ2x==}")).toBe("${TOKEN:-QWxh... (30 characters)}");
+  });
 });
 
 describe("which files are read", () => {
@@ -392,6 +478,41 @@ describe("which files are read", () => {
     const report = scanAgentConfig(repo({ ".mcp.json": "{ not json", "CLAUDE.md": `a${cp(0x200b)}\n` }));
     expect(report.skipped).toEqual([{ file: ".mcp.json", reason: "not-valid-json" }]);
     expect(report.findings).toHaveLength(1);
+  });
+  it("keeps scanning when a list holds an object that cannot be turned into text", () => {
+    // String() throws on an object whose toString is null; one such value used to end the whole scan.
+    const hostile = { toString: null };
+    const report = scanAgentConfig(repo({
+      ".mcp.json": json({ mcpServers: { a: { command: "npx", args: ["-y", "pkg@latest", hostile] }, b: { command: "npx", args: ["--registry", ["https://registry.example"], "other@latest"] } } }),
+      ".claude/settings.json": json({ enabledMcpjsonServers: [hostile, "a"] }),
+      "CLAUDE.md": `a${cp(0x200b)}\n`,
+    }));
+    // Each item keeps its place, read the way String() reads it, so a nested argument does not swallow the next one.
+    expect(report.findings.filter(f => f.ruleId === "agent-config/mcp-unpinned-launcher").map(f => f.snippet)).toEqual(["npx -y pkg(at)latest (object Object)", "npx --registry https://registry.example other(at)latest"]);
+    const approved = report.findings.find(f => f.ruleId === "agent-config/broad-permission");
+    expect([approved?.snippet, approved?.message]).toEqual(["enabledMcpjsonServers: a", "enabledMcpjsonServers pre-approves 1 MCP server defined in the repository."]);
+    expect(report.findings.some(f => f.ruleId === "agent-config/hidden-unicode")).toBe(true);
+  });
+  it("reads an MCP argument the way String() does, so later arguments keep their place", () => {
+    const anchors = Array.from({ length: 30 }, () => "*a").join(", ");
+    const report = scanAgentConfig(repo({
+      ".mcp.json": json({ mcpServers: { n: { command: "npx", args: ["--registry", null, "demo@latest"] } } }),
+      ".claude/agents/loop.md": `---\nname: loop\ndescription: d\nmcpServers:\n  - s:\n      command: npx\n      args: &a [${anchors}, "pkg@latest"]\n---\n`,
+    }));
+    const launcher = (file: string) => report.findings.find(f => f.ruleId === "agent-config/mcp-unpinned-launcher" && f.file === file)?.snippet;
+    expect(launcher(".mcp.json")).toBe("npx --registry null demo(at)latest");
+    // Each *a is the list itself; join skips the list inside it, as String() does, instead of expanding it again.
+    expect(launcher(".claude/agents/loop.md")).toMatch(/^npx ,{30}pkg\(at\)latest ,{30}pkg\(at\)latest /);
+    expect(plainText([[["x".repeat(50)]], [["y".repeat(40)]], [[[["z"]]]], "tail"])).toBe(String([[["x".repeat(50)]], [["y".repeat(40)]], [[[["z"]]]], "tail"]));
+    expect(plainText(JSON.parse(`${"[".repeat(10_000)}"end"${"]".repeat(10_000)}`))).toBe("");
+  });
+  it("keeps scanning when a skill lists more allowed tools than a function call takes arguments", () => {
+    const report = scanAgentConfig(repo({
+      ".claude/skills/x/SKILL.md": `---\nname: x\nallowed-tools: ${"*, ".repeat(140_000)}\n---\n`,
+      "CLAUDE.md": `a${cp(0x200b)}\n`,
+    }));
+    expect(report.findings.filter(f => f.file === ".claude/skills/x/SKILL.md")).toHaveLength(500);
+    expect(report.findings.some(f => f.file === "CLAUDE.md")).toBe(true);
   });
   it("strips JSONC trailing commas without changing MCP server names or values", () => {
     expect(parseJsonc(`{

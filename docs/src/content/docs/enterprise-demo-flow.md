@@ -1,27 +1,29 @@
 ---
 title: Enterprise evaluation flow without a model
-description: A repeatable, model-free run for a self-hosted Java evaluation. Scan a pinned public Java project with the scanner, validate and import the SARIF, triage with reasons, compare two commits, export reports and build the Bitbucket Code Insights payload to a file.
+description: Evaluate two revisions of a Java project locally using SARIF and no model.
 ---
 
-Run it with the released binaries, no source build:
+Compare two WebGoat scans and preview Code Insights locally. The demo stops at the first failure.
+
+Install `git`, `node`, `python3`, `jsonschema` and `curl`.
 
 ```bash
 bash scripts/demo/enterprise-flow.sh --released --keep
 ```
 
-Or from a checkout, building the CLI and scanner from source:
+To build from source, also install `pnpm` and Rust.
 
 ```bash
 bash scripts/demo/enterprise-flow.sh --keep
 ```
 
-Released mode needs `git`, `node`, `python3` with `jsonschema` and `curl`. Source mode also needs `pnpm` and Rust. No API key, model, account or login is needed in either mode. It scans a pinned public Java project with the pattern scanner only, in nine steps, and stops at the first failure. It makes no model request and does not contact Bitbucket, AWS or an identity provider.
+No account or model key required.
 
-- `--released` installs the latest release into the work folder with `install.sh`, which verifies the release SHA-256 checksums (and the signature or attestation when `cosign` or `gh` is available). `--released --version 0.48.1` pins a release. Nothing is installed outside the work folder.
-- Without `--released` it builds the CLI and scanner from this checkout. Both modes work in a temporary folder with their own `HOME`.
-- Set `ZEROSEC_BIN` and `FOXGUARD_BIN` to binaries you already installed and the script uses them (same as `--released`, no download). The CLI needs `findings rollup --since` and `findings upload`, which v0.48.1 has.
-- Without `--keep` the folder is removed on exit. `--workdir <empty folder>` chooses the folder.
-- The only network use is the pinned GitHub checkout and the pinned SARIF schema.
+- `--released` verifies checksums and available signatures or attestations. Pin with `--released --version 0.48.1`.
+
+- Reuse compatible binaries via `ZEROSEC_BIN` and `FOXGUARD_BIN` (v0.48.1 supports the required commands).
+- Choose `--workdir <empty folder>` and `--keep` to retain files.
+- After installation, the demo downloads only the pinned GitHub checkout and SARIF schema.
 
 ## Pinned inputs
 
@@ -46,33 +48,30 @@ echo '{"default":"standard","tiers":{"standard":{"prepassOnly":true}}}' > tiers.
 
 Flags: [CLI reference](/commands/).
 
-1. Install the released CLI and scanner, or build them from the checkout; the script prints both versions.
-2. Fetch both commits.
-3. Scan with no model; the log says "no model review".
-4. Validate the SARIF against the pinned schema.
-5. Import; the count must equal the SARIF result count.
-6. Triage; accept-risk records reason, expiry and approver.
-7. Compare; base plus opened minus fixed must equal head.
-8. Export JSON, Markdown, SARIF and HTML; the SARIF must be valid.
-9. Build the Code Insights payload (at most 100 annotations per request, 1000 per report) and print it instead of posting.
+Check that SARIF validates, imports match result counts and base + opened − fixed equals head. The script prints Code Insights without posting (100 annotations per request, 1,000 per report).
 
-Measured on 2026-12-07 with the released v0.48.1, on one repository (the pinned WebGoat commits above) and one machine class: an idle 4-CPU arm64 VM, about 5 seconds and 196 MB peak memory per scan. It also passed on amd64. All nine steps passed in 70 to 81 seconds, most of it fetching and installing. Head had 157 findings in 498 Java files, base 151: 7 opened, 1 fixed. The SARIF had 0 schema errors and the Code Insights payload held 157 annotations in 2 requests. Counts repeat for the same commits and scanner version and change when the scanner rules change. Timing on other hardware or repositories is not measured here.
+v0.48.1 passed on arm64 and amd64 (2026-12-07). Measurements use one idle four-CPU arm64 VM.
 
-Free and key-gated: this whole flow is free and keyless. The scan uses the pattern scanner only (`prepassOnly`), so it needs no model key. Model review, fix proposals and the paid review path need a model key or a paid plan and are not run here.
+| Measurement | Result |
+| --- | --- |
+| Total time | 70–81 seconds, mostly downloads and installation |
+| Per scan on arm64 | About 5 seconds and 196 MB peak memory |
+| Findings | 151 at base, 157 at head across 498 Java files (7 opened, 1 fixed) |
+| SARIF validation | 0 schema errors |
+| Code Insights | 157 annotations in 2 requests |
+
+Counts depend on scanner version and commit.
 
 ## Not proven
 
-- Model-driven accuracy. Every finding is a pattern-scanner lead, and WebGoat is vulnerable on purpose, so none are true positives.
+- Model accuracy. Treat each match as an unverified lead, even in deliberately vulnerable WebGoat.
 - Fix quality. See [Java verification](/java-verification/).
-- A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger in this flow. The payload is built to a file and never posted. Separately, `deploy/ci/rehearsal/bitbucket-cloud.sh` uploaded a fixture report to one Bitbucket Cloud test repository on 2026-11-25 and all its checks passed. Bitbucket Data Center and a live Jenkins or Bitbucket Pipelines run are still untested; see [What ran live](/ci/#what-ran-live).
-- AWS or an identity provider. `--approver` is a label, not a login.
-- Bedrock or any other model provider, and the paid review path. No model is called.
-- Scale. Measured on one repository only.
-- PDF export.
-- The payload text says "triaged findings", but here they are untriaged leads. Say so when you show it.
+- Live CI or PR triggers. Only a separate Bitbucket Cloud rehearsal ran live. See [What ran live](/ci/#what-ran-live).
+- Authentication (`--approver` is a label), AWS, model or paid reviews, scale and PDF export.
+- Triage status. The payload labels unverified leads “triaged findings”.
 
 ## Next
 
 1. Set `DEMO_REPO_URL` and two commits.
-2. Add a model under [Models](/models/) and repeat step 3 without the tier file; set `--budget` first.
+2. Configure a model under [Models](/models/). Repeat the scan without `--tiers` and set `--budget`.
 3. Rehearse [Pull request checks](/ci/) on a real Bitbucket workspace.

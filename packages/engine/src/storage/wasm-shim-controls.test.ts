@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createShimmedDatabase, ShimmedDatabase } from "./wasm-shim.js";
+import { createShimmedDatabase, retryWindowsLockIoError, ShimmedDatabase, WINDOWS_LOCK_RETRY_MS } from "./wasm-shim.js";
 
 function recordingEngine(exec = vi.fn<(sql: string) => void>()) {
   return {
@@ -64,5 +64,31 @@ describe("SQLite shim PRAGMA controls", () => {
       expect(db.pragma("unknown_setting")).toEqual([]);
       expect(db.pragma("unknown_setting", { simple: true })).toBeUndefined();
     } finally { db.close(); }
+  });
+});
+
+describe("Windows lock I/O error retry", () => {
+  const ioError = () => new Error("SQLite3Error: disk I/O error");
+  const clock = () => { let t = 0; return { now: () => t, sleep: (ms: number) => { t += ms; } }; };
+
+  it("retries a disk I/O error raised outside a transaction on Windows until the lock is taken", () => {
+    let calls = 0;
+    const op = () => { if (++calls < 4) throw ioError(); return "ok"; };
+    expect(retryWindowsLockIoError(() => false, op, { platform: "win32", ...clock() })).toBe("ok");
+    expect(calls).toBe(4);
+  });
+
+  it("throws at once inside a transaction, for other errors and on other platforms", () => {
+    for (const [inTx, error, platform] of [[true, ioError(), "win32"], [false, new Error("database is locked"), "win32"], [false, ioError(), "linux"], [false, ioError(), "darwin"]] as const) {
+      let calls = 0;
+      expect(() => retryWindowsLockIoError(() => inTx, () => { calls++; throw error; }, { platform, ...clock() })).toThrow(error.message);
+      expect(calls).toBe(1);
+    }
+  });
+
+  it("gives up after the retry budget with the original error", () => {
+    const c = clock();
+    expect(() => retryWindowsLockIoError(() => false, () => { throw ioError(); }, { platform: "win32", ...c })).toThrow(/disk I\/O error/);
+    expect(c.now()).toBeGreaterThanOrEqual(WINDOWS_LOCK_RETRY_MS);
   });
 });

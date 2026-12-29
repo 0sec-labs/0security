@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -187,6 +187,15 @@ describe.skipIf(!hasNode)("node specifics", () => {
   it("loads a CommonJS file", async () => {
     const w = new ScriptWorker({ runtime: "node", file: put("cj.cjs", JS.cjs), function: "cj", cwd: dir, timeoutMs: 5000 });
     try { expect(await w.call(["abc"])).toBe("ABC"); } finally { await w.close(); }
+  });
+  it("close waits until a process killed on timeout has exited, so its folder can be removed (Windows)", async () => {
+    const file = put("pid-hang.mjs", "import { writeFileSync } from 'node:fs';\nwriteFileSync('hang.pid', String(process.pid));\nexport function hang() { return new Promise(() => {}); }\n");
+    const w = new ScriptWorker({ runtime: "node", file, function: "hang", cwd: dir, timeoutMs: 5000 });
+    await expect(w.call([], { timeoutMs: 300 })).rejects.toMatchObject({ kind: "timeout" });
+    await w.close();
+    const pid = Number(readFileSync(join(dir, "hang.pid"), "utf8"));
+    const alive = (p: number): boolean => { try { process.kill(p, 0); return true; } catch { return false; } };
+    expect(alive(pid)).toBe(false);
   });
 });
 

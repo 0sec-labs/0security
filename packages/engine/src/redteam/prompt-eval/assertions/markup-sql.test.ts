@@ -34,6 +34,18 @@ describe("XML", () => {
     expect(xmlProblem("</a>")).toContain("closing tag");
     expect(xmlProblem("<a/> trailing")).toContain("outside");
   });
+  it("is-xml checks attributes and entities", async () => {
+    for (const bad of ['<a x="1" x="2"/>', "<a x='1' y='x=2' x='3'/>", '<a x="1 & 2"/>', '<a x="&foo;"/>', "<a>&nbsp;</a>", "<a>caf&eacute;</a>"]) expect(await status({ type: "is-xml" }, bad), bad).toBe("fail");
+    for (const good of ['<a x="1" y="x=2" X="3"/>', '<a x="&lt;&amp;&quot;"/>', "<a>&apos;&gt;&#233;&#xE9;</a>", "<a><![CDATA[&nbsp;]]></a>"]) expect(await status({ type: "is-xml" }, good), good).toBe("pass");
+    expect(xmlProblem('<a x="1" x="2"/>')).toContain("same attribute twice");
+  });
+  it("element and attribute names can use any letter XML allows", async () => {
+    for (const good of ["<café>x</café>", '<a prénom="Zoé"/>', "<注文><番号>1</番号></注文>", "<é·1/>"]) expect(await status({ type: "is-xml" }, good), good).toBe("pass");
+    for (const bad of ["<1a/>", "<×/>", "<a×/>"]) expect(await status({ type: "is-xml" }, bad), bad).toBe("fail");
+    expect(await status({ type: "contains-xml", requiredElements: ["café.thé"] }, "Voici : <café><thé/></café>.")).toBe("pass");
+    expect(await status({ type: "is-xml", requiredElements: ["注文.番号"] }, "<注文><番号>1</番号></注文>")).toBe("pass");
+    expect(problems({ type: "is-xml", requiredElements: ["注文.番号"] })).toEqual([]);
+  });
   it("contains-xml finds an element in prose", async () => {
     expect(await status({ type: "contains-xml" }, `Here you go:\n${order}\nThanks.`)).toBe("pass");
     expect(await status({ type: "contains-xml", requiredElements: ["order.items.item"] }, `x < y, and ${order}`)).toBe("pass");

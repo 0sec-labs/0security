@@ -9,6 +9,9 @@ import { join } from "node:path";
 
 export interface Suggestion { from: string; kind: "extension" | "mcp-server"; source: string; detail?: string }
 
+/** A command or URL as text. String() would run a toString the file defines, and throws when it is null. */
+const text = (value: unknown): string => typeof value === "string" ? value : Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").join(",") : "";
+
 function json(path: string): unknown {
   try { const s = lstatSync(path); if (!s.isFile() || s.size > 256 * 1024) return undefined; return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; }
 }
@@ -29,7 +32,7 @@ export function readRepoSuggestions(projectDir: string): Suggestion[] {
   for (const [name] of Object.entries(obj(claude["mcpServers"]))) out.push({ from: ".claude/settings.json", kind: "mcp-server", source: name.slice(0, 100) });
   for (const file of [".mcp.json", ".0/mcp.json"]) {
     const raw = obj(json(join(projectDir, file)));
-    for (const [name, def] of Object.entries(obj(raw["mcpServers"] ?? raw))) if (def && typeof def === "object") out.push({ from: file, kind: "mcp-server", source: name.slice(0, 100), detail: String(obj(def)["command"] ?? obj(def)["url"] ?? "").slice(0, 200) });
+    for (const [name, def] of Object.entries(obj(raw["mcpServers"] ?? raw))) if (def && typeof def === "object") out.push({ from: file, kind: "mcp-server", source: name.slice(0, 100), detail: text(obj(def)["command"] ?? obj(def)["url"]).slice(0, 200) });
   }
   return out;
 }

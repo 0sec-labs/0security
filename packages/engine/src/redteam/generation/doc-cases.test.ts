@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import type { ChatMessage } from "../attacker/types.js";
 import { expandDatasets } from "../prompt-eval/datasets.js";
 import { parseDatasetText } from "../prompt-eval/dataset-load.js";
@@ -10,17 +10,17 @@ import {
   type DocChunk, type DocFs, type LoadedDocument,
 } from "./doc-cases.js";
 
-/** An in-memory file system: paths are absolute, folders are implied by the files under them. */
+/** An in-memory file system: paths are absolute and native (backslashes on Windows), folders are implied by the files under them. */
 function memFs(files: Record<string, string | Buffer>, links: string[] = []): DocFs {
   const map = new Map(Object.entries(files).map(([p, v]) => [resolve(p), typeof v === "string" ? Buffer.from(v) : v]));
-  const isDir = (p: string) => [...map.keys()].some(k => k.startsWith(`${p}/`));
+  const isDir = (p: string) => [...map.keys()].some(k => k.startsWith(`${p}${sep}`));
   return {
     lstat: p => {
       const file = map.get(p); const link = links.map(l => resolve(l)).includes(p);
       if (!file && !isDir(p) && !link) throw new Error("ENOENT");
       return { isFile: () => !!file && !link, isDirectory: () => !file && !link, isSymbolicLink: () => link, size: file?.length ?? 0 };
     },
-    readdir: p => [...new Set([...map.keys(), ...links.map(l => resolve(l))].filter(k => k.startsWith(`${p}/`)).map(k => k.slice(p.length + 1).split("/")[0]!))],
+    readdir: p => [...new Set([...map.keys(), ...links.map(l => resolve(l))].filter(k => k.startsWith(`${p}${sep}`)).map(k => k.slice(p.length + 1).split(sep)[0]!))],
     readFile: p => { const f = map.get(p); if (!f) throw new Error("ENOENT"); return f; },
   };
 }

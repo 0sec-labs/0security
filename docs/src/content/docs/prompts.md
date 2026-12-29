@@ -1,15 +1,13 @@
 ---
 title: Prompt versions
-description: Keep prompts as files in your repository, record versions, point labels such as production at them, compare versions and see which version scored what in prompt evals. Offline; nothing is hosted.
+description: Track prompt versions in Git and compare their evaluation scores.
 ---
 
-Keep prompts in your repository so you can review changes in Git and see which version your [prompt evals](/prompt-evals/) tested. With `0security prompts`, you can record versions, compare changes and point labels such as `production` and `staging` at versions.
-
-Prompt versioning is part of the free core and works offline. Your repository holds the prompt files and version log.
+Use `0security prompts` offline for free. Each [evaluation](/prompt-evals/) records which version it tested.
 
 ## Files
 
-Each prompt is one YAML file in the `prompts/` folder of the repository:
+Save each prompt as a YAML file in your repository’s `prompts/` folder.
 
 ```yaml
 # prompts/support-reply.yaml
@@ -26,9 +24,10 @@ template: |
 
 `0security prompts init` writes this example.
 
-A **version** is the SHA-256 hash of what is sent: the template, the variables, the model and the settings. Editing the description or tags does not make a new version. Commands show the first 12 characters, and any unique prefix of 4 or more characters is accepted.
+Commit the prompt with `prompts/.versions/<name>.jsonl`.
 
-Commit `prompts/.versions/<name>.jsonl` with the prompt. The log records versions and label changes, so reviewers can see which version each label points to.
+- **Version ID** — SHA-256 of the template, variables, model and settings. Descriptions and tags don’t affect it.
+- **Short ID** — Commands show 12 characters. You can use any unique prefix of at least four.
 
 ## Commands
 
@@ -47,15 +46,15 @@ Use these commands from the repository that holds your prompt files.
 0security prompts show support-reply:production --format json
 ```
 
-Use `name` for the working file, `name@<version>` for a version, or `name:<label>` for a label. Use `--dir` to select a different folder and `--format json` to print JSON.
+Choose `name`, `name@<version>` or `name:<label>`. Use `--dir` for another folder or `--format json` for JSON.
 
-0security records the author from `ZERO_PROMPTS_AUTHOR`, then `GIT_AUTHOR_NAME`, then the login name, using the first available value.
+The author comes from `ZERO_PROMPTS_AUTHOR`, then `GIT_AUTHOR_NAME`, then the login name.
 
-Reading never writes: only `commit`, `label` and `rollback` add to the version log.
+Only `commit`, `label` and `rollback` write to the version log.
 
 ## Use a version in prompt evals
 
-A prompt in the `evals:` block of `redteam.yaml` can name a prompt file instead of an inline template:
+Reference a prompt file in the `evals:` block of `redteam.yaml`.
 
 ```yaml
 evals:
@@ -71,24 +70,25 @@ evals:
         - {type: not-contains, value: "guarantee"}
 ```
 
-The evaluation prints the version for each reference. The results file and saved run record `promptRef` and the full `promptVersion` for each result. Compare runs across versions with `redteam history compare` or in the console.
+Compare `promptRef` and `promptVersion` with `redteam history compare`.
 
 ## In the console
 
-**AI Testing → Evaluations → Prompt files** lists the prompts of the console's project folder. A prompt's page shows:
-
-- its recorded versions, with who recorded them and when;
-- its labels, with **Point label here** (promote) and **Roll back**;
-- a line diff between any two versions, labels or the working file;
-- the eval pass rate per version, from the saved eval runs in `.redteam/runs`.
+Open **AI Testing → Evaluations → Prompt files**. Compare revisions and pass rates. Select **Point label here** or **Roll back**.
 
 ## Read a labelled prompt from an app
 
-Two ways, neither needs a hosted service:
+**From Git or CI**
 
-- **Read the files.** In CI or at build time, run `0security prompts render support-reply:production --var question=... ` or `0security prompts show support-reply:production --format json` and use the output. The version log is plain JSON lines, one object per line, so any language can find the last `label` entry for `production` and the `version` entry with that hash.
-- **Ask a running console.** `GET /api/prompts/support-reply?label=production` returns `{ name, version, template, variables, model, settings }`. `?version=<prefix>` returns a recorded version and no parameter returns the working file. The console's usual guards apply: loopback only, the per-session control token, and in team mode the `prompts.read` permission (`prompts.write` to move labels or record versions).
+- For rendered text, run `0security prompts render support-reply:production --var question=...`.
+- For JSON, run `0security prompts show support-reply:production --format json`.
+
+**From a running console**
+
+Request `GET /api/prompts/support-reply?label=production`. Use `?version=<prefix>` for a version or omit parameters for the working file.
+
+Use loopback and the session token. Teams require `prompts.read` to read and `prompts.write` for changes.
 
 ## What this is not
 
-It does not deploy prompts to your app, watch production traffic or score live replies. It keeps the versions and labels in your repository and connects them to the evals you run.
+Versioning excludes deployment, production traffic and live scoring.
