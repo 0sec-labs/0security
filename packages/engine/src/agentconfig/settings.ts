@@ -38,7 +38,7 @@ function geminiAsBash(entry: string): string | undefined {
 }
 // Kiro custom agent profiles in a workspace (https://kiro.dev/docs/custom-agents/configuration-reference): Kiro loads them once
 // the workspace is trusted, and their permissions.rules apply alongside the user's own (https://kiro.dev/docs/permissions).
-const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/[^/]+\.json$/i;
+const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/.+\.(?:json|md)$/i;
 // Capabilities whose allow rule covers shell commands: shell itself and the meta-capabilities all and builtin.
 const KIRO_SHELL = new Set(["shell", "all", "builtin"]);
 
@@ -286,7 +286,9 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
         // Deny overrides ask overrides allow (https://kiro.dev/docs/permissions). A stronger rule with its own exclude is not
         // relied on, since what it leaves out may be the very command allowed here.
         const stronger = rules.filter(rule => (rule.effect === "deny" || rule.effect === "ask") && !strings(rule.exclude).length).flatMap(matchOf);
-        const start = text.indexOf("\"permissions\"");
+        const start = /\.md$/i.test(kindPath)
+          ? text.search(/^(?:permissions|"permissions"|'permissions')[ \t]*:/m)
+          : text.indexOf("\"permissions\"");
         for (const rule of rules) {
           if (!hasShell || rule.effect !== "allow" || full()) continue;
           const exclude = strings(rule.exclude);
