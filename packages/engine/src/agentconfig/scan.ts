@@ -49,7 +49,7 @@ export interface ScanOptions {
   /** Stop reading once this many bytes have been read in total (default 64 MiB). */
   maxTotalBytes?: number;
 }
-export interface SkippedFile { file: string; reason: "too-large" | "symlink" | "hardlinked" | "not-a-regular-file" | "unreadable" | "not-valid-json" | "budget" }
+export interface SkippedFile { file: string; reason: "too-large" | "symlink" | "hardlinked" | "not-a-regular-file" | "unreadable" | "not-valid-json" | "budget" | "yaml-traversal-limit" }
 export interface AgentConfigReport {
   root: string;
   filesScanned: string[];
@@ -83,12 +83,13 @@ function readText(path: string, limit: number): { text: string; bytes: number } 
 }
 
 /** Analyses one file's text. Pure: the same text and path give the same findings. */
-export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean } {
+export function scanText(rel: string, text: string, options: Pick<ScanOptions, "allowHosts"> & { /** The path that says which tool reads the file, when rel is only its name. */ kindPath?: string } = {}): { findings: AgentConfigFinding[]; invalidJson: boolean; yamlTraversalLimited?: true } {
   // concat, not push(...list): a file can make a scanner return more findings than a call takes arguments.
   // Keep structured findings ahead of heuristic injection-phrase matches so comment floods cannot evict high-severity rules.
   let findings: AgentConfigFinding[] = [...scanHiddenUnicode(rel, text)];
   const lower = rel.toLowerCase();
   let invalidJson = false;
+  let yamlTraversalLimited = false;
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
@@ -105,10 +106,11 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
     }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
     findings = findings.concat(scanAllowedTools(rel, text));
-    if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings = findings.concat(scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
+    const kindPath = options.kindPath ?? rel;
+    if (AGENT_MARKDOWN.test(kindPath)) findings = findings.concat(scanAgentMarkdown(rel, text, kindPath, options.allowHosts, () => { yamlTraversalLimited = true; }));
   }
   findings = findings.concat(scanInjection(rel, text, options.kindPath).slice(0, 50));
-  return { findings: findings.slice(0, MAX_FINDINGS_PER_FILE), invalidJson };
+  return { findings: findings.slice(0, MAX_FINDINGS_PER_FILE), invalidJson, ...(yamlTraversalLimited ? { yamlTraversalLimited: true } : {}) };
 }
 
 const order = (a: AgentConfigFinding, b: AgentConfigFinding): number => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : a.message < b.message ? -1 : a.message > b.message ? 1 : 0));
@@ -123,10 +125,11 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
     const got = readText(real, limit);
     if ("reason" in got) { report.skipped.push({ file: rel, reason: got.reason }); return; }
     total += got.bytes;
-    const { findings, invalidJson } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath });
+    const { findings, invalidJson, yamlTraversalLimited } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath });
     report.filesScanned.push(rel);
     report.findings.push(...findings);
     if (invalidJson) report.skipped.push({ file: rel, reason: "not-valid-json" });
+    if (yamlTraversalLimited) report.skipped.push({ file: rel, reason: "yaml-traversal-limit" });
   };
   const symlink = (rel: string): void => {
     report.skipped.push({ file: rel, reason: "symlink" });

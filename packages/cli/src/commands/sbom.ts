@@ -164,9 +164,12 @@ export function runAgentConfig(path: string, options: AgentConfigOptions, deps: 
   const body = format === "json" ? `${JSON.stringify({ root: path, filesScanned: report.filesScanned, findings: report.findings, skipped: report.skipped, truncated: report.truncated }, null, 2)}\n`
     : format === "sarif" ? `${JSON.stringify(agentConfigToSarif(report.findings, { toolVersion: VERSION, uri: toCwd }), null, 2)}\n` : agentConfigToText(report);
   if (options.output) { deps.write(resolve(options.output), body); deps.err(`Wrote ${options.output}`); } else deps.out(body);
-  const names: Record<string, string> = { "too-large": "larger than 1 MB", symlink: "a symbolic link, which is never followed", hardlinked: "a hard link, which is not read", budget: "the scan reached its read limit", "not-a-regular-file": "not a regular file", unreadable: "could not be read", "not-valid-json": "not valid JSON" };
-  for (const item of report.skipped.slice(0, 20)) deps.err(`not scanned: ${item.file.replace(/[^\x20-\x7e]/g, "?")} (${names[item.reason]})`);
-  if (report.skipped.length > 20) deps.err(`and ${report.skipped.length - 20} more files not scanned.`);
+  const names: Record<string, string> = { "too-large": "larger than 1 MB", symlink: "a symbolic link, which is never followed", hardlinked: "a hard link, which is not read", budget: "the scan reached its read limit", "not-a-regular-file": "not a regular file", unreadable: "could not be read", "not-valid-json": "not valid JSON", "yaml-traversal-limit": "the YAML settings reached their traversal limit" };
+  for (const item of report.skipped.slice(0, 20)) {
+    const status = item.reason === "yaml-traversal-limit" ? "partly scanned" : "not scanned";
+    deps.err(`${status}: ${item.file.replace(/[^\x20-\x7e]/g, "?")} (${names[item.reason]})`);
+  }
+  if (report.skipped.length > 20) deps.err(`and ${report.skipped.length - 20} more files with incomplete scans.`);
   if (report.truncated) deps.err("The folder was too large to walk completely; some files were not looked at.");
   if (format !== "text" || options.output) deps.err(`${report.findings.length} finding${report.findings.length === 1 ? "" : "s"} in ${report.filesScanned.length} agent configuration file${report.filesScanned.length === 1 ? "" : "s"}.`);
   const limit = options.failOn === undefined ? -1 : AGENT_CONFIG_SEVERITIES.indexOf(options.failOn as typeof AGENT_CONFIG_SEVERITIES[number]);

@@ -35,7 +35,7 @@ const agentsFolder = (kindPath: string): string | undefined => [...kindPath.toLo
 const copilotLoads = (fields: Record<string, unknown>): boolean => typeof fields.description === "string" && fields.description.trim().length > 0;
 
 /** MCP servers and hooks in the front matter of a Markdown agent definition, checked like the same fields in a JSON file. */
-export function scanAgentMarkdown(file: string, text: string, kindPath: string, allowHosts?: readonly string[]): AgentConfigFinding[] {
+export function scanAgentMarkdown(file: string, text: string, kindPath: string, allowHosts?: readonly string[], onTraversalLimit?: () => void): AgentConfigFinding[] {
   const head = frontMatter(text);
   if (!head) return [];
   const { fields } = head;
@@ -65,7 +65,7 @@ export function scanAgentMarkdown(file: string, text: string, kindPath: string, 
   return [
     ...findings,
     ...scan(servers(fields.mcpServers, true), "when this agent runs"),
-    ...(Object.keys(settingsObj).length === 0 ? [] : scanSettings(file, head.text, settingsObj, kindPath, allowHosts)),
+    ...(Object.keys(settingsObj).length === 0 ? [] : scanSettings(file, head.text, settingsObj, kindPath, allowHosts, onTraversalLimit)),
   ];
 }
 
