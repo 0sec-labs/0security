@@ -140,6 +140,8 @@ function readNames(tokens: Token[]): Names {
     const t = tokens[i]!, word = up(t), prev = tokens[i - 1], scope = scopes[scopes.length - 1]!;
     if (i === tableAt) {
       if (TABLE_SKIP.has(word)) { tableAt++; continue; }
+      // PostgreSQL groups set-returning functions with ROWS FROM (...).
+      if (word === "ROWS" && up(tokens[i + 1]) === "FROM" && isP(tokens[i + 2], "(")) continue;
       if (isP(t, "(")) { scopes.push({ fn: "", list: true }); tableAt++; continue; } // (a JOIN b), or a subquery, whose SELECT ends the list
       if (isTableName(t)) {
         const parts = [key(t)], at = [i];

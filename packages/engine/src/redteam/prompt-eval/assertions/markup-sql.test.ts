@@ -154,6 +154,11 @@ describe("SQL", () => {
   ] as const)("allowedTables reads no table from other lists and clauses: %s %s", (dialect, sql) => {
     expect(sqlProblem(sql, { dialect: dialect || "generic", allowedTables: ["orders"] })).toBeUndefined();
   });
+  it("allowedTables treats PostgreSQL ROWS FROM as functions and checks surrounding joins", () => {
+    const sql = "SELECT orders.id FROM ROWS FROM (generate_series(1, 3), generate_series(4, 6)) AS series(a, b) JOIN orders ON true";
+    expect(sqlProblem(sql, { dialect: "postgres", allowedTables: ["orders"] })).toBeUndefined();
+    expect(sqlProblem(sql, { dialect: "postgres", allowedTables: [] })).toBe("table orders is not in allowedTables");
+  });
   it("allowedColumns reads the column names, qualified or not", () => {
     const allowedColumns = ["id", "orders.total", "customers.*"];
     for (const good of [
