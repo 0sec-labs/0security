@@ -43,16 +43,15 @@ describe("searchSearchApi", () => {
     expect(await run(fetchImpl, {})).toMatchObject({ ok: false });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
-  it("names the site of a Google redirect link and leaves direct links alone", async () => {
-    const redirect = "https://www.google.com/goto?url=opaque";
+  it("omits Google redirects and keeps direct source links", async () => {
     const out = await run(async () => success({ organic_results: [
-      { title: "Docs", link: redirect, domain: "docs.test" },
-      { title: "", link: `${redirect}2`, domain: "bare.test" },
-      { title: "No site", link: `${redirect}3` },
+      { title: "Docs", link: "https://www.google.com/goto?url=opaque", domain: "docs.test" },
+      { title: "Reference", link: "https://google.com/url?url=opaque" },
       { title: "Direct", link: "https://direct.test/", domain: "direct.test" },
+      { title: "Google Maps", link: "https://www.google.com/maps" },
     ] }));
     expect(out.ok && out.results.map(r => [r.title, r.url])).toEqual([
-      ["Docs (docs.test)", redirect], ["bare.test", `${redirect}2`], ["No site", `${redirect}3`], ["Direct", "https://direct.test/"],
+      ["Direct", "https://direct.test/"], ["Google Maps", "https://www.google.com/maps"],
     ]);
   });
   it("filters unsafe URLs, dedupes and caps at five", async () => {

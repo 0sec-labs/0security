@@ -112,13 +112,25 @@ describe("optional SearchApi backend", () => {
       expect(JSON.stringify(mocks.http.mock.calls)).not.toContain("target-secret");
     } finally { await executor.cleanup(); }
   });
-  it("falls back to DuckDuckGo without the key when SearchApi fails", async () => {
-    mocks.http.mockImplementation(async (url: string) => url.includes("searchapi") ? new Response("x", { status: 500 }) : new Response(html));
+  it.each([
+    ["an HTTP error", () => new Response("x", { status: 500 })],
+    ["only Google redirects", () => Response.json({
+      ...found,
+      organic_results: [{ title: "Docs", link: "https://www.google.com/goto?url=opaque", domain: "docs.test" }],
+    })],
+  ])("falls back to DuckDuckGo without the key when SearchApi returns %s", async (_name, primaryResponse) => {
+    mocks.http.mockImplementation(async (url: string) => url.includes("searchapi") ? primaryResponse() : new Response(html));
     const executor = new ToolExecutor(context());
     try {
-      expect(await executor.execute(query)).toMatchObject({ success: true, output: { provider: "DuckDuckGo" } });
+      expect(await executor.execute(query)).toMatchObject({
+        success: true,
+        output: { provider: "DuckDuckGo", results: [{ url: "https://typescript.test/docs" }] },
+        meta: { provider: "DuckDuckGo", sources: [{ url: "https://typescript.test/docs" }] },
+      });
       expect(mocks.http).toHaveBeenCalledTimes(2);
-      expect(JSON.stringify(mocks.http.mock.calls[1])).not.toContain(key);
+      const [url, init] = mocks.http.mock.calls[1]!;
+      expect(new URL(url).hostname).toBe("html.duckduckgo.com");
+      expect(new Headers(init.headers).get("authorization")).toBeNull();
     } finally { await executor.cleanup(); }
   });
   it.each(["", "two words"])("refuses the key %j and contacts nothing", async value => {

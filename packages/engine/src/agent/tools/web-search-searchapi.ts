@@ -20,9 +20,9 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const clean = (value: unknown): string => typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 
-/** Google often links a result as an opaque google.com/goto redirect, so its site is only in `domain`. */
+/** SearchApi can return a Google redirect instead of the source page. */
 function isGoogleRedirect(url: URL): boolean {
-  return /^(?:www\.)?google\.com$/.test(url.hostname) && url.pathname === "/goto";
+  return /^(?:www\.)?google\.com\.?$/.test(url.hostname) && /^\/(?:goto|url)\/?$/.test(url.pathname);
 }
 
 function normalize(payload: unknown): SearchResult {
@@ -42,12 +42,10 @@ function normalize(payload: unknown): SearchResult {
     let url: URL;
     try { url = new URL(source.link); } catch { continue; }
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.href.length > 4096) continue;
-    if (seen.has(url.href)) continue;
+    if (isGoogleRedirect(url) || seen.has(url.href)) continue;
     seen.add(url.href);
-    const site = isGoogleRedirect(url) ? clean(source.domain).slice(0, 100) : "";
-    const title = (clean(source.title) || site || url.href).slice(0, 300);
     results.push({
-      title: site && title !== site ? `${title} (${site})` : title,
+      title: (clean(source.title) || url.href).slice(0, 300),
       url: url.href,
       snippet: clean(source.snippet).slice(0, 1000),
     });
