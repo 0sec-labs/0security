@@ -27,6 +27,20 @@ describe("Sentinel schedules", () => {
     expect(iso(nextSentinelFire(daily, Date.parse("2026-07-01T00:00:00Z")))).toBe("2026-07-01T07:00:00.000Z");
   });
 
+  it("fires just after midnight on the day after the clocks go forward", () => {
+    // US clocks go forward on Sunday 2027-03-14, Swiss on Sunday 2027-03-28: Monday 00:00 is EDT / CEST.
+    const fire = (value: Record<string, unknown>, after: string) => iso(nextSentinelFire(schedule(value), Date.parse(after)));
+    expect(fire({ frequency: "weekly", weekday: 1, time: "00:00", timezone: "America/New_York" }, "2027-03-12T12:00:00Z")).toBe("2027-03-15T04:00:00.000Z");
+    expect(fire({ frequency: "weekdays", time: "00:30", timezone: "America/New_York" }, "2027-03-13T12:00:00Z")).toBe("2027-03-15T04:30:00.000Z");
+    expect(fire({ frequency: "weekly", weekday: 1, time: "00:00", timezone: "Europe/Zurich" }, "2027-03-26T12:00:00Z")).toBe("2027-03-28T22:00:00.000Z");
+    expect(fire({ frequency: "cron", cron: "15 0 * * 1", timezone: "Europe/Zurich" }, "2027-03-26T12:00:00Z")).toBe("2027-03-28T22:15:00.000Z");
+    // Cairo (Friday 2027-04-30) and Santiago (Sunday 2027-09-05) go forward at midnight, so that 00:00 does not exist.
+    expect(fire({ frequency: "weekly", weekday: 6, time: "00:00", timezone: "Africa/Cairo" }, "2027-04-28T12:00:00Z")).toBe("2027-04-30T21:00:00.000Z");
+    expect(fire({ frequency: "weekly", weekday: 1, time: "00:00", timezone: "America/Santiago" }, "2027-09-03T12:00:00Z")).toBe("2027-09-06T03:00:00.000Z");
+    // The clocks going back (New York, Sunday 2027-11-07) is unchanged.
+    expect(fire({ frequency: "weekly", weekday: 1, time: "00:30", timezone: "America/New_York" }, "2027-11-05T12:00:00Z")).toBe("2027-11-08T05:30:00.000Z");
+  });
+
   it("supports weekly, hourly and cron with lists, ranges and steps", () => {
     const weekly = schedule({ frequency: "weekly", weekday: 1, time: "06:30", timezone: "UTC" });
     expect(iso(nextSentinelFire(weekly, Date.parse("2026-03-02T06:30:00Z")))).toBe("2026-03-09T06:30:00.000Z");

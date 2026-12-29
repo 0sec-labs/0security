@@ -27,7 +27,7 @@ export function isMetadataFileName(name: string): boolean {
 }
 
 /** Key names that hold a credential; the value is then checked with the shared secret heuristics. */
-const SECRET_KEY = /(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credential|bearer)/i;
+const SECRET_KEY = /(?:token(?!iz)|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credential|bearer)/i;
 /** Key names that contain "token" or "key" but hold ids, counts and special-token strings. */
 const NOT_SECRET_KEY = /(?:_ids?|tokens|_length|_len|_size|_type|_class|_map|_dim|_count|_index|_prob|_penalty|_tokenizer|_file|_path)$|^(?:bos|eos|pad|unk|sep|cls|mask|additional_special)_token/i;
 const ASSIGNMENT = /(["']?)([A-Za-z0-9_.-]{2,64})\1\s*[:=]\s*["']?([^"'\s,}#]{8,})/g;
@@ -67,7 +67,9 @@ export function suspiciousUrl(raw: string): string | undefined {
   let url: URL;
   try { url = new URL(raw); } catch { return undefined; }
   const host = url.hostname.toLowerCase();
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return undefined;
+  // This machine: localhost, the 127.0.0.0/8 loopback block, and the unspecified address that serving examples print
+  // (`vllm serve` and llama.cpp listen on 0.0.0.0). None of them reaches another host.
+  if (host === "localhost" || /^127(?:\.\d{1,3}){3}$/.test(host) || host === "0.0.0.0" || host === "[::1]" || host === "[::]") return undefined;
   if (ipLiteral(host)) return "points at a bare IP address instead of a named host";
   if (host.split(".").some(label => label.startsWith("xn--"))) return "uses a punycode host name, which can imitate a well-known domain";
   for (const group of SUSPICIOUS_HOSTS) if (group.hosts.some(item => host === item || host.endsWith(`.${item}`))) return group.why;

@@ -1,4 +1,5 @@
 /** A small JSON Schema subset, enough to check the shape of a model's JSON. No $ref, no remote or file lookups, nothing compiled. */
+import { isDeepStrictEqual } from "node:util";
 import type { JsonSchemaSubset } from "./types.js";
 
 const KEYWORDS = ["type", "properties", "required", "items", "enum", "const", "additionalProperties", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "description", "title"] as const;
@@ -27,7 +28,14 @@ export function schemaProblem(schema: unknown, depth = 0): string | undefined {
 }
 
 const typeOf = (value: unknown): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Equal as JSON: the order of keys does not matter, and -0 is 0. */
+function same(a: unknown, b: unknown): boolean {
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return isDeepStrictEqual(JSON.parse(left), JSON.parse(right));
+}
 
 /** The first way a value breaks the schema, as a path and a reason, or undefined when it fits. */
 export function schemaViolation(value: unknown, schema: JsonSchemaSubset, path = "$"): string | undefined {
@@ -41,8 +49,9 @@ export function schemaViolation(value: unknown, schema: JsonSchemaSubset, path =
     if (typeof schema["maximum"] === "number" && value > schema["maximum"]) return `${path}: above the maximum`;
   }
   if (typeof value === "string") {
-    if (typeof schema["minLength"] === "number" && value.length < schema["minLength"]) return `${path}: shorter than minLength`;
-    if (typeof schema["maxLength"] === "number" && value.length > schema["maxLength"]) return `${path}: longer than maxLength`;
+    const length = [...value].length;
+    if (typeof schema["minLength"] === "number" && length < schema["minLength"]) return `${path}: shorter than minLength`;
+    if (typeof schema["maxLength"] === "number" && length > schema["maxLength"]) return `${path}: longer than maxLength`;
   }
   if (Array.isArray(value)) {
     if (typeof schema["minItems"] === "number" && value.length < schema["minItems"]) return `${path}: fewer than minItems entries`;

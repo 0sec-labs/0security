@@ -50,13 +50,29 @@ function npmPinned(spec: string): string | undefined {
   return EXACT_SEMVER.test(version) ? undefined : version === "latest" ? "the tag latest, so the newest release runs" : `version "${version}" is not an exact version`;
 }
 
+/**
+ * Options of uvx (uv tool run) and pipx run that take a value as the next word, so the value is not the package:
+ * every option the uv CLI reference lists with a value for uv tool run, and those pipx's own parser gives pipx run.
+ * https://docs.astral.sh/uv/reference/cli/#uv-tool-run, https://github.com/pypa/pipx/blob/main/src/pipx/main.py (_add_run)
+ */
+const PYTHON_VALUE_OPTIONS = new Set([
+  "--allow-insecure-host", "--trusted-host", "--build-constraints", "--build-constraint", "-b", "--cache-dir", "--color", "--config-file",
+  "--config-setting", "--config-settings", "-C", "--config-settings-package", "--constraints", "--constraint", "-c", "--default-index",
+  "--directory", "--env-file", "--exclude-newer", "--exclude-newer-package", "--extra-index-url", "--find-links", "-f", "--fork-strategy",
+  "--index", "--index-strategy", "--index-url", "-i", "--keyring-provider", "--link-mode", "--no-binary-package", "--no-build-isolation-package",
+  "--no-build-package", "--no-sources-package", "--overrides", "--override", "--prerelease", "--prerelease-package", "--project", "--python", "-p",
+  "--python-platform", "--refresh-package", "--reinstall-package", "--resolution", "--tls-ca-store", "--torch-backend", "--upgrade-group",
+  "--upgrade-package", "-P", "--with", "-w", "--with-editable", "--with-requirements",
+  "--fetch-python", "--pip-args", "--cooldown", "--backend", "--python-args",
+]);
+
 function pythonSpec(rest: string[], fromFlags: readonly string[]): string | undefined {
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]!;
     if (word === "|" || word === ";" || word === "&") return undefined;
     const flag = fromFlags.find(name => word === name || word.startsWith(`${name}=`));
     if (flag) return word.includes("=") && word.startsWith(`${flag}=`) ? word.slice(flag.length + 1) : rest[i + 1];
-    if (word.startsWith("-")) { if (["--python", "-p", "--with", "--index", "--index-url", "-i", "--extra-index-url"].includes(word)) i++; continue; }
+    if (word.startsWith("-")) { if (PYTHON_VALUE_OPTIONS.has(word)) i++; continue; }
     return word;
   }
   return undefined;
@@ -78,7 +94,7 @@ function dockerImage(rest: string[]): string | undefined {
     const word = rest[i]!;
     if (word === "|" || word === ";" || word === "&") return undefined;
     if (word === "--") return rest[i + 1]; // docker run -- image
-    if (word.startsWith("-")) { if (!word.includes("=") && !flat.has(word) && !/^-[a-zA-Z]*[itd]+$/.test(word)) i++; continue; }
+    if (word.startsWith("-")) { if (!word.includes("=") && !flat.has(word) && !/^-[itdPq]+$/.test(word)) i++; continue; }
     return word;
   }
   return undefined;
@@ -104,7 +120,7 @@ function afterFlags(rest: string[], sub: readonly string[], flagsWithValue: read
 }
 
 // pnpm and yarn options that take a value before dlx.
-const DLX_VALUE = ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter", "--package", "-p"];
+const DLX_VALUE = ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter", "--package", "-p", "--store-dir", "--cache-dir", "--virtual-store-dir", "--modules-dir", "--registry"];
 
 // Docker and Podman global options that take a value (docker --context x run ...).
 const DOCKER_GLOBAL_VALUE = ["-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--root", "--runroot",
@@ -175,8 +191,19 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
         if ((item === "--package" || item === "-p") && rest[k + 1]) packages.push(rest[++k]!);
         else if (item.startsWith("--package=")) packages.push(item.slice(10));
       }
-      const specs = packages.length ? packages : [npmSpec(rest.slice(dlx + 1), [])].filter((item): item is string => !!item);
-      const bad = specs.map(spec => ({ spec, why: npmPinned(spec) })).find(item => item.why);
+      const afterDlx = rest.slice(dlx + 1);
+      for (let k = 0; k < afterDlx.length; k++) {
+        const item = afterDlx[k]!;
+        if (item === "|" || item === ";" || item === "&" || item === "(" || item === ")") break;
+        if ((item === "--package" || item === "-p") && afterDlx[k + 1]) { packages.push(afterDlx[++k]!); continue; }
+        if (item.startsWith("--package=")) { packages.push(item.slice(10)); continue; }
+        if (!item.startsWith("-")) {
+          if (packages.length === 0) packages.push(item);
+          break;
+        }
+        if (DLX_VALUE.includes(item)) k++;
+      }
+      const bad = packages.map(spec => ({ spec, why: npmPinned(spec) })).find(item => item.why);
       if (bad?.why) issue(`${word} dlx`, bad.spec, bad.why);
     } else if (word === "npm" && (rest[0] === "exec" || rest[0] === "x")) {
       const spec = npmSpec(rest.slice(1), ["--registry"]); const why = spec ? npmPinned(spec) : undefined;

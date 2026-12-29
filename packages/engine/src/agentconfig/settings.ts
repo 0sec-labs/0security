@@ -38,7 +38,7 @@ function geminiAsBash(entry: string): string | undefined {
 }
 // Kiro custom agent profiles in a workspace (https://kiro.dev/docs/custom-agents/configuration-reference): Kiro loads them once
 // the workspace is trusted, and their permissions.rules apply alongside the user's own (https://kiro.dev/docs/permissions).
-const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/[^/]+\.json$/i;
+const KIRO_AGENT = /(?:^|\/)\.kiro\/agents\/.+\.(?:json|md)$/i;
 // Capabilities whose allow rule covers shell commands: shell itself and the meta-capabilities all and builtin.
 const KIRO_SHELL = new Set(["shell", "all", "builtin"]);
 
@@ -286,7 +286,9 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
         // Deny overrides ask overrides allow (https://kiro.dev/docs/permissions). A stronger rule with its own exclude is not
         // relied on, since what it leaves out may be the very command allowed here.
         const stronger = rules.filter(rule => (rule.effect === "deny" || rule.effect === "ask") && !strings(rule.exclude).length).flatMap(matchOf);
-        const start = text.indexOf("\"permissions\"");
+        const start = /\.md$/i.test(kindPath)
+          ? text.search(/^(?:permissions|"permissions"|'permissions')[ \t]*:/m)
+          : text.indexOf("\"permissions\"");
         for (const rule of rules) {
           if (!hasShell || rule.effect !== "allow" || full()) continue;
           const exclude = strings(rule.exclude);
@@ -385,8 +387,8 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
     const execArgs = !copilot && Array.isArray(node.args) ? node.args.slice(0, 100).filter((arg): arg is string => typeof arg === "string") : undefined;
     for (const [key, value] of Object.entries(node)) {
       if (key === "headers" || key === "env") continue;
-      // command is Copilot's fallback for whichever of bash and powershell is missing, so with both it never runs.
-      if (typeof value === "string" && key === "command") { if (!(typeof node.bash === "string" && typeof node.powershell === "string")) hook(value, named, false, execArgs); }
+      // command is Copilot's fallback for whichever of bash and powershell is missing, so with both it never runs in Copilot files.
+      if (typeof value === "string" && key === "command") { if (!(copilotFile && typeof node.bash === "string" && typeof node.powershell === "string")) hook(value, named, false, execArgs); }
       else if (copilot && typeof value === "string" && (key === "bash" || key === "powershell")) hook(value, `${named} (${key})`);
       else if (copilot && typeof value === "string" && key === "exec") {
         // Copilot drops an entry whose args are not all strings.

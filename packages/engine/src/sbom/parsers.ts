@@ -180,6 +180,94 @@ const BUN_REGISTRY_SPEC = /^((?:@[^\s/@:]+\/)?[^\s/@:]+)@(\d+\.\d+\.\d+(?:-[0-9A
 /** Deeper nesting than this is not walked for dependency edges, so a hostile key cannot make the walk quadratic. */
 const BUN_MAX_DEPTH = 64;
 /**
+ * bun.lock records no development flag on a package, but each workspace lists its `devDependencies`. A package is
+ * development-only when some workspace's `devDependencies` reach it and no workspace's `dependencies` or
+ * `optionalDependencies` or required peers do. Ordinary dependencies are resolved from each key's place in the
+ * tree as Node resolves them. A workspace's own copies sit under its package name
+ * (`@app/ui/vite`). Returns `name@version` of each development-only package.
+ */
+function bunDevOnly(
+  workspaces: unknown,
+  packages: Record<string, unknown>,
+  resolveKey: (names: string[], dep: string) => string | undefined,
+  identityOf: (key: string) => { name: string; version: string } | undefined,
+): Set<string> {
+  if (!isObject(workspaces)) return new Set();
+  // Every key that locks a package of this name: Bun binds a peer by its resolver, not by place in the tree.
+  const keysByName = new Map<string, string[]>();
+  const versionsByName = new Map<string, Set<string>>();
+  for (const key of Object.keys(packages)) {
+    const identity = identityOf(key);
+    if (!identity) continue;
+    const keys = keysByName.get(identity.name);
+    if (keys) keys.push(key); else keysByName.set(identity.name, [key]);
+    const versions = versionsByName.get(identity.name);
+    if (versions) versions.add(identity.version); else versionsByName.set(identity.name, new Set([identity.version]));
+  }
+  const roots = { prod: [] as string[], dev: [] as string[] };
+  const workspacePeers = new Set<string>();
+  for (const [path, workspace] of Object.entries(workspaces)) {
+    if (!isObject(workspace)) continue;
+    const names = path && text(workspace.name) ? bunKeyNames(text(workspace.name)) : [];
+    if (names.length > BUN_MAX_DEPTH) continue;
+    // A peer the workspace requires (not in `optionalPeers`) is one its users install, so it counts as production.
+    const optionalPeers = new Set(Array.isArray(workspace.optionalPeers) ? workspace.optionalPeers.filter((name): name is string => typeof name === "string") : []);
+    for (const [field, kind] of [["dependencies", "prod"], ["optionalDependencies", "prod"], ["peerDependencies", "prod"], ["devDependencies", "dev"]] as const) {
+      if (!isObject(workspace[field])) continue;
+      for (const dep of Object.keys(workspace[field] as object)) {
+        if (field === "peerDependencies") {
+          if (optionalPeers.has(dep)) continue;
+          workspacePeers.add(dep);
+        }
+        const key = resolveKey(names, dep);
+        if (key !== undefined) roots[kind].push(key);
+      }
+    }
+  }
+  if (!roots.dev.length) return new Set();
+  // Bun can bind production peers outside the requesting package's install path, even with one version locked.
+  // Visit all possible production copies once per peer name. Only follow an unambiguous local copy from development.
+  const reach = (start: string[], production: boolean): Set<string> => {
+    const seen = new Set<string>();
+    const expanded = new Set<string>();
+    const queue = [...start];
+    const enqueuePeerCopies = (name: string): void => {
+      if (expanded.has(name)) return;
+      expanded.add(name);
+      for (const key of keysByName.get(name) ?? []) {
+        if (!seen.has(key)) queue.push(key);
+      }
+    };
+    if (production) {
+      for (const name of workspacePeers) enqueuePeerCopies(name);
+    }
+    while (queue.length) {
+      const key = queue.pop()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = packages[key];
+      if (!Array.isArray(entry) || !isObject(entry[2])) continue;
+      const names = bunKeyNames(key);
+      if (names.length > BUN_MAX_DEPTH) continue;
+      for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+        if (!isObject(entry[2][field])) continue;
+        for (const dep of Object.keys(entry[2][field] as object)) {
+          if (field === "peerDependencies") {
+            if (production) enqueuePeerCopies(dep);
+            else if ((versionsByName.get(dep)?.size ?? 0) > 1) continue;
+          }
+          const next = resolveKey(names, dep);
+          if (next !== undefined && !seen.has(next)) queue.push(next);
+        }
+      }
+    }
+    return seen;
+  };
+  const ids = (keys: Set<string>) => new Set([...keys].flatMap(key => { const identity = identityOf(key); return identity ? [`${identity.name}@${identity.version}`] : []; }));
+  const prod = ids(reach(roots.prod, true));
+  return new Set([...ids(reach(roots.dev, false))].filter(id => !prod.has(id)));
+}
+/**
  * bun.lock (Bun 1.2 and later, text): `packages` maps a key to `[ "name@version", url, { dependencies }, integrity ]`
  * for a package from a registry. A key names the package's place in the install tree (`parent/child` for a copy
  * nested under `parent`), so a dependency is looked up from the package's own place outwards, as Node resolves it.
@@ -189,7 +277,8 @@ const BUN_MAX_DEPTH = 64;
  */
 export function parseBunLock(source: string): Component[] {
   let lock: unknown;
-  try { lock = JSON.parse(bunJson(source)); } catch { return []; }
+  const body = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  try { lock = JSON.parse(bunJson(body)); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const packages = lock.packages;
   const identityOf = (key: string): { name: string; version: string } | undefined => {
@@ -198,13 +287,18 @@ export function parseBunLock(source: string): Component[] {
     const spec = BUN_REGISTRY_SPEC.exec(entry[0]);
     return spec ? { name: spec[1]!, version: spec[2]! } : undefined;
   };
-  const resolve = (names: string[], dep: string): { name: string; version: string } | undefined => {
+  const resolveKey = (names: string[], dep: string): string | undefined => {
     for (let depth = names.length; depth >= 0; depth -= 1) {
       const target = depth ? `${names.slice(0, depth).join("/")}/${dep}` : dep;
-      if (Object.hasOwn(packages, target)) return identityOf(target);
+      if (Object.hasOwn(packages, target)) return target;
     }
     return undefined;
   };
+  const resolve = (names: string[], dep: string): { name: string; version: string } | undefined => {
+    const target = resolveKey(names, dep);
+    return target === undefined ? undefined : identityOf(target);
+  };
+  const devOnly = bunDevOnly(lock.workspaces, packages, resolveKey, identityOf);
   // A peer dependency is bound by Bun's resolver, not by place in the tree, so it is an edge only when one version of the peer is locked.
   const versions = new Map<string, Set<string>>();
   for (const key of Object.keys(packages)) { const identity = identityOf(key); if (identity) versions.set(identity.name, (versions.get(identity.name) ?? new Set()).add(identity.version)); }
@@ -230,7 +324,7 @@ export function parseBunLock(source: string): Component[] {
     const hashes = sriToHashes(entry[3]);
     let component = found.get(id);
     if (!component) {
-      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
+      component = { ecosystem: "npm", name: identity.name, version: identity.version, ...(local ? { local } : {}), ...(devOnly.has(id) ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
       found.set(id, component);
     } else {
       // The same version installed at a second place in the tree: a hash is kept only where the copies agree, as across lockfiles.
@@ -247,6 +341,75 @@ export function parseBunLock(source: string): Component[] {
     for (const target of targets) {
       const ref = `${target.name}@${target.version}`;
       if (ref !== id && !component.edges.has(ref)) { component.edges.add(ref); component.dependsOn!.push(target); }
+    }
+  }
+  return [...found.values()].map(({ edges: _edges, disputed: _disputed, ...component }) => component);
+}
+
+/** A deno.lock npm package: `name@1.2.3`, with the peers it was resolved against after `_` (`a@1.0.0_b@2.0.0`). */
+function denoNpmRef(raw: string): { name: string; version: string } | undefined {
+  const at = raw.indexOf("@", 1);
+  if (at < 0) return undefined;
+  const name = raw.slice(0, at);
+  const version = raw.slice(at + 1).split("_", 1)[0]!;
+  return /^(?:@[^\s/@]+\/)?[^\s/@]+$/.test(name) && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) ? { name, version } : undefined;
+}
+/**
+ * deno.lock (Deno 1.3x and later): the npm packages Deno installed, under `npm` (versions 4 and 5), `packages.npm`
+ * (version 3) or `npm.packages` (version 2). A package resolved against different peers is listed once per peer set
+ * and read as one component. A dependency names the package with its version, or only its name when one version of
+ * it is locked; an alias (`alias@npm:name@1.2.3`) names the package it installs. JSR and remote URL modules are not
+ * npm packages and are not read; a `tarball` from neither npm's nor Yarn's public registry marks the package `private-registry`.
+ */
+export function parseDenoLock(source: string): Component[] {
+  let lock: unknown;
+  try { lock = JSON.parse(source); } catch { return []; }
+  if (!isObject(lock)) return [];
+  const table = isObject(lock.packages) && isObject(lock.packages.npm) ? lock.packages.npm
+    : isObject(lock.npm) && isObject(lock.npm.packages) ? lock.npm.packages
+    : lock.npm;
+  if (!isObject(table)) return [];
+  const versions = new Map<string, Set<string>>();
+  for (const [key, entry] of Object.entries(table)) { const ref = denoNpmRef(key); if (ref && isObject(entry)) versions.set(ref.name, (versions.get(ref.name) ?? new Set()).add(ref.version)); }
+  const target = (raw: unknown): { name: string; version: string } | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const alias = /^(?:@[^\s/@]+\/)?[^\s/@]+@npm:(.+)$/.exec(raw);
+    const spec = alias ? alias[1]! : raw;
+    if (spec.indexOf("@", 1) >= 0) { const ref = denoNpmRef(spec); return ref && versions.get(ref.name)?.has(ref.version) ? ref : undefined; }
+    const only = versions.get(spec);
+    return only?.size === 1 ? { name: spec, version: [...only][0]! } : undefined;
+  };
+  const found = new Map<string, Component & { edges: Set<string>; disputed: Set<string> }>();
+  for (const [key, entry] of Object.entries(table)) {
+    const ref = denoNpmRef(key);
+    if (!ref || !isObject(entry)) continue;
+    const id = `${ref.name}@${ref.version}`;
+    const tarball = text(entry.tarball);
+    const local = tarball && !isPublicUrl(tarball, NPM_HOSTS) ? "private-registry" as const : undefined;
+    const hashes = sriToHashes(entry.integrity);
+    let component = found.get(id);
+    if (!component) {
+      component = { ecosystem: "npm", name: ref.name, version: ref.version, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [], edges: new Set(), disputed: new Set() };
+      found.set(id, component);
+    } else {
+      // The same version resolved against other peers: a hash is kept only where the variants agree, as for bun.lock.
+      const kept = [...(component.hashes ?? [])];
+      for (const hash of hashes) {
+        if (component.disputed.has(hash.alg)) continue;
+        const same = kept.findIndex(other => other.alg === hash.alg);
+        if (same < 0) kept.push(hash); else if (kept[same]!.content !== hash.content) { kept.splice(same, 1); component.disputed.add(hash.alg); }
+      }
+      if (kept.length) component.hashes = kept; else delete component.hashes;
+      if (local) component.local = local;
+    }
+    for (const field of ["dependencies", "optionalDependencies"]) {
+      const deps = entry[field];
+      // Versions 4 and 5 list references; versions 2 and 3 map each dependency name to one.
+      for (const raw of Array.isArray(deps) ? deps : isObject(deps) ? Object.values(deps) : []) {
+        const dep = target(raw);
+        const depId = dep && `${dep.name}@${dep.version}`;
+        if (dep && depId !== id && !component.edges.has(depId!)) { component.edges.add(depId!); component.dependsOn!.push(dep); }
+      }
     }
   }
   return [...found.values()].map(({ edges: _edges, disputed: _disputed, ...component }) => component);
@@ -304,7 +467,8 @@ export function parsePnpmLock(source: string): Component[] {
     const parsed = pnpmKey(key);
     if (!parsed || !/^\d/.test(parsed.version)) continue;
     const resolution = isObject(entry) && isObject(entry.resolution) ? entry.resolution : {};
-    const hashes = sriToHashes(resolution.integrity);
+    // Lockfile v13 (pnpm 12) keeps the integrity beside the resolution, which it leaves out for a registry package.
+    const hashes = sriToHashes(resolution.integrity ?? (isObject(entry) ? entry.integrity : undefined));
     const dev = isObject(entry) && entry.dev === true;
     const local = npmLocalOf(text(resolution.tarball)) ?? (text(resolution.directory) || text(resolution.repo) || text(resolution.commit) || (text(resolution.type) && text(resolution.type) !== "npm") ? "workspace" as const : undefined);
     const previous = found.get(identity(parsed));
@@ -322,6 +486,15 @@ export function parsePnpmLock(source: string): Component[] {
 }
 
 /**
+ * The tarball URL in a Berry `npm:` resolution (`npm:1.0.0::__archiveUrl=https%3A%2F%2F...`), or "" without one. Yarn writes it
+ * when the registry serves the tarball from another place than npm's usual path, as GitHub Packages and other private registries do.
+ */
+function berryArchiveUrl(reference: string): string {
+  const encoded = /(?:::|&)__archiveUrl=([^&]*)/.exec(reference)?.[1];
+  if (!encoded) return "";
+  try { return decodeURIComponent(encoded); } catch { return encoded; }
+}
+/**
  * yarn.lock, classic (`version "1"`, `integrity sha512-...`, `dependencies:` blocks) and Berry (`version: 1`).
  * Berry's `checksum` is a hash of Yarn's own cache archive, not of the published tarball, so it is not reported.
  */
@@ -334,9 +507,12 @@ export function parseYarnLock(source: string): Component[] {
   for (const line of source.split(/\r?\n/)) {
     if (!line || line.startsWith("#")) continue;
     if (!/^\s/.test(line)) {
+      // Yarn Berry writes a key over 1024 characters as `? "key"`, with its `:` alone on the next line.
+      if (line === ":") continue;
       inDeps = false; block = undefined;
-      if (!line.endsWith(":")) continue;
-      const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
+      const long = line.startsWith("? ");
+      if (!long && !line.endsWith(":")) continue;
+      const specs = (long ? line.slice(2) : line.slice(0, -1)).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
         const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
@@ -351,15 +527,24 @@ export function parseYarnLock(source: string): Component[] {
     const indent = /^\s*/.exec(line)![0].length;
     if (indent <= 2) {
       inDeps = /^\s+(dependencies|optionalDependencies):\s*$/.test(line);
-      const version = /^\s+version:?\s+"?([^"\s]+)"?/.exec(line);
-      if (version && !block.version) block.version = version[1]!;
+      const version = /^\s+version(:?)\s+"?([^"\s]+)"?/.exec(line);
+      if (version && !block.version) {
+        block.version = version[2]!;
+        // Classic writes `version "1.2.3"` and treats `alias@npm:target` as an alias to the target's latest version.
+        // Berry writes `version: 1.2.3` and uses `package@npm:tag` for the package's own dist-tag.
+        if (!version[1]) {
+          const spec = block.specs.find(value => value.indexOf("@", 1) > 0) ?? "";
+          const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[\w.-]+\/)?[\w.-]+)$/.exec(spec);
+          if (alias) block.name = alias[1]!;
+        }
+      }
       const integrity = /^\s+integrity:?\s+"?([^"\s]+)"?/.exec(line);
       if (integrity) block.integrity = integrity[1]!;
       const resolved = /^\s+resolved:?\s+"?([^"\s]+)"?/.exec(line);
       if (resolved) block.resolved = resolved[1]!;
-      // Berry: `resolution: "name@npm:1.2.3"` is the public registry; any other protocol (git, patch, workspace, https) is not.
+      // Berry: `resolution: "name@npm:1.2.3"` is the public registry, unless it names a tarball elsewhere; any other protocol (git, patch, workspace, https) is not.
       const resolution = /^\s+resolution:\s+"?(.*?)"?\s*$/.exec(line);
-      if (resolution) { const rest = /^@?[^@]+@(.*)$/.exec(resolution[1]!)?.[1] ?? ""; block.resolved = rest.startsWith("npm:") ? "" : rest || "unknown:"; }
+      if (resolution) { const rest = /^@?[^@]+@(.*)$/.exec(resolution[1]!)?.[1] ?? ""; block.resolved = rest.startsWith("npm:") ? berryArchiveUrl(rest) : rest || "unknown:"; }
       continue;
     }
     if (inDeps) {
@@ -389,7 +574,7 @@ export function parseYarnLock(source: string): Component[] {
 }
 
 /** `[[package]]` tables with `name = "..."` and `version = "..."`, as in Cargo.lock and poetry.lock. */
-interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[] }
+interface PackageTable { fields: Record<string, string>; dependencies: string[]; sections: Record<string, string[]>; files: string[]; groups: string[] }
 function parsePackageTables(source: string): PackageTable[] {
   const tables: PackageTable[] = [];
   let current: PackageTable | undefined;
@@ -402,7 +587,7 @@ function parsePackageTables(source: string): PackageTable[] {
       if (item) array.push(item[1]!);
       continue;
     }
-    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [] }; tables.push(current); section = ""; continue; }
+    if (line.trim() === "[[package]]") { current = { fields: {}, dependencies: [], sections: {}, files: [], groups: [] }; tables.push(current); section = ""; continue; }
     if (line.startsWith("[")) { section = line.trim().replace(/^\[|\]$/g, ""); if (!section.startsWith("package.")) current = undefined; continue; }
     if (!current) continue;
     if (section === "package.dependencies") { const pair = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=/.exec(line); if (pair) current.sections["dependencies"] = [...(current.sections["dependencies"] ?? []), pair[1]!.replace(/^"|"$/g, "")]; continue; }
@@ -410,9 +595,9 @@ function parsePackageTables(source: string): PackageTable[] {
     if (section) continue;
     const pair = /^(\w+)\s*=\s*"([^"]*)"/.exec(line);
     if (pair) { current.fields[pair[1]!] = pair[2]!; continue; }
-    const open = /^(dependencies|files)\s*=\s*\[\s*(.*)$/.exec(line);
+    const open = /^(dependencies|files|groups)\s*=\s*\[\s*(.*)$/.exec(line);
     if (open) {
-      const target = open[1] === "files" ? current.files : current.dependencies;
+      const target = current[open[1] as "dependencies" | "files" | "groups"];
       array = target;
       // A one-line array: `dependencies = ["a", "b"]` or `files = [{file = "...", hash = "sha256:..."}]`.
       if (open[2]!.includes("]")) {
@@ -457,7 +642,9 @@ export function parseCargoLock(source: string): Component[] {
 }
 /**
  * poetry.lock. A package lists one hash per file (each wheel, the sdist), and a component has one hash, so a hash is
- * reported only for a package with exactly one file. Poetry records no licenses.
+ * reported only for a package with exactly one file. Poetry records no licenses. Every group but `main` holds only
+ * development dependencies, so a package `main` does not need is development-only: Poetry 2 lists a package's `groups`,
+ * Poetry before 1.5 wrote `category = "dev"`, and the versions between wrote neither.
  */
 export function parsePoetryLock(source: string): Component[] {
   const tables = parsePackageTables(source);
@@ -471,7 +658,8 @@ export function parsePoetryLock(source: string): Component[] {
       if (candidates.length === 1) dependsOn.set(`${candidates[0]!.fields.name}@${candidates[0]!.fields.version}`, { name: candidates[0]!.fields.name!, version: candidates[0]!.fields.version! });
     }
     const only = table.files.length === 1 ? /^sha256:([0-9a-fA-F]{64})$/.exec(table.files[0]!) : null;
-    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
+    const dev = table.groups.length ? !table.groups.includes("main") : table.fields.category === "dev";
+    return { ecosystem: "pypi" as const, name: table.fields.name!, version: table.fields.version!, ...(table.fields.sourceType ? { local: "private-registry" as const } : {}), ...(dev ? { dev: true } : {}), ...(only ? { hashes: hexHash("SHA-256", only[1]) } : {}), dependsOn: [...dependsOn.values()] };
   });
 }
 
@@ -809,21 +997,51 @@ export function parseGradleLock(source: string): Component[] {
   return found;
 }
 
+/**
+ * True for pub.dev and the mirrors that serve its packages: pub.dartlang.org (pub.dev's old name, also written with
+ * http in older locks) and the mirrors Flutter documents for China (https://docs.flutter.dev/community/china).
+ */
+function isPubDevUrl(value: string): boolean {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.port) return false;
+  const path = url.pathname.replace(/\/+$/, "");
+  if (["pub.dev", "pub.dartlang.org", "pub.flutter-io.cn"].includes(url.hostname)) return path === "";
+  return ["mirror.sjtu.edu.cn", "mirrors.tuna.tsinghua.edu.cn"].includes(url.hostname) && path === "/dart-pub";
+}
+
+/** pubspec.lock: hosted packages. One hosted anywhere but pub.dev or a mirror of it (`description.url`, such as OnePub or Cloudsmith) is marked `private-registry`. */
 export function parsePubspecLock(source: string): Component[] {
   let lock: unknown;
   try { lock = parseYaml(source, { schema: "core" }); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const found: Component[] = [];
-  for (const [name, entry] of Object.entries(lock.packages)) if (isObject(entry) && text(entry.version) && (entry.source === "hosted" || entry.source === undefined)) found.push({ ecosystem: "pub", name, version: text(entry.version), ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (!isObject(entry) || !text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined)) continue;
+    // A lock without a URL is from pub.dev.
+    const url = isObject(entry.description) ? text(entry.description.url) : "";
+    const local = url && !isPubDevUrl(url) ? { local: "private-registry" as const } : {};
+    found.push({ ecosystem: "pub", name, version: text(entry.version), ...local, ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+  }
   return found;
 }
 
-/** mix.lock: `"name": {:hex, :name, "1.2.3", ...}`. */
+/**
+ * mix.lock: `"app": {:hex, :package, "1.2.3", "checksum", [managers], [deps], "repo", "checksum"}`, one entry a line.
+ * The key is the app name, which `{:app, hex: :package}` can make differ from the Hex package, so the package is named
+ * by the second element. The repository ends the entry: `hexpm` is public Hex, anything else (`hexpm:org` for a private
+ * organization, or a self-hosted repository) serves private packages. The outer checksum after it is `nil` in a lock written
+ * from an older one, and the oldest locks have no repository at all, which is public Hex.
+ */
 export function parseMixLock(source: string): Component[] {
   const found: Component[] = [];
   for (const line of source.split(/\r?\n/)) {
-    const match = /^\s*"([A-Za-z0-9_]+)":\s*\{:hex,\s*:[A-Za-z0-9_]+,\s*"([^"]+)"/.exec(line);
-    if (match) found.push({ ecosystem: "hex", name: match[1]!, version: match[2]! });
+    const match = /^\s*"[A-Za-z0-9_]+":\s*\{:hex,\s*:([A-Za-z0-9_]+),\s*"([^"]+)"/.exec(line);
+    if (!match) continue;
+    // The repository is the last string or the one before the outer checksum, after the deps list, whose own
+    // `repo: "..."` entries name each dependency's repository, not this package's.
+    const repo = /\],\s*"([^"]+)"(?:,\s*(?:"[0-9a-f]*"|nil))?\s*\},?\s*$/.exec(line)?.[1];
+    found.push({ ecosystem: "hex", name: match[1]!, version: match[2]!, ...(repo && repo !== "hexpm" ? { local: "private-registry" as const } : {}) });
   }
   return found;
 }
@@ -835,6 +1053,7 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "pnpm-lock.yaml", label: "pnpm", parse: parsePnpmLock },
   { file: "yarn.lock", label: "yarn", parse: parseYarnLock },
   { file: "bun.lock", label: "Bun", parse: parseBunLock },
+  { file: "deno.lock", label: "Deno", parse: parseDenoLock },
   { file: "Cargo.lock", label: "Cargo", parse: parseCargoLock },
   { file: "go.mod", label: "Go", parse: parseGoMod },
   { file: "poetry.lock", label: "Poetry", parse: parsePoetryLock },
