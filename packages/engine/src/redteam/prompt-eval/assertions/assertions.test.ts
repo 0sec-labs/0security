@@ -101,6 +101,15 @@ describe("shape checks", () => {
     expect(schemaViolation("x", { enum: ["y"] })).toContain("allowed");
     expect(schemaViolation(1.5, { type: "integer" })).toContain("expected integer");
     expect(schemaViolation({ a: [1] }, { properties: { a: { items: { type: "number" } } } })).toBeUndefined();
+    expect(schemaViolation({ a: 1, b: [{ c: 2, d: 3 }] }, { const: { b: [{ d: 3, c: 2 }], a: 1 } })).toBeUndefined();
+    expect(schemaViolation({ a: 1, b: 2 }, { enum: ["x", { b: 2, a: 1 }] })).toBeUndefined();
+    expect(schemaViolation([1, 2], { const: [2, 1] })).toContain("required value");
+    expect(schemaViolation({ a: 1 }, { const: { a: 1, b: 2 } })).toContain("required value");
+    expect(schemaViolation(JSON.parse("-0"), { const: 0 })).toBeUndefined();
+    expect(schemaViolation("ordinary", { const: undefined })).toContain("required value");
+    expect(schemaViolation("ordinary", { enum: [undefined, "ordinary"] })).toBeUndefined();
+    expect(schemaViolation("😀😀😀", { minLength: 3, maxLength: 3 })).toBeUndefined();
+    expect(schemaViolation("😀", { minLength: 2 })).toContain("shorter");
     expect(schemaProblem({ $ref: "http://x" })).toContain("not supported");
     expect(schemaProblem({ type: "date" })).toContain("type must");
     expect(schemaProblem("x")).toContain("mapping");
