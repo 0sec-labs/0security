@@ -40,6 +40,13 @@ describe("lockfile parsers", () => {
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
   });
+  it("pnpm v13 (pnpm 12): the integrity beside the resolution is the package's hash", () => {
+    const sri = "sha512-" + Buffer.alloc(64, 1).toString("base64");
+    const lock = `lockfileVersion: '13.0'\nprojects:\n  .:\n    dependencies:\n      react: {specifier: ^18.2.0, version: 18.2.0}\npackages:\n  react@18.2.0: {integrity: ${sri}, dependencies: {loose-envify: 1.4.0}}\n  loose-envify@1.4.0:\n    integrity: ${sri}\n    resolution: {tarball: https://corp.example/loose-envify-1.4.0.tgz}\n`;
+    const parsed = parsePnpmLock(lock);
+    expect(parsed.map(component => `${component.name} ${component.hashes?.map(hash => hash.alg).join(",")}${component.local ? ` ${component.local}` : ""}`)).toEqual(["react SHA-512", "loose-envify SHA-512 private-registry"]);
+    expect(parsed[0]!.dependsOn).toEqual([{ name: "loose-envify", version: "1.4.0" }]);
+  });
   it("pnpm: keeps packages whose names contain an underscore", () => {
     const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
     expect(names(parsePnpmLock(v9))).toEqual(["@scope/snake_case@2.0.0", "string_decoder@1.3.0"]);
@@ -129,6 +136,16 @@ describe("more ecosystems", () => {
   it("Dart: hosted packages with versions, not SDK or path packages", () => {
     const lock = 'packages:\n  http:\n    dependency: "direct main"\n    source: hosted\n    version: "1.1.0"\n  flutter:\n    dependency: "direct main"\n    source: sdk\n    version: "0.0.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "3.0.0"\n';
     expect(parsePubspecLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["http@1.1.0", "lints@3.0.0 dev"]);
+  });
+  it("Dart: a package hosted anywhere but pub.dev is marked as from a private registry", () => {
+    const hosted = (name: string, url?: string) => `  ${name}:\n    dependency: transitive\n    description:\n      name: ${name}\n${url === undefined ? "" : `      url: "${url}"\n`}    source: hosted\n    version: "1.0.0"\n`;
+    // pub.dev, its old name (with http in older locks), Flutter's documented China mirrors, and no URL at all are public.
+    const lock = "packages:\n" + hosted("http", "https://pub.dev") + hosted("path", "https://pub.dartlang.org") + hosted("meta", "http://pub.dartlang.org") + hosted("args")
+      + hosted("dio", "https://pub.flutter-io.cn") + hosted("intl", "https://mirrors.tuna.tsinghua.edu.cn/dart-pub/") + hosted("crypto", "https://mirror.sjtu.edu.cn/dart-pub")
+      + hosted("rive_gamekit", "https://onepub.dev/api/xuppsdavuh/") + hosted("ban_communication", "https://dart.cloudsmith.io/nyx/nyx_modules/")
+      + hosted("internal", "https://pub.dev.corp.example") + hosted("other", "https://mirrors.tuna.tsinghua.edu.cn/private-pub");
+    expect(parsePubspecLock(lock).filter(component => component.local).map(component => `${component.name} ${component.local}`)).toEqual(["rive_gamekit private-registry", "ban_communication private-registry", "internal private-registry", "other private-registry"]);
+    expect(parsePubspecLock(lock)).toHaveLength(11);
   });
   it("Mix: hex packages", () => {
     expect(names(parseMixLock('%{\n  "phoenix": {:hex, :phoenix, "1.7.10", "abc", [:mix], [], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.15.2", "x", [:mix], [], "hexpm", "y"},\n}\n'))).toEqual(["phoenix@1.7.10", "plug@1.15.2"]);

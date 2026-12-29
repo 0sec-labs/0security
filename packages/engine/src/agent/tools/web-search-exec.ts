@@ -2,11 +2,21 @@ import type { ToolContext, ToolResult, ToolResultMeta } from "../types.js";
 import { fetchScoped } from "../../http.js";
 import { features as featureFlags } from "../../config/features.js";
 import { searchParallel } from "./web-search-parallel.js";
-import { activeProviderSupportsObjective, cleanObjective, searchKeenable, selectedWebSearchProvider } from "./web-search-keenable.js";
+import { activeProviderSupportsObjective, cleanObjective, KEENABLE_HOST, searchKeenable, selectedWebSearchProvider, type WebSearchProvider } from "./web-search-keenable.js";
+import { SEARCHAPI_HOST, searchSearchApi } from "./web-search-searchapi.js";
 import { parseDuckDuckGoResults, readWebSearchResponse } from "./web-search-response.js";
 
 /** The per-call execution context `ToolExecutor` carries in its AsyncLocalStorage. */
 type WebSearchExecution = { correlationId?: string; signal?: AbortSignal; assertAuthority?: () => void } | undefined;
+
+type PrimarySearch = (query: string, options: { signal: AbortSignal; fetchImpl: typeof fetch; objective?: string }) => ReturnType<typeof searchParallel>;
+
+/** The primary backends ZERO_WEB_SEARCH_PROVIDER chooses from. Requests are pinned to `host`. */
+const PRIMARY_BACKENDS: Record<WebSearchProvider, { name: string; host: string; search: PrimarySearch }> = {
+  parallel: { name: "Parallel", host: "mcp.parallel.ai", search: (q, options) => searchParallel(q, options) },
+  keenable: { name: "Keenable", host: KEENABLE_HOST, search: (q, options) => searchKeenable(q, options) },
+  searchapi: { name: "SearchApi", host: SEARCHAPI_HOST, search: (q, options) => searchSearchApi(q, options) },
+};
 
 // ── Web search (anti-cheat gated) ──
 
@@ -27,7 +37,7 @@ export async function webSearch(args: Record<string, unknown>, ctx: ToolContext,
 
   const selection = selectedWebSearchProvider();
   if ("error" in selection) return { success: false, output: null, error: selection.error };
-  const useKeenable = selection.provider === "keenable";
+  const { name: primaryName, host: primaryHost, search } = PRIMARY_BACKENDS[selection.provider];
 
   const query = (args.query as string ?? "").trim();
   if (!query) {
@@ -52,13 +62,11 @@ export async function webSearch(args: Record<string, unknown>, ctx: ToolContext,
 
   try {
     let primary: Awaited<ReturnType<typeof searchParallel>>;
-    const primaryName = useKeenable ? "Keenable" : "Parallel";
-    const primaryHost = useKeenable ? "api.keenable.ai" : "mcp.parallel.ai";
     // Only a provider that declares supportsObjective receives it; the argument is ignored otherwise.
     const objective = activeProviderSupportsObjective() ? cleanObjective(args.objective) : undefined;
-    const search: typeof searchParallel = useKeenable ? (q, options) => searchKeenable(q, { ...options, objective }) : searchParallel;
     try {
       primary = await search(query, {
+        ...(objective ? { objective } : {}),
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
         fetchImpl: async (input, init) => {
           const url = input instanceof Request ? input.url : String(input);

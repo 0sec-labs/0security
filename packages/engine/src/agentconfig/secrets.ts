@@ -15,6 +15,14 @@ const PROVIDER_PREFIXES: Array<{ pattern: RegExp; label: string }> = [
 ];
 const REFERENCE = /^(?:\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\{env:[^}]*\}|\$\{\{[^}]*\}\}|%[A-Za-z_][A-Za-z0-9_]*%|<[^>]*>|\[[^\]]*\])$/;
 const PLACEHOLDER = /(?:^|[^a-z])(?:your|example|placeholder|changeme|change-me|replace|dummy|redacted|todo|xxx+|none|null|test)(?:[^a-z]|$)/i;
+/** Marks a value as made up. Only findings skip it: printed text still redacts it, in case it is real. */
+const FAKE = /(?:^|[^a-z])fake(?:[^a-z]|$)/i;
+/**
+ * A file path, not a credential: relative (./, ../, ~/) or under a folder systems keep at the root, in segments of file-name
+ * characters. A path to a key file names where the secret is; it is not the secret. Only findings skip it: printed text still
+ * redacts a path that looks random.
+ */
+const FILE_PATH = /^(?:(?:\.{1,2}|~)\/|\/(?:bin|etc|home|lib|lib64|mnt|nix|opt|private|root|run|sbin|srv|tmp|usr|var|Users|Volumes|Library|Applications|workspace|workspaces)\/)(?:[A-Za-z0-9._@-]+\/)*[A-Za-z0-9._@-]*$/;
 
 export function entropy(value: string): number {
   const counts = new Map<string, number>();
@@ -85,14 +93,15 @@ export function argumentProviderShape(raw: string): string | undefined {
 }
 
 /** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
-export function looksLikeSecret(raw: string): SecretMatch | undefined {
-  return scanReferenceValues(raw, literalSecret, true);
+export function looksLikeSecret(raw: string, { allowEnvPlaceholders = false }: { allowEnvPlaceholders?: boolean } = {}): SecretMatch | undefined {
+  return scanReferenceValues(raw, value => literalSecret(value, allowEnvPlaceholders), true);
 }
 
-function literalSecret(value: string): SecretMatch | undefined {
+function literalSecret(value: string, allowEnvPlaceholders: boolean): SecretMatch | undefined {
   if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
+  if (allowEnvPlaceholders && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
   if (value.length >= 20 && /^[A-Za-z0-9+/=_.~$-]+$/.test(value) && !/^\$[A-Za-z_][A-Za-z0-9_]*(?:[-_.:/]\$[A-Za-z_][A-Za-z0-9_]*)*$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
   return undefined;

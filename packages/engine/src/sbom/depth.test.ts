@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLicense, generateSbom, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
+import { classifyLicense, generateSbom, parseBunLock, parseCargoLock, parseComposerLock, parseDenoLock, parseGemfileLock, parseNpmLock, parsePnpmLock, parsePoetryLock, parseUvLock, parseYarnLock, sriToHashes } from "./index.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -257,6 +257,78 @@ describe("uv.lock", () => {
   });
 });
 
+describe("deno.lock", () => {
+  // As Deno 2 writes it (version 5): a package resolved against a peer, a dependency named only when one version is locked, an alias, and JSR and remote modules.
+  const v5 = JSON.stringify({
+    version: "5",
+    specifiers: { "jsr:@std/path@1": "1.1.0", "npm:react-dom@18": "18.3.1_react@18.3.1", "npm:chalk@5": "5.3.0" },
+    jsr: { "@std/path@1.1.0": { integrity: "a".repeat(64) } },
+    npm: {
+      "react-dom@18.3.1_react@18.3.1": { integrity: LODASH_SRI, dependencies: ["loose-envify", "react", "scheduler"] },
+      "react@18.3.1": { integrity: "sha512-notbase64", dependencies: ["loose-envify"] },
+      "loose-envify@1.4.0": { dependencies: ["js-tokens@4.0.0"], bin: true },
+      "js-tokens@4.0.0": {},
+      "js-tokens@9.0.0": {},
+      "scheduler@0.23.2": { dependencies: ["loose-envify", "js-tokens", "missing"] },
+      "@isaacs/cliui@8.0.2": { dependencies: ["string-width-cjs@npm:js-tokens@9.0.0"], optionalDependencies: ["@esbuild/linux-x64@0.25.7"] },
+      "@esbuild/linux-x64@0.25.7": { os: ["linux"], cpu: ["x64"] },
+      "private@1.0.0": { tarball: "https://npm.example.internal/private/-/private-1.0.0.tgz" },
+      "public@1.0.0": { tarball: "https://registry.npmjs.org/public/-/public-1.0.0.tgz" },
+    },
+    remote: { "https://deno.land/x/oak@v12.6.1/mod.ts": "b".repeat(64) },
+    workspace: { dependencies: ["jsr:@std/path@1", "npm:react-dom@18"] },
+  });
+  it("reads each npm package once, with its dependencies, hash and registry", () => {
+    const components = parseDenoLock(v5);
+    expect(components.map(component => `${component.name}@${component.version}`).sort()).toEqual(["@esbuild/linux-x64@0.25.7", "@isaacs/cliui@8.0.2", "js-tokens@4.0.0", "js-tokens@9.0.0", "loose-envify@1.4.0", "private@1.0.0", "public@1.0.0", "react-dom@18.3.1", "react@18.3.1", "scheduler@0.23.2"]);
+    expect(refsOf(find(components, "react-dom").dependsOn)).toEqual(["loose-envify@1.4.0", "react@18.3.1", "scheduler@0.23.2"]);
+    // A bare name with two locked versions, or none, is not guessed.
+    expect(refsOf(find(components, "scheduler").dependsOn)).toEqual(["loose-envify@1.4.0"]);
+    expect(refsOf(find(components, "@isaacs/cliui").dependsOn)).toEqual(["@esbuild/linux-x64@0.25.7", "js-tokens@9.0.0"]);
+    expect(find(components, "react-dom").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
+    expect(find(components, "react").hashes).toBeUndefined();
+    expect(find(components, "private").local).toBe("private-registry");
+    expect(find(components, "public").local).toBeUndefined();
+    expect(components.every(component => component.ecosystem === "npm")).toBe(true);
+  });
+  it("merges a package resolved against several peer sets", () => {
+    const lock = JSON.stringify({ version: "4", npm: {
+      "plugin@1.0.0_rollup@3.0.0": { dependencies: ["rollup@3.0.0"] },
+      "plugin@1.0.0_rollup@4.0.0": { dependencies: ["rollup@4.0.0", "rollup@4.0.0"] },
+      "rollup@3.0.0": {}, "rollup@4.0.0": {},
+    } });
+    const components = parseDenoLock(lock);
+    expect(components.filter(component => component.name === "plugin")).toHaveLength(1);
+    expect(refsOf(find(components, "plugin").dependsOn)).toEqual(["rollup@3.0.0", "rollup@4.0.0"]);
+  });
+  it("keeps a hash only where the peer variants agree, whatever their order", () => {
+    const one = "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=", two = "sha1-AQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    const hashesOf = (npm: Record<string, unknown>) => find(parseDenoLock(JSON.stringify({ version: "5", npm })), "a").hashes;
+    expect(hashesOf({ "a@1.0.0_b@1.0.0": {}, "a@1.0.0_b@2.0.0": { integrity: one } })).toEqual([{ alg: "SHA-1", content: "0".repeat(40) }]);
+    expect(hashesOf({ "a@1.0.0_b@1.0.0": { integrity: one }, "a@1.0.0_b@2.0.0": { integrity: two } })).toBeUndefined();
+    expect(hashesOf({ "a@1.0.0_b@2.0.0": { integrity: two }, "a@1.0.0_b@1.0.0": { integrity: one }, "a@1.0.0_b@3.0.0": { integrity: one } })).toBeUndefined();
+  });
+  it("reads versions 3 and 2, where each dependency maps to its package", () => {
+    const v3 = JSON.stringify({ version: "3", packages: { specifiers: { "npm:a@1": "npm:a@1.0.0" }, npm: { "a@1.0.0": { integrity: LODASH_SRI, dependencies: { b: "b@2.0.0_c@1.0.0", c: "c@1.0.0" } }, "b@2.0.0_c@1.0.0": { dependencies: {} }, "c@1.0.0": { dependencies: {} } } } });
+    expect(refsOf(find(parseDenoLock(v3), "a").dependsOn)).toEqual(["b@2.0.0", "c@1.0.0"]);
+    const v2 = JSON.stringify({ version: "2", remote: {}, npm: { specifiers: { a: "a@1.0.0" }, packages: { "a@1.0.0": { integrity: LODASH_SRI, dependencies: { b: "b@2.0.0" } }, "b@2.0.0": { integrity: LODASH_SRI, dependencies: {} } } } });
+    expect(parseDenoLock(v2).map(component => `${component.name}@${component.version}`).sort()).toEqual(["a@1.0.0", "b@2.0.0"]);
+    expect(refsOf(find(parseDenoLock(v2), "a").dependsOn)).toEqual(["b@2.0.0"]);
+  });
+  it("reads nothing from a lockfile without npm packages or from broken text, and is found by sbom generate", () => {
+    expect(parseDenoLock(JSON.stringify({ version: "1", "https://deno.land/std/mod.ts": "a".repeat(64) }))).toEqual([]);
+    expect(parseDenoLock(JSON.stringify({ version: "5", jsr: { "@std/path@1.1.0": {} } }))).toEqual([]);
+    expect(parseDenoLock("{ not json")).toEqual([]);
+    expect(parseDenoLock(JSON.stringify({ version: "5", npm: { "a@1.0.0": { dependencies: ["b"] }, "b@2.0.0": null } }))).toEqual([{ ecosystem: "npm", name: "a", version: "1.0.0", dependsOn: [] }]);
+    expect(parseDenoLock(JSON.stringify({ version: "5", npm: { "noversion": {}, "bad@latest": {}, "@scope@1.0.0": {}, "ok@1.0.0": "not an object" } }))).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "0-deno-"));
+    try {
+      writeFileSync(join(dir, "deno.lock"), v5);
+      expect(generateSbom(dir, { toolVersion: "0" }).lockfiles).toEqual([{ path: "deno.lock", label: "Deno", components: 10 }]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe("bun.lock", () => {
   // As Bun writes it: JSON with trailing commas, a workspace, an alias, a copy nested under its parent, and a git dependency.
   const lock = `{
@@ -284,6 +356,76 @@ describe("bun.lock", () => {
     expect(refsOf(find(components, "express").dependsOn)).toEqual(["@types/node@20.11.0", "debug@2.6.9"]);
     expect(refsOf(components.find(component => component.version === "2.6.9")!.dependsOn)).toEqual(["ms@2.0.0"]);
     expect(refsOf(components.find(component => component.version === "4.3.4")!.dependsOn)).toEqual(["ms@2.1.2"]);
+  });
+  it("marks a package only devDependencies reach as development-only, across workspaces", () => {
+    const workspaces = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "react": "^18.0.0", }, "devDependencies": { "typescript": "^5.0.0", "vitest": "^1.0.0", }, },
+    "packages/ui": { "name": "@app/ui", "dependencies": { "clsx": "^2.0.0", }, "devDependencies": { "vite": "^5.0.0", }, },
+    "packages/docs": { "name": "@app/docs", "dependencies": { "vite": "^6.0.0", }, },
+  },
+  "packages": {
+    "@app/ui": ["@app/ui@workspace:packages/ui"],
+    "@app/docs": ["@app/docs@workspace:packages/docs"],
+    "clsx": ["clsx@2.1.0", "", {}, ""],
+    "loose-envify": ["loose-envify@1.4.0", "", {}, ""],
+    "react": ["react@18.2.0", "", { "dependencies": { "loose-envify": "^1.1.0", }, }, ""],
+    "typescript": ["typescript@5.4.0", "", {}, ""],
+    "vitest": ["vitest@1.0.0", "", { "dependencies": { "loose-envify": "^1.1.0", "tinyspy": "^2.0.0", }, }, ""],
+    "tinyspy": ["tinyspy@2.2.0", "", {}, ""],
+    "vite": ["vite@6.0.0", "", {}, ""],
+    "@app/ui/vite": ["vite@5.0.0", "", { "dependencies": { "rollup": "^4.0.0", }, }, ""],
+    "rollup": ["rollup@4.0.0", "", {}, ""],
+  },
+}`;
+    const dev = parseBunLock(workspaces).filter(component => component.dev).map(component => `${component.name}@${component.version}`).sort();
+    // loose-envify is also reached by react; vite 6 is a dependency of @app/docs; @app/ui's own vite 5 is dev.
+    expect(dev).toEqual(["rollup@4.0.0", "tinyspy@2.2.0", "typescript@5.4.0", "vite@5.0.0", "vitest@1.0.0"]);
+  });
+  it("never marks development-only a peer that production may be bound to, and bounds workspace names", () => {
+    const peers = `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "app", "dependencies": { "ui-kit": "^1.0.0", }, "devDependencies": { "react": "^17.0.0", "tester": "^1.0.0", }, },
+    "packages/${"x/".repeat(200)}y": { "name": "${"x/".repeat(200)}y", "devDependencies": { "missing": "^1.0.0", }, },
+  },
+  "packages": {
+    "ui-kit": ["ui-kit@1.0.0", "", { "peerDependencies": { "react": "*", }, }, ""],
+    "tester": ["tester@1.0.0", "", { "dependencies": { "react": "^18.0.0", }, }, ""],
+    "react": ["react@17.0.2", "", {}, ""],
+    "tester/react": ["react@18.2.0", "", {}, ""],
+  },
+}`;
+    // ui-kit's peer react is locked as 17 and 18: production may use either, so neither is development-only.
+    expect(parseBunLock(peers).filter(component => component.dev).map(component => `${component.name}@${component.version}`)).toEqual(["tester@1.0.0"]);
+    const library = `{ "lockfileVersion": 1, "workspaces": { "": { "name": "lib", "devDependencies": { "file-type": "^20.0.0", "typescript": "^5.0.0", }, "peerDependencies": { "file-type": ">= 20", "typescript": ">= 5", }, "optionalPeers": ["typescript"], }, },
+  "packages": { "file-type": ["file-type@20.4.1", "", {}, ""], "typescript": ["typescript@5.4.0", "", {}, ""], }, }`;
+    // A required peer is installed by the library's users; an optional one is not.
+    expect(parseBunLock(library).map(component => `${component.name}${component.dev ? " dev" : ""}`)).toEqual(["file-type", "typescript dev"]);
+    const twoCopies = library.replace('"typescript": ["typescript@5.4.0", "", {}, ""],', '"typescript": ["typescript@5.4.0", "", {}, ""], "x": ["x@1.0.0", "", { "dependencies": { "file-type": "^19", }, }, ""], "x/file-type": ["file-type@19.0.0", "", {}, ""],').replace('"typescript": "^5.0.0", }', '"typescript": "^5.0.0", "x": "^1.0.0", }');
+    expect(parseBunLock(twoCopies).filter(component => component.name === "file-type").map(component => `${component.version}${component.dev ? " dev" : ""}`)).toEqual(["20.4.1", "19.0.0"]);
+  });
+  it("keeps a production peer and its dependencies when the only copy is outside the requesting path", () => {
+    const packages = {
+      "plugin": ["plugin@1.0.0", "", { peerDependencies: { host: "^1.0.0" } }, ""],
+      "tester": ["tester@1.0.0", "", { dependencies: { host: "^1.0.0" } }, ""],
+      "tester/host": ["host@1.0.0", "", { dependencies: { helper: "^1.0.0" } }, ""],
+      "helper": ["helper@1.0.0", "", {}, ""],
+    };
+    const root = { name: "app", devDependencies: { tester: "^1.0.0" } };
+    const cases = [
+      { "": { ...root, dependencies: { plugin: "^1.0.0" } } },
+      {
+        "": root,
+        "packages/one": { name: "one", peerDependencies: { host: "^1.0.0" } },
+        "packages/two": { name: "two", peerDependencies: { host: "^1.0.0" } },
+      },
+    ];
+    for (const workspaces of cases) {
+      const lock = JSON.stringify({ lockfileVersion: 1, workspaces, packages });
+      expect(parseBunLock(lock).filter(component => component.dev).map(component => component.name)).toEqual(["tester"]);
+    }
   });
   it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
     const components = parseBunLock(lock);

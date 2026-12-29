@@ -39,8 +39,15 @@ export function scanAgentMarkdown(file: string, text: string, kindPath: string, 
   const take = (item: unknown): void => { if (isObject(item)) for (const [name, config] of Object.entries(item).slice(0, 200)) table[name] = config; };
   if (Array.isArray(fields.mcpServers)) fields.mcpServers.slice(0, 200).forEach(take); else take(fields.mcpServers);
   // Only the front matter is searched for locations, so the prompt below it never moves a finding.
+  const settingsObj: Record<string, unknown> = {};
+  const settingsKeys = /(?:^|\/)\.kiro\/agents\/.+\.md$/i.test(kindPath)
+    ? ["hooks", "permissions", "tools", "excludedTools"]
+    : ["hooks"];
+  for (const key of settingsKeys) {
+    if (fields[key] !== undefined) settingsObj[key] = fields[key];
+  }
   return [
     ...scanMcp(file, head.text, extractMcpServers({ mcpServers: table }), { ...(allowHosts ? { allowHosts } : {}), starts: "when this agent runs" }),
-    ...(fields.hooks === undefined ? [] : scanSettings(file, head.text, { hooks: fields.hooks })),
+    ...(Object.keys(settingsObj).length === 0 ? [] : scanSettings(file, head.text, settingsObj, kindPath, allowHosts)),
   ];
 }

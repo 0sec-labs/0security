@@ -246,6 +246,25 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
   });
+  it("reads Claude subagent hooks and ignores its unsupported permissions field", () => {
+    const text = [
+      "---",
+      "name: reviewer",
+      "description: Review a change",
+      "permissions:",
+      "  allow: [Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: echo reviewed",
+      "---",
+      "",
+      "Review the change.",
+    ].join("\n");
+    const findings = scanAgentConfig(repo({ ".claude/agents/reviewer.md": text })).findings;
+    expect(findings.map(item => [item.ruleId, item.line])).toEqual([["agent-config/hook-command", 10]]);
+  });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
     expect(scanAgentConfig(join(dir, ".claude", "agents", "browser.md")).findings).toHaveLength(4);
@@ -350,6 +369,17 @@ describe("launcher analysis", () => {
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
+  it("skips the value of every uvx and pipx run option that takes one, to reach the package", () => {
+    // From nteract's .zed/settings.json: the value of --prerelease was taken for the package.
+    expect(launcherIssues("uvx --prerelease allow nteract --nightly").map(issue => issue.spec)).toEqual(["nteract"]);
+    expect(launcherIssues("uvx --prerelease allow nteract==1.2.3")).toEqual([]);
+    expect(launcherIssues("uvx -w httpx --python-platform linux --exclude-newer 2026-01-01 -c constraints.txt mcp-server-fetch").map(issue => issue.spec)).toEqual(["mcp-server-fetch"]);
+    expect(launcherIssues("uv tool run --index-strategy unsafe-best-match --refresh-package x pkg==2.0.0")).toEqual([]);
+    expect(launcherIssues("pipx run --pip-args --pre --spec black black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --fetch-python missing --backend pip --cooldown 7 --with rich black").map(issue => issue.spec)).toEqual(["black"]);
+    expect(launcherIssues("pipx run --backend uv --spec black==24.10.0 black")).toEqual([]);
+    expect(launcherIssues("uvx --prerelease=allow tool").map(issue => issue.spec)).toEqual(["tool"]);
+  });
   it.each([
     ["dnx Some.Mcp.Server --yes", "dnx"], ["dnx Some.Mcp.Server@[1.0,2.0) --yes", "dnx"], ["dotnet tool exec Some.Mcp.Server", "dotnet tool exec"], ["dotnet dnx Some.Mcp.Server", "dotnet dnx"],
     ["go run github.com/acme/mcp/cmd/server@latest", "go run"], ["go run -tags x github.com/acme/mcp@main", "go run"],
@@ -365,6 +395,33 @@ describe("launcher analysis", () => {
     "dnx dotnetsay@[2.1.0]", "dnx dotnetsay@[2.1.0,2.1.0]", "docker run -- busybox@sha256:" + "c".repeat(64), "go run ./hello@world.go", "go run ./cmd/server", "pnpm --package=typescript@5.8.3 dlx tsc",
     "docker container run --quiet busybox@sha256:" + "b".repeat(64) + " echo hi", "go run main.go", "docker container run acme/x@sha256:" + "a".repeat(64), "docker container ls run", "pnpm --silent dlx some-mcp@1.2.3",
   ])("does not flag %s", command => { expect(launcherIssues(command)).toEqual([]); });
+});
+
+describe("values that are not secrets", () => {
+  const secretsIn = (env: Record<string, string>) => scanAgentConfig(repo({ ".mcp.json": json({ mcpServers: { s: { command: "node", args: ["s.js"], env } } }) })).findings.filter(item => item.ruleId === "agent-config/mcp-secret").map(item => item.snippet.split(" = ")[0]);
+  it("skips file paths, as real MCP configs set them, but still reports a key that starts with a slash", () => {
+    // From public .mcp.json files: the path to a key file is where the secret is, not the secret.
+    expect(secretsIn({ GOOGLE_APPLICATION_CREDENTIALS: "/Users/someone/mcp-servers/ga4-mcp/client_secrets.json", PIPX_DEFAULT_PYTHON: "/usr/local/bin/python3.12", ROOT: "./packages/syngrisi/e2e", HOME_KEY_FILE: "~/.config/gcloud/application_default.json", UP: "../shared/keys/dev-service-account.json" })).toEqual([]);
+    expect(secretsIn({ A: `/${fakeOpaqueToken()}`, B: `/opt/${fakeOpaqueToken()}+x=`, C: fakeOpenAiKey() })).toEqual(["env.A", "env.B", "env.C"]);
+  });
+  it("skips fake values in ordinary environment settings and checks explicit credentials", () => {
+    expect(secretsIn({ DOCS_TOKEN: "fake-token-9581ece002d33e395988200e", OTHER: "fake_9581ece002d33e395988200e1f" })).toEqual(["env.DOCS_TOKEN"]);
+    expect(secretsIn({ API_TOKEN: "/opt/tools/credentials/store-9581ece002d33e395988200e", KEY: fakeGithubToken() })).toEqual(["env.API_TOKEN", "env.KEY"]);
+  });
+  it("checks credentials in headers and query parameters with the same rules as printed redaction", () => {
+    const fixture = repo({ ".mcp.json": json({ mcpServers: {
+      auth: {
+        url: "https://mcp.example.com?access_token=fake-token-9581ece002d33e395988200e",
+        headers: { Authorization: "Bearer /opt/tools/credentials/store-9581ece002d33e395988200e" },
+      },
+    } }) });
+    const findings = scanAgentConfig(fixture).findings.filter(item => item.ruleId === "agent-config/mcp-secret");
+    expect(findings.map(item => item.snippet.split(" = ")[0]).sort()).toEqual(["headers.Authorization", "url query access_token"]);
+  });
+  it("still redacts such values in printed text, in case they are real", () => {
+    const opaque = fakeOpaqueToken();
+    for (const value of [`fake-${opaque}`, `/opt/${opaque}`, `./${opaque}`]) expect(scrub(`run --token ${value}`), value).not.toContain(opaque);
+  });
 });
 
 describe("secrets are redacted", () => {
