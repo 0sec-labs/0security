@@ -22,7 +22,7 @@ export interface AdvisoryUsage {
   note: string;
 }
 /** How much one scan read. */
-export interface ScanSize { filesScanned: number; truncated: boolean; skipped: number }
+export interface ScanSize { filesScanned: number; truncated: boolean; skipped: number; unresolvedFiles?: number }
 export interface UsageScan extends ScanSize { mavenAdvisories: number; /** The scan of JavaScript and TypeScript source. Absent when no advisory is for an npm package. */ npm?: ScanSize & { advisories: number } }
 
 const MAX_LOCATIONS = 10;
@@ -32,10 +32,12 @@ const shownPath = (path: string): string => path.replace(CONTROL, "?").slice(0, 
 /** A scan that stopped at a limit or could not read some source cannot show that an import is absent. */
 /** The sentence that says how much was not read. */
 export function scanLimitText(scan: ScanSize): string {
-  const what = scan.skipped ? `${scan.skipped} files not scanned` : "the scan stopped early";
+  const skipped = scan.skipped ? `${scan.skipped} files not scanned` : scan.truncated ? "the scan stopped early" : undefined;
+  const unresolved = scan.unresolvedFiles ? `unresolved npm imports in ${scan.unresolvedFiles} source files` : undefined;
+  const what = [skipped, unresolved].filter(Boolean).join(", ") || "the scan stopped early";
   return `${scan.truncated ? "Scan limit reached" : "Scan incomplete"}: ${what}.`;
 }
-export const scanIsComplete = (scan: ScanSize): boolean => !scan.truncated && scan.skipped === 0;
+export const scanIsComplete = (scan: ScanSize): boolean => !scan.truncated && scan.skipped === 0 && !scan.unresolvedFiles;
 
 export const USAGE_NOTES: Record<AdvisoryUsageStatus, string> = {
   imported: "Source code imports a package of this component. This does not show that the vulnerable code runs.",
@@ -103,7 +105,7 @@ export function attachNpmUsage(advisories: Advisory[], folder: string, limits?: 
   for (const advisory of advisories) { const name = advisory.malicious ? undefined : npmName(advisory.purl); if (name) names.set(advisory.purl, name); }
   if (!names.size) return { advisories, scan: { filesScanned: 0, truncated: false, skipped: 0, advisories: 0 } };
   const report = scanNpmUsage(folder, names.values(), limits ? { limits } : {});
-  const scan = { filesScanned: report.filesScanned, truncated: report.truncated, skipped: report.skipped, advisories: advisories.filter(advisory => names.has(advisory.purl) && !advisory.malicious).length };
+  const scan = { filesScanned: report.filesScanned, truncated: report.truncated, skipped: report.skipped, ...(report.unresolvedFiles ? { unresolvedFiles: report.unresolvedFiles } : {}), advisories: advisories.filter(advisory => names.has(advisory.purl) && !advisory.malicious).length };
   const complete = scanIsComplete(scan);
   const place = (entry: NpmImport): UsageLocation => ({ path: shownPath(entry.path), line: entry.line, name: entry.import.replace(CONTROL, "?"), test: entry.test });
   const usageOf = (name: string): AdvisoryUsage => {

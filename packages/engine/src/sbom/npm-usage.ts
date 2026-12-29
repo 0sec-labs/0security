@@ -6,16 +6,17 @@
  * The match is on text, not on a syntax tree, and leans one way on purpose: text that only looks like an import counts as
  * one, so an odd file can add an import that is not there but not hide one that is. The answer is evidence, as for Java.
  */
-import { readFileSync, statSync } from "node:fs";
-import { basename, relative } from "node:path";
+import { closeSync, realpathSync } from "node:fs";
+import { basename, dirname, relative, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { lineOf, lineStarts } from "../code-index/mask.js";
+import { openRegular, readAt } from "./ai-files.js";
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, walkSource, type SourceKind, type WalkLimit } from "./java-usage.js";
 
 export interface NpmImport { path: string; line: number; /** The module as written, such as `lodash/get`. */ import: string; test: boolean }
 export interface NpmUsageReport {
   /** Imports by package name, application code first. Only packages that were asked for and found. */ imports: Map<string, NpmImport[]>;
-  filesScanned: number; truncated: boolean; /** Source files or links that were not read. */ skipped: number;
+  filesScanned: number; truncated: boolean; /** Source files or links that were not read. */ skipped: number; unresolvedFiles: number;
 }
 export interface NpmUsageOptions { /** Lower limits than the defaults, for tests of a hostile tree. */ limits?: { maxFiles?: number; maxTotalBytes?: number; maxEntries?: number } }
 
@@ -65,30 +66,59 @@ export function parseModules(text: string): Array<{ line: number; name: string }
   return found;
 }
 
-/**
- * The aliases in a manifest: `"lodash4": "npm:lodash@^4.0.0"` installs `lodash`, and source imports it as `lodash4`. One can
- * be a dependency, a catalog entry, an override or a resolution, so every `npm:` value counts, wherever it is. Undefined
- * when the file has one but does not parse.
- */
-function aliasesOf(text: string, yaml: boolean): Array<[alias: string, name: string]> | undefined {
-  if (!text.includes("npm:")) return [];
-  const found: Array<[string, string]> = [];
-  let pending: unknown[];
-  try { pending = [yaml ? parseYaml(text, { schema: "core" }) : JSON.parse(text.replace(/^\uFEFF/, ""))]; } catch { return undefined; }
-  // A list of what is left to read, not recursion: a hostile file can nest deeper than the stack. Each object once: YAML can refer to itself.
-  const seen = new Set<unknown>();
-  while (pending.length) {
-    const value = pending.pop();
-    if (!value || typeof value !== "object" || seen.has(value)) continue;
-    seen.add(value);
-    for (const [key, item] of Object.entries(value)) {
-      if (typeof item !== "string") { pending.push(item); continue; }
-      const alias = item.startsWith("npm:") ? npmPackageOf(key) : undefined;
-      const name = alias && npmPackageOf(item);
-      if (alias && name) found.push([alias, name]);
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const own = (value: Record<string, unknown>, name: string): unknown => Object.hasOwn(value, name) ? value[name] : undefined;
+const dependencyFields = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+
+function manifestDependencies(manifest: Record<string, unknown>): Map<string, Set<string>> {
+  const dependencies = new Map<string, Set<string>>();
+  for (const field of dependencyFields) {
+    for (const [name, spec] of Object.entries(record(manifest[field]))) {
+      if (typeof spec !== "string") continue;
+      const specs = dependencies.get(name) ?? new Set<string>();
+      specs.add(spec);
+      dependencies.set(name, specs);
     }
   }
-  return found;
+  return dependencies;
+}
+
+/** The nearest package.json owns the source, even if that manifest has no aliases. */
+function* parentDirectories(directory: string, root: string): Iterable<string> {
+  for (;;) {
+    yield directory;
+    if (directory === root) return;
+    const parent = dirname(directory);
+    if (parent === directory) return;
+    directory = parent;
+  }
+}
+
+function catalogVersion(
+  name: string, catalog: string, directory: string, root: string, catalogs: Map<string, Record<string, unknown>[]>,
+): string | undefined {
+  for (const parent of parentDirectories(directory, root)) {
+    const versions = new Set<string>();
+    for (const source of catalogs.get(parent) ?? []) {
+      const named = record(own(record(source.catalogs), catalog));
+      for (const group of catalog === "default" ? [record(source.catalog), named] : [named]) {
+        const value = own(group, name);
+        if (typeof value === "string") versions.add(value);
+      }
+    }
+    if (versions.size) return versions.size === 1 ? versions.values().next().value : undefined;
+  }
+}
+
+function importedPackage(name: string, specs: Set<string> | undefined, lookup: (catalog: string) => string | undefined): string | undefined {
+  if (!specs) return name;
+  const targets = new Set<string | undefined>();
+  for (const spec of specs) {
+    const version = spec.startsWith("catalog:") ? lookup(spec.slice("catalog:".length) || "default") : spec;
+    targets.add(!version ? undefined : version.startsWith("npm:") ? npmPackageOf(version) : name);
+  }
+  return targets.size === 1 ? targets.values().next().value : undefined;
 }
 
 const isTestPath = (path: string): boolean => /(?:^|\/)(?:tests?|__tests__|__mocks__|e2e|cypress)\/|\.(?:test|spec|e2e|cy)\.[cm]?[jt]sx?$/.test(path);
@@ -97,49 +127,74 @@ const isTestPath = (path: string): boolean => /(?:^|\/)(?:tests?|__tests__|__moc
 export function scanNpmUsage(folder: string, names: Iterable<string>, options: NpmUsageOptions = {}): NpmUsageReport {
   const wanted = new Set(names);
   const limit: WalkLimit = { left: options.limits?.maxFiles ?? MAX_FILES, truncated: false, skipped: 0, entries: 0 };
-  const files = walkSource(folder, limit, options.limits?.maxEntries ?? MAX_ENTRIES, NPM_SOURCE);
+  let root = resolve(folder);
+  try { root = realpathSync(root); } catch { /* The source walker reports an unreadable folder. */ }
+  const files = walkSource(root, limit, options.limits?.maxEntries ?? MAX_ENTRIES, NPM_SOURCE);
   const maxTotalBytes = options.limits?.maxTotalBytes ?? MAX_TOTAL_BYTES;
-  const aliases = new Map<string, Set<string>>();
-  // By the name the source uses, which can be an alias.
+  const manifests = new Map<string, Map<string, Set<string>> | undefined>();
+  const catalogs = new Map<string, Record<string, unknown>[]>();
   const byName = new Map<string, { app: NpmImport[]; test: NpmImport[] }>();
   let scanned = 0;
+  let unresolvedFiles = 0;
   let bytes = 0;
-  // Every manifest first: an alias has to be known before the source that imports it is read.
   const isManifest = (file: string): boolean => MANIFEST.test(basename(file));
+  for (const file of files) if (basename(file) === "package.json") manifests.set(dirname(file), undefined);
   const ordered = [...files.filter(isManifest), ...files.filter(file => !isManifest(file))];
+  const skip = (count = 1): void => { limit.truncated = true; limit.skipped += count; };
   for (const [position, file] of ordered.entries()) {
+    const input = openRegular(file, root);
+    if (!input) { skip(); continue; }
     let text: string;
     try {
-      const size = statSync(file).size;
-      if (size > MAX_FILE_BYTES) { limit.truncated = true; limit.skipped += 1; continue; }
-      bytes += size;
-      if (bytes > maxTotalBytes) { limit.truncated = true; limit.skipped += ordered.length - position; break; }
-      text = readFileSync(file, "utf8");
-    } catch { limit.truncated = true; limit.skipped += 1; continue; }
+      if (input.size > MAX_FILE_BYTES) { skip(); continue; }
+      if (bytes + input.size > maxTotalBytes) { skip(ordered.length - position); break; }
+      bytes += input.size;
+      const content = readAt(input.fd, 0, input.size);
+      if (content.length !== input.size) { skip(); continue; }
+      text = content.toString("utf8");
+    } catch { skip(); continue; }
+    finally { try { closeSync(input.fd); } catch { /* The file was already read. */ } }
+    const directory = dirname(file);
     if (isManifest(file)) {
-      const found = aliasesOf(text, !file.endsWith(".json"));
-      if (!found) { limit.truncated = true; limit.skipped += 1; continue; }
-      for (const [alias, name] of found) if (wanted.has(name)) aliases.set(alias, (aliases.get(alias) ?? new Set()).add(name));
+      const json = basename(file) === "package.json";
+      try {
+        const manifest = record(json ? JSON.parse(text.replace(/^\uFEFF/, "")) : parseYaml(text, { schema: "core" }));
+        if (json) manifests.set(directory, manifestDependencies(manifest));
+        const catalog = json ? record(manifest.workspaces) : manifest;
+        if (catalog.catalog || catalog.catalogs) catalogs.set(directory, [...(catalogs.get(directory) ?? []), catalog]);
+      } catch { skip(); }
       continue;
     }
     scanned += 1;
-    const path = relative(folder, file).split("\\").join("/");
+    let owner: string | undefined;
+    for (const parent of parentDirectories(directory, root)) {
+      if (manifests.has(parent)) { owner = parent; break; }
+    }
+    const dependencies = owner === undefined ? undefined : manifests.get(owner);
+    const path = relative(root, file).split("\\").join("/");
     const test = isTestPath(path);
+    let uncertain = false;
+    const resolved = new Map<string, string | undefined>();
     for (const item of parseModules(text)) {
       const name = npmPackageOf(item.name);
-      if (!name || (!wanted.has(name) && !aliases.has(name))) continue;
-      const entry = byName.get(name) ?? { app: [], test: [] };
-      byName.set(name, entry);
-      // Counted apart, so test imports cannot crowd out an application import.
+      if (!name) continue;
+      const dependency = dependencies?.get(name);
+      const explicit = item.name.startsWith("npm:");
+      if (!explicit && !resolved.has(name)) {
+        resolved.set(name, owner !== undefined && !dependencies ? undefined :
+          importedPackage(name, dependency, catalog => catalogVersion(name, catalog, owner ?? root, root, catalogs)));
+      }
+      const target = explicit ? name : resolved.get(name);
+      if (!target) { uncertain = true; continue; }
+      if (!wanted.has(target)) continue;
+      const entry = byName.get(target) ?? { app: [], test: [] };
+      byName.set(target, entry);
       const list = test ? entry.test : entry.app;
       if (list.length < MAX_IMPORTS_PER_PACKAGE) list.push({ path, line: item.line, import: item.name, test });
     }
+    if (uncertain) unresolvedFiles += 1;
   }
   const imports = new Map<string, NpmImport[]>();
-  for (const name of wanted) {
-    const used = [name, ...[...aliases].filter(([, names]) => names.has(name)).map(([alias]) => alias)].flatMap(key => byName.get(key) ?? []);
-    const hits = [...used.flatMap(entry => entry.app), ...used.flatMap(entry => entry.test)];
-    if (hits.length) imports.set(name, hits.slice(0, MAX_IMPORTS_PER_PACKAGE));
-  }
-  return { imports, filesScanned: scanned, truncated: limit.truncated, skipped: limit.skipped };
+  for (const [name, entry] of byName) imports.set(name, [...entry.app, ...entry.test].slice(0, MAX_IMPORTS_PER_PACKAGE));
+  return { imports, filesScanned: scanned, truncated: limit.truncated, skipped: limit.skipped, unresolvedFiles };
 }

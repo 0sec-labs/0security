@@ -76,7 +76,7 @@ Use [license policies](/commands/#sbom-licenses) with a folder or SBOM. Missing 
 
 Check Maven imports in Java, Kotlin, Scala or Groovy, and npm imports in JavaScript or TypeScript, including Vue, Svelte, Astro and MDX files. Results can miss wildcard imports, reflection and computed `require()` calls. Review coverage warnings.
 
-Most npm packages in a lockfile are used through another package, so `not-imported` is common there and doesn't mean a package is unused.
+npm aliases follow the importing workspace’s `package.json` and its referenced catalog. An unresolved catalog lookup makes missing import evidence inconclusive. Most npm packages in a lockfile are used through another package, so `not-imported` is common there and doesn't mean a package is unused.
 
 `--ignore-not-imported` applies to Maven advisories only. It never excludes malicious packages or unknown usage from exit codes.
 

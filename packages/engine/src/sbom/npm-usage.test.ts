@@ -68,21 +68,38 @@ describe("attachNpmUsage", () => {
     expect(usage).toMatchObject({ status: "imported", locations: [{ path: "z.js" }] });
     expect(usageIn({ "src/latest/a.js": 'import "lodash";' }).status).toBe("imported");
   });
-  it("follows an npm alias from any package.json", () => {
+  it("follows an npm alias from the importing package.json", () => {
     const files = { "packages/a/package.json": '{"dependencies":{"lodash4":"npm:lodash@^4.0.0","ui":"npm:@acme/ui@1"}}', "packages/a/a.js": 'require("lodash4/get");\nrequire("ui");' };
     expect(usageIn(files)).toMatchObject({ status: "imported", locations: [{ name: "lodash4/get" }] });
     expect(usageIn(files, "pkg:npm/%40acme/ui@1.0.0").status).toBe("imported");
   });
-  it("follows an alias from a pnpm, Yarn or Bun catalog, an override or a resolution", () => {
-    const app = { "package.json": '{"dependencies":{"lodash4":"catalog:"}}', "a.js": 'require("lodash4");' };
-    expect(usageIn({ ...app, "pnpm-workspace.yaml": "packages:\n  - .\ncatalog:\n  lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
-    expect(usageIn({ ...app, ".yarnrc.yml": "catalogs:\n  old:\n    lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
-    expect(usageIn({ ...app, "package.json": '{"workspaces":{"catalog":{"lodash4":"npm:lodash@^4.0.0"}},"dependencies":{"lodash4":"catalog:"}}' }).status).toBe("imported");
-    for (const field of ["overrides", "resolutions"]) expect(usageIn({ "package.json": JSON.stringify({ [field]: { "underscore@^1": "npm:lodash@4" } }), "a.js": 'require("underscore");' }).status).toBe("imported");
-    expect(usageIn({ "a.js": "x", "package.json": `${'{"a":'.repeat(50_000)}"npm:"${"}".repeat(50_000)}` }).status).not.toBe("imported");
+  it("attributes imports to the dependency declared by each workspace", () => {
+    const dir = tree({
+      "packages/a/package.json": '{"dependencies":{"shared":"npm:lodash@4"}}',
+      "packages/a/src/app.ts": 'import "shared/get";',
+      "packages/b/package.json": '{"dependencies":{"shared":"npm:underscore@1"}}',
+      "packages/b/src/app.ts": 'import "shared/get";',
+      "packages/c/package.json": '{"dependencies":{"shared":"1"}}',
+      "packages/c/src/app.ts": 'import "shared/get";',
+    });
+    const { advisories } = attachNpmUsage([advisory(), advisory("pkg:npm/underscore@1"), advisory("pkg:npm/shared@1")], dir);
+    expect(advisories.map(item => item.usage?.locations.map(place => place.path))).toEqual([
+      ["packages/a/src/app.ts"], ["packages/b/src/app.ts"], ["packages/c/src/app.ts"],
+    ]);
   });
-  it("reads a manifest that refers to itself once", () => {
-    expect(usageIn({ "a.js": 'require("lodash4");', "pnpm-workspace.yaml": "catalog: &c\n  lodash4: npm:lodash@4\n  self: *c\n" }).status).toBe("imported");
+  it("uses the referenced catalog and never borrows an alias from another workspace", () => {
+    const app = { "packages/a/package.json": '{"dependencies":{"lodash4":"catalog:"}}', "packages/a/src/a.js": 'require("lodash4");' };
+    expect(usageIn({ ...app, "pnpm-workspace.yaml": "catalog:\n  lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
+    expect(usageIn({ ...app, "packages/a/package.json": '{"dependencies":{"lodash4":"catalog:old"}}',
+      ".yarnrc.yml": "catalogs:\n  old:\n    lodash4: npm:lodash@^4.0.0\n" }).status).toBe("imported");
+    expect(usageIn({ ...app, "package.json": '{"workspaces":{"catalog":{"lodash4":"npm:lodash@^4.0.0"}}}' }).status).toBe("imported");
+    expect(usageIn({ ...app, "pnpm-workspace.yaml": "catalogs:\n  old:\n    lodash4: npm:lodash@^4.0.0\n" }).status).toBe("unknown");
+    expect(usageIn({ ...app, "packages/b/pnpm-workspace.yaml": "catalog:\n  lodash4: npm:lodash@4\n" }).status).toBe("unknown");
+  });
+  it("does not treat an unused catalog or override as evidence of an import", () => {
+    expect(usageIn({ "package.json": '{"overrides":{"other":"npm:lodash@4"}}', "a.js": 'import "other";' }).status).toBe("not-imported");
+    expect(usageIn({ "a.js": 'require("lodash4");', "pnpm-workspace.yaml": "catalog: &c\n  lodash4: npm:lodash@4\n  self: *c\n" }).status).toBe("not-imported");
+    expect(usageIn({ "a.js": "x", "package.json": `${'{"a":'.repeat(50_000)}"npm:"${"}".repeat(50_000)}` }).status).not.toBe("imported");
   });
   it("marks not-imported with the honest wording, and never uses the word unreachable", () => {
     const usage = usageIn({ "a.js": 'import "express";', "node_modules/express/index.js": 'require("lodash");' });
