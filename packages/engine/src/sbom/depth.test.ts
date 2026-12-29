@@ -143,6 +143,16 @@ describe("poetry.lock", () => {
     expect(find(components, "certifi").hashes).toEqual([{ alg: "SHA-256", content: SHA256_HEX }]);
     expect(find(components, "urllib3").dependsOn).toEqual([]);
   });
+  it("marks a package outside the main group as development-only", () => {
+    const locked = (...packages: Array<[name: string, field: string]>) => packages.map(([name, field]) => `[[package]]\nname = "${name}"\nversion = "1.0.0"\noptional = false\n${field}\nfiles = []\n`).join("\n");
+    const dev = (source: string) => parsePoetryLock(source).map(component => `${component.name}${component.dev ? " dev" : ""}`);
+    // Poetry 2 lists every group that needs the package; one that main needs too ships.
+    expect(dev(locked(["requests", 'groups = ["main"]'], ["pytest", 'groups = ["dev"]'], ["sphinx", 'groups = ["docs", "test"]'], ["idna", 'groups = ["main", "dev"]']))).toEqual(["requests", "pytest dev", "sphinx dev", "idna"]);
+    expect(dev(locked(["pytest", 'groups = [\n    "dev",\n    "test",\n]'], ["idna", 'groups = [\n    "dev",\n    "main",\n]']))).toEqual(["pytest dev", "idna"]);
+    // Poetry before 1.5 wrote one category. 1.5 to 1.8 wrote neither, so nothing is known about the package.
+    expect(dev(locked(["requests", 'category = "main"'], ["pytest", 'category = "dev"'], ["unknown", 'python-versions = "*"']))).toEqual(["requests", "pytest dev", "unknown"]);
+    expect(dev(locked(["unknown", "groups = []"]))).toEqual(["unknown"]);
+  });
 });
 
 describe("uv.lock", () => {
