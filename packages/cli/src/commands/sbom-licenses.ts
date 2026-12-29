@@ -55,7 +55,7 @@ export function buildPolicy(options: LicensesOptions): LicensePolicy {
 }
 
 const ECOSYSTEM_OF_PURL: Record<string, string[]> = {
-  npm: ["npm", "pnpm", "yarn"], cargo: ["Cargo"], golang: ["Go"], pypi: ["Poetry", "Pipenv", "pip (pinned)"], gem: ["Bundler"],
+  npm: ["npm", "pnpm", "yarn", "Bun", "Deno"], cargo: ["Cargo"], golang: ["Go"], pypi: ["Poetry", "Pipenv", "pip (pinned)"], gem: ["Bundler"],
   composer: ["Composer"], nuget: ["NuGet"], maven: ["Gradle"], pub: ["Dart/Flutter"], hex: ["Mix"],
 };
 
