@@ -339,7 +339,7 @@ export function parseYarnLock(source: string): Component[] {
       const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
-        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)(?:@|$)/.exec(spec);
+        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
         if (alias) return alias[1]!;
         // The first `@` after a scope's: a range can hold one too (`x@patch:x@npm%3A1.0.0`, `x@git+ssh://git@host/x.git`).
         const at = spec.indexOf("@", 1); return at > 0 ? spec.slice(0, at) : "";
@@ -351,8 +351,17 @@ export function parseYarnLock(source: string): Component[] {
     const indent = /^\s*/.exec(line)![0].length;
     if (indent <= 2) {
       inDeps = /^\s+(dependencies|optionalDependencies):\s*$/.test(line);
-      const version = /^\s+version:?\s+"?([^"\s]+)"?/.exec(line);
-      if (version && !block.version) block.version = version[1]!;
+      const version = /^\s+version(:?)\s+"?([^"\s]+)"?/.exec(line);
+      if (version && !block.version) {
+        block.version = version[2]!;
+        // Classic writes `version "1.2.3"` and treats `alias@npm:target` as an alias to the target's latest version.
+        // Berry writes `version: 1.2.3` and uses `package@npm:tag` for the package's own dist-tag.
+        if (!version[1]) {
+          const spec = block.specs.find(value => value.indexOf("@", 1) > 0) ?? "";
+          const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[\w.-]+\/)?[\w.-]+)$/.exec(spec);
+          if (alias) block.name = alias[1]!;
+        }
+      }
       const integrity = /^\s+integrity:?\s+"?([^"\s]+)"?/.exec(line);
       if (integrity) block.integrity = integrity[1]!;
       const resolved = /^\s+resolved:?\s+"?([^"\s]+)"?/.exec(line);
