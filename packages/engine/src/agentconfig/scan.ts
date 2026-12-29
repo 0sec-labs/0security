@@ -104,13 +104,12 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   const start = resolve(path);
   const report: AgentConfigReport = { root: start, filesScanned: [], findings: [], skipped: [], truncated: false };
   let total = 0;
-  const analyse = (real: string, rel: string): void => {
+  const analyse = (real: string, rel: string, kindPath: string): void => {
     if (total >= (options.maxTotalBytes ?? MAX_TOTAL_BYTES)) { report.truncated = true; report.skipped.push({ file: rel, reason: "budget" }); return; }
     const got = readText(real, limit);
     if ("reason" in got) { report.skipped.push({ file: rel, reason: got.reason }); return; }
     total += got.bytes;
-    // A file named directly has only its name as rel; its real path still says whether it is in a .claude folder.
-    const { findings, invalidJson } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath: real.split(sep).join("/") });
+    const { findings, invalidJson } = scanText(rel, got.text, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), kindPath });
     report.filesScanned.push(rel);
     report.findings.push(...findings);
     if (invalidJson) report.skipped.push({ file: rel, reason: "not-valid-json" });
@@ -123,7 +122,7 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   if (first.isSymbolicLink()) { symlink(start.split(sep).pop()!); return report; }
   if (first.isFile()) {
     // A file named by the operator is scanned whatever its name is.
-    analyse(start, start.split(sep).pop()!);
+    analyse(start, start.split(sep).pop()!, start.split(sep).join("/"));
     report.findings.sort(order);
     return report;
   }
@@ -142,7 +141,12 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
     if (existsSync(join(fsRoot, ...parts.slice(0, index + 1), ".git"))) break;
     if (candidates.includes(index)) prefixes.push(`${parts.slice(index).join("/")}/`);
   }
-  const agentFile = (rel: string): boolean => isAgentFile(rel) || prefixes.some(prefix => isAgentFile(prefix + rel));
+  // Use the same boundary-scoped path for selecting the file and deciding which tool reads it.
+  const agentKindPath = (rel: string): string | undefined => {
+    const prefix = prefixes.findLast(candidate => isAgentFile(candidate + rel));
+    if (prefix !== undefined) return prefix + rel;
+    return isAgentFile(rel) ? rel : undefined;
+  };
   const inTool = (rel: string): boolean => [...prefixes, ""].some(prefix => (prefix + rel).split("/").some(part => TOOL_DIRS.test(part)));
   let entries = 0;
   const walk = (dir: string, base: string, depth: number): void => {
@@ -162,13 +166,18 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
       const rel = base ? `${base}/${name}` : name;
       let info;
       try { info = lstatSync(full); } catch { continue; }
-      if (info.isSymbolicLink()) { if (agentFile(rel) || inTool(rel)) symlink(rel); continue; }
+      if (info.isSymbolicLink()) { if (inTool(rel) || agentKindPath(rel) !== undefined) symlink(rel); continue; }
       if (info.isDirectory()) {
         // Claude Code, Kiro and GitHub Copilot read agent definitions in any subfolder of their agents folder, even one named build or dist.
         const agents = [...prefixes, ""].some(prefix => /(?:^|\/)\.(?:claude|kiro|github)\/agents(?:\/|$)/i.test(prefix + (base ? `${base}/` : "")));
         if ((!agents && (SKIP_DIRS.has(name) || name.startsWith(".venv"))) || depth >= MAX_DEPTH) continue;
         walk(full, rel, depth + 1);
-      } else if (agentFile(rel)) { if (info.isFile()) analyse(full, rel); else report.skipped.push({ file: rel, reason: "not-a-regular-file" }); }
+      } else {
+        const kindPath = agentKindPath(rel);
+        if (kindPath === undefined) continue;
+        if (info.isFile()) analyse(full, rel, kindPath);
+        else report.skipped.push({ file: rel, reason: "not-a-regular-file" });
+      }
     }
   };
   walk(root, "", 0);

@@ -219,6 +219,18 @@ describe("agent definitions written in Markdown", () => {
     expect(scanAgentConfig(join(download, ".codex", "projects", "app")).filesScanned).toEqual([]);
     expect(scanAgentConfig(join(download, ".vscode", "extensions", "x")).filesScanned).toEqual([]);
   });
+  it("recognizes ordinary instruction files inside a checkout without applying outer tool settings", () => {
+    const copilot = "---\ndescription: d\nmcp-servers:\n  docs:\n    command: node\n---\n";
+    const dir = repo({
+      ".github/agents/team/.git": "gitdir: x\n",
+      ".github/agents/team/AGENTS.md": copilot,
+      ".github/agents/team/.github/agents/reviewer.agent.md": copilot,
+    });
+    const report = scanAgentConfig(join(dir, ".github", "agents", "team"));
+    expect(report.filesScanned).toEqual([".github/agents/reviewer.agent.md", "AGENTS.md"]);
+    expect(report.findings.map(item => [item.file, item.ruleId]))
+      .toEqual([[".github/agents/reviewer.agent.md", "agent-config/mcp-project-autostart"]]);
+  });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
     expect(scanAgentConfig(join(dir, ".claude", "agents", "browser.md")).findings).toHaveLength(4);
