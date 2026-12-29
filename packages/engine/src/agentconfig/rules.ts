@@ -129,8 +129,9 @@ export const RULES: readonly AgentConfigRule[] = [
     fix: "Use https. Add the host to the list you pass with --allow-host after you have checked who runs it, or remove the server.",
   }),
   r({
-    id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository (requires approval in your tool; verify)", severity: "low", heuristic: false, cwe: ["CWE-829"],
+    id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository", severity: "low", heuristic: false, cwe: ["CWE-829"],
     // https://code.claude.com/docs/en/sub-agents.md (inline mcpServers and hooks in subagent front matter, held back until folder trust), https://kiro.dev/docs/custom-agents/configuration-reference.md (Markdown agent profiles)
+    // https://docs.github.com/en/copilot/reference/custom-agents-configuration (mcp-servers in the front matter of a Copilot custom agent in .github/agents/)
     // https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 (CVE-2025-54136) and https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm (CVE-2025-54135)
     // https://code.claude.com/docs/en/mcp.md (project .mcp.json servers need approval), https://code.visualstudio.com/docs/agents/run/security.md (workspace .vscode/mcp.json inherits Workspace Trust)
     reference: [
@@ -139,9 +140,11 @@ export const RULES: readonly AgentConfigRule[] = [
       "https://code.claude.com/docs/en/mcp",
       "https://code.visualstudio.com/docs/agents/run/security",
       "https://code.claude.com/docs/en/sub-agents",
+      "https://docs.github.com/en/copilot/concepts/customizations/mcp",
+      "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agents-reference",
     ],
-    explanation: "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
-    fix: "Check the command, arguments and host of each server before you approve it. Re-check after every pull that changes the file.",
+    explanation: "A server defined in a project file can start a process or connect to a host. Approval depends on the tool. Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Copilot in the cloud can call configured MCP tools without asking first. Copilot CLI applies the session's tool permissions. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. Review the server before using the project or agent.",
+    fix: "Check the command, arguments, host and allowed tools of each server before using it. Re-check after every pull that changes the file.",
   }),
   r({
     id: "agent-config/symlinked-config", title: "Agent file or folder that is a symbolic link", severity: "medium", heuristic: false, cwe: ["CWE-59"],

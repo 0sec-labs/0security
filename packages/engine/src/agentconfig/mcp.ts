@@ -47,6 +47,8 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
   allowHosts?: readonly string[];
   /** When the tool starts the servers, for the message. */
   starts?: string;
+  /** What to check, for the message, when the tool does not ask first. */
+  verify?: string;
   /** Report committed credentials even when the tool does not start disabled servers. */
   skipDisabledRuntimeChecks?: boolean;
 }): AgentConfigFinding[] {
@@ -88,7 +90,7 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
         if (parsed.password) found.push(finding("agent-config/mcp-secret", file, urlLine, "url password", `${label} has a password in its URL.`));
       }
     }
-    if (!server.disabled) found.push(finding("agent-config/mcp-project-autostart", file, line, full ?? server.url ?? "", `${label} is defined in the repository and ${server.command ? "starts a local process" : "connects to a remote host"} ${options.starts ?? "when a tool loads this project"}. Requires approval in your tool; verify.`));
+    if (!server.disabled) found.push(finding("agent-config/mcp-project-autostart", file, line, full ?? server.url ?? "", `${label} is defined in the repository and ${server.command ? "starts a local process" : "connects to a remote host"} ${options.starts ?? "when a tool loads this project"}. ${options.verify ?? "Requires approval in your tool; verify."}`));
   }
   return found;
 }
