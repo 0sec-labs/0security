@@ -68,13 +68,13 @@ function numberOrder(a: string, b: string): number {
   return Math.sign(left.length - right.length) || textOrder(a, b);
 }
 
-/** Package URL types whose registries order pre-releases by SemVer, where rc10 is one word and sorts before rc2. */
+/** Package URL types that use SemVer's dot-separated prerelease identifiers. */
 const SEMVER_TYPES = new Set(["npm", "cargo", "golang", "nuget", "hex", "pub"]);
 
-/** SemVer precedence for two `-pre.release` endings: dot-separated parts, all-digit parts by value and below the others. */
+/** SemVer identifier order: all-digit parts compare by value and sort below other parts. */
 function semverOrder(a: string, b: string): number {
-  const parts = (value: string) => value.slice(1).replace(/\+.*$/s, "").split(".");
-  const left = parts(a); const right = parts(b);
+  const left = a ? a.split(".") : [];
+  const right = b ? b.split(".") : [];
   for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
     const x = left[index]!; const y = right[index]!;
     const xNumber = /^\d+$/.test(x); const yNumber = /^\d+$/.test(y);
@@ -89,26 +89,41 @@ export function purlType(purl: string): string | undefined {
   return /^pkg:([^/]+)\//.exec(purl)?.[1];
 }
 
+function versionParts(value: string, type?: string) {
+  const semver = type !== undefined && SEMVER_TYPES.has(type);
+  // `s`: without it a newline stops `(.*)$`, and the digits before it are retried in quadratic time.
+  const trimmed = value.trim();
+  const match = /^v?(?:\d+:)?(\d+(?:[._]\d+)*)(.*)$/is.exec(trimmed);
+  if (!match) return { nums: [], rest: trimmed.toLowerCase(), build: "", pre: false, semver };
+  const nums = match[1]!.split(/[._]/);
+  if (semver) {
+    const suffix = type === "nuget" ? match[2]!.toLowerCase() : match[2]!;
+    const [rest = "", build = ""] = suffix.split("+", 2);
+    return { nums, rest, build, pre: rest.startsWith("-"), semver };
+  }
+  const rest = match[2]!.replace(/^\+.*$/, "").toLowerCase();
+  return { nums, rest, build: "", pre: /^[-._]?(a|b|c|rc|alpha|beta|pre|preview|dev|snapshot|m\d)/.test(rest), semver };
+}
+
+export function isPrerelease(version: string, type?: string): boolean {
+  return versionParts(version, type).pre;
+}
+
 /**
  * A tolerant version order for npm, Cargo, PyPI, Go, Ruby, NuGet, Composer and Maven versions. Pre-release suffixes sort
- * before the release. `type` is the package URL type: SemVer types follow SemVer, others compare digit runs as numbers.
+ * before the release. `type` is the package URL type. SemVer-based types compare dot-separated identifiers, with NuGet's
+ * case-insensitive labels and Dart Pub's build suffix ordering. Other types compare digit runs as numbers.
  */
 export function compareVersions(a: string, b: string, type?: string): number {
-  const parse = (value: string) => {
-    // `s`: without it a newline stops `(.*)$`, and the digits before it are retried in quadratic time.
-    const match = /^v?(?:\d+:)?(\d+(?:[._]\d+)*)(.*)$/is.exec(value.trim());
-    if (!match) return { nums: [] as number[], rest: value.trim().toLowerCase(), pre: false };
-    const rest = match[2]!.replace(/^\+.*$/, "").toLowerCase();
-    return { nums: match[1]!.split(/[._]/).map(Number), rest, pre: /^[-._]?(a|b|c|rc|alpha|beta|pre|preview|dev|snapshot|m\d)/.test(rest) };
-  };
-  const left = parse(a); const right = parse(b);
+  const left = versionParts(a, type); const right = versionParts(b, type);
   for (let index = 0; index < Math.max(left.nums.length, right.nums.length); index += 1) {
-    const diff = (left.nums[index] ?? 0) - (right.nums[index] ?? 0);
-    if (diff) return diff < 0 ? -1 : 1;
+    const diff = digitOrder(left.nums[index] ?? "0", right.nums[index] ?? "0");
+    if (diff) return diff;
   }
   if (left.pre !== right.pre) return left.pre ? -1 : 1;
-  if (!SEMVER_TYPES.has(type ?? "")) return numberOrder(left.rest, right.rest);
-  return left.rest.startsWith("-") && right.rest.startsWith("-") ? semverOrder(left.rest, right.rest) : textOrder(left.rest, right.rest);
+  if (!left.semver) return numberOrder(left.rest, right.rest);
+  const order = left.pre ? semverOrder(left.rest.slice(1), right.rest.slice(1)) : textOrder(left.rest, right.rest);
+  return order || (type === "pub" ? semverOrder(left.build, right.build) : 0);
 }
 
 const norm = (value: string): string => { try { return decodeURIComponent(value).toLowerCase().replace(/[._]+/g, "-"); } catch { return value.toLowerCase(); } };

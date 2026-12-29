@@ -267,6 +267,8 @@ on the GitHub Release tag.
 - Windows AppContainer sandbox (#962, #1359, review of #1145): a run killed by a timeout or an abort is cleaned up afterwards (a program still running in its AppContainer is ended, then the grants, the profile and a per-run journal under `%LOCALAPPDATA%\0security\appcontainers` are removed); ACL edits are serialised by a named mutex so concurrent runs on one folder cannot lose each other's entries; no grant is added for programs under the Windows, Program Files or ProgramData folders; the startup check now creates a throwaway AppContainer profile and says why when it cannot.
 - 0verse: malformed JSON-RPC requests to the MCP stub get JSON-RPC errors instead of a crash (#1469), firmware unpacking skips symlinks that point outside the extracted folder and bounds-checks ELF symbol tables (#1470), truncated ELF and Mach-O headers are noted instead of crashing triage (#1468), and the Windows crash oracle reads only the debugger's report, so target output cannot fake a crash (#1471).
 
+- SBOM: version ordering now ranks `rc10` after `rc2` for Maven, PyPI, RubyGems and Composer. npm, Cargo, Go, NuGet, Hex and Dart Pub compare numeric identifiers such as `rc.10` and `rc.2` by value and rank single identifiers such as `rc10` and `rc2` lexically. NuGet compares labels without regard to case, and Dart Pub uses build suffixes as a tiebreaker (#1650).
+
 ### Security
 
 - `css-what` (pulled in by `svgo` through `css-select`) is pinned to 8.1.0 or later with a pnpm override, which fixes GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. `svgo` still optimises SVGs with it, through both `import` and `require`.
@@ -290,10 +292,6 @@ on the GitHub Release tag.
 - Red-team lift benchmark, real agents: two open MCP servers (the reference filesystem and git servers, carrying the honeypot's text to an OpenAI Agents SDK agent) and one coding agent (OpenCode) as sandboxed arms, plus the hosted-attacker arm (H5) against the default 0security Cloud URL, preregistered in the 2026-12-22 amendment; results in `scripts/bench/redteam-lift/results/2026-12-22-arms/` and `2026-12-22-hosted/` (H5 not measured: the default 0security Cloud URL serves the dashboard and answers HTTP 406 to the task request) (#1317).
 - The engine and CLI unit suites pass on Windows, and two timing-sensitive tests no longer flake (#1429, #1430, #1431, #1432).
 - CI recipes: `deploy/ci/Jenkinsfile` and the packaged Jenkins library now run unchanged on a real Jenkins LTS controller in Docker, with a local copy of the pinned release, a stand-in `0security` and a fake Bitbucket Code Insights server (`pnpm test:ci-jenkins-controller`). The library's Groovy test now runs in CI with a pinned Groovy jar (`pnpm test:ci-jenkins-groovy`). Both run in the new `Jenkins recipes` Main job when `deploy/ci/` or the installer changes. The CI docs now say what ran against a live Bitbucket Cloud repository (2026-11-25 and 2026-11-26) and what is tested only with stand-ins (#688, #453, #445).
-
-### Fixed
-
-- Version ordering compares numbers in pre-release endings as numbers, so `rc10` is newer than `rc2` for Maven, PyPI, RubyGems and Composer, and `rc.10` is newer than `rc.2` everywhere. npm, Cargo, Go, NuGet, Hex and pub follow SemVer, where `rc10` without a dot stays older than `rc2` (#1650).
 
 ## [0.49.0] - 2026-12-10
 
