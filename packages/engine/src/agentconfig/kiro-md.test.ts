@@ -4,9 +4,9 @@ import { scanSettings } from "./settings.js";
 
 describe("Kiro agent permissions.rules", () => {
   it("flags broad shell permissions in .kiro/agents/*.md front matter", () => {
-    const md = `---\npermissions:\n  rules:\n    - capability: shell\n      match: ["*"]\n      effect: allow\n---\n`;
+    const md = `---\ntools: ["*"]\npermissions:\n  rules:\n    - capability: shell\n      match: ["*"]\n      effect: allow\n---\n`;
     const findings = scanAgentMarkdown(".kiro/agents/dev.md", md, ".kiro/agents/dev.md");
-    expect(findings.some((f) => f.ruleId === "agent-config/broad-permission")).toBe(true);
+    expect(findings.map(({ ruleId, line }) => [ruleId, line])).toEqual([["agent-config/broad-permission", 6]]);
   });
 
   it("flags broad shell permissions in nested .kiro/agents/*/*.json", () => {

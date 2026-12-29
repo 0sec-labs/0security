@@ -286,7 +286,9 @@ export function scanSettings(file: string, text: string, parsed: unknown, kindPa
         // Deny overrides ask overrides allow (https://kiro.dev/docs/permissions). A stronger rule with its own exclude is not
         // relied on, since what it leaves out may be the very command allowed here.
         const stronger = rules.filter(rule => (rule.effect === "deny" || rule.effect === "ask") && !strings(rule.exclude).length).flatMap(matchOf);
-        const start = text.indexOf("\"permissions\"");
+        const start = /\.md$/i.test(kindPath)
+          ? text.search(/^(?:permissions|"permissions"|'permissions')[ \t]*:/m)
+          : text.indexOf("\"permissions\"");
         for (const rule of rules) {
           if (!hasShell || rule.effect !== "allow" || full()) continue;
           const exclude = strings(rule.exclude);
