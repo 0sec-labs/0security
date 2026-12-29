@@ -189,7 +189,8 @@ const BUN_MAX_DEPTH = 64;
  */
 export function parseBunLock(source: string): Component[] {
   let lock: unknown;
-  try { lock = JSON.parse(bunJson(source)); } catch { return []; }
+  const body = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  try { lock = JSON.parse(bunJson(body)); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const packages = lock.packages;
   const identityOf = (key: string): { name: string; version: string } | undefined => {
@@ -334,9 +335,12 @@ export function parseYarnLock(source: string): Component[] {
   for (const line of source.split(/\r?\n/)) {
     if (!line || line.startsWith("#")) continue;
     if (!/^\s/.test(line)) {
+      // Yarn Berry writes a key over 1024 characters as `? "key"`, with its `:` alone on the next line.
+      if (line === ":") continue;
       inDeps = false; block = undefined;
-      if (!line.endsWith(":")) continue;
-      const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
+      const long = line.startsWith("? ");
+      if (!long && !line.endsWith(":")) continue;
+      const specs = (long ? line.slice(2) : line.slice(0, -1)).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
         const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
@@ -818,12 +822,22 @@ export function parsePubspecLock(source: string): Component[] {
   return found;
 }
 
-/** mix.lock: `"name": {:hex, :name, "1.2.3", ...}`. */
+/**
+ * mix.lock: `"app": {:hex, :package, "1.2.3", "checksum", [managers], [deps], "repo", "checksum"}`, one entry a line.
+ * The key is the app name, which `{:app, hex: :package}` can make differ from the Hex package, so the package is named
+ * by the second element. The repository ends the entry: `hexpm` is public Hex, anything else (`hexpm:org` for a private
+ * organization, or a self-hosted repository) serves private packages. The outer checksum after it is `nil` in a lock written
+ * from an older one, and the oldest locks have no repository at all, which is public Hex.
+ */
 export function parseMixLock(source: string): Component[] {
   const found: Component[] = [];
   for (const line of source.split(/\r?\n/)) {
-    const match = /^\s*"([A-Za-z0-9_]+)":\s*\{:hex,\s*:[A-Za-z0-9_]+,\s*"([^"]+)"/.exec(line);
-    if (match) found.push({ ecosystem: "hex", name: match[1]!, version: match[2]! });
+    const match = /^\s*"[A-Za-z0-9_]+":\s*\{:hex,\s*:([A-Za-z0-9_]+),\s*"([^"]+)"/.exec(line);
+    if (!match) continue;
+    // The repository is the last string or the one before the outer checksum, after the deps list, whose own
+    // `repo: "..."` entries name each dependency's repository, not this package's.
+    const repo = /\],\s*"([^"]+)"(?:,\s*(?:"[0-9a-f]*"|nil))?\s*\},?\s*$/.exec(line)?.[1];
+    found.push({ ecosystem: "hex", name: match[1]!, version: match[2]!, ...(repo && repo !== "hexpm" ? { local: "private-registry" as const } : {}) });
   }
   return found;
 }
