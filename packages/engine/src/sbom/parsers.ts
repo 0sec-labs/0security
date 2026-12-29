@@ -335,9 +335,12 @@ export function parseYarnLock(source: string): Component[] {
   for (const line of source.split(/\r?\n/)) {
     if (!line || line.startsWith("#")) continue;
     if (!/^\s/.test(line)) {
+      // Yarn Berry writes a key over 1024 characters as `? "key"`, with its `:` alone on the next line.
+      if (line === ":") continue;
       inDeps = false; block = undefined;
-      if (!line.endsWith(":")) continue;
-      const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
+      const long = line.startsWith("? ");
+      if (!long && !line.endsWith(":")) continue;
+      const specs = (long ? line.slice(2) : line.slice(0, -1)).split(",").map(unquote).filter(Boolean);
       // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
       const names = specs.map(spec => {
         const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
