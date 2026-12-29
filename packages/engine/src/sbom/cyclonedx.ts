@@ -200,7 +200,9 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     }
     const components = lock.parse(source);
     const lockPath = (relative(folder, lock.path) || lock.path).split("\\").join("/");
-    summary.push({ path: lockPath, label: lock.label, components: components.length });
+    // Counted by package URL, as add() merges them: a package listed more than once (packages.lock.json repeats it under each
+    // target framework) or under two spellings of one name (Foo_Bar and foo-bar) is one component.
+    summary.push({ path: lockPath, label: lock.label, components: new Set(components.map(packageUrl)).size });
     for (const component of components) { add(component, lockPath); if (component.ecosystem === "maven") locked.add(component.name); }
   }
   // Maven and Gradle declarations: read as text, resolved only from what the repository itself says.

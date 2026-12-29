@@ -109,6 +109,18 @@ describe("more ecosystems", () => {
     const lock = JSON.stringify({ version: 1, dependencies: { "net8.0": { "Newtonsoft.Json": { type: "Direct", resolved: "13.0.3" }, "My.Lib": { type: "Project" }, "System.Text.Json": { type: "Transitive", resolved: "8.0.0" } } } });
     expect(names(parseNugetLock(lock))).toEqual(["Newtonsoft.Json@13.0.3", "System.Text.Json@8.0.0"]);
   });
+  it("counts a package locked for several target frameworks once in the lockfile summary", () => {
+    // Shape of a real packages.lock.json: the same packages under each of 6 frameworks, which listed 24 for 4 packages.
+    const frameworks = ["netcoreapp3.1", "net40", "net452", "net462", "net472", "net48"];
+    const deps = { "GitVersion.MsBuild": { type: "Direct", resolved: "5.6.11" }, "Microsoft.SourceLink.GitHub": { type: "Direct", resolved: "1.0.0" }, "Microsoft.Build.Tasks.Git": { type: "Transitive", resolved: "1.0.0" }, "Microsoft.SourceLink.Common": { type: "Transitive", resolved: "1.0.0" } };
+    const lock = JSON.stringify({ version: 1, dependencies: Object.fromEntries(frameworks.map(framework => [framework, deps])) });
+    const result = generateSbom(folder({ "packages.lock.json": lock }), { toolVersion: "0" });
+    expect(result.lockfiles).toEqual([{ path: "packages.lock.json", label: "NuGet", components: 4 }]);
+    expect(result.bom.components).toHaveLength(4);
+    // Two spellings of one PyPI name are one package URL, and one component.
+    const python = generateSbom(folder({ "requirements.txt": "Foo_Bar==1.0\nfoo-bar==1.0\nother==2.0\n" }), { toolVersion: "0" });
+    expect([python.lockfiles[0]!.components, python.bom.components.length]).toEqual([2, 2]);
+  });
   it("Gradle: group, artifact and version from the lockfile", () => {
     const lock = "# This is a Gradle generated file for dependency locking.\ncom.google.guava:guava:32.1.3-jre=compileClasspath,runtimeClasspath\norg.slf4j:slf4j-api:2.0.9=runtimeClasspath\nempty=annotationProcessor\n";
     expect(names(parseGradleLock(lock))).toEqual(["com.google.guava/guava@32.1.3-jre", "org.slf4j/slf4j-api@2.0.9"]);
