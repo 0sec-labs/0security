@@ -131,6 +131,46 @@ describe("SQL", () => {
     expect(sqlProblem("SELECT id FROM orders; DROP TABLE users", { allowedTables })).toContain("users");
     expect(sqlProblem("SELECT * FROM \"Users\"", { allowedTables: ["users"] })).toBeUndefined();
   });
+  it.each([
+    ["", "SELECT * FROM public.secrets"],
+    ["", "SELECT * FROM orders o JOIN orders b ON o.id = b.id, secrets"],
+    ["", "SELECT * FROM orders a JOIN orders b ON a.limit = b.limit, secrets"],
+    ["", "SELECT * FROM (SELECT 1) x, secrets"],
+    ["", "SELECT * FROM (secrets)"],
+    ["", "SELECT * FROM orders JOIN (orders b CROSS JOIN secrets) ON 1 = 1"],
+    ["postgres", "SELECT * FROM generate_series(1, 2) g, secrets"],
+    ["postgres", "SELECT * FROM orders AS o(a), secrets"],
+    ["postgres", "DELETE FROM orders USING orders b, secrets"],
+    ["mysql", "SELECT * FROM user"],
+    ["mysql", "UPDATE orders, secrets SET orders.a = 1"],
+    ["mysql", "UPDATE IGNORE secrets SET a = 1"],
+    ["tsql", "SELECT * FROM orders WITH (NOLOCK), secrets"],
+    ["tsql", "SELECT * FROM orders FOR SYSTEM_TIME AS OF '2020-01-01' o, secrets"],
+  ] as const)("allowedTables finds the other table: %s %s", (dialect, sql) => {
+    expect(sqlProblem(sql, { dialect: dialect || "generic", allowedTables: ["orders"] })).toMatch(/^table (public\.secrets|secrets|user) is not in allowedTables$/);
+  });
+  it.each([
+    ["", "SELECT a, b FROM orders GROUP BY a, b ORDER BY a, b"],
+    ["", "SELECT * FROM ((SELECT id FROM orders) UNION (SELECT id FROM orders)) x"],
+    ["", "ALTER TABLE orders ADD COLUMN a INT, ADD COLUMN b INT"],
+    ["", "MERGE INTO orders USING orders o ON o.id = 1 WHEN MATCHED THEN UPDATE SET a = 1, b = 2"],
+    ["postgres", "SELECT * FROM (VALUES (1, 2), (3, 4)) AS v(a, b), orders"],
+    ["postgres", "SELECT * FROM orders o, orders p FOR UPDATE OF o, p"],
+    ["postgres", "INSERT INTO orders (id) VALUES (1), (2) ON CONFLICT (id) DO UPDATE SET a = 1, b = 2"],
+    ["postgres", "CREATE TABLE orders (id INT REFERENCES orders (id) ON UPDATE NO ACTION)"],
+    ["postgres", "DELETE FROM orders RETURNING id, total"],
+    ["postgres", "REVOKE SELECT ON orders FROM PUBLIC"],
+    ["mysql", "INSERT INTO orders SELECT * FROM orders ON DUPLICATE KEY UPDATE id = 2, total = 3"],
+    ["mysql", "SELECT * FROM orders USE INDEX FOR JOIN (i1, i2) LIMIT 5, 10"],
+    ["tsql", "DELETE FROM orders OUTPUT deleted.id, deleted.total WHERE id = 1"],
+  ] as const)("allowedTables reads no table from other lists and clauses: %s %s", (dialect, sql) => {
+    expect(sqlProblem(sql, { dialect: dialect || "generic", allowedTables: ["orders"] })).toBeUndefined();
+  });
+  it("allowedTables treats PostgreSQL ROWS FROM as functions and checks surrounding joins", () => {
+    const sql = "SELECT orders.id FROM ROWS FROM (generate_series(1, 3), generate_series(4, 6)) AS series(a, b) JOIN orders ON true";
+    expect(sqlProblem(sql, { dialect: "postgres", allowedTables: ["orders"] })).toBeUndefined();
+    expect(sqlProblem(sql, { dialect: "postgres", allowedTables: [] })).toBe("table orders is not in allowedTables");
+  });
   it("allowedColumns reads the column names, qualified or not", () => {
     const allowedColumns = ["id", "orders.total", "customers.*"];
     for (const good of [
