@@ -78,7 +78,7 @@ function dockerImage(rest: string[]): string | undefined {
     const word = rest[i]!;
     if (word === "|" || word === ";" || word === "&") return undefined;
     if (word === "--") return rest[i + 1]; // docker run -- image
-    if (word.startsWith("-")) { if (!word.includes("=") && !flat.has(word) && !/^-[a-zA-Z]*[itd]+$/.test(word)) i++; continue; }
+    if (word.startsWith("-")) { if (!word.includes("=") && !flat.has(word) && !/^-[itdPq]+$/.test(word)) i++; continue; }
     return word;
   }
   return undefined;
@@ -104,7 +104,7 @@ function afterFlags(rest: string[], sub: readonly string[], flagsWithValue: read
 }
 
 // pnpm and yarn options that take a value before dlx.
-const DLX_VALUE = ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter", "--package", "-p"];
+const DLX_VALUE = ["--dir", "-C", "--cwd", "--filter", "-F", "--reporter", "--package", "-p", "--store-dir", "--cache-dir", "--virtual-store-dir", "--modules-dir", "--registry"];
 
 // Docker and Podman global options that take a value (docker --context x run ...).
 const DOCKER_GLOBAL_VALUE = ["-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--root", "--runroot",
@@ -175,8 +175,19 @@ export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
         if ((item === "--package" || item === "-p") && rest[k + 1]) packages.push(rest[++k]!);
         else if (item.startsWith("--package=")) packages.push(item.slice(10));
       }
-      const specs = packages.length ? packages : [npmSpec(rest.slice(dlx + 1), [])].filter((item): item is string => !!item);
-      const bad = specs.map(spec => ({ spec, why: npmPinned(spec) })).find(item => item.why);
+      const afterDlx = rest.slice(dlx + 1);
+      for (let k = 0; k < afterDlx.length; k++) {
+        const item = afterDlx[k]!;
+        if (item === "|" || item === ";" || item === "&" || item === "(" || item === ")") break;
+        if ((item === "--package" || item === "-p") && afterDlx[k + 1]) { packages.push(afterDlx[++k]!); continue; }
+        if (item.startsWith("--package=")) { packages.push(item.slice(10)); continue; }
+        if (!item.startsWith("-")) {
+          if (packages.length === 0) packages.push(item);
+          break;
+        }
+        if (DLX_VALUE.includes(item)) k++;
+      }
+      const bad = packages.map(spec => ({ spec, why: npmPinned(spec) })).find(item => item.why);
       if (bad?.why) issue(`${word} dlx`, bad.spec, bad.why);
     } else if (word === "npm" && (rest[0] === "exec" || rest[0] === "x")) {
       const spec = npmSpec(rest.slice(1), ["--registry"]); const why = spec ? npmPinned(spec) : undefined;
