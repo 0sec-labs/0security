@@ -397,6 +397,33 @@ describe("launcher analysis", () => {
   ])("does not flag %s", command => { expect(launcherIssues(command)).toEqual([]); });
 });
 
+describe("values that are not secrets", () => {
+  const secretsIn = (env: Record<string, string>) => scanAgentConfig(repo({ ".mcp.json": json({ mcpServers: { s: { command: "node", args: ["s.js"], env } } }) })).findings.filter(item => item.ruleId === "agent-config/mcp-secret").map(item => item.snippet.split(" = ")[0]);
+  it("skips file paths, as real MCP configs set them, but still reports a key that starts with a slash", () => {
+    // From public .mcp.json files: the path to a key file is where the secret is, not the secret.
+    expect(secretsIn({ GOOGLE_APPLICATION_CREDENTIALS: "/Users/someone/mcp-servers/ga4-mcp/client_secrets.json", PIPX_DEFAULT_PYTHON: "/usr/local/bin/python3.12", ROOT: "./packages/syngrisi/e2e", HOME_KEY_FILE: "~/.config/gcloud/application_default.json", UP: "../shared/keys/dev-service-account.json" })).toEqual([]);
+    expect(secretsIn({ A: `/${fakeOpaqueToken()}`, B: `/opt/${fakeOpaqueToken()}+x=`, C: fakeOpenAiKey() })).toEqual(["env.A", "env.B", "env.C"]);
+  });
+  it("skips fake values in ordinary environment settings and checks explicit credentials", () => {
+    expect(secretsIn({ DOCS_TOKEN: "fake-token-9581ece002d33e395988200e", OTHER: "fake_9581ece002d33e395988200e1f" })).toEqual(["env.DOCS_TOKEN"]);
+    expect(secretsIn({ API_TOKEN: "/opt/tools/credentials/store-9581ece002d33e395988200e", KEY: fakeGithubToken() })).toEqual(["env.API_TOKEN", "env.KEY"]);
+  });
+  it("checks credentials in headers and query parameters with the same rules as printed redaction", () => {
+    const fixture = repo({ ".mcp.json": json({ mcpServers: {
+      auth: {
+        url: "https://mcp.example.com?access_token=fake-token-9581ece002d33e395988200e",
+        headers: { Authorization: "Bearer /opt/tools/credentials/store-9581ece002d33e395988200e" },
+      },
+    } }) });
+    const findings = scanAgentConfig(fixture).findings.filter(item => item.ruleId === "agent-config/mcp-secret");
+    expect(findings.map(item => item.snippet.split(" = ")[0]).sort()).toEqual(["headers.Authorization", "url query access_token"]);
+  });
+  it("still redacts such values in printed text, in case they are real", () => {
+    const opaque = fakeOpaqueToken();
+    for (const value of [`fake-${opaque}`, `/opt/${opaque}`, `./${opaque}`]) expect(scrub(`run --token ${value}`), value).not.toContain(opaque);
+  });
+});
+
 describe("secrets are redacted", () => {
   it("never prints a secret, in findings, text, JSON or SARIF", () => {
     const secrets = [fakeGithubToken(), fakeOpenAiKey(), fakeOpaqueToken()];

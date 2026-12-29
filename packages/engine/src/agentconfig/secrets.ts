@@ -15,6 +15,14 @@ const PROVIDER_PREFIXES: Array<{ pattern: RegExp; label: string }> = [
 ];
 const REFERENCE = /^(?:\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\{env:[^}]*\}|\$\{\{[^}]*\}\}|%[A-Za-z_][A-Za-z0-9_]*%|<[^>]*>|\[[^\]]*\])$/;
 const PLACEHOLDER = /(?:^|[^a-z])(?:your|example|placeholder|changeme|change-me|replace|dummy|redacted|todo|xxx+|none|null|test)(?:[^a-z]|$)/i;
+/** Marks a value as made up. Only findings skip it: printed text still redacts it, in case it is real. */
+const FAKE = /(?:^|[^a-z])fake(?:[^a-z]|$)/i;
+/**
+ * A file path, not a credential: relative (./, ../, ~/) or under a folder systems keep at the root, in segments of file-name
+ * characters. A path to a key file names where the secret is; it is not the secret. Only findings skip it: printed text still
+ * redacts a path that looks random.
+ */
+const FILE_PATH = /^(?:(?:\.{1,2}|~)\/|\/(?:bin|etc|home|lib|lib64|mnt|nix|opt|private|root|run|sbin|srv|tmp|usr|var|Users|Volumes|Library|Applications|workspace|workspaces)\/)(?:[A-Za-z0-9._@-]+\/)*[A-Za-z0-9._@-]*$/;
 
 export function entropy(value: string): number {
   const counts = new Map<string, number>();
@@ -41,17 +49,18 @@ export function providerShape(raw: string): string | undefined {
 }
 
 /** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
-export function looksLikeSecret(raw: string): SecretMatch | undefined {
+export function looksLikeSecret(raw: string, options: { allowEnvPlaceholders?: boolean } = {}): SecretMatch | undefined {
   const value = strip(raw);
   const open = value.indexOf("${");
   if (open >= 0 && value.includes("}", open)) {
     // ${NAME:-default} uses the default when NAME is unset (Claude Code .mcp.json, Copilot MCP config), so a literal default is a committed value.
-    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}$]*)\}/g)) { const found = fallback ? looksLikeSecret(fallback) : undefined; if (found) return found; }
+    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}$]*)\}/g)) { const found = fallback ? looksLikeSecret(fallback, options) : undefined; if (found) return found; }
     return undefined;
   }
   if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
+  if (options.allowEnvPlaceholders && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
   if (value.length >= 20 && /^[A-Za-z0-9+/=_.~-]+$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
   return undefined;
