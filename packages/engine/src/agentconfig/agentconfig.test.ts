@@ -203,6 +203,25 @@ describe("agent definitions written in Markdown", () => {
       ".kiro/agents/b.json: Hook for PreToolUse runs a shell command: ./scripts/audit.sh",
     ]);
   });
+  it("reads Claude subagent hooks and ignores its unsupported permissions field", () => {
+    const text = [
+      "---",
+      "name: reviewer",
+      "description: Review a change",
+      "permissions:",
+      "  allow: [Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: echo reviewed",
+      "---",
+      "",
+      "Review the change.",
+    ].join("\n");
+    const findings = scanAgentConfig(repo({ ".claude/agents/reviewer.md": text })).findings;
+    expect(findings.map(item => [item.ruleId, item.line])).toEqual([["agent-config/hook-command", 10]]);
+  });
   it("is read when the agent file is named directly, and not for other Markdown files", () => {
     const dir = repo({ ".claude/agents/browser.md": claudeAgent, "notes/browser.md": claudeAgent });
     expect(scanAgentConfig(join(dir, ".claude", "agents", "browser.md")).findings).toHaveLength(4);
