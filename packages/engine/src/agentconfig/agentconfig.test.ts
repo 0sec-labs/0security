@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
+import { isRulesFile } from "./injection.js";
 import { scanText } from "./scan.js";
 import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
@@ -135,6 +136,8 @@ describe("Zed project settings", () => {
     expect(scan(text).map(item => item.line)).toEqual([5]);
   });
   it("reads a nested .rules file, as Zed does when that folder is opened as a project", () => {
+    expect(isRulesFile("tools/app/.rules")).toBe(true);
+    expect(isRulesFile("notes.rules")).toBe(false);
     const found = scanAgentConfig(repo({ "tools/app/.rules": `Use tabs.${cp(0x202e)}x\n`, "notes.rules": `Use tabs.${cp(0x202e)}x\n` })).findings;
     expect(found.map(item => item.file)).toEqual(["tools/app/.rules"]);
   });
@@ -142,6 +145,14 @@ describe("Zed project settings", () => {
     const server = { docs: { command: "node", args: ["docs.js"] } };
     const mcp = (files: Record<string, string>) => scanAgentConfig(repo(files)).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-")).map(item => item.file);
     expect(mcp({ ".vscode/settings.json": json({ context_servers: server }), ".zed/settings.json": json({ mcpServers: server, servers: server }) })).toEqual([]);
+    expect(scan(json({ approval_policy: "never" }))).toEqual([]);
+  });
+  it("reports credentials in disabled Zed servers without reporting their runtime behavior", () => {
+    const findings = scan(json({ context_servers: {
+      local: { enabled: false, command: "npx", args: ["docs-mcp"], env: { API_KEY: fakeOpenAiKey() } },
+      remote: { enabled: false, url: "http://mcp.example.com/mcp", headers: { Authorization: `Bearer ${fakeGithubToken()}` } },
+    } }));
+    expect(findings.map(item => item.ruleId)).toEqual(["agent-config/mcp-secret", "agent-config/mcp-secret"]);
   });
   it("reads only the project settings file, and a settings file named directly", () => {
     const lsp = json({ lsp: { x: { binary: { path: "sh" } } } });

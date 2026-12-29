@@ -91,11 +91,17 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
   if (/\.(?:json|jsonc)$/.test(lower) || /\.toml$/.test(lower)) {
     const parsed = lower.endsWith(".toml") ? parseSimpleToml(text) : parseJsonc(text);
     if (parsed === undefined) invalidJson = true;
-    else { if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed)); const zed = ZED_SETTINGS.test(options.kindPath ?? rel);
-      if (zed) findings = findings.concat(scanZedLanguageServers(rel, text, parsed));
-      // Zed keeps MCP servers only in context_servers, so its settings file is read for that table alone.
-      const servers = zed ? extractMcpServers({ mcpServers: isObject(parsed) ? parsed.context_servers : undefined }) : extractMcpServers(parsed);
-      findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, servers, { ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}), ...(zed ? { starts: "when Zed opens this project, once you trust it" } : {}) })); }
+    else if (ZED_SETTINGS.test(options.kindPath ?? rel)) {
+      const servers = extractMcpServers({ mcpServers: isObject(parsed) ? parsed.context_servers : undefined });
+      findings = findings.concat(scanZedLanguageServers(rel, text, parsed), scanMcp(rel, text, servers, {
+        ...(options.allowHosts ? { allowHosts: options.allowHosts } : {}),
+        starts: "when Zed opens this project, once you trust it",
+        skipDisabledRuntimeChecks: true,
+      }));
+    } else {
+      if (TASKS_FILE.test(options.kindPath ?? rel)) findings = findings.concat(scanTasks(rel, text, parsed));
+      findings = findings.concat(scanSettings(rel, text, parsed, options.kindPath, options.allowHosts), scanMcp(rel, text, extractMcpServers(parsed), options.allowHosts ? { allowHosts: options.allowHosts } : {}));
+    }
   } else if (/\.(?:md|mdc|markdown)$/.test(lower)) {
     findings = findings.concat(scanAllowedTools(rel, text));
     if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings = findings.concat(scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
