@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { recoverPiSourceScan, type PiSourceScanResult } from "./scan-pi-source.js";
 
 describe("recoverPiSourceScan split failure preservation", () => {
-  it("keeps Half-1 transient failure metadata when Half 2 succeeds", async () => {
+  it.each([
+    { firstHasFailure: true, secondHasFailure: false },
+    { firstHasFailure: false, secondHasFailure: true },
+  ])("keeps the error and failure metadata from the same half ($firstHasFailure, $secondHasFailure)", async ({ firstHasFailure, secondHasFailure }) => {
+    const transientFailure = { cause: "provider_rate_limit", transient: true } as const;
     let calls = 0;
     const first: PiSourceScanResult = {
       findings: [], reviewed: [], costUsd: 0.01, outputCapped: true, error: "output cap reached",
@@ -24,15 +28,18 @@ describe("recoverPiSourceScan split failure preservation", () => {
         if (calls === 1) {
           return {
             findings: [], reviewed: [], costUsd: 0,
-            error: "HTTP 429 rate limit",
-            failure: { cause: "provider_rate_limit", transient: true },
+            error: firstHasFailure ? "HTTP 429 rate limit" : "unexpected provider response",
+            failure: firstHasFailure ? transientFailure : undefined,
           };
         }
-        return { findings: [], reviewed: [...paths], costUsd: 0.01 };
+        return {
+          findings: [], reviewed: [...paths], costUsd: 0.01,
+          ...(secondHasFailure ? { error: "HTTP 429 rate limit", failure: transientFailure } : {}),
+        };
       },
     });
     expect(calls).toBe(2);
-    expect(out?.result.error).toBe("HTTP 429 rate limit");
-    expect(out?.result.failure).toEqual({ cause: "provider_rate_limit", transient: true });
+    expect(out?.result.error).toBe(firstHasFailure ? "HTTP 429 rate limit" : "unexpected provider response");
+    expect(out?.result.failure).toEqual(firstHasFailure ? transientFailure : undefined);
   });
 });
