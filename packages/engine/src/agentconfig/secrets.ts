@@ -49,7 +49,7 @@ export function providerShape(raw: string): string | undefined {
 }
 
 /** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
-export function looksLikeSecret(raw: string, options: { strict?: boolean } = {}): SecretMatch | undefined {
+export function looksLikeSecret(raw: string, options: { allowEnvPlaceholders?: boolean } = {}): SecretMatch | undefined {
   const value = strip(raw);
   const open = value.indexOf("${");
   if (open >= 0 && value.includes("}", open)) {
@@ -60,7 +60,7 @@ export function looksLikeSecret(raw: string, options: { strict?: boolean } = {})
   if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
-  if (!options.strict && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
+  if (options.allowEnvPlaceholders && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
   if (value.length >= 20 && /^[A-Za-z0-9+/=_.~-]+$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
   return undefined;
@@ -75,7 +75,7 @@ export function scrub(text: string): string {
       // KEY=value, and NAME:-value inside ${NAME:-value} (the braces already split the word).
       const fallback = /^[A-Za-z_][A-Za-z0-9_]*:-/.exec(part);
       const bare = fallback ? part.slice(fallback[0].length) : part.replace(/^[^=]*=/, "");
-      const secret = part.length >= 8 ? looksLikeSecret(bare, { strict: true }) : undefined;
+      const secret = part.length >= 8 ? looksLikeSecret(bare) : undefined;
       return secret ? `${part.slice(0, part.length - bare.length)}${secret.redacted}` : part;
     });
 }

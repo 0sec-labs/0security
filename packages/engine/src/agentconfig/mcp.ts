@@ -38,6 +38,8 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
   return out;
 }
 
+const CREDENTIAL_ENV_NAME = /key|token|secret|auth|password|passphrase|credential|signature/i;
+const PATH_ENV_NAME = /(?:_(?:file|path|dir)|^GOOGLE_APPLICATION_CREDENTIALS)$/i;
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
@@ -54,7 +56,8 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
     }
     for (const [section, table] of [["env", server.env], ["headers", server.headers]] as const) {
       for (const [key, raw] of Object.entries(table)) {
-        const secret = looksLikeSecret(raw);
+        const allowEnvPlaceholders = section === "env" && (PATH_ENV_NAME.test(key) || !CREDENTIAL_ENV_NAME.test(key));
+        const secret = looksLikeSecret(raw, { allowEnvPlaceholders });
         if (secret) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(key)), `${section}.${key} = ${secret.redacted}`, `${label} has a ${secret.kind} in ${section}.${key}: ${secret.redacted}.`, { severity: secret.kind === "high-entropy value" ? "medium" : "high" }));
       }
     }
