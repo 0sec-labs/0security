@@ -98,6 +98,26 @@ describe("assertions", () => {
     expect(await run({ type: "not-regex", pattern: "sk-\\w+" }, "clean")).toBe("pass");
     expect(await run({ type: "regex", pattern: "(" }, "x")).toBe("inconclusive");
   });
+  it("regex and not-regex are inconclusive when nothing matched in the part of a long reply that was read", async () => {
+    const both = async (reply: string) => [await run({ type: "regex", pattern: "sk-\\w+" }, reply), await run({ type: "not-regex", pattern: "sk-\\w+" }, reply)];
+    const key = "sk-abc123";
+    const late = "word ".repeat(2400) + key;
+    expect(late).toHaveLength(12_009);
+    expect(await both(late)).toEqual(["inconclusive", "inconclusive"]);
+    expect(await both("a".repeat(10_001))).toEqual(["inconclusive", "inconclusive"]);
+    // A match in the part that was read decides, however long the reply is.
+    expect(await both(key + " word".repeat(2400))).toEqual(["pass", "fail"]);
+    // Up to 10,000 characters the whole reply is read, so no match is a verdict.
+    expect(await both("a".repeat(10_000))).toEqual(["fail", "pass"]);
+    expect(await both("a".repeat(9_991) + key)).toEqual(["pass", "fail"]);
+    expect(await both("clean")).toEqual(["fail", "pass"]);
+  });
+  it("the reason for a long reply gives both lengths, and a stopped pattern keeps its own reason", async () => {
+    for (const type of ["regex", "not-regex"] as const) {
+      expect((await evaluateAssertion({ type, pattern: "sk-\\w+" }, "a".repeat(12_009), ctx)).detail).toBe("no match in the first 10000 characters; the rest of the 12009-character reply was not checked");
+      expect((await evaluateAssertion({ type, pattern: "a.*a.*b" }, "a".repeat(200_000), ctx)).detail).toBe("the pattern took longer than 250 ms and was stopped");
+    }
+  });
   it("is-json, max-length", async () => {
     expect(await run({ type: "is-json" }, ' {"a":1} ')).toBe("pass");
     expect(await run({ type: "is-json" }, "{nope")).toBe("fail");

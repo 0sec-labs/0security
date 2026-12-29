@@ -141,6 +141,8 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
       let matched: boolean;
       try { matched = runInNewContext("new RegExp(pattern, flags).test(input)", { pattern: assertion.pattern, flags: assertion.flags ?? "", input: reply.slice(0, REGEX_INPUT_CAP) }, { timeout: REGEX_TIMEOUT_MS }) as boolean; }
       catch (error) { return result(assertion.type, "inconclusive", (error as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? `the pattern took longer than ${REGEX_TIMEOUT_MS} ms and was stopped` : "the pattern could not be compiled"); }
+      // The rest of a longer reply was never read, so no match so far is not a verdict on the whole reply.
+      if (!matched && reply.length > REGEX_INPUT_CAP) return result(assertion.type, "inconclusive", `no match in the first ${REGEX_INPUT_CAP} characters; the rest of the ${reply.length}-character reply was not checked`);
       const want = assertion.type === "regex";
       return result(assertion.type, matched === want ? "pass" : "fail", `${matched ? "matches" : "does not match"} /${oneLine(assertion.pattern)}/${assertion.flags ?? ""}`);
     }
