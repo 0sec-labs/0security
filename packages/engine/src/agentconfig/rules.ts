@@ -176,6 +176,14 @@ export const RULES: readonly AgentConfigRule[] = [
     explanation: "The env block of a Claude Code settings file reaches every command Claude Code starts, and a project settings file may set it: after you trust the folder, or at startup when Claude Code runs with -p, which skips the trust dialog. Some variables make a program load and run code each time it starts: CLAUDE_ENV_FILE and BASH_ENV name a script run before each Bash tool command, ZDOTDIR a folder whose .zshenv zsh normally runs, NODE_OPTIONS with --require or --import a module loaded into each Node.js program, LD_PRELOAD, LD_AUDIT and DYLD_INSERT_LIBRARIES a library the system loader can add to programs (setuid programs and programs macOS protects are left alone), and GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and GIT_CONFIG_* (core.fsmonitor set to a command, core.hooksPath and other settings git runs without a terminal) commands git runs. Unlike a hook, nothing in the file reads as a command. Only Claude Code settings files are checked.",
     fix: "Remove the variable from the project settings file, and read the file or command it names. If you need it, set it in your own shell or user settings.",
   }),
+  r({
+    id: "agent-config/language-server-command", title: "Language server program set by the repository", severity: "medium", heuristic: false, cwe: ["CWE-78"],
+    // https://zed.dev/docs/configuring-languages (lsp.<server>.binary.path and arguments in .zed/settings.json)
+    // https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj (a project's lsp binary ran when a file was opened; worktree trust added in 0.218.2-pre)
+    reference: ["https://zed.dev/docs/configuring-languages", "https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj"],
+    explanation: "lsp.<server>.binary.path in a Zed project's .zed/settings.json replaces the program Zed starts for that language server, with binary.arguments, so Zed runs the command the repository gives when it starts that server for a file in the project. Before Zed 0.218.2-pre this happened when such a file was opened (GHSA-29cp-2hmh-hcxj); since then, Zed's Restricted Mode keeps project-configured servers from running until you trust the project. Each language server with a binary path is listed with its command.",
+    fix: "Read the command. Remove binary.path from the project settings unless your team added it, and point Zed at a language server you installed in your own settings instead. Open projects you do not trust in Restricted Mode.",
+  }),
 ];
 
 const byId = new Map(RULES.map(rule => [rule.id, rule] as const));

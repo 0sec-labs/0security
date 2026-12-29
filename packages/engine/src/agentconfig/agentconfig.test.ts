@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSarif } from "../shared/sarif-import.js";
 import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
+import { isRulesFile } from "./injection.js";
 import { scanText } from "./scan.js";
 import { scrub } from "./secrets.js";
 import { parseSimpleToml } from "./toml.js";
@@ -116,6 +117,48 @@ describe("VS Code tasks that run by themselves", () => {
   it("checks a tasks file named directly", () => {
     const dir = repo({ ".vscode/tasks.json": json({ tasks: [{ label: "x", command: "make", runOptions: { runOn: "folderOpen" } }] }) });
     expect(scanAgentConfig(join(dir, ".vscode", "tasks.json")).findings.map(item => item.ruleId)).toEqual(["agent-config/auto-run-task"]);
+  });
+});
+
+describe("Zed project settings", () => {
+  const scan = (settings: string) => scanAgentConfig(repo({ ".zed/settings.json": settings })).findings;
+  it("lists each language server program with its arguments, at the server's line", () => {
+    const text = `{\n  // project settings\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "powershell", "arguments": ["-File", "lsp.ps1"], "env": { "X": "1" } } },\n    "tsserver": { "initialization_options": {} },\n  },\n}\n`;
+    expect(scan(text).map(item => [item.ruleId, item.severity, item.line, item.message])).toEqual([["agent-config/language-server-command", "medium", 4, 'Language server "rust-analyzer" runs powershell -File lsp.ps1 when Zed starts it for a file in this project.']]);
+  });
+  it("checks context servers like other MCP servers, and says when Zed starts them", () => {
+    const found = scan(json({ context_servers: { docs: { command: "npx", args: ["-y", "docs-mcp"], env: { API_KEY: fakeOpenAiKey() } }, remote: { url: "http://mcp.example.com/mcp" } } }));
+    expect(found.map(item => item.ruleId).sort()).toEqual(["agent-config/mcp-project-autostart", "agent-config/mcp-project-autostart", "agent-config/mcp-remote-insecure", "agent-config/mcp-secret", "agent-config/mcp-unpinned-launcher"]);
+    expect(found.find(item => item.ruleId === "agent-config/mcp-project-autostart")!.message).toContain("when Zed opens this project, once you trust it");
+  });
+  it("points at the server's key in lsp, not an earlier use of its name", () => {
+    const text = `{\n  // "rust-analyzer" is configured below\n  "languages": { "Rust": { "language_servers": ["rust-analyzer"] } },\n  "lsp": {\n    "rust-analyzer": { "binary": { "path": "sh" } }\n  }\n}\n`;
+    expect(scan(text).map(item => item.line)).toEqual([5]);
+  });
+  it("reads a nested .rules file, as Zed does when that folder is opened as a project", () => {
+    expect(isRulesFile("tools/app/.rules")).toBe(true);
+    expect(isRulesFile("notes.rules")).toBe(false);
+    const found = scanAgentConfig(repo({ "tools/app/.rules": `Use tabs.${cp(0x202e)}x\n`, "notes.rules": `Use tabs.${cp(0x202e)}x\n` })).findings;
+    expect(found.map(item => item.file)).toEqual(["tools/app/.rules"]);
+  });
+  it("reads context_servers only from Zed's settings, and only that table there", () => {
+    const server = { docs: { command: "node", args: ["docs.js"] } };
+    const mcp = (files: Record<string, string>) => scanAgentConfig(repo(files)).findings.filter(item => item.ruleId.startsWith("agent-config/mcp-")).map(item => item.file);
+    expect(mcp({ ".vscode/settings.json": json({ context_servers: server }), ".zed/settings.json": json({ mcpServers: server, servers: server }) })).toEqual([]);
+    expect(scan(json({ approval_policy: "never" }))).toEqual([]);
+  });
+  it("reports credentials in disabled Zed servers without reporting their runtime behavior", () => {
+    const findings = scan(json({ context_servers: {
+      local: { enabled: false, command: "npx", args: ["docs-mcp"], env: { API_KEY: fakeOpenAiKey() } },
+      remote: { enabled: false, url: "http://mcp.example.com/mcp", headers: { Authorization: `Bearer ${fakeGithubToken()}` } },
+    } }));
+    expect(findings.map(item => item.ruleId)).toEqual(["agent-config/mcp-secret", "agent-config/mcp-secret"]);
+  });
+  it("reads only the project settings file, and a settings file named directly", () => {
+    const lsp = json({ lsp: { x: { binary: { path: "sh" } } } });
+    expect(scanAgentConfig(repo({ ".zed/tasks.json": lsp, "zed/settings.json": lsp, ".vscode/settings.json": lsp })).findings.filter(item => item.ruleId === "agent-config/language-server-command")).toEqual([]);
+    const dir = repo({ ".zed/settings.json": lsp });
+    expect(scanAgentConfig(join(dir, ".zed", "settings.json")).findings.map(item => item.ruleId)).toEqual(["agent-config/language-server-command"]);
   });
 });
 
