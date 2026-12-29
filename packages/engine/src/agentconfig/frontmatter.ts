@@ -28,7 +28,7 @@ const claudeLoads = (fields: Record<string, unknown>): boolean =>
   && typeof fields.description === "string" && fields.description.trim().length > 0;
 
 /** MCP servers and hooks in the front matter of a Markdown agent definition, checked like the same fields in a JSON file. */
-export function scanAgentMarkdown(file: string, text: string, kindPath: string, allowHosts?: readonly string[]): AgentConfigFinding[] {
+export function scanAgentMarkdown(file: string, text: string, kindPath: string, allowHosts?: readonly string[], onTraversalLimit?: () => void): AgentConfigFinding[] {
   const head = frontMatter(text);
   if (!head) return [];
   const { fields } = head;
@@ -41,6 +41,6 @@ export function scanAgentMarkdown(file: string, text: string, kindPath: string, 
   // Only the front matter is searched for locations, so the prompt below it never moves a finding.
   return [
     ...scanMcp(file, head.text, extractMcpServers({ mcpServers: table }), { ...(allowHosts ? { allowHosts } : {}), starts: "when this agent runs" }),
-    ...(fields.hooks === undefined ? [] : scanSettings(file, head.text, { hooks: fields.hooks })),
+    ...(fields.hooks === undefined ? [] : scanSettings(file, head.text, { hooks: fields.hooks }, undefined, undefined, onTraversalLimit)),
   ];
 }
