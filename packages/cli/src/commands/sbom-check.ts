@@ -1,7 +1,7 @@
 /** `0 sbom check`: look the components of an SBOM up in OSV, and optionally in deps.dev for newer versions. */
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { assessJavaDependencyReachability, advisoriesToSarif, advisoriesToText, attachJavaUsage, scanIsComplete, scanLimitText, checkBomAgainstOsv, checkOutdated, checkSlopsquat, outdatedToText, slopsquatFails, slopsquatSarifParts, slopsquatToText, usageSummary } from "@0/engine";
+import { assessJavaDependencyReachability, advisoriesToSarif, advisoriesToText, attachUsage, canIgnoreNotImported, scanIsComplete, scanLimitText, checkBomAgainstOsv, checkOutdated, checkSlopsquat, outdatedToText, slopsquatFails, slopsquatSarifParts, slopsquatToText, usageSummary } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { resolutionLine } from "./sbom-resolution.js";
@@ -68,7 +68,7 @@ export async function runCheckReport(file: string, options: CheckOptions, deps: 
       if (evidence) advisory.reachability = evidence;
     }
   }
-  const usage = usageFolder ? attachJavaUsage(checked.advisories, usageFolder) : undefined;
+  const usage = usageFolder ? attachUsage(checked.advisories, usageFolder) : undefined;
   const result = usage ? { ...checked, advisories: usage.advisories } : checked;
   const failOn = options.failOn?.toLowerCase();
   if (failOn !== undefined && !["critical", "high", "medium", "low", "info"].includes(failOn)) throw new UsageError("--fail-on must be one of critical, high, medium, low or info.");
@@ -102,6 +102,6 @@ export async function runCheckReport(file: string, options: CheckOptions, deps: 
   if (format === "text" && result.withoutDetails) deps.err(`${result.withoutDetails} advisories are listed by id only (details unavailable or over the limit).`);
   if (result.advisories.some(item => item.malicious)) deps.err("A malicious package is in this SBOM. Remove it and treat machines that installed it as compromised.");
   // A malicious package never counts as not imported: it does not need an import to harm a build.
-  const counted = result.advisories.filter(item => !(options.ignoreNotImported && !item.malicious && item.usage?.status === "not-imported")).length;
+  const counted = result.advisories.filter(item => !(options.ignoreNotImported && canIgnoreNotImported(item))).length;
   return counted || (registry && slopsquatFails(registry.findings, failOn)) ? 1 : 0;
 }

@@ -1,11 +1,13 @@
 /**
- * Add import evidence to the Maven advisories of `0 sbom check --usage <folder>`. Reads source files as text with the
- * `java-usage` scanner (bounded walk, no symbolic links, size caps); nothing runs and nothing goes over the network.
+ * Add import evidence to the Maven and npm advisories of `0 sbom check --usage <folder>`. Reads source files as text with
+ * the `java-usage` and `npm-usage` scanners (bounded walk, no symbolic links, size caps); nothing runs and nothing goes
+ * over the network.
  *
  * The result is evidence and never a verdict. Nothing here lowers a severity, and no status says "not reachable":
  * a dependency can be used through a transitive library, reflection or a service loader without any import.
  */
 import { scanJavaUsage, type JavaSymbolHit, type JavaUsageOptions } from "./java-usage.js";
+import { scanNpmUsage, type NpmImport, type NpmUsageOptions } from "./npm-usage.js";
 import type { Advisory } from "./osv.js";
 
 export type AdvisoryUsageStatus = "imported" | "symbol-imported" | "test-only" | "not-imported" | "unknown";
@@ -19,7 +21,9 @@ export interface AdvisoryUsage {
   symbols?: string[];
   note: string;
 }
-export interface UsageScan { filesScanned: number; truncated: boolean; skipped: number; mavenAdvisories: number }
+/** How much one scan read. */
+export interface ScanSize { filesScanned: number; truncated: boolean; skipped: number; unresolvedFiles?: number }
+export interface UsageScan extends ScanSize { mavenAdvisories: number; /** The scan of JavaScript and TypeScript source. Absent when no advisory is for an npm package. */ npm?: ScanSize & { advisories: number } }
 
 const MAX_LOCATIONS = 10;
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]", "g");
@@ -27,11 +31,13 @@ const shownPath = (path: string): string => path.replace(CONTROL, "?").slice(0, 
 
 /** A scan that stopped at a limit or could not read some source cannot show that an import is absent. */
 /** The sentence that says how much was not read. */
-export function scanLimitText(scan: UsageScan): string {
-  const what = scan.skipped ? `${scan.skipped} files not scanned` : "the scan stopped early";
+export function scanLimitText(scan: ScanSize): string {
+  const skipped = scan.skipped ? `${scan.skipped} files not scanned` : scan.truncated ? "the scan stopped early" : undefined;
+  const unresolved = scan.unresolvedFiles ? `unresolved npm imports in ${scan.unresolvedFiles} source files` : undefined;
+  const what = [skipped, unresolved].filter(Boolean).join(", ") || "the scan stopped early";
   return `${scan.truncated ? "Scan limit reached" : "Scan incomplete"}: ${what}.`;
 }
-export const scanIsComplete = (scan: UsageScan): boolean => !scan.truncated && scan.skipped === 0;
+export const scanIsComplete = (scan: ScanSize): boolean => !scan.truncated && scan.skipped === 0 && !scan.unresolvedFiles;
 
 export const USAGE_NOTES: Record<AdvisoryUsageStatus, string> = {
   imported: "Source code imports a package of this component. This does not show that the vulnerable code runs.",
@@ -84,3 +90,41 @@ export function attachJavaUsage(advisories: Advisory[], folder: string, limits?:
   });
   return { advisories: enriched, scan };
 }
+
+const NPM_NOT_IMPORTED = "No import found in the scanned source: a use through another package, a computed import or a config file is not ruled out.";
+
+/** The name in an npm package URL (`pkg:npm/%40scope/name@1.0.0` is `@scope/name`), or undefined for any other ecosystem. */
+function npmName(purl: string): string | undefined {
+  const match = /^pkg:npm\/((?:(?:@|%40)[^/@?#]+\/)?[^/@?#]+)(?:[@?#]|$)/i.exec(purl);
+  if (!match) return undefined;
+  try { return decodeURIComponent(match[1]!); } catch { return undefined; }
+}
+
+export function attachNpmUsage(advisories: Advisory[], folder: string, limits?: NpmUsageOptions["limits"]): { advisories: Advisory[]; scan: ScanSize & { advisories: number } } {
+  const names = new Map<string, string>();
+  for (const advisory of advisories) { const name = advisory.malicious ? undefined : npmName(advisory.purl); if (name) names.set(advisory.purl, name); }
+  if (!names.size) return { advisories, scan: { filesScanned: 0, truncated: false, skipped: 0, advisories: 0 } };
+  const report = scanNpmUsage(folder, names.values(), limits ? { limits } : {});
+  const scan = { filesScanned: report.filesScanned, truncated: report.truncated, skipped: report.skipped, ...(report.unresolvedFiles ? { unresolvedFiles: report.unresolvedFiles } : {}), advisories: advisories.filter(advisory => names.has(advisory.purl) && !advisory.malicious).length };
+  const complete = scanIsComplete(scan);
+  const place = (entry: NpmImport): UsageLocation => ({ path: shownPath(entry.path), line: entry.line, name: entry.import.replace(CONTROL, "?"), test: entry.test });
+  const usageOf = (name: string): AdvisoryUsage => {
+    const imports = report.imports.get(name) ?? [];
+    const app = imports.filter(entry => !entry.test);
+    if (app.length) return { status: "imported", match: "package", locations: app.slice(0, MAX_LOCATIONS).map(place), note: USAGE_NOTES.imported };
+    if (imports.length) return { status: "test-only", match: "package", locations: imports.slice(0, MAX_LOCATIONS).map(place), note: complete ? USAGE_NOTES["test-only"] : `${USAGE_NOTES["test-only"]} ${scanLimitText(scan)}` };
+    if (complete) return { status: "not-imported", locations: [], note: NPM_NOT_IMPORTED };
+    return { status: "unknown", locations: [], note: `${scanLimitText(scan)} No import was found in the part that was scanned, so a missing import proves nothing.` };
+  };
+  return { advisories: advisories.map((advisory): Advisory => names.has(advisory.purl) && !advisory.malicious ? { ...advisory, usage: usageOf(names.get(advisory.purl)!) } : advisory), scan };
+}
+
+/** Import evidence for every ecosystem that has a scanner. Each scan stands alone: a limit hit in one leaves the labels of the other as they are. */
+export function attachUsage(advisories: Advisory[], folder: string): { advisories: Advisory[]; scan: UsageScan } {
+  const java = attachJavaUsage(advisories, folder);
+  const npm = attachNpmUsage(java.advisories, folder);
+  return { advisories: npm.advisories, scan: { ...java.scan, ...(npm.scan.advisories ? { npm: npm.scan } : {}) } };
+}
+
+/** `--ignore-not-imported` is for Maven advisories only: it can turn a failing build green, and most npm packages in a lockfile are used through another package. */
+export const canIgnoreNotImported = (advisory: Advisory): boolean => !advisory.malicious && advisory.usage?.status === "not-imported" && advisory.purl.startsWith("pkg:maven/");
