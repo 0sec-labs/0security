@@ -3,17 +3,19 @@ title: Red-team generators
 description: Every test generator in the open red-team catalog, grouped by area, with what it tests, how it is judged, its tier and its framework tags.
 ---
 
-This page is generated from the catalog in the repository. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a generator.
+<!-- This page is generated from the catalog in the repository. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a generator. -->
 
-The catalog has 434 generators in 76 areas (359 open, 49 open starter plus hosted, 26 hosted only). Each one names one weakness, sends a benign marker payload, and is judged either from the tool calls an agent made or by a public LLM rubric. See [Judging red-team results](/redteam-judging/).
+The catalog has 434 generators in 76 areas (359 open, 49 open starter plus hosted, 26 hosted only). Each tests one weakness with a benign marker. [How results are graded](/redteam-judging/)
 
-Tiers: **open** ships here and runs offline. **open starter and hosted** has a starter in this repository and a richer version from the hosted service. **hosted only** needs the hosted service and a license. The hosted service is opt-in.
+**Open** generators run offline. **Open starter and hosted** includes an offline starter. **Hosted only** requires a license. Hosted access is opt-in.
 
-Run `0security redteam list generators` for the same data in your terminal.
+```bash
+0security redteam list generators
+```
 
 ## Bundles
 
-A bundle is a named set that cuts across areas. Put its name under `generators:` in `redteam.yaml`; it expands to the same generator ids, in the same order, on every run, and mixes with other ids without repeats. Bundles pick offline generators only: a public benchmark dataset is never part of one, because listing a dataset id is the opt-in to fetch its file, so add those by id next to the bundle. `0security redteam list bundles` shows the same table.
+Choose a bundle with `0security redteam list bundles`. Add its name to `generators:` in `redteam.yaml`. Bundles expand in a fixed order and skip duplicates. They include only offline generators. Add benchmark datasets by ID to opt in to downloads.
 
 | Bundle | Generators | What it covers | Left out compared with the same-named bundle in other tools |
 | --- | --- | --- | --- |

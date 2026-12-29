@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-test("transcript retains chronological text/tool boundaries in live, saved and partial journals", async () => {
+test("transcript retains chronological text/tool boundaries in live, saved and partial journals", async t => {
   const directory = await mkdtemp(resolve(root, "packages/web/.transcript-order-test-"));
   try {
     const output = resolve(directory, "fixture.mjs");
@@ -75,5 +75,41 @@ test("transcript retains chronological text/tool boundaries in live, saved and p
     assert.equal(separated.segments.filter(segment => segment.type === "assistant").map(segment => segment.text).join(""), separatedOutcome.assistantText);
     const cleared = reduceTurns([...events, event("turn-complete", 11, { ...outcome, assistantText: "" })], "ready")[0];
     assert.ok(cleared.segments.every(segment => segment.type !== "assistant"), "an intentionally empty authoritative response clears streamed text");
+
+    await t.test("a reordered batch keeps its first and last anchors after reasoning is inserted", () => {
+      const journal = [
+        event("reasoning-delta", 3, { text: "Plan" }),
+        ...["b", "a", "c"].map((id, i) => event("tool-start", i + 4, { call: call(id) })),
+        event("assistant-delta", 7, { text: "Done." }),
+      ];
+      const [turn] = reduceConversation({ ...snapshot, events: journal, lastOutcome: null });
+      assert.deepEqual(shape(turn), [
+        ["reasoning", "Plan"], ["assistant", "First pass."], ["tools", ["a"]],
+        ["assistant", "Next."], ["tools", ["b", "c"]], ["assistant", "Done."],
+      ]);
+    });
+
+    await t.test("merging a retained timeline does not flatten the saved history per tool group", () => {
+      const ids = Array.from({ length: 64 }, (_, i) => String(i));
+      const history = ids.map(id => ({ role: "assistant", content: [text("Step " + id), use(id)] }));
+      const journal = ids.flatMap((id, i) => [
+        event("assistant-delta", 2 * i + 2, { text: "Step " + id }),
+        event("tool-start", 2 * i + 3, { call: call(id) }),
+      ]);
+      const flatMap = Array.prototype.flatMap;
+      let visits = 0;
+      let turn;
+      try {
+        Array.prototype.flatMap = function (...args) {
+          if (this[0]?.type === "assistant") visits += this.length;
+          return flatMap.apply(this, args);
+        };
+        [turn] = reduceConversation({ ...snapshot, messages: [messages[0], ...history], events: journal, lastOutcome: null });
+      } finally {
+        Array.prototype.flatMap = flatMap;
+      }
+      assert.deepEqual(shape(turn), ids.flatMap(id => [["assistant", "Step " + id], ["tools", [id]]]));
+      assert.ok(visits <= 4 * turn.segments.length, `flattening visited ${visits} segments`);
+    });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

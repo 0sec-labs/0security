@@ -2,7 +2,8 @@
 title: Use Nuclei, ZAP or Strix with 0security
 description: Run or import Nuclei, ZAP or Strix results and triage them with your other findings.
 ---
-Test only systems you own or have written permission to test. Use staging: these scanners send real requests.
+
+Use staging because these scanners send real requests. Test only systems you own or have written permission to test.
 
 ## Import Nuclei results
 
@@ -23,6 +24,8 @@ echo "staging.example.com" > scope.txt
 Findings are saved for triage as unverified imports. Defaults: 10 requests per second (`--rate-limit`, 1 to 150), no intrusive, dos or fuzz templates. Install Nuclei and its templates yourself. See [scan](/commands/#scan).
 
 ## Import ZAP results
+
+Add a SARIF report job to your ZAP automation plan.
 
 ```yaml
 jobs:
@@ -47,10 +50,8 @@ strix -n --target https://staging.example.com
 
 ## Triage and fix
 
-Imported findings are unverified and show a method and URL. Importing the same file twice changes nothing. See [Findings](/findings/).
-
-Credentials in URLs, fragments and non-http(s) addresses are dropped, and secret-looking query values become `REDACTED`.
+[Review imported findings](/findings/) by method and URL. Reimports deduplicate. URLs omit credentials and fragments, mask likely secrets and require HTTP(S).
 
 ## Limits
 
-0security does not re-test imported findings. ZAP and Strix formats follow their documented output and are untested against live runs.
+Imports remain unverified. ZAP and Strix imports lack live testing.

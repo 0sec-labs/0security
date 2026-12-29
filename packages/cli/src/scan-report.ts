@@ -188,6 +188,24 @@ const asInput = (finding: Finding) => ({ title: finding.title, category: finding
  *
  * Work is bounded: each finding is classified once and compared only with earlier findings of the same file and category.
  */
+/** How many lines apart two reports of one flaw in an imported file may be cited and still merge. */
+export const IMPORTED_SITE_LINES = 2;
+
+/**
+ * One flaw in a file that several batches import, reported by each of them: the same file and category, cited within
+ * IMPORTED_SITE_LINES of each other, with at least one of the two cited through an import. Each batch words the title
+ * its own way and counts lines from its own reading, so the title similarity of sameFlawPrepared misses most of them.
+ */
+function sameImportedSite(cluster: Cluster, finding: Finding, start: number, end: number): boolean {
+  if (!isReportableFinding(finding) || finding.category === "policy-violation") return false;
+  const imported = finding.reviewAnnotation?.viaImport === true;
+  return cluster.members.some(member => isReportableFinding(member.finding) && member.finding.category === finding.category
+    && (imported || member.finding.reviewAnnotation?.viaImport === true)
+    && !namesDifferentAdvisories(member.finding.title, finding.title)
+    && Math.abs((member.finding.reviewAnnotation?.startLine ?? 0) - start) <= IMPORTED_SITE_LINES
+    && Math.abs((member.finding.reviewAnnotation?.endLine ?? member.finding.reviewAnnotation?.startLine ?? 0) - end) <= IMPORTED_SITE_LINES);
+}
+
 export function mergePasses(passes: readonly (readonly Finding[])[], roots: readonly string[] = [], options: { dedupe?: boolean } = {}): MergedFinding[] {
   const dedupe = options.dedupe !== false;
   const clusters: Cluster[] = [];
@@ -214,6 +232,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
       if (mergeable) {
         for (const cluster of candidates) {
           if (!location) { if (!cluster.path && !cluster.passes.has(pass) && cluster.title === title && cluster.members.every(member => isReportableFinding(member.finding))) { match = cluster; break; } continue; }
+          if (sameImportedSite(cluster, finding, start, end)) { match = cluster; break; }
           if (cluster.start > end || cluster.end < start) continue;
           if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && (finding.category !== "policy-violation" || !finding.templateId.startsWith("policy:") || finding.templateId === member.finding.templateId) && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
         }

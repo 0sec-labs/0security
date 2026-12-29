@@ -3,11 +3,11 @@ title: Linux microVM profile
 description: Offline, fail-closed verification in a SmolVM guest on a self-hosted Linux KVM host.
 ---
 
-Runs verification steps in an offline SmolVM guest on a Linux KVM host. The agent is not isolated.
+Checks run in the guest. The agent stays on the host.
 
 ## Turn it on
 
-Only the operator can; repository files cannot select or weaken it.
+Only the operator can enable this profile. Repository files can’t select it or weaken its restrictions.
 
 ```bash
 0security config set executionProfile smolvm
@@ -21,9 +21,12 @@ export ZERO_SMOLVM_IMAGE_DIGEST=sha256:<64 hex>
 
 ## Preflight
 
-A failed check refuses the work with a fix. It never falls back to the host.
+Run `0security config doctor workbench status` to check the host. If a check fails, verification stops and suggests a fix. It never falls back to the host.
 
-Linux x86_64 or aarch64, not root; read/write access to `/dev/kvm`; `setpriv` (util-linux); `smolvm 1.14.6` exactly; an image matching the digest. `0security config doctor workbench status` shows the result.
+- Run as a non-root user on Linux x86_64 or aarch64.
+- Check that the user can read and write `/dev/kvm`.
+- Install `setpriv` (util-linux) and exactly `smolvm 1.14.6`.
+- Check that the image matches the configured digest.
 
 ## What is isolated
 

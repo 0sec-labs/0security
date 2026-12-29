@@ -1,83 +1,68 @@
 ---
 title: What 0security can do
-description: Compare AI outputs, inspect model files, and review code in the 0security console.
+description: 0security is an open-source CLI and web console for testing AI applications and reviewing code for security issues.
+tableOfContents:
+  maxHeadingLevel: 2
 ---
 
-Choose a workspace for the task you want to run. To open the console, run this command.
+- **Compare prompts and [models](/redteam-providers/)** on the same [test cases](/datasets/). Track quality, latency and cost.
+- **Test an agent** to see whether it [uses tools or accesses data](/ai-security/#evaluate-agents-with-suites) outside its permissions.
+- **Review code and dependencies** in a [repository](/scan-code/) or [pull request](/ci/).
+- **Verify a fix** with your own [tests](/finding-fixes/#fix-a-finding). Rerun them in [CI](/redteam-ci/).
 
-```sh
-0security
-```
-
-Switch workspaces from the top-left corner. Each workspace opens to the view you last used there.
+:::tip[Get started]
+[Compare saved replies](/ai-testing/#run-a-test-offline) without an API key or [scan a folder](/scan-code/#scan-a-folder) with a configured model.
+:::
 
 ## AI Testing
 
-- **Choose a model.** Compare [models](/redteam-providers/) on the same [test cases](/prompt-evals/). Include normal questions and requests the model should decline. Inspect failures behind each score.
-- **Check a prompt or retrieval change.** Compare [prompt variants](/prompt-evals/#suggesting-prompt-variants-with-your-own-model) on a fixed dataset. Measure quality and response time, and [use a baseline](/prompt-evals/#regression-gate-against-a-baseline) to catch regressions.
-- **Choose a version to ship.** Open **Prompt optimization**. Compare answers and check regressions before you [promote a version](/prompts/).
+The [offline example](/prompt-evals/#try-the-offline-example) compares two prompts on two cases. Only the second prompt gets both right.
+
+| Case | Original prompt | Revised prompt |
+| --- | --- | --- |
+| Duplicate charge | Billing ✓ | Billing ✓ |
+| Password reset | Billing ✗ | Access ✓ |
+
+[Compare runs](/eval-results/) to see which cases changed. [Generate prompt variants](/eval-generation/#compare-prompt-variants) and test them before you [publish a version](/prompts/).
 
 ### Bring your own tests and data
 
-Run an evaluation with [datasets](/prompt-evals/#datasets), [recorded replies](/prompt-evals/#grading-recorded-replies-offline) or [Inspect benchmarks](/inspect-benchmarks/). If you use OpenTelemetry, you can opt in to [grading production traces](/production-traces/). Check what data goes to the judge before you use real conversations.
+Use [recorded replies](/eval-results/#grading-recorded-replies-offline), [Inspect benchmarks](/inspect-benchmarks/) or [production traces](/production-traces/). Check what data you send to the judge.
 
-Run prompt comparisons with `0security redteam evals`, red-team configurations with `0security redteam run`, and paired agent suites with `0security eval`. For test code, see [Python and pytest](/python/), the [Node.js API](/programmatic-api/) and [Vitest, Jest and Chai matchers](/test-matchers/).
+Write tests in [Python or pytest](/python/), [Node.js](/programmatic-api/), [Vitest, Jest or Chai](/test-matchers/).
 
 ## AI Security
 
-Open **Assessments** to review saved security runs. **Model scans** lists inspections of model files in your project.
-
-| What are you deciding? | Where to start |
-| --- | --- |
-| Do our safeguards work? | [Red team](/ai-security/#red-team-from-a-config-file) an authorized model, application or agent. Review [how verdicts are graded](/redteam-judging/) and [compare saved runs](/redteam-ui/). |
-| Did an agent actually take an action? | [Agent evaluations](/ai-security/#evaluate-agents-with-suites) pair security checks with ordinary tasks. Inspect tool calls alongside replies and [track fixes](/redteam-proof/). |
-| What are we importing? | [Inspect model files](/ai-security/#check-model-files) without loading the model. [Review agent configuration](/ai-security/#check-agent-configuration) for broad permissions, exposed secrets and unpinned MCP launchers. |
+- [Assess an app](/ai-security/#red-team-from-a-config-file) you have permission to test. [Review results](/redteam-ui/), [check verdicts](/redteam-judging/) and [verify fixes](/redteam-proof/).
+- [Check agent settings](/ai-security/#check-agent-configuration) for exposed secrets and risky permissions.
+- [Inspect model files](/ai-security/#check-model-files) without loading the model.
 
 <span id="appsec"></span>
 
 ## Code Security
 
-| What are you deciding? | Where to start |
-| --- | --- |
-| Is this change safe to merge? | [Review a repository or diff](/findings/#scan-a-folder) with `0security scan`. Include infrastructure and CI configuration. Add a [threat model and policy](/threat-model-and-policy/) or [results from other scanners](/triage-any-scanner/). |
-| What ships in our software? | Generate a software bill of materials (SBOM) and [check dependencies](/dependency-audit/) for advisories, malicious packages and license issues. Import evidence helps prioritize review but cannot prove a vulnerable function runs. |
-| Where do we need post-quantum migration work? | The separate [Foxguard CLI](https://github.com/0sec-labs/foxguard#security-modes) inventories cryptography with `foxguard pqc`. Export a CycloneDX cryptographic bill of materials (CBOM) and review migration candidates. This inventory alone cannot establish compliance. |
-
-For compiled programs without source, [0verse](https://github.com/0sec-labs/0security/tree/main/packages/0verse) is a separate research project with its own installation.
+[Scan code](/scan-code/) against your [policies](/threat-model-and-policy/) or [import another scanner’s findings](/triage-any-scanner/). [Audit dependencies](/dependency-audit/) for advisories and license issues. A package match alone doesn’t prove your code calls the affected function.
 
 ### Project inventories
 
-- **Supply chain** reads `sbom.cdx.json` at the project root or looks for supported lockfiles at that level.
-- **Cryptography** reads a Foxguard `cbom.cdx.json` from the project root.
-- **Local file** opens a CycloneDX JSON file up to 20 MB in browser memory. Close the file to return to the project inventory.
+Open **Supply chain** for lockfiles or `sbom.cdx.json`. **Cryptography** reads `cbom.cdx.json` from [Foxguard](https://github.com/0sec-labs/foxguard#security-modes). Keep both files in the project root and refresh after generation.
 
-After you generate a report, refresh the inventory. Check the report’s source and modification date. If the inventory is unavailable, check that its input files exist.
+**Local file** opens CycloneDX JSON up to 20 MB in your browser. Close it to return to the project inventory.
 
 ## From review to release
 
-- **Review findings.** [Triage, export or upload results](/findings/) and [open a fix pull request](/findings/#fix-a-finding) on a separate branch.
-- **Automate checks.** Add [code checks](/ci/) and [AI tests](/redteam-ci/) to pull requests. Schedule recurring work in [Automations](/sentinels/) and follow investigations in [Conversations](/threads/).
-- **Keep evidence.** [Bundle findings, SARIF, SBOM and fix branches](/cra-evidence/). Anyone can verify a signed bundle offline with `0security evidence verify`. Signing requires an enterprise license.
+[Triage findings](/findings/), [propose fixes](/finding-fixes/) and [schedule reviews](/sentinels/). Follow the investigation in [Conversations](/threads/). [Export evidence](/cra-evidence/) for offline verification. Signing requires an enterprise license.
 
 ## Run and extend 0security
 
-- **Set up.** Choose [models](/models/), [configure approvals](/configuration/) and review [data flow](/data-flow/).
-- **Deploy.** See [Computers](/computers/), [server mode](/server-mode/) and [self-hosting](/self-hosting/).
-- **Customize.** Add [skills](/skills/) and [extensions](/extensions/), or look up commands and flags in the [CLI reference](/commands/).
-
-Check your setup from the terminal.
-
-```sh
-0security config doctor
-```
+- **Configure** [models](/models/) and [approvals](/configuration/). Review [data flow](/data-flow/) before connecting services.
+- **Deploy** on [another computer](/computers/) or [your own servers](/self-hosting/).
+- **Extend** the [CLI](/commands/) with [skills](/skills/) and [extensions](/extensions/). For binary research, install [0verse](https://github.com/0sec-labs/0security/tree/main/packages/0verse) separately.
 
 ## Enterprise features
 
-- **Free** includes a team server with up to 5 accounts, scans, fixes, the web console and evidence verification.
-- **Licensed** adds accounts, a shared findings server, SAML, SCIM, custom roles, signed evidence, audit log retention and export, and native Bitbucket.
+The free [team server](/server-mode/#teams-and-enterprise) supports five accounts. A license adds more accounts, SAML, SCIM, custom roles, audit log retention and export, a shared findings server, signed evidence and native Bitbucket support.
 
-See [teams and enterprise](/server-mode/#teams-and-enterprise).
+### Not tested live
 
-## Not tested live
-
-Tested only against stand-ins: Bitbucket, Jenkins, Azure Pipelines, GitLab CI, SAML and SCIM providers, Azure Entra ID sign-in, the Helm chart on a real cluster, the air-gapped bundle. Each page says so.
+Tests used stand-ins for Bitbucket, Jenkins, Azure Pipelines, GitLab CI, SAML, SCIM, Entra ID, Helm on a real cluster and the air-gapped bundle.

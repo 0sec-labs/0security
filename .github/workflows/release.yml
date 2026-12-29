@@ -214,9 +214,17 @@ jobs:
           fi
           tag="${status#pinned }"
           bash scripts/fetch-foxguard.sh dist-foxguard foxguard-darwin-arm64 foxguard-linux-x64 foxguard-linux-arm64 foxguard-windows-x64.exe
+          # The check reads the attestation from the GitHub API; retry a dropped connection (a 3-minute
+          # read timeout failed one run) instead of failing the release. A real mismatch fails every try.
           for asset in dist-foxguard/foxguard-*; do
-            gh attestation verify "$asset" --repo 0sec-labs/foxguard \
-              --signer-workflow 0sec-labs/foxguard/.github/workflows/foxguard-release.yml
+            for try in 1 2 3 4; do
+              if gh attestation verify "$asset" --repo 0sec-labs/foxguard \
+                --signer-workflow 0sec-labs/foxguard/.github/workflows/foxguard-release.yml; then
+                break
+              fi
+              [ "$try" -lt 4 ] || { echo "::error::attestation check failed for $asset"; exit 1; }
+              sleep $((try * 15))
+            done
           done
           reported="$(dist-foxguard/foxguard-linux-x64 --version)"
           echo "foxguard-linux-x64 --version: $reported"

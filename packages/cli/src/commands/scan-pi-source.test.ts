@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { continuePiSourceCoverage, LINE_REPAIR_DISTANCE, numberSourceLines, parseReceiptJson, recoverPiSourceScan, recoverableSourceReview, repairSourceFinding, runPiSourceScan, SOURCE_REVIEW_OUTPUT_TOKENS, type PiSourceScanResult } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, EVIDENCE_SYSTEM, LINE_REPAIR_DISTANCE, numberSourceLines, parseReceiptJson, recoverPiSourceScan, recoverableSourceReview, repairSourceFinding, runPiSourceScan, SOURCE_REVIEW_OUTPUT_TOKENS, type PiSourceScanResult } from "./scan-pi-source.js";
 
 const source = { head: "a".repeat(40), files: [{ path: "app.js", content: "export const authRequired = false;\n" }] };
 const input = { source, budget: 1, timeoutMs: 1000, model: "gpt-6-luna" };
@@ -57,8 +57,28 @@ describe("bounded source receipt", () => {
     expect(prompt.relatedFiles).toEqual([{ path: "service.js", content: "1| export function remove(id) {\n2|   return store.delete(id);\n3| }\n4| " }]);
     expect(request.system).toContain("relatedFiles");
     expect(request.maxOutputTokens).toBe(SOURCE_REVIEW_OUTPUT_TOKENS);
-    expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "service.js", startLine: 2 } }] });
+    expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "service.js", startLine: 2, viaImport: true } }] });
     expect(result?.coverageIncomplete).toBeUndefined();
+  });
+
+  it("marks only findings cited in a related file as cited through an import", async () => {
+    const related = [{ path: "service.js", content: "export function remove(id) {\n  return store.delete(id);\n}\n" }];
+    const result = await runPiSourceScan({ ...input, related }, async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"],
+      findings: [finding, { ...finding, path: "service.js", line: 2, title: "Delete without an owner check" }] }) }));
+    expect(result?.findings.map(item => item.reviewAnnotation?.viaImport)).toEqual([undefined, true]);
+  });
+
+  it("asks a findings review for evidence from the supplied source", async () => {
+    const inference = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [] }) }));
+    await runPiSourceScan(input, inference);
+    const system = (inference.mock.calls[0] as unknown as [{ system: string }])[0].system;
+    expect(system).toContain(EVIDENCE_SYSTEM);
+    expect(EVIDENCE_SYSTEM).toMatch(/without a supplied route or handler that calls it, do not report a missing role, permission or ownership check/);
+    expect(EVIDENCE_SYSTEM).toMatch(/judge them together/);
+    expect(EVIDENCE_SYSTEM).toMatch(/missing input validation .* only when the supplied source shows a security impact/);
+    expect(EVIDENCE_SYSTEM).toMatch(/do not narrow the review of injection, request forgery/);
+    expect(EVIDENCE_SYSTEM).not.toMatch(/hardening|theoretical/);
+    expect(EVIDENCE_SYSTEM).toMatch(/id from client input instead of the authenticated caller; that is broken-access-control or mass-assignment, not broken-authentication/);
   });
 
   it("gives no related files to a policy or PR review", async () => {

@@ -1,31 +1,34 @@
 ---
 title: Self-hosted trial guide
-description: "Install 0 from this repository on Docker or Helm, connect an OpenAI-compatible endpoint or Amazon Bedrock, check it with a five-minute smoke test, wire Bitbucket and GitHub, and run a first audit on a 40,000-line repository."
+description: Try 0security with Docker or Helm and verify your model connection.
 ---
 
-Install 0 on Docker or Helm, connect a model, smoke-test it, then run a first audit. 0 covers code, dependencies and SBOM, AI apps and agents, infrastructure and CI configuration, and built artifacts; it triages findings, opens fix pull requests and produces evidence.
+Choose Docker or Helm, connect a model, then run a smoke test and your first audit.
 
 ## Size the machine
 
-Minimum 2 vCPU, 4 GB memory, 30 GB SSD; add about 1 vCPU and 1 to 2 GB per concurrent conversation. One replica. Larger sizes: [Sizing](/self-hosting/#sizing).
+Use one replica, 2 vCPUs, 4 GB RAM and 30 GB SSD minimum. See [Sizing](/self-hosting/#sizing).
 
 ## Allow the network traffic
 
-Open `ghcr.io`, `github.com`, your model endpoint (Bedrock: regional `bedrock-runtime` and AWS credential endpoints) and your Bitbucket or GitHub host. Set `DO_NOT_TRACK=1` to stop every other automatic call. See [Data flow](/data-flow/).
+Allow `ghcr.io`, `github.com`, model and git hosts. Bedrock needs regional runtime and credential endpoints. Disable automatic calls with `DO_NOT_TRACK=1` ([Data flow](/data-flow/)).
 
 ## Start with Docker
 
 ```bash
 git clone --depth 1 --branch v0.49.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
 cp .env.example .env
-docker compose up -d
 ```
 
-Before `up`, edit `.env`:
+Edit `.env` before you start the container.
 
-- `ZERO_IMAGE_TAG=v0.49.0`, to match the checkout.
-- `ZERO_ACCESS_TOKEN`, from `openssl rand -base64 32`.
-- One provider block (below). Without a provider key no scan can run.
+- Set `ZERO_IMAGE_TAG=v0.49.0` to match the checkout.
+- Generate `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`.
+- Configure one model provider using the examples below. Scans require provider credentials.
+
+```bash
+docker compose up -d
+```
 
 Open `http://127.0.0.1:48123` and enter the token. Remote access: [Server mode](/server-mode/#start-it).
 
@@ -47,7 +50,7 @@ helm test zero -n zero
 kubectl port-forward svc/zero 48123:80 -n zero
 ```
 
-The chart default volume (20Gi) is below the 30 GB minimum. Telemetry is on by default; add `DO_NOT_TRACK=1` under `extraEnv`. More values: [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
+Increase storage from 20Gi to at least 30 GB. Set `extraEnv.DO_NOT_TRACK=1` to disable telemetry. See [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
 
 ## Connect an OpenAI-compatible endpoint
 
@@ -60,7 +63,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 ZERO_MODEL=gpt-6-luna
 ```
 
-For a gateway, use its URL with the version path. 0 appends `/chat/completions`; set `OPENAI_WIRE_API=responses` if the server needs the Responses API.
+Include the gateway version path. 0 appends `/chat/completions` unless `OPENAI_WIRE_API=responses`.
 
 ## Connect Amazon Bedrock
 
@@ -72,11 +75,15 @@ ZERO_MODEL=eu.anthropic.claude-sonnet-5-5
 AWS_REGION=eu-central-1
 ```
 
-The role needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the inference profile and its foundation model ([policy](/models/#amazon-bedrock)). On EC2 the instance metadata hop limit must be 2 or more.
+Grant `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on both profile and model ([policy](/models/#amazon-bedrock)). EC2 metadata needs ≥2 hops.
 
 To keep AWS credentials away from 0, put a LiteLLM proxy in front: [Bedrock through LiteLLM](/models/#enterprise-gateway-bedrock-through-litellm).
 
-Pass `--model` with an exact ID on `scan`, `findings verify` and `findings fix`. 0 has no Bedrock prices except for Anthropic Claude and Amazon Nova, so `--budget` does not bound spend: also set `--timeout`, `--concurrency` and an AWS budget alarm.
+Pass an exact model ID with `--model` on `scan`, `findings verify` and `findings fix`.
+
+:::caution[Bedrock spending]
+Only Claude and Nova have Bedrock prices. For others, supplement `--budget` with `--timeout`, `--concurrency` and AWS budget alerts.
+:::
 
 ## Run the smoke test
 
@@ -85,13 +92,13 @@ Pass `--model` with an exact ID on `scan`, `findings verify` and `findings fix`.
 0security -p "Reply with the single word ready"
 ```
 
-In Docker, prefix with `docker compose exec zero`. In the container `doctor` reports the OS sandbox unavailable (no `bwrap`); scans do not need it, but extensions that do will not run ([Sandboxing](/extensions/#sandboxing)).
+Prefix Docker commands with `docker compose exec zero`. Missing `bwrap` affects sandbox-dependent extensions only ([Sandboxing](/extensions/#sandboxing)).
 
 Set `ZERO_RUNTIME_TRACE=1` to print the provider and model a prompt used.
 
 ## Connect Bitbucket and GitHub
 
-**Bitbucket.** Create a token that reads pull requests, writes comments and writes Code Insights reports (repository access token on Cloud, HTTP access token on Data Center):
+**Bitbucket.** Allow PR reads, comments and Code Insights reports. Use Cloud repository or Data Center HTTP tokens.
 
 ```bash
 export BITBUCKET_TOKEN=...
@@ -101,13 +108,13 @@ export BITBUCKET_TOKEN=...
 - The token is sent as a bearer token; app passwords and basic authentication do not work.
 - `BITBUCKET_TOKEN` never reaches git; git uses the machine's own credentials.
 - In a container, mount a read-only clone with Bitbucket as `origin`, and supply git credentials.
-- `dubious ownership` (shown by `scan --diff` as "is not a git ref"): run `git config --global --add safe.directory /path`, only for a clone you made, since it trusts `.git/config`.
+- For `dubious ownership`, use `git config --global --add safe.directory /path` only on your own trusted clone.
 
-**GitHub.** Action checks need job permission `security-events: write`; code scanning uploads from profiles need the `security_events` scope; comments and commit statuses need their own permissions. See [Pull request checks](/ci/) and [Profiles](/sentinels/).
+**GitHub.** Grant Actions `security-events: write` and profiles `security_events`. Authorize comments and statuses separately. See [Pull request checks](/ci/) and [Profiles](/sentinels/).
 
 ## Trial in an afternoon
 
-A first audit of about 40,000 lines takes two to three hours. Use a [pinned install](/#install-a-specific-version), a budget of about $8 per command (`--budget` is per command, default $5) and a spending cap at your provider. Use a clean branch, or WebGoat at a pinned commit:
+Allow 2–3 hours for 40,000 lines. Use a [pinned install](/#install-a-specific-version), a provider spending cap and about $8 per command (`--budget` defaults to $5). Start on a clean branch or pinned WebGoat.
 
 ```bash
 git clone https://github.com/WebGoat/WebGoat && cd WebGoat
@@ -120,17 +127,24 @@ git checkout 4e98f1cbbf896fdd06edcc9930515ebe0ade7c69
 0security scan . --plan
 ```
 
-**2. Scan.** A scan of more than 10 batches runs 4 at a time by default and slows down by itself on rate limits and dropped connections. On a provider with a tight rate limit, pass `--concurrency 1`; at 3, some batches failed on v0.47.0, before that slowdown existed.
+**2. Scan.** For tight rate limits, set `--concurrency 1`.
 
 ```bash
 0security scan . --batches on --budget 8 --format json -o first.json
 ```
 
-Without `--timeout`, the limit is the larger of 3600 seconds and batches times 180 seconds, printed at the start.
+Default timeout is 3,600 seconds or 180 seconds per batch, whichever is longer.
 
-**3. Read the exit code.** 0: every batch reviewed. 3: partial; the last line is the resume command. 130 or 143: interrupted, partial report written, resume line printed. Other: failure. See [When a run stops](/cost/#when-a-run-stops).
+**3. Check the exit code.** See [When a run stops](/cost/#when-a-run-stops).
 
-**4. Resume** if given a command. Reviewed batches are not rerun or paid for again; entry points go first.
+| Code | Result |
+| --- | --- |
+| `0` | All batches reviewed. |
+| `3` | Partial review. The last line shows the resume command. |
+| `130` or `143` | Interrupted. The CLI writes a partial report and prints the resume command. |
+| Other | The scan failed. |
+
+**4. Resume.** Completed batches incur no new charges.
 
 ```bash
 0security scan . --resume latest --batches on --budget 8 --format json -o second.json
@@ -146,7 +160,7 @@ Formats: json, md, sarif, html, pdf. `findings export --scan <id>` merges all ba
 
 ### What to expect
 
-Measured on 2026-12-01 with `gpt-6-luna`, one run each. Precision on deliberately vulnerable repositories was 76 to 96 percent by hand-read samples; recall is not measured.
+One `gpt-6-luna` run each (2026-12-01). Manual samples showed 76–96% precision. Recall remains unmeasured.
 
 | Run | Time | Cost |
 | --- | --- | --- |
@@ -158,7 +172,7 @@ More: [Plan the cost of a large estate](/cost/).
 ## Limits
 
 - Real Amazon Bedrock calls are not qualified: tested against a local stand-in only.
-- The Bitbucket Pipelines, Jenkins and Azure Pipelines templates have not run in a live pipeline. The Code Insights upload and the pull request review ran on one Bitbucket Cloud test repository; Data Center is untested. See [What ran live](/ci/#what-ran-live).
+- Only Bitbucket Cloud tested live. See [What ran live](/ci/#what-ran-live).
 - The Terraform and Helm files have not been applied to a real AWS account or cluster.
 - The stock image has no Docker, JDK or Maven, which `findings fix --sandbox docker` and `sbom generate --resolve` need.
 - One node, one volume.

@@ -312,3 +312,29 @@ describe("mergePasses", () => {
     expect(report.warnings.map(w => w.message).join(" ")).toMatch(/1 of 3 scan passes could not finish/);
   });
 });
+
+describe("one flaw in an imported file, reported by several batches", () => {
+  const access = (id: string, startLine: number, title: string, viaImport?: boolean) => stored({
+    id, title, category: "broken-access-control", description: title, fingerprint: id,
+    evidence: { request: "", response: "", analysis: title },
+    reviewAnnotation: { path: "src/approval/ApprovalService.java", startLine, ...(viaImport ? { viaImport } : {}) },
+  });
+  it("merges reports cited through an import within two lines, however the titles are worded", () => {
+    const merged = mergePasses([
+      [access("a", 37, "Approval decisions lack a manager-role check", true)],
+      [access("b", 38, "Any tenant user can decide another user's approval", true)],
+      [access("c", 39, "Approvals are not restricted to authorized approvers")],
+    ]);
+    expect(merged).toHaveLength(1);
+    expect([merged[0]!.id, ...merged[0]!.mergedFindingIds ?? []].sort()).toEqual(["a", "b", "c"]);
+  });
+  it("keeps apart reports further apart, of another category, or with no import citation", () => {
+    expect(mergePasses([[access("a", 37, "Approval decisions lack a role check", true)], [access("b", 51, "Bulk approval trusts a client-supplied approver", true)]])).toHaveLength(2);
+    expect(mergePasses([[access("a", 40, "Export name can escape the export directory", true)],
+      [{ ...access("b", 40, "Exports from different users overwrite each other", true), category: "information-disclosure" }]])).toHaveLength(2);
+    expect(mergePasses([[access("a", 37, "Approval decisions lack a manager-role check")], [access("b", 38, "Any tenant user can decide another user's approval")]])).toHaveLength(2);
+  });
+  it("merges nothing with --no-dedupe", () => {
+    expect(mergePasses([[access("a", 37, "x lacks a check", true)], [access("b", 38, "y lacks a check", true)]], [], { dedupe: false })).toHaveLength(2);
+  });
+});

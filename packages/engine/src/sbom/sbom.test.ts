@@ -40,6 +40,13 @@ describe("lockfile parsers", () => {
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
   });
+  it("pnpm v13 (pnpm 12): the integrity beside the resolution is the package's hash", () => {
+    const sri = "sha512-" + Buffer.alloc(64, 1).toString("base64");
+    const lock = `lockfileVersion: '13.0'\nprojects:\n  .:\n    dependencies:\n      react: {specifier: ^18.2.0, version: 18.2.0}\npackages:\n  react@18.2.0: {integrity: ${sri}, dependencies: {loose-envify: 1.4.0}}\n  loose-envify@1.4.0:\n    integrity: ${sri}\n    resolution: {tarball: https://corp.example/loose-envify-1.4.0.tgz}\n`;
+    const parsed = parsePnpmLock(lock);
+    expect(parsed.map(component => `${component.name} ${component.hashes?.map(hash => hash.alg).join(",")}${component.local ? ` ${component.local}` : ""}`)).toEqual(["react SHA-512", "loose-envify SHA-512 private-registry"]);
+    expect(parsed[0]!.dependsOn).toEqual([{ name: "loose-envify", version: "1.4.0" }]);
+  });
   it("pnpm: keeps packages whose names contain an underscore", () => {
     const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
     expect(names(parsePnpmLock(v9))).toEqual(["@scope/snake_case@2.0.0", "string_decoder@1.3.0"]);
@@ -60,6 +67,16 @@ describe("lockfile parsers", () => {
     expect(parsed.find(item => item.name === "@isaacs/cliui")?.dependsOn).toEqual([{ name: "string-width", version: "4.2.3" }]);
     const berry = '__metadata:\n  version: 6\n\n"string-width-cjs@npm:string-width@npm:^4.2.0, string-width@npm:^4.1.0":\n  version: 4.2.3\n  resolution: "string-width@npm:4.2.3"\n';
     expect(parseYarnLock(berry).map(item => [item.name, item.version, item.local])).toEqual([["string-width", "4.2.3", undefined]]);
+  });
+  it("yarn: a package is named up to its first @, not one inside its range", () => {
+    const patched = (name: string, range: string, version: string, rest: string) => `"${name}@npm:${range}":\n  version: ${version}\n  resolution: "${name}@npm:${version}"\n\n"${name}@patch:${name}@npm%3A${range}#${rest}":\n  version: ${version}\n  resolution: "${name}@patch:${name}@npm%3A${version}#${rest}::version=${version}&hash=5786d5"\n\n`;
+    const berry = `__metadata:\n  version: 8\n\n${patched("typescript", "^5.9.2", "5.9.2", "optional!builtin<compat/typescript>")}${patched("@types/mdx", "2.0.14", "2.0.14", "~/.yarn/patches/@types-mdx-npm-2.0.14-ebb2ecb0d6.patch")}"app@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "app@workspace:."\n  dependencies:\n    "@types/mdx": "patch:@types/mdx@npm%3A2.0.14#~/.yarn/patches/@types-mdx-npm-2.0.14-ebb2ecb0d6.patch"\n    typescript: "npm:^5.9.2"\n`;
+    const parsed = parseYarnLock(berry);
+    // Each patched package once, as the public package it is.
+    expect(parsed.map(item => [item.name, item.version, item.local])).toEqual([["typescript", "5.9.2", undefined], ["@types/mdx", "2.0.14", undefined], ["app", "0.0.0-use.local", "workspace"]]);
+    expect(parsed.at(-1)?.dependsOn).toEqual([{ name: "@types/mdx", version: "2.0.14" }, { name: "typescript", version: "5.9.2" }]);
+    const classic = '# yarn lockfile v1\n\n"left-pad@git+ssh://git@github.com/left-pad/left-pad.git#v1.3.0":\n  version "1.3.0"\n  resolved "git+ssh://git@github.com/left-pad/left-pad.git#2fca6157fcca165438e0f9495cf0e5a4e6f71349"\n';
+    expect(parseYarnLock(classic).map(item => [item.name, item.version, item.local])).toEqual([["left-pad", "1.3.0", "workspace"]]);
   });
   it("Cargo: registry crates only, not the workspace's own", () => {
     const lock = '[[package]]\nname = "mine"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.190"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = [\n "serde_derive",\n]\n';
@@ -99,6 +116,18 @@ describe("more ecosystems", () => {
     const lock = JSON.stringify({ version: 1, dependencies: { "net8.0": { "Newtonsoft.Json": { type: "Direct", resolved: "13.0.3" }, "My.Lib": { type: "Project" }, "System.Text.Json": { type: "Transitive", resolved: "8.0.0" } } } });
     expect(names(parseNugetLock(lock))).toEqual(["Newtonsoft.Json@13.0.3", "System.Text.Json@8.0.0"]);
   });
+  it("counts a package locked for several target frameworks once in the lockfile summary", () => {
+    // Shape of a real packages.lock.json: the same packages under each of 6 frameworks, which listed 24 for 4 packages.
+    const frameworks = ["netcoreapp3.1", "net40", "net452", "net462", "net472", "net48"];
+    const deps = { "GitVersion.MsBuild": { type: "Direct", resolved: "5.6.11" }, "Microsoft.SourceLink.GitHub": { type: "Direct", resolved: "1.0.0" }, "Microsoft.Build.Tasks.Git": { type: "Transitive", resolved: "1.0.0" }, "Microsoft.SourceLink.Common": { type: "Transitive", resolved: "1.0.0" } };
+    const lock = JSON.stringify({ version: 1, dependencies: Object.fromEntries(frameworks.map(framework => [framework, deps])) });
+    const result = generateSbom(folder({ "packages.lock.json": lock }), { toolVersion: "0" });
+    expect(result.lockfiles).toEqual([{ path: "packages.lock.json", label: "NuGet", components: 4 }]);
+    expect(result.bom.components).toHaveLength(4);
+    // Two spellings of one PyPI name are one package URL, and one component.
+    const python = generateSbom(folder({ "requirements.txt": "Foo_Bar==1.0\nfoo-bar==1.0\nother==2.0\n" }), { toolVersion: "0" });
+    expect([python.lockfiles[0]!.components, python.bom.components.length]).toEqual([2, 2]);
+  });
   it("Gradle: group, artifact and version from the lockfile", () => {
     const lock = "# This is a Gradle generated file for dependency locking.\ncom.google.guava:guava:32.1.3-jre=compileClasspath,runtimeClasspath\norg.slf4j:slf4j-api:2.0.9=runtimeClasspath\nempty=annotationProcessor\n";
     expect(names(parseGradleLock(lock))).toEqual(["com.google.guava/guava@32.1.3-jre", "org.slf4j/slf4j-api@2.0.9"]);
@@ -108,8 +137,30 @@ describe("more ecosystems", () => {
     const lock = 'packages:\n  http:\n    dependency: "direct main"\n    source: hosted\n    version: "1.1.0"\n  flutter:\n    dependency: "direct main"\n    source: sdk\n    version: "0.0.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "3.0.0"\n';
     expect(parsePubspecLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["http@1.1.0", "lints@3.0.0 dev"]);
   });
+  it("Dart: a package hosted anywhere but pub.dev is marked as from a private registry", () => {
+    const hosted = (name: string, url?: string) => `  ${name}:\n    dependency: transitive\n    description:\n      name: ${name}\n${url === undefined ? "" : `      url: "${url}"\n`}    source: hosted\n    version: "1.0.0"\n`;
+    // pub.dev, its old name (with http in older locks), Flutter's documented China mirrors, and no URL at all are public.
+    const lock = "packages:\n" + hosted("http", "https://pub.dev") + hosted("path", "https://pub.dartlang.org") + hosted("meta", "http://pub.dartlang.org") + hosted("args")
+      + hosted("dio", "https://pub.flutter-io.cn") + hosted("intl", "https://mirrors.tuna.tsinghua.edu.cn/dart-pub/") + hosted("crypto", "https://mirror.sjtu.edu.cn/dart-pub")
+      + hosted("rive_gamekit", "https://onepub.dev/api/xuppsdavuh/") + hosted("ban_communication", "https://dart.cloudsmith.io/nyx/nyx_modules/")
+      + hosted("internal", "https://pub.dev.corp.example") + hosted("other", "https://mirrors.tuna.tsinghua.edu.cn/private-pub");
+    expect(parsePubspecLock(lock).filter(component => component.local).map(component => `${component.name} ${component.local}`)).toEqual(["rive_gamekit private-registry", "ban_communication private-registry", "internal private-registry", "other private-registry"]);
+    expect(parsePubspecLock(lock)).toHaveLength(11);
+  });
   it("Mix: hex packages", () => {
     expect(names(parseMixLock('%{\n  "phoenix": {:hex, :phoenix, "1.7.10", "abc", [:mix], [], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.15.2", "x", [:mix], [], "hexpm", "y"},\n}\n'))).toEqual(["phoenix@1.7.10", "plug@1.15.2"]);
+  });
+  it("Mix: the Hex package name, and packages from a private Hex organization or repository marked private", () => {
+    // `{:my_json, hex: :jason}` locks under the app name; OSV and the purl know the package by its Hex name.
+    // A dependency's own `repo: "hexpm"` inside the list must not be read as the package's repository.
+    const lock = '%{\n'
+      + '  "my_json": {:hex, :jason, "1.4.1", "aa", [:mix], [{:decimal, "~> 1.0", [hex: :decimal, repo: "hexpm", optional: true]}], "hexpm", "bb"},\n'
+      + '  "meme": {:hex, :meme, "0.2.3", "cc", [:mix], [{:cachex, "~> 3.2", [hex: :cachex, repo: "hexpm", optional: false]}], "hexpm:coingaming", "dd"},\n'
+      + '  "internal": {:hex, :internal, "0.1.0", "ee", [:mix], [], "acme_repo", "ff"},\n'
+      + '  "old": {:hex, :old, "0.1.0", "11", [:mix], [], "hexpm"},\n'
+      + '  "older": {:hex, :older, "0.2.0", "22", [:mix], [], "hexpm:acme", nil},\n'
+      + '}\n';
+    expect(parseMixLock(lock).map(component => `${component.name}@${component.version}${component.local ? ` ${component.local}` : ""}`)).toEqual(["jason@1.4.1", "meme@0.2.3 private-registry", "internal@0.1.0 private-registry", "old@0.1.0", "older@0.2.0 private-registry"]);
   });
 });
 

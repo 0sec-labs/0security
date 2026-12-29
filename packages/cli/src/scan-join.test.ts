@@ -233,7 +233,8 @@ describe("findings of --join workers on other machines", () => {
   }, 60_000);
 
   it("refuses a malformed finding with 400 without losing the batch, and a duplicate or late result adds nothing", async () => {
-    const c = await coordinator({ batches: 2, budgetUsd: 1, leaseTtlMs: 400 });
+    // The lease must outlive the four refused results on a slow runner (Windows took over a second), and still lapse below.
+    const c = await coordinator({ batches: 2, budgetUsd: 1, leaseTtlMs: 3000 });
     const client = new LedgerHttpClient({ url: c.url, token: TOKEN, scanId: c.scan.id });
     const record = (file: string, line: number) => ({ id: `f-${file}`, templateId: "source-review", title: `SQL injection in ${file}`, description: "Input reaches a query.", severity: "high" as const, category: "sql-injection" as const, file, line, evidence: { request: `${file}:${line}`, response: "db.query(sql + id)" } });
 
@@ -257,7 +258,7 @@ describe("findings of --join workers on other machines", () => {
 
     // A lease lapses, another worker reviews its batch, then the first result arrives late: no findings are added.
     const slow = (await client.claim({ gitHead: HEAD })).claim!;
-    await new Promise(done => setTimeout(done, 600));
+    await new Promise(done => setTimeout(done, 3200));
     const fast = (await client.claim({ gitHead: HEAD })).claim!;
     expect(fast.batch).toBe(slow.batch);
     const fastUnits = fast.units.map(unit => unit.unitId);

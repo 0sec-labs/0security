@@ -28,6 +28,10 @@ const home = entry.id === '';
 <script>
   function openLinkedSection() {
     const target = document.getElementById(location.hash.slice(1));
+    if (target instanceof HTMLAnchorElement && target.closest('.moved-sections')) {
+      location.replace(target.href);
+      return;
+    }
     const section = target?.closest('details.docs-landing-details');
     if (section instanceof HTMLDetailsElement && !section.open) {
       section.open = true;

@@ -1,7 +1,7 @@
 import { launcherIssues } from "./launchers.js";
 import type { AgentConfigFinding } from "./rules.js";
 import { looksLikeSecret, providerShape } from "./secrets.js";
-import { finding, isObject, locator } from "./util.js";
+import { finding, isObject, locator, plainText, textBudget } from "./util.js";
 
 /** One MCP server entry, whatever tool's file it came from. */
 export interface McpServer {
@@ -18,8 +18,11 @@ const strings = (value: unknown): Record<string, string> => Object.fromEntries(O
 
 function entryOf(name: string, raw: unknown): McpServer | undefined {
   if (!isObject(raw)) return undefined;
-  const args = Array.isArray(raw.args) ? raw.args.map(String) : [];
-  const command = Array.isArray(raw.command) ? raw.command.map(String) : typeof raw.command === "string" ? [raw.command, ...args] : undefined;
+  // One budget for the whole command, so a YAML anchor reused in every argument cannot multiply the work.
+  const budget = textBudget();
+  // An array command ignores args, so args are read only for a string command.
+  const command = Array.isArray(raw.command) ? raw.command.map(item => plainText(item, budget))
+    : typeof raw.command === "string" ? [raw.command, ...(Array.isArray(raw.args) ? raw.args.map(item => plainText(item, budget)) : [])] : undefined;
   const url = [raw.url, raw.serverUrl, raw.httpUrl, raw.baseUrl].find((item): item is string => typeof item === "string");
   if (!command && !url) return undefined;
   return { name, ...(command ? { command } : {}), ...(url ? { url } : {}), env: strings(raw.env ?? raw.environment), headers: strings(raw.headers ?? raw.http_headers), disabled: raw.disabled === true || raw.enabled === false };
@@ -35,23 +38,37 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
   return out;
 }
 
+const CREDENTIAL_ENV_NAME = /key|token|secret|auth|password|passphrase|credential|signature/i;
+const PATH_ENV_NAME = /(?:_(?:file|path|dir)|^GOOGLE_APPLICATION_CREDENTIALS)$/i;
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
-export function scanMcp(file: string, text: string, servers: McpServer[], options: { allowHosts?: readonly string[]; /** When the tool starts the servers, for the message. */ starts?: string; /** What to check, for the message, when the tool does not ask first. */ verify?: string }): AgentConfigFinding[] {
+export function scanMcp(file: string, text: string, servers: McpServer[], options: {
+  allowHosts?: readonly string[];
+  /** When the tool starts the servers, for the message. */
+  starts?: string;
+  /** What to check, for the message, when the tool does not ask first. */
+  verify?: string;
+  /** Report committed credentials even when the tool does not start disabled servers. */
+  skipDisabledRuntimeChecks?: boolean;
+}): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
   const where = locator(text);
   for (const server of servers) {
+    const checkRuntime = !(options.skipDisabledRuntimeChecks && server.disabled);
     const line = where(JSON.stringify(server.name));
     const label = `MCP server "${server.name}"`;
     const full = server.command?.join(" ");
     if (server.command && full) {
-      for (const issue of launcherIssues(full)) found.push(finding("agent-config/mcp-unpinned-launcher", file, where(JSON.stringify(server.command[0]!)) || line, full, `${label} runs ${issue.launcher} with ${issue.spec}: ${issue.reason}.`, { severity: issue.severity }));
+      if (checkRuntime) {
+        for (const issue of launcherIssues(full)) found.push(finding("agent-config/mcp-unpinned-launcher", file, where(JSON.stringify(server.command[0]!)) || line, full, `${label} runs ${issue.launcher} with ${issue.spec}: ${issue.reason}.`, { severity: issue.severity }));
+      }
       for (const arg of server.command.slice(1)) { const kind = providerShape(arg.replace(/^--?[\w-]+=/, "")); if (kind) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(arg)), "(argument)", `${label} has a ${kind} in its arguments.`)); }
     }
     for (const [section, table] of [["env", server.env], ["headers", server.headers]] as const) {
       for (const [key, raw] of Object.entries(table)) {
-        const secret = looksLikeSecret(raw);
+        const allowEnvPlaceholders = section === "env" && (PATH_ENV_NAME.test(key) || !CREDENTIAL_ENV_NAME.test(key));
+        const secret = looksLikeSecret(raw, { allowEnvPlaceholders });
         if (secret) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(key)), `${section}.${key} = ${secret.redacted}`, `${label} has a ${secret.kind} in ${section}.${key}: ${secret.redacted}.`, { severity: secret.kind === "high-entropy value" ? "medium" : "high" }));
       }
     }
@@ -60,10 +77,12 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
       try { parsed = new URL(server.url); } catch { /* not a URL: nothing to judge */ }
       const urlLine = where(JSON.stringify(server.url));
       if (parsed) {
-        const host = parsed.hostname.toLowerCase();
-        const plain = parsed.protocol === "http:" || parsed.protocol === "ws:";
-        if (plain && !LOOPBACK.test(host)) found.push(finding("agent-config/mcp-remote-insecure", file, urlLine, `${parsed.protocol}//${host}${parsed.port ? `:${parsed.port}` : ""}`, `${label} connects to ${host} over plain ${parsed.protocol.slice(0, -1)}.`));
-        else if (options.allowHosts?.length && !LOOPBACK.test(host) && !hostAllowed(host, options.allowHosts)) found.push(finding("agent-config/mcp-remote-insecure", file, urlLine, `${parsed.protocol}//${host}`, `${label} connects to ${host}, which is not in the allowed hosts.`));
+        if (checkRuntime) {
+          const host = parsed.hostname.toLowerCase();
+          const plain = parsed.protocol === "http:" || parsed.protocol === "ws:";
+          if (plain && !LOOPBACK.test(host)) found.push(finding("agent-config/mcp-remote-insecure", file, urlLine, `${parsed.protocol}//${host}${parsed.port ? `:${parsed.port}` : ""}`, `${label} connects to ${host} over plain ${parsed.protocol.slice(0, -1)}.`));
+          else if (options.allowHosts?.length && !LOOPBACK.test(host) && !hostAllowed(host, options.allowHosts)) found.push(finding("agent-config/mcp-remote-insecure", file, urlLine, `${parsed.protocol}//${host}`, `${label} connects to ${host}, which is not in the allowed hosts.`));
+        }
         for (const [key, raw] of parsed.searchParams) {
           const secret = /key|token|secret|auth|password|sig/i.test(key) ? looksLikeSecret(raw) : providerShape(raw) ? looksLikeSecret(raw) : undefined;
           if (secret) found.push(finding("agent-config/mcp-secret", file, urlLine, `url query ${key} = ${secret.redacted}`, `${label} has a ${secret.kind} in the URL query "${key}": ${secret.redacted}.`, { severity: secret.kind === "high-entropy value" ? "medium" : "high" }));

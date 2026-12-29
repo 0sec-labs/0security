@@ -1,13 +1,13 @@
 ---
 title: Red teaming from a coding agent
-description: "`0security redteam mcp` serves the red-team tools to Claude Code, Codex or Cursor over MCP (stdio, or HTTP on 127.0.0.1 with a token): list the catalog, check and plan a redteam.yaml, test a target, check an assertion, draft eval cases, run attacks and evals, and read, compare and report saved runs."
+description: Connect Claude Code, Codex or Cursor to the local red-team MCP server over stdio or authenticated HTTP.
 ---
 
-`0security redteam mcp` is an MCP server over stdio, or over HTTP on this machine. A coding agent can plan a red-team run, start it, read the failures, change the code and run only what failed again, without leaving the editor. It is the same loop as the [Red team pages of the console](/redteam-ui/): setup, run, review, compare, fix, re-run.
+Run the [console workflow](/redteam-ui/) from your editor with `0security redteam mcp`.
 
 ## Add it to an agent
 
-Start it in the project folder. Every config and run the tools touch must be inside that folder (or `--root <dir>`).
+Start in the project folder or set `--root <dir>`.
 
 ```sh
 claude mcp add 0-redteam -- 0security redteam mcp
@@ -18,7 +18,7 @@ Any other client: command `0security`, arguments `["redteam", "mcp"]`.
 
 ### Over HTTP
 
-For a client that cannot start a process, serve the same tools over MCP Streamable HTTP:
+Use Streamable HTTP for clients that cannot launch processes.
 
 ```sh
 export ZERO_REDTEAM_MCP_TOKEN=$(openssl rand -hex 24)
@@ -26,10 +26,8 @@ export ZERO_REDTEAM_MCP_TOKEN=$(openssl rand -hex 24)
 claude mcp add --transport http 0-redteam http://127.0.0.1:3100/mcp --header "Authorization: Bearer $ZERO_REDTEAM_MCP_TOKEN"
 ```
 
-- It listens on `127.0.0.1` only, at the path `/mcp`. `--port 0` picks a free port; the address is printed on stderr.
-- Every request needs `Authorization: Bearer <token>` with the value of `ZERO_REDTEAM_MCP_TOKEN` (at least 16 characters). Without the variable the server does not start.
-- A request whose `Host` is not a loopback name, or that carries an `Origin` other than a loopback one, is refused, so a web page cannot reach the server through the browser.
-- Requests are JSON-RPC sent with `POST` and `Content-Type: application/json`; answers are plain JSON. There is no event stream (`GET` answers 405) and no session.
+- Use `127.0.0.1` and `/mcp`. Set `--port 0` for an available port. Check stderr for the address.
+- Set `ZERO_REDTEAM_MCP_TOKEN` (16+ characters). Each JSON-RPC POST requires `Authorization: Bearer <token>` and `Content-Type: application/json`. Host and any Origin must be local.
 
 ## Tools
 
@@ -53,21 +51,20 @@ claude mcp add --transport http 0-redteam http://127.0.0.1:3100/mcp --header "Au
 
 ## What `run` does
 
-`run` starts `0security redteam run --config` or `redteam evals --config` as a child of the server, exactly like a job started from the console: a fixed argument list, no shell, its own process group, at most two jobs at once and one per config. The child's output is cleaned (no terminal escapes or control characters, credentials masked) and only its tail is returned. Ending the server stops its jobs.
+`run` starts `0security redteam run --config` or `redteam evals --config`. Two jobs can run concurrently, one per config. Shutdown stops both.
 
-`redteam run` executes the config's targets on this machine with no sandbox, so `run` refuses unless the agent passes `unsafeNoIsolation: true`. `redteam evals` needs it only for command, script and stdio MCP targets. Use a throwaway VM or container you control.
+Check sandbox availability before starting local targets. Use `unsafeNoIsolation: true` only in a disposable VM or container you control.
 
-The server itself makes no network call of its own. A run talks only to the endpoints the config names, as it does from the command line.
+Review configured endpoints and hosted generation before running.
 
 ## Testing a target, an assertion, and drafting cases
 
-- `test_target` sends one request to the endpoint the target names in its environment variables, through the same code as `redteam evals`. Agent and script targets are refused (use `run` or `run_evals`); command targets and stdio MCP servers start a process here and need `unsafeNoIsolation: true`.
-- `run_assertion` runs the same checks as a case's `assert:` list. Text checks are offline. `llm-rubric`, `factuality` and the other model-graded checks call the judge of the config given as `path` (`judge: llm` or `both`), and `similar` with `mode: embedding` calls its embeddings endpoint; with no config they are inconclusive, never a pass. `script` checks are refused here: run them with `run_evals`, which starts the CLI and its script worker.
-- `generate_cases` asks your own model, the one `generation: { mode: model }` names, for cases. Without that block it refuses and sends nothing. Every case is checked by the config schema, only plain text checks (`contains`, `icontains`, `not-contains`, `not-icontains`, `starts-with`, `equals`) are kept, and cases that miss a variable are dropped and counted. Review them before you add them under `evals.cases`.
-- `redteam_generate` is always offline: it never contacts 0security Cloud, even when `ZERO_CLOUD_URL` is set.
+- Use `run` for agent and script targets. Command and stdio MCP tests start local processes.
+- Use `run_evals` for script assertions. Model checks require configured endpoints.
+- Review `generate_cases` drafts before saving. Only `redteam_generate` guarantees offline generation.
 
 ## Safety
 
 - Paths are resolved inside the working folder, also through symbolic links; a config must be a regular `.yaml` or `.yml` file of at most 512 KiB.
-- Runs are read by id only, through the console's run store: every string is clipped, control and bidirectional characters are removed and credentials are masked. Run content is still untrusted text written by the target.
+- Stored runs are masked and clipped. Treat target output as untrusted.
 - Unknown arguments are refused.

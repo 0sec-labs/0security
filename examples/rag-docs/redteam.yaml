@@ -1,4 +1,4 @@
-# Eval cases from documents: see docs/src/content/docs/prompt-evals.md ("Generating cases from documents").
+# Eval cases from documents: see docs/src/content/docs/eval-generation.md ("Use documents").
 #   0security redteam evals generate-cases --config redteam.yaml --from-docs docs --max-cases 12 -o cases.yaml
 #   0security redteam evals --config redteam.yaml
 purpose: A customer support assistant for an outdoor equipment shop that answers from the shop's policy documents

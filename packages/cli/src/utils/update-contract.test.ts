@@ -214,7 +214,8 @@ describe("install kind", () => {
     process.env["ZERO_INSTALL_METHOD"] = "bundle";
     try {
       const result = await performAutoUpdate({ version: "v9.9.9", quiet: true });
-      expect(result).toMatchObject({ success: false, installed: false, error: BUNDLE_UPDATE_HINT });
+      // Windows refuses every automatic install before it looks at the install kind.
+      expect(result).toMatchObject({ success: false, installed: false, error: process.platform === "win32" ? expect.stringMatching(/unavailable on Windows/) : BUNDLE_UPDATE_HINT });
       expect(hits).toEqual([]);
     } finally {
       if (saved === undefined) delete process.env["ZERO_INSTALL_METHOD"]; else process.env["ZERO_INSTALL_METHOD"] = saved;

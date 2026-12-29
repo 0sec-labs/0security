@@ -1,6 +1,7 @@
 import { cveRule } from "./cves.js";
 import { METADATA_KINDS } from "./finding.js";
 import type { ImportFinding, ModelFileResult } from "./scan.js";
+import { sarifArtifactUri } from "../shared/sarif-uri.js";
 
 const RULE_ID = "0/model-unsafe-deserialization";
 const HINT_RULE_ID = "0/model-weight-outlier";
@@ -10,22 +11,6 @@ const CVE_RULE_ID = "0/model-known-loader-vulnerability";
 const isMetadata = (item: ImportFinding): boolean => item.kind !== undefined && METADATA_KINDS.has(item.kind);
 /** SARIF tags for a set of findings: "security" plus every CVE they trigger. */
 const tagsOf = (items: ImportFinding[]): string[] => ["security", ...new Set(items.flatMap(item => item.cves ?? []))];
-
-/** A remote source label such as `hf://owner/name@main` or `s3://bucket/key`. */
-const URL_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s;
-/** Characters a URI path may hold as they are (RFC 3986 sub-delims, ":" and "@"), so `@main` and `:tag` stay readable. */
-const PATH_SAFE = /%(?:24|26|2B|2C|3B|3D|3A|40)/gi;
-/**
- * The SARIF `artifactLocation.uri` of a file: forward slashes, each path segment percent-encoded so a file named
- * `review #1.pt` or `a%b.pkl` is not read as a fragment or an escape. A leading drive letter keeps its form. A remote
- * label keeps its scheme and the characters a URI path allows, and the file name appended to it is encoded the same way.
- */
-const artifactUri = (value: string): string => {
-  const path = value.split("\\").join("/");
-  const remote = URL_SCHEME.exec(path);
-  if (remote) return remote[1] + remote[2]!.split("/").map(part => encodeURIComponent(part).replace(PATH_SAFE, decodeURIComponent)).join("/");
-  return path.split("/").map((part, index) => index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/");
-};
 
 /**
  * SARIF 2.1.0 for code scanning: one result per file with dangerous imports, located at the file. Metadata findings
@@ -83,7 +68,7 @@ export function modelScanToSarif(files: ModelFileResult[], options: { toolVersio
             ruleId: RULE_ID,
             level: "error",
             message: { text: `${file.summary}.` },
-            locations: [{ physicalLocation: { artifactLocation: { uri: artifactUri(uri(file)) } } }],
+            locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(uri(file)) } } }],
             properties: { format: file.format, imports: dangerous.map(item => item.qualified), complete: file.complete, tags: tagsOf(dangerous) },
           };
         }),
@@ -91,7 +76,7 @@ export function modelScanToSarif(files: ModelFileResult[], options: { toolVersio
           ruleId: METADATA_RULE_ID,
           level: item.risk === "dangerous" ? "error" : "warning",
           message: { text: `${item.member ? `${item.member}: ` : ""}${item.qualified}: ${item.reason}.` },
-          locations: [{ physicalLocation: { artifactLocation: { uri: artifactUri(uri(file)) } } }],
+          locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(uri(file)) } } }],
           properties: { kind: item.kind, tags: tagsOf([item]) },
         }))),
         ...files.flatMap(file => file.findings.filter(item => item.cves?.length).flatMap(item => item.cves!.map(id => {
@@ -100,7 +85,7 @@ export function modelScanToSarif(files: ModelFileResult[], options: { toolVersio
             ruleId: CVE_RULE_ID,
             level: item.risk === "dangerous" ? "error" : "warning",
             message: { text: `${id}: ${item.member ? `${item.member}: ` : ""}${item.qualified} triggers ${rule ? `a ${rule.component} vulnerability fixed in ${rule.fixedIn}: ${rule.summary}` : "a known loader vulnerability"}.` },
-            locations: [{ physicalLocation: { artifactLocation: { uri: artifactUri(uri(file)) } } }],
+            locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(uri(file)) } } }],
             properties: { cve: id, ...(rule ? { component: rule.component, fixedIn: rule.fixedIn } : {}), tags: ["security", id] },
           };
         }))),
@@ -108,7 +93,7 @@ export function modelScanToSarif(files: ModelFileResult[], options: { toolVersio
           ruleId: HINT_RULE_ID,
           level: "note",
           message: { text: `${hint.member ? `${hint.member}: ` : ""}${hint.message}.` },
-          locations: [{ physicalLocation: { artifactLocation: { uri: artifactUri(uri(file)) } } }],
+          locations: [{ physicalLocation: { artifactLocation: { uri: sarifArtifactUri(uri(file)) } } }],
           properties: { tensor: hint.tensor, rows: hint.outliers.map(item => item.row), outlierCount: hint.outlierCount },
         }))),
       ],

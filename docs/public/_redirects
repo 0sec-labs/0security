@@ -40,8 +40,6 @@
 /research-workflows/ / 301
 /research /findings/ 301
 /research/ /findings/ 301
-/scan-code / 301
-/scan-code/ / 301
 /scan-web / 301
 /scan-web/ / 301
 /security-model /configuration/#security-model 301
@@ -144,8 +142,6 @@
 /research/dynamic-routing-design/ /findings/ 301
 /research/dynamic-triage-routing /findings/ 301
 /research/dynamic-triage-routing/ /findings/ 301
-/agents /sentinels/ 301
-/agents/ /sentinels/ 301
 
 # Stable installer address: `curl -fsSL https://docs.0.security/install.sh | bash` keeps working if the repository moves again.
 /install.sh https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh 302

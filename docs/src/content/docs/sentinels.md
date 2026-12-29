@@ -3,72 +3,62 @@ title: Automations
 description: Set up a profile, schedule recurring checks and review pull requests automatically.
 ---
 
-A **profile** sets the folder, computer, model and skills. An **automation** defines the task. A **trigger** determines when it runs.
+Create a profile for the environment, an automation for the task and a trigger for timing.
 
 <a id="create-a-sentinel"></a>
 
 ## Create a profile
 
 1. Run `0security` and open **Code Security → Automations**.
-2. Select **Create profile**, or choose **New profile** under **Profile settings** if you already have profiles.
-3. Name the profile, check the folder, computer and model, then select **Create profile**.
-
-Schedules start disabled. Keep the engine running for triggers to fire.
+2. Choose **Create profile** or **Profile settings → New profile**.
+3. Name the profile, confirm the folder, computer and model, then save.
 
 <a id="automations"></a>
 
 ## Create an automation
 
-1. On **Automations**, select **New automation**. Choose the **Profile**, then select **Create**.
-2. Name the automation and enter its **Instructions**.
-3. Under **Runs in**, choose **A new conversation** for each run or **Profile conversation** to keep the history together.
-4. Select **Save**.
+1. Choose **New automation**, select a **Profile** and click **Create**.
+2. Enter a name and **Instructions**.
+3. Under **Runs in**, select a new or shared profile conversation. Click **Save**.
 
-To set when the automation runs, select the profile in **Profile settings**, then add a [trigger](#triggers) under **Triggers**. You can also [configure a schedule from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal). Review the trigger before enabling it.
+In **Profile settings → Triggers**, add and review a [trigger](#triggers) or [schedule from the terminal](#create-a-sentinel-with-a-schedule-from-the-terminal).
 
-A proposed patch still needs your approval. See [how fixes are verified](/findings/#verified-and-not-verified).
+A proposed patch still needs your approval. See [how fixes are verified](/finding-evidence/#verified-and-not-verified).
 
 <a id="work-with-a-sentinel"></a>
 
 ## Open the profile conversation
 
-Select a profile under **Profile settings** to open its conversation. Its files include instructions (`AGENTS.md`), notes (`NOTES.md`), `handoffs/` and `reports/`.
+Select a profile in **Profile settings**.
 
-Use **Pause** or **Resume** in the conversation menu to control the profile's schedules and triggers. You can still send messages while it is paused. If you change the model or skills, the next wake-up starts a fresh conversation.
+**Pause** stops triggers until **Resume**. Messages still work. Model or skill changes start a fresh conversation.
 
 ### Review gate
 
-Review and activate the profile before scheduled or polled runs. Changes to the model, skills or engine require another review. You can still send messages.
+Activate reviewed profiles before automated runs. Reapprove model, skill or engine changes.
 
 ### Limits
 
-The profile has shell access. An optional sandbox (SmolVM or Docker) and **Settings → Helpers → Ask before running commands** (off by default) limit it: [Configuration](/configuration/#ask-before-running-commands).
+Limit shell access with SmolVM, Docker or [command approvals](/configuration/#ask-before-running-commands) (off by default).
 
 ### Spend limits
 
-Each profile and trigger can have a daily and monthly USD limit (UTC). Once spent, new unattended runs are refused and recorded with the reason.
+Set daily or monthly UTC budgets per profile or trigger. Reaching either stops new unattended runs.
 
 ```bash
 0security sentinels set SENTINEL_ID --daily-budget 5 --monthly-budget 60
 0security sentinels set SENTINEL_ID --daily-budget none
 ```
 
-Your own messages and manual runs are never refused but count toward spend. A run can pass the limit it started under. **Settings → Usage** shows spend.
+Manual runs still count. Active runs may exceed limits. Check **Settings → Usage**.
 
 ## Triggers
 
-A schedule fires only while the app runs. There is no trigger for a branch push or a new finding.
+Keep the app running. Branch pushes and new findings cannot trigger runs.
 
-| Trigger | Behavior |
-| --- | --- |
-| `schedule` | Every N minutes (5 or more), hourly, daily, weekdays, weekly or cron, in an IANA timezone (default UTC). |
-| `manual` | Run it now. |
-| `github-pr` | Polls open pull requests through the connected `gh` account, at least every 60 seconds. |
-| `bitbucket-pr` | Bitbucket Cloud and Data Center pull requests. |
-| `release` | A published GitHub release, or a pushed tag with a prefix such as `v`. |
-| `check-completed` | A finished check run or suite. |
-| `deployment-status` | A GitHub `deployment_status` webhook event matching a repository, optional environment, and state. |
-| `webhook` | A signed call from another system. Server mode only. |
+Use `manual` for one run or `schedule` for intervals of five minutes or longer, calendar schedules or cron. Use an IANA timezone (default UTC). [Trigger options](/commands/#sentinels-triggers-add) also cover the events below.
+
+The first poll records existing events without starting a run.
 
 ### GitHub pull request trigger
 
@@ -77,30 +67,20 @@ A schedule fires only while the app runs. There is no trigger for a branch push 
 0security sentinels set <sentinel> --trigger check <trigger>   # poll now
 ```
 
-- A new trigger is off; turn it on after review (`--trigger enable <trigger> --yes`). The first poll only records open pull requests. Without a signed-in `gh`, the trigger shows blocked.
-- A new commit replaces a waiting older turn. Reviews run one at a time. Drafts are reviewed once marked ready.
-- The run gets the diff through `gh pr diff` as untrusted data. 0 never checks out or executes the pull request branch.
-- Changing a trigger's repository, branch or options turns it off. Turning on comments or forks needs fresh approval.
+Sign in to `gh` and review the trigger before `--trigger enable <trigger> --yes`. Edits disable it. Reviews skip drafts and use `gh pr diff` without checking out PR branches.
 
-A run posts nothing to GitHub by default.
-
-- `--comment`: one summary comment with commit, and each finding's severity, title and repository-relative location. No proof-of-concept steps, evidence or local paths. Findings with a fix also get inline suggestions (at most 10 per run, none on forks). Comments appear as the `gh` account's user.
-- `--include-forks`: fork pull requests are skipped without it, and marked untrusted with it.
-
-Because the pull request is untrusted and the run has shell access:
-
-- The shell gets an allowlisted environment; provider keys and tokens are removed. `ZERO_BASH_ENV_ALLOW` adds comma-separated names; `ZERO_BASH_ENV_PASSTHROUGH_ALL=1` turns the allowlist off.
-- The run uses the container sandbox if enabled; otherwise it runs on the host and the profile detail says so.
-- On a Linux KVM host, `ZERO_SANDBOX_BACKEND=smolvm` runs verification steps in an offline microVM, or fails them. See [Linux microVM profile](/linux-microvm/).
+- `--comment` posts a summary. Only non-forks get inline fixes (up to 10).
+- `--include-forks` accepts untrusted fork diffs. Both options default to off.
+- Commands run on the host unless sandboxed. Keep the default environment allowlist. For offline verification use a [Linux microVM](/linux-microvm/).
 
 #### Faster with a GitHub webhook (server mode)
 
-Optional. With `0security --server-mode` behind public HTTPS ([Server mode](/server-mode/)), a webhook makes triggers react right after a push; a delivery only asks the trigger to poll now.
+For immediate polling, expose [`0security --server-mode`](/server-mode/) over public HTTPS.
 
 1. Open **Code Security → Automations**, choose **Set up webhook** and copy the secret (shown once).
-2. On GitHub, add a webhook with the card's payload URL, content type `application/json`, that secret and the **Pull requests** event. For release and check triggers also add **Releases**, **Pushes** and **Check runs** or **Check suites**.
+2. Configure the supplied URL, secret, `application/json` and **Pull requests** on GitHub. For release or check triggers include **Releases**, **Pushes**, **Check runs** or **Check suites**.
 
-A delivery matches the trigger's own settings, never the payload; bodies over 1 MB are refused. Rotate the secret (the old one works 5 minutes):
+Trigger settings override payloads. Bodies over 1 MB fail. Rotate secrets with five minutes of overlap.
 
 ```bash
 0security sentinels webhook secret rotate --yes
@@ -108,9 +88,7 @@ A delivery matches the trigger's own settings, never the payload; bodies over 1 
 
 ### Bitbucket pull request trigger
 
-`bitbucket-pr` is part of the paid native Bitbucket integration (see [Free and paid](/server-mode/#free-and-paid)). Without a license key the trigger is `blocked`. If the key lapses past its grace period, it stops and posts nothing.
-
-It runs [`0security sentinels bitbucket`](/ci/#review-bitbucket-pull-requests-on-your-own-machine). Put the token in an environment variable named `BITBUCKET_*` (default `BITBUCKET_TOKEN`) on the machine that runs 0; the trigger stores only the name.
+[Bitbucket reviews](/ci/#review-bitbucket-pull-requests-on-your-own-machine) require a [paid license](/server-mode/#free-and-paid). Set `BITBUCKET_TOKEN` on the host.
 
 ```bash
 export BITBUCKET_TOKEN=...
@@ -118,42 +96,43 @@ export BITBUCKET_TOKEN=...
 # Data Center: --platform dc --repo PROJECT/repo --url https://bitbucket.example.com
 ```
 
-`--checkout` is a local clone whose `origin` is the Bitbucket repository; 0 fetches into a temporary worktree and never changes it. Plain `http://` to a Data Center server on another machine is refused unless `allowInsecureHttp` is true. The first poll only records open pull requests.
+Use a matching `--checkout` clone. Reviews skip drafts, forks and PRs over 50 files by default. Poll now with `0security sentinels triggers check <sentinel> <trigger-id>`.
 
-Defaults: `pollMs` 120000 (minimum 60000), `maxFiles` 50 (larger pull requests are skipped), `maxInline` 10, `budgetUsd` 2 per scan. Drafts and forks are skipped. Poll now with `0security sentinels triggers check <sentinel> <trigger-id>`.
-
-For a webhook (server mode), create the secret, then point Bitbucket at `https://<your server>/api/webhooks/trigger/<trigger-id>` for pull request created and updated events. Signatures follow the [webhook trigger](#webhook-trigger).
+In server mode, send PR creation and update events to `https://<your server>/api/webhooks/trigger/<trigger-id>` using a [webhook secret](#webhook-trigger).
 
 ```bash
 0security sentinels triggers secret <sentinel> <trigger-id> --yes
 ```
 
-The scan reads the author's files: use a machine that holds nothing you cannot lose and a spend-capped model key.
+Use a disposable machine and capped model key for untrusted changes.
 
 ### Release and check completed triggers
 
-`release` fires on a published release (drafts skipped) or a pushed tag starting with `tagPrefix` (default `v`; `on: release|tag`). `check-completed` fires when a check run or suite finishes; `conclusion: failure` limits it to failures, `checkName` to one check. Polling reads the tip of `branch`; checks on pull request commits arrive only by webhook. Both poll every 300000 ms by default and the first poll only records existing ones.
+Both poll every five minutes by default.
+
+- `release` matches published releases or tags (`tagPrefix` defaults to `v`).
+- `check-completed` matches checks at the branch tip. Filter by `checkName` or `conclusion: failure`. PR commits require a webhook.
 
 ### Deployment status trigger
 
-A `deployment-status` trigger starts a run when GitHub delivers a `deployment_status` (`created`) webhook matching `repo`, optional `environment`, and one of `states` (`success`, `failure`, `error`, `inactive`, `pending`, `in_progress`).
+Filter GitHub deployments by repository, state and optional environment.
 
 ```json
 { "kind": "deployment-status", "deploymentStatus": { "repo": "owner/name", "environment": "production", "states": ["success"] } }
 ```
 
-A webhook delivers it at once ([server mode](/server-mode/) with a GitHub webhook secret). Without a webhook the trigger polls through `gh` every `pollMs` (default 120000 ms): the latest 10 deployments of `environment` (all environments when unset) and the statuses of each, so at most 11 `gh api` reads per poll. The first poll only records existing statuses. A status id runs once, whether the poll or the webhook saw it first.
+Each status ID runs once. Use [server mode](/server-mode/) with a GitHub webhook secret for immediate updates. Otherwise `gh` polls the latest 10 deployments every two minutes by default.
 
 ### Webhook trigger
 
-Needs [server mode](/server-mode/). Create the trigger, then its secret (shown once; a new one leaves the old working for five minutes).
+In [server mode](/server-mode/), create a trigger and save its one-time secret. Rotation allows five minutes of overlap.
 
 ```bash
 0security sentinels triggers add <sentinel> --kind webhook --label ci
 0security sentinels triggers secret <sentinel> <trigger-id> --yes
 ```
 
-POST JSON to `https://<your server>/api/webhooks/trigger/<trigger-id>`, proving the secret one of four ways:
+POST JSON to `https://<your server>/api/webhooks/trigger/<trigger-id>` with a supported header.
 
 | Header | Sender |
 | --- | --- |
@@ -168,46 +147,33 @@ sig=$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$SECRET" -hex |
 curl -X POST "$URL" -H 'Content-Type: application/json' -H "X-0-Timestamp: $ts" -H "X-0-Signature-256: sha256=$sig" -d "$body"
 ```
 
-- Body at most 256 KB. A timestamp over five minutes off is refused. Repeats start one run; a wrong signature gets 401.
-- The run sees only the sender, event name and the `message`, `ref` and `url` fields, sanitized and marked as outside data.
+Keep bodies under 256 KB and timestamps within five minutes. Invalid signatures return 401. Replays start one run.
 
 ### Post results to GitHub
 
-On `release` or `check-completed`, `report` is `none` (default), `commit-status` (context `0/sentinel/<name>`, counts only) or `comment`. On `github-pr`, `release` or `check-completed`, `results` is `off` (default), `sarif` (code scanning upload), `comment` or `both`.
+For GitHub PR, release and check triggers, choose `sarif`, `comment` or `both` (default `off`). Release and check triggers also accept `report: commit-status` for counts.
 
 ```bash
 0security sentinels triggers add <sentinel> --kind github-pr --repo owner/name --results sarif
 ```
 
-- Comments and SARIF hold only severity, title, category and repository path and line per finding; no evidence, proof-of-concept steps or local paths.
-- The upload uses your `gh` login, which needs the `security_events` scope. Fork pull requests are never uploaded.
-- A failed post shows on the run and does not fail it. Code scanning needs a public repository or GitHub Code Security.
+Grant `gh` the `security_events` scope. Uploads require public repositories or GitHub Code Security and skip forks. Comments and SARIF exclude evidence and local paths. Posting errors leave run status unchanged.
 
 ## Red team monitoring
 
-A profile can run a [red team config](/redteam-ui/) on a schedule and alert on regressions. In its pane, **Add red team** (or **Add trigger → Red team**):
+Select **Add red team** or **Add trigger → Red team** to schedule a [red team config](/redteam-ui/).
 
-| Field | |
-| --- | --- |
-| Config | A `.yaml` file inside the console's project folder. |
-| Kind | `run` (attacks) or `evals`. |
-| Schedule | Same schedules as triggers. |
-| Fail on | Regressions vs the previous run of the config, max hit rate (%), min pass (%). Any one fails the run. |
-| Alert URL | Optional https URL (Slack incoming webhook or your own); plain http only to localhost. |
-| Unsafe | Passes `--unsafe-no-isolation`. Agent, command and script targets need it; off by default. |
+1. Choose a project YAML file, `run` or `evals`, and a schedule. Agent, command and script targets require `--unsafe-no-isolation`.
+2. Set a regression, maximum hit rate or minimum pass rate threshold. Optionally add an HTTPS alert URL. Protect `sentinel-redteam.json` because it stores credentials.
+3. Enable the watch and activate the profile. Owner changes to configuration, kind, isolation or URL disable the watch.
 
-- A watch is created off. It fires only while it is on and the profile is active; **Pause** stops it. **Run now** starts it by hand.
-- Each run goes through the console's job table (at most two at once, one per config) and is compared with the previous run of the same config (`compareRuns`, as in **Compare**).
-- The profile lists the last runs: status, pass rate, new failures by category, and a link to `/redteam/runs/<id>?config=<config>`.
-- A failed condition sends one POST: Slack-style `text` plus pass rate before and after, new failures by category, reasons and the run link. No inputs, replies or evidence. Nothing is sent on a pass, or when the profile's notifications are quiet.
-- Changing the config, kind, unsafe option or alert URL turns the watch off. Changes need a workspace owner.
-- Watches are kept in `sentinel-redteam.json` in the 0 state folder, not the project (the alert URL is a credential), and fire only in the project folder they were made in.
+Quiet profiles skip alerts. Failure notifications exclude inputs, replies and evidence.
 
 <a id="create-a-sentinel-with-a-schedule-from-the-terminal"></a>
 
 ## Schedule an automation from the terminal
 
-`sentinels set --create` makes a profile without a schedule. For a schedule, sync a file such as `.0/sentinels/nightly.yaml`:
+Save `.0/sentinels/nightly.yaml` and sync it.
 
 ```yaml
 name: Nightly dependency check
@@ -235,7 +201,7 @@ New profiles start paused. Review the configuration before you enable the trigge
 
 ## Manage profiles in YAML
 
-Each `*.yaml` file in a folder such as `.0/sentinels/` is one profile, so a team can keep them in git. The schedule example above is the format; trigger settings go under `schedule`, `github`, `bitbucket`, `release`, `check` or `webhook`, and `dailyBudgetUsd` and `monthlyBudgetUsd` work on a profile and a trigger. Plain YAML only; unknown fields are refused.
+Save one plain YAML file per profile under `.0/sentinels/`. Unknown fields fail validation.
 
 ```bash
 0security sentinels sync .0/sentinels            # show what would change
@@ -243,15 +209,13 @@ Each `*.yaml` file in a folder such as `.0/sentinels/` is one profile, so a team
 0security sentinels export "PR reviewer" --out .0/sentinels
 ```
 
-- Sync deletes nothing. New profiles are paused with triggers disabled; the approver runs `--apply` after merge, with `--enable` for reviewed triggers.
-- A changed model or skill list sends an active profile back to the [review gate](#review-gate).
-- Stop any console using the same database before you sync. In CI, `--check` exits 1 when files and database differ.
+Stop any console sharing the database. [Sync](/commands/#sentinels-sync) preserves existing profiles. Use `--check` in CI (exit 1 on differences). After merge, apply reviewed changes and repeat the [review gate](#review-gate) when required.
 
 <a id="manage-sentinels-from-the-cli"></a>
 
 ## Manage profiles from the CLI
 
-Use `0security sentinels` for profiles and `0security automation` for saved tasks. List profile presets with `0security sentinels list --presets`.
+List presets with `0security sentinels list --presets`. Manage saved tasks with `0security automation`.
 
 ```bash
 0security sentinels set --create --preset dependency-watcher --name "Nightly check"
@@ -259,9 +223,7 @@ Use `0security sentinels` for profiles and `0security automation` for saved task
 0security sentinels set SENTINEL_ID --state deleted --yes
 ```
 
-`sentinels set --purpose "<text>"` sets the one-line purpose, next to `--name`.
-
-Deleting, running and enabling a trigger need `--yes`. To manage a profile in the console, attach with `--engine-url` and `--engine-token-env` ([Computers](/computers/)). All flags: [Commands](/commands/).
+Running, deleting or enabling triggers requires `--yes`. For console profiles use `--engine-url` and `--engine-token-env`. See [Computers](/computers/) and [Commands](/commands/).
 
 ## Next steps
 
