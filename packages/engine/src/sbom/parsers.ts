@@ -32,7 +32,7 @@ export interface Component {
   /** Licenses exactly as the lockfile states them (an SPDX expression or free text); classified when the SBOM is written. */
   licenses?: string[];
   /** Not from the public registry: a workspace member, a local path, or a package the lockfile resolves from another registry. */
-  local?: "workspace" | "private-registry";
+  local?: "workspace" | "private-registry" | "git";
   /** Resolved by running the project's own build tool (`0 sbom generate --resolve`), not read from a declaration. */
   resolved?: boolean;
 }
@@ -1089,14 +1089,25 @@ function isPubDevUrl(value: string): boolean {
   return ["mirror.sjtu.edu.cn", "mirrors.tuna.tsinghua.edu.cn"].includes(url.hostname) && path === "/dart-pub";
 }
 
-/** pubspec.lock: hosted packages. One hosted anywhere but pub.dev or a mirror of it (`description.url`, such as OnePub or Cloudsmith) is marked `private-registry`. */
+/** A resolved Git revision is an inventory identifier, not the package's published version. */
+function lockedGitRevision(value: unknown): string | undefined {
+  return typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
+/** pubspec.lock: Git and hosted packages. One hosted anywhere but pub.dev or a mirror of it (`description.url`, such as OnePub or Cloudsmith) is marked `private-registry`. */
 export function parsePubspecLock(source: string): Component[] {
   let lock: unknown;
   try { lock = parseYaml(source, { schema: "core" }); } catch { return []; }
   if (!isObject(lock) || !isObject(lock.packages)) return [];
   const found: Component[] = [];
   for (const [name, entry] of Object.entries(lock.packages)) {
-    if (!isObject(entry) || !text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined)) continue;
+    if (!isObject(entry)) continue;
+    if (entry.source === "git") {
+      const revision = isObject(entry.description) ? lockedGitRevision(entry.description["resolved-ref"]) : undefined;
+      if (revision) found.push({ ecosystem: "pub", name, version: revision, local: "git", ...(entry.dependency === "direct dev" ? { dev: true } : {}) });
+      continue;
+    }
+    if (!text(entry.version) || (entry.source !== "hosted" && entry.source !== undefined)) continue;
     // A lock without a URL is from pub.dev.
     const url = isObject(entry.description) ? text(entry.description.url) : "";
     const local = url && !isPubDevUrl(url) ? { local: "private-registry" as const } : {};
@@ -1110,13 +1121,18 @@ export function parsePubspecLock(source: string): Component[] {
  * The key is the app name, which `{:app, hex: :package}` can make differ from the Hex package, so the package is named
  * by the second element. The repository ends the entry: `hexpm` is public Hex, anything else (`hexpm:org` for a private
  * organization, or a self-hosted repository) serves private packages. The outer checksum after it is `nil` in a lock written
- * from an older one, and the oldest locks have no repository at all, which is public Hex.
+ * from an older one, and the oldest locks have no repository at all, which is public Hex. Git tuples use their locked revision.
  */
 export function parseMixLock(source: string): Component[] {
   const found: Component[] = [];
   for (const line of source.split(/\r?\n/)) {
     const match = /^\s*"[A-Za-z0-9_]+":\s*\{:hex,\s*:([A-Za-z0-9_]+),\s*"([^"]+)"/.exec(line);
-    if (!match) continue;
+    if (!match) {
+      const git = /^\s*"([A-Za-z0-9_]+)":\s*\{:git,\s*"(?:[^"\\]|\\.)*",\s*"([^"]+)"/.exec(line);
+      const revision = lockedGitRevision(git?.[2]);
+      if (git && revision) found.push({ ecosystem: "hex", name: git[1]!, version: revision, local: "git" });
+      continue;
+    }
     // The repository is the last string or the one before the outer checksum, after the deps list, whose own
     // `repo: "..."` entries name each dependency's repository, not this package's.
     const repo = /\],\s*"([^"]+)"(?:,\s*(?:"[0-9a-f]*"|nil))?\s*\},?\s*$/.exec(line)?.[1];

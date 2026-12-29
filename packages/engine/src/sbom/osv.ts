@@ -75,13 +75,17 @@ function symbolsField(affected: unknown[], purl: string): { vulnerableSymbols?: 
   return symbols.length || more ? { ...(symbols.length ? { vulnerableSymbols: symbols.slice(0, MAX_SYMBOLS_PER_ADVISORY) } : {}), ...(more || symbols.length > MAX_SYMBOLS_PER_ADVISORY ? { vulnerableSymbolsTruncated: true } : {}) } : {};
 }
 
-export async function checkBomAgainstOsv(bom: unknown, options: OsvOptions = {}): Promise<{ checked: number; advisories: Advisory[]; withoutDetails: number; unresolved: string[] }> {
+export async function checkBomAgainstOsv(bom: unknown, options: OsvOptions = {}): Promise<{ checked: number; advisories: Advisory[]; withoutDetails: number; unresolved: string[]; skippedGit?: number }> {
   const fetcher = options.fetch ?? fetch;
   const base = (options.baseUrl ?? "https://api.osv.dev").replace(/\/$/, "");
   const components = isObject(bom) && Array.isArray(bom.components) ? bom.components : [];
-  const purls = [...new Set(components.map(component => isObject(component) ? component.purl : undefined)
-    .filter((purl): purl is string => typeof purl === "string" && /^pkg:[a-z]+\/\S{1,380}$/.test(purl)))].slice(0, MAX_COMPONENTS);
-  if (!purls.length) throw new Error("The SBOM has no components with a package URL to check.");
+  const allPurls = new Set(components.map(component => isObject(component) ? component.purl : undefined)
+    .filter((purl): purl is string => typeof purl === "string" && /^pkg:[a-z]+\/\S{1,380}$/.test(purl)));
+  if (!allPurls.size) throw new Error("The SBOM has no components with a package URL to check.");
+  // These inventory identifiers refer to Git revisions, not releases in Pub or Hex.
+  const registryPurls = [...allPurls].filter(purl => !/^pkg:generic\/git-(?:pub|hex)\//.test(purl));
+  const skippedGit = allPurls.size - registryPurls.length;
+  const purls = registryPurls.slice(0, MAX_COMPONENTS);
 
   const hits = new Map<string, Set<string>>(); // advisory id -> purls it affects
   for (let start = 0; start < purls.length; start += BATCH) {
@@ -128,5 +132,5 @@ export async function checkBomAgainstOsv(bom: unknown, options: OsvOptions = {})
       advisories.push({ purl, id, aliases: detail.aliases, summary: detail.summary, severity: malicious ? "critical" : detail.severity, ...(detail.cvss !== undefined ? { cvss: detail.cvss } : {}), malicious, ...fixesFor(detail.affected, purl), ...symbolsField(detail.affected, purl) });
     }
   }
-  return { checked: purls.length, advisories, withoutDetails: ids.length - detailIds.length + detailIds.filter(id => !details.has(id)).length, unresolved: unresolvedOf(bom) };
+  return { checked: purls.length, advisories, withoutDetails: ids.length - detailIds.length + detailIds.filter(id => !details.has(id)).length, unresolved: unresolvedOf(bom), ...(skippedGit ? { skippedGit } : {}) };
 }

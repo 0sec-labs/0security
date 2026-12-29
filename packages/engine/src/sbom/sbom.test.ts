@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkBomAgainstOsv, generateSbom, packageUrl, parseCargoLock, parseComposerLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock } from "./index.js";
 
 const dirs: string[] = [];
@@ -466,6 +466,47 @@ describe("checkBomAgainstOsv", () => {
       { purl: "pkg:npm/lodash@4.17.20", id: "GHSA-2", aliases: [], summary: "", severity: "unknown", malicious: false, fixed: [] },
     ]);
     expect(result.withoutDetails).toBe(1);
+  });
+  it("inventories Dart and Elixir Git revisions without sending them to OSV", async () => {
+    const rev = "a".repeat(40);
+    const directory = folder({
+      "pubspec.lock": [
+        "packages:",
+        "  dart_fork:",
+        "    dependency: direct dev",
+        "    source: git",
+        "    description:",
+        "      url: https://example.test/internal/dart.git",
+        `      resolved-ref: "${rev}"`,
+        "    version: 1.2.3",
+        "  dart_hosted:",
+        "    source: hosted",
+        "    version: 1.2.3",
+        "  unlocked:",
+        "    source: git",
+        "    description: {ref: main}",
+        "    version: 1.0.0",
+      ].join("\n"),
+      "mix.lock": `%{\n  "elixir_fork": {:git, "https://example.test/internal/elixir.git", "${rev}", []},\n  "elixir_hosted": {:hex, :elixir_hosted, "1.2.3"},\n}\n`,
+    });
+    const inventory = generateSbom(directory, {}).bom;
+    expect(inventory.components.map(item => item.purl).sort()).toEqual([
+      `pkg:generic/git-hex/elixir_fork@${rev}`, `pkg:generic/git-pub/dart_fork@${rev}`,
+      "pkg:hex/elixir_hosted@1.2.3", "pkg:pub/dart_hosted@1.2.3",
+    ]);
+    expect(inventory.components.find(item => item.name === "dart_fork")).toMatchObject({ version: rev, scope: "excluded" });
+    expect(JSON.stringify(inventory)).not.toContain("example.test");
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const { queries } = JSON.parse(String(init?.body)) as { queries: Array<{ package: { purl: string } }> };
+      expect(queries.map(query => query.package.purl).sort()).toEqual(["pkg:hex/elixir_hosted@1.2.3", "pkg:pub/dart_hosted@1.2.3"]);
+      return new Response(JSON.stringify({ results: [{}, {}] }));
+    });
+    expect(await checkBomAgainstOsv(inventory, { fetch: fetcher })).toMatchObject({ checked: 2, skippedGit: 2, advisories: [] });
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockClear();
+    const gitOnly = { components: inventory.components.filter(item => item.purl.startsWith("pkg:generic/")) };
+    expect(await checkBomAgainstOsv(gitOnly, { fetch: fetcher })).toMatchObject({ checked: 0, skippedGit: 2, advisories: [] });
+    expect(fetcher).not.toHaveBeenCalled();
   });
   it("refuses an SBOM with nothing to check, and reports a failed lookup", async () => {
     await expect(checkBomAgainstOsv({ components: [] })).rejects.toThrow("no components");
