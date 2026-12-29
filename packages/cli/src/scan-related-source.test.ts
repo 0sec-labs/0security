@@ -53,20 +53,21 @@ describe("selectRelatedFiles", () => {
     "src/repositories/r.ts": 'import { deep } from "../deep";',
     "src/deep.ts": "export const deep = 1;",
   };
-  const exists = (path: string) => path in files;
+  const sizes = new Map(Object.entries(files).map(([path, content]) => [path, Buffer.byteLength(content)]));
+  const fileSizes = () => sizes;
   const read = (path: string) => files[path];
   const batch = ["src/routes/a.ts", "src/routes/b.ts"].map(path => ({ path, content: files[path]! }));
 
-  it("follows two hops, most-imported first, and never repeats a batch file", () => {
-    expect(selectRelatedFiles(batch, exists, read).map(file => file.path))
+  it("follows two hops, most-imported first, and never repeats a batch file", async () => {
+    expect((await selectRelatedFiles(batch, fileSizes, read)).map(file => file.path))
       .toEqual(["src/services/s.ts", "src/services/t.ts", "src/repositories/r.ts"]);
   });
 
-  it("stops at the file and byte limits and skips an oversized file", () => {
-    expect(selectRelatedFiles(batch, exists, read, { files: 1 }).map(file => file.path)).toEqual(["src/services/s.ts"]);
-    expect(selectRelatedFiles(batch, exists, read, { fileBytes: 25 }).map(file => file.path)).toEqual(["src/services/t.ts"]);
-    expect(selectRelatedFiles(batch, exists, read, { bytes: files["src/services/s.ts"]!.length }).map(file => file.path)).toEqual(["src/services/s.ts"]);
-    expect(selectRelatedFiles(batch, exists, read, { hops: 1 }).map(file => file.path)).toEqual(["src/services/s.ts", "src/services/t.ts"]);
+  it("stops at the file and byte limits and skips an oversized file", async () => {
+    expect((await selectRelatedFiles(batch, fileSizes, read, { files: 1 })).map(file => file.path)).toEqual(["src/services/s.ts"]);
+    expect((await selectRelatedFiles(batch, fileSizes, read, { fileBytes: 25 })).map(file => file.path)).toEqual(["src/services/t.ts"]);
+    expect((await selectRelatedFiles(batch, fileSizes, read, { bytes: files["src/services/s.ts"]!.length })).map(file => file.path)).toEqual(["src/services/s.ts"]);
+    expect((await selectRelatedFiles(batch, fileSizes, read, { hops: 1 })).map(file => file.path)).toEqual(["src/services/s.ts", "src/services/t.ts"]);
   });
 });
 
@@ -94,6 +95,35 @@ describe("relatedBatchSource", () => {
       const source = { head, files: [{ path: "src/a.ts", content: 'import { b } from "./b";\n' }] };
       expect(await relatedBatchSource(repo, source)).toEqual([{ path: "src/b.ts", content: "export const b = 1;\n" }]);
       expect(await relatedBatchSource(repo, { ...source, head: "f".repeat(40) })).toEqual([]);
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  });
+
+  it("resolves both hops against the pinned commit even when the worktree changes", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "0-related-"));
+    try {
+      const write = (path: string, content: string) => writeFileSync(join(repo, path), content);
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: repo, encoding: "utf8" }).trim();
+      const entry = 'import "./service";\nimport "./side";\n';
+      const service = 'import "./dependency";\n';
+      write("entry.ts", entry);
+      write("service.ts", service);
+      write("side.js", "export const side = 1;\n");
+      write("dependency.ts", "export const dependency = 1;\n");
+      write("different.ts", "export const different = 1;\n");
+      git("init", "-q", "--template=");
+      git("add", ".");
+      git("commit", "-qm", "init");
+      const source = { head: git("rev-parse", "HEAD"), files: [{ path: "entry.ts", content: entry }] };
+
+      write("service.ts", 'import "./different";\n');
+      write("side.ts", "export const side = 2;\n");
+      rmSync(join(repo, "dependency.ts"));
+
+      expect(await relatedBatchSource(repo, source)).toEqual([
+        { path: "service.ts", content: service },
+        { path: "side.js", content: "export const side = 1;\n" },
+        { path: "dependency.ts", content: "export const dependency = 1;\n" },
+      ]);
     } finally { rmSync(repo, { recursive: true, force: true }); }
   });
 });
