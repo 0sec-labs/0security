@@ -108,10 +108,10 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "0security docs",
-      favicon: "/favicon.svg",
+      favicon: "/favicon.svg?v=aperture29",
       head: [
-        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
-        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
+        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico?v=aperture29", sizes: "32x32" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png?v=aperture29" } },
         { tag: "link", attrs: { rel: "preconnect", href: "https://0.security", crossorigin: "anonymous" } },
       ],
       description:
