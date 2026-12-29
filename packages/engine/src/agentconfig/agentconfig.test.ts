@@ -324,6 +324,9 @@ describe("launcher analysis", () => {
     expect(launcherIssues(docker).map(issue => issue.spec)).toEqual(["acme/server"]);
     expect(launcherIssues(`sh -c '${docker.replace("acme/server", "acme/server:1.2.3@sha256:" + "a".repeat(64))}'`)).toEqual([]);
     expect(launcherIssues("exec $(npx -y x) --flag").map(issue => issue.spec)).toEqual(["x"]);
+    expect(launcherIssues("echo '$(echo npx)' docs")).toEqual([]);
+    expect(launcherIssues("echo 'example: $(npx -y docs)'")).toEqual([]);
+    expect(launcherIssues("sh -c 'echo $(npx -y docs)'").map(issue => issue.spec)).toEqual(["docs"]);
     expect(launcherIssues('node "$(npx -y y@latest)" && echo "$(echo ")")"').map(issue => issue.spec)).toEqual(["y@latest"]);
     expect(launcherIssues("echo $(echo $(echo $(npx -y deep)))").map(issue => issue.spec)).toEqual(["deep"]);
     expect(() => launcherIssues("echo " + "$(".repeat(3000))).not.toThrow();

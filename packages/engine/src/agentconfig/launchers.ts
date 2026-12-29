@@ -29,18 +29,15 @@ function closing(text: string, open: number, depth = 0): number {
   return text.length;
 }
 
-/** The commands inside each `$(...)` of a word, outside single quotes. */
-export function substitutions(word: string): string[] {
-  const found: string[] = [];
-  let quote = "";
-  for (let i = 0; i < word.length; i++) {
-    const ch = word[i]!;
-    if (quote === "'") { if (ch === "'") quote = ""; continue; }
-    if (ch === "'" && !quote) { quote = ch; continue; }
-    if (ch === "\"") { quote = quote ? "" : ch; continue; }
-    if (ch === "$" && word[i + 1] === "(") { const end = closing(word, i + 1); found.push(word.slice(i + 2, end)); i = end; }
-  }
-  return found;
+interface ShellWord {
+  value: string;
+  outer: string;
+  substitutions: string[];
+  hasLiteralSubstitution: boolean;
+}
+
+export function words(command: string): string[] {
+  return shellWords(command).map(word => word.value);
 }
 
 /**
@@ -48,26 +45,45 @@ export function substitutions(word: string): string[] {
  * and separators. A `$(...)` stays inside its word, so `-e NAME="$(basename "$(pwd)")"` is one word, and a redirection such as
  * `>/dev/null`, `2>&1` or `> out.log` at the start of a word is dropped, since it is neither a command nor an argument.
  */
-export function words(command: string): string[] {
-  const out: string[] = [];
-  let current = "", quote = "", quoted = false;
-  const push = (): void => { if (current) out.push(current); current = ""; quoted = false; };
-  const substitution = (i: number): number => { const end = closing(command, i + 1); current += command.slice(i, end + 1); return end; };
+function shellWords(command: string): ShellWord[] {
+  const out: ShellWord[] = [];
+  let value = "", outer = "", quote = "", quoted = false, hasLiteralSubstitution = false;
+  let substitutions: string[] = [];
+  const append = (text: string): void => { value += text; outer += text; };
+  const push = (): void => {
+    if (value) out.push({ value, outer, substitutions, hasLiteralSubstitution });
+    value = ""; outer = ""; quoted = false; hasLiteralSubstitution = false; substitutions = [];
+  };
+  const substitution = (i: number): number => {
+    const end = closing(command, i + 1);
+    const word = command.slice(i, end + 1);
+    if (command[i] === "$") {
+      value += word;
+      outer += "$_";
+      substitutions.push(command.slice(i + 2, end));
+    } else {
+      append(word);
+    }
+    return end;
+  };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!;
     if (quote) {
       if (ch === quote) quote = "";
       else if (quote === "\"" && ch === "$" && command[i + 1] === "(") i = substitution(i);
-      else current += ch;
+      else {
+        if (quote === "'" && ch === "$" && command[i + 1] === "(") hasLiteralSubstitution = true;
+        append(ch);
+      }
       continue;
     }
     if (ch === "\"" || ch === "'") { quote = ch; quoted = true; continue; }
     if (/\s/.test(ch)) { push(); continue; }
     if ((ch === "$" || ch === "<" || ch === ">") && command[i + 1] === "(") { i = substitution(i); continue; }
     // A redirection starts a word, or follows a file descriptor number (2>). Inside a word, as in ruff>=0.8 from an args array, > is text.
-    if ((ch === ">" || ch === "<" || (ch === "&" && command[i + 1] === ">")) && !quoted && /^\d*$/.test(current)) { i = redirection(command, i) - 1; current = ""; continue; }
-    if (ch === "|" || ch === ";" || ch === "&" || ch === "(" || ch === ")") { push(); out.push(ch); continue; }
-    current += ch;
+    if ((ch === ">" || ch === "<" || (ch === "&" && command[i + 1] === ">")) && !quoted && /^\d*$/.test(value)) { i = redirection(command, i) - 1; value = ""; outer = ""; continue; }
+    if (ch === "|" || ch === ";" || ch === "&" || ch === "(" || ch === ")") { push(); append(ch); push(); continue; }
+    append(ch);
   }
   push();
   return out;
@@ -215,17 +231,27 @@ function goRunSpec(rest: string[]): string | undefined {
   return undefined;
 }
 
+function shellScriptArgument(words: readonly string[], index: number): boolean {
+  if (!/^-(?:[a-z]*c[a-z]*|command)$/i.test(words[index - 1] ?? "")) return false;
+  let program = index - 2;
+  while (program >= 0 && words[program]!.startsWith("-")) program--;
+  return SHELLS.test(base(words[program] ?? "").toLowerCase());
+}
+
 /** Every launcher problem in one command (the program and its arguments joined). */
 export function launcherIssues(command: string, depth = 0): LauncherIssue[] {
   const found: LauncherIssue[] = [];
   if (depth > 3) return found;
-  const ws = words(command.slice(0, 4000));
-  for (let i = 0; i < ws.length; i++) {
-    // The commands inside $(...) run too; the rest of the word is checked with each one replaced by a plain word.
-    const inner = substitutions(ws[i]!);
+  const tokens = shellWords(command.slice(0, 4000));
+  const ws = tokens.map(word => word.value);
+  for (let i = 0; i < tokens.length; i++) {
+    const { outer, substitutions: inner, hasLiteralSubstitution } = tokens[i]!;
     for (const sub of inner) found.push(...launcherIssues(sub, depth + 1));
-    const outer = inner.reduce((text, sub) => text.replace(`$(${sub})`, "$_"), ws[i]!);
-    if (outer.length > 1 && /[\s|;&]/.test(outer)) { found.push(...launcherIssues(outer, depth + 1)); continue; } // a quoted script, as in sh -c "..."
+    if (outer.length > 1 && /[\s|;&]/.test(outer)) {
+      // A quoted script is parsed again by the shell. An ordinary single-quoted argument stays literal.
+      if (!hasLiteralSubstitution || shellScriptArgument(ws, i)) found.push(...launcherIssues(outer, depth + 1));
+      continue;
+    }
     // A launcher picked at run time, as in $(command -v bunx >/dev/null && echo bunx || echo npx -y) pkg: the package after it is fetched.
     const picked = inner.length === 1 && outer === "$_" ? /\becho\s+(npx|bunx)\b/.exec(inner[0]!)?.[1] : undefined;
     if (picked) {
