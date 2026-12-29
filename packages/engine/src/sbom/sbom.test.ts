@@ -40,6 +40,13 @@ describe("lockfile parsers", () => {
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
   });
+  it("pnpm v13 (pnpm 12): the integrity beside the resolution is the package's hash", () => {
+    const sri = "sha512-" + Buffer.alloc(64, 1).toString("base64");
+    const lock = `lockfileVersion: '13.0'\nprojects:\n  .:\n    dependencies:\n      react: {specifier: ^18.2.0, version: 18.2.0}\npackages:\n  react@18.2.0: {integrity: ${sri}, dependencies: {loose-envify: 1.4.0}}\n  loose-envify@1.4.0:\n    integrity: ${sri}\n    resolution: {tarball: https://corp.example/loose-envify-1.4.0.tgz}\n`;
+    const parsed = parsePnpmLock(lock);
+    expect(parsed.map(component => `${component.name} ${component.hashes?.map(hash => hash.alg).join(",")}${component.local ? ` ${component.local}` : ""}`)).toEqual(["react SHA-512", "loose-envify SHA-512 private-registry"]);
+    expect(parsed[0]!.dependsOn).toEqual([{ name: "loose-envify", version: "1.4.0" }]);
+  });
   it("pnpm: keeps packages whose names contain an underscore", () => {
     const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
     expect(names(parsePnpmLock(v9))).toEqual(["@scope/snake_case@2.0.0", "string_decoder@1.3.0"]);
