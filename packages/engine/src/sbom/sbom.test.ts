@@ -124,6 +124,40 @@ describe("lockfile parsers", () => {
     ].join("\n");
     expect(parsePnpmLock(lock).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`)).toEqual(["esbuild@0.20.0 dev", "loose-envify@1.4.0", "react@18.2.0", "tsx@4.0.0 dev"]);
   });
+  it("pnpm v13: bound production peers and their dependencies are required", () => {
+    const lock = JSON.stringify({
+      lockfileVersion: "13.0",
+      projects: {
+        ".": {
+          dependencies: {
+            plugin: { specifier: "^1.0.0", version: "1.0.0", with: { "variant-host": "1.0.0" } },
+          },
+          devDependencies: {
+            host: { specifier: "^1.0.0", version: "1.0.0" },
+            "variant-host": { specifier: "^1.0.0", version: "1.0.0" },
+            "declared-peer": { specifier: "^1.0.0", version: "1.0.0" },
+          },
+        },
+      },
+      packages: {
+        "plugin@1.0.0": {
+          peerDependencies: {
+            host: { specifier: "^1.0.0", version: "1.0.0" },
+            "declared-peer": "1.0.0",
+          },
+          snapshots: [
+            { peerDependencies: { "variant-host": { version: "1.0.0", below: true } } },
+            { unboundPeerDependencies: ["variant-host"] },
+          ],
+        },
+        "host@1.0.0": { dependencies: { helper: "1.0.0" } },
+        "variant-host@1.0.0": {},
+        "helper@1.0.0": {},
+        "declared-peer@1.0.0": {},
+      },
+    });
+    expect(parsePnpmLock(lock).filter(component => component.dev).map(component => component.name)).toEqual(["declared-peer"]);
+  });
   it("pnpm v9 dev: peer variants keep their own dependencies, and an alias to a name starting with git is a package", () => {
     const lock = [
       "lockfileVersion: '9.0'",

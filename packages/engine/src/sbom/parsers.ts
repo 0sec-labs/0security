@@ -303,7 +303,8 @@ function pnpmDevOnly(locks: Array<Record<string, unknown>>): Set<string> {
   const prodIds = new Set<string>();
   const devIds = new Set<string>();
   for (const lock of locks) {
-    const importers = isObject(lock.importers) ? lock.importers : isObject(lock.projects) ? lock.projects : undefined;
+    const projects = isObject(lock.projects) ? lock.projects : undefined;
+    const importers = isObject(lock.importers) ? lock.importers : projects;
     if (!importers || !isObject(lock.packages) || Object.values(lock.packages).some(entry => isObject(entry) && "dev" in entry)) continue;
     const graph = new Map<string, string[]>();
     const addEdges = (from: string, entry: unknown): void => {
@@ -314,10 +315,19 @@ function pnpmDevOnly(locks: Array<Record<string, unknown>>): Set<string> {
         if (!isObject(entry[field])) continue;
         for (const [name, value] of Object.entries(entry[field] as Record<string, unknown>)) { const to = pnpmReference(name, value); if (to) list.push(to); }
       }
+      // v13 puts resolved peer bindings in peerDependencies. Strings specify a range without binding a package.
+      if (projects && isObject(entry.peerDependencies)) {
+        for (const [name, binding] of Object.entries(entry.peerDependencies)) {
+          if (!isObject(binding)) continue;
+          const to = pnpmReference(name, binding);
+          if (to) list.push(to);
+        }
+      }
     };
     for (const [key, entry] of Object.entries(isObject(lock.snapshots) ? lock.snapshots : lock.packages)) {
       const from = key.replace(/^\//, "");
       addEdges(from, entry);
+      // v13 shares a key across variants. Keep all possible production edges when classifying a package version.
       if (isObject(entry) && Array.isArray(entry.snapshots)) for (const variant of entry.snapshots) addEdges(from, variant);
     }
     const roots = { prod: [] as string[], dev: [] as string[] };
