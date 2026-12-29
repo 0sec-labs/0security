@@ -182,8 +182,8 @@ const BUN_MAX_DEPTH = 64;
 /**
  * bun.lock records no development flag on a package, but each workspace lists its `devDependencies`. A package is
  * development-only when some workspace's `devDependencies` reach it and no workspace's `dependencies` or
- * `optionalDependencies` do, through the packages' dependencies, optional and peer dependencies, resolved from each
- * key's place in the tree as Node resolves them. A workspace's own copies sit under its package name
+ * `optionalDependencies` or required peers do. Ordinary dependencies are resolved from each key's place in the
+ * tree as Node resolves them. A workspace's own copies sit under its package name
  * (`@app/ui/vite`). Returns `name@version` of each development-only package.
  */
 function bunDevOnly(
@@ -205,6 +205,7 @@ function bunDevOnly(
     if (versions) versions.add(identity.version); else versionsByName.set(identity.name, new Set([identity.version]));
   }
   const roots = { prod: [] as string[], dev: [] as string[] };
+  const workspacePeers = new Set<string>();
   for (const [path, workspace] of Object.entries(workspaces)) {
     if (!isObject(workspace)) continue;
     const names = path && text(workspace.name) ? bunKeyNames(text(workspace.name)) : [];
@@ -214,22 +215,32 @@ function bunDevOnly(
     for (const [field, kind] of [["dependencies", "prod"], ["optionalDependencies", "prod"], ["peerDependencies", "prod"], ["devDependencies", "dev"]] as const) {
       if (!isObject(workspace[field])) continue;
       for (const dep of Object.keys(workspace[field] as object)) {
-        if (field === "peerDependencies" && optionalPeers.has(dep)) continue;
-        // As for a package's peers below: one locked in more than one version may be any of them.
-        if (field === "peerDependencies" && (versionsByName.get(dep)?.size ?? 0) > 1) { roots.prod.push(...keysByName.get(dep)!); continue; }
+        if (field === "peerDependencies") {
+          if (optionalPeers.has(dep)) continue;
+          workspacePeers.add(dep);
+        }
         const key = resolveKey(names, dep);
         if (key !== undefined) roots[kind].push(key);
       }
     }
   }
   if (!roots.dev.length) return new Set();
-  // Iterative, each key once; a key deeper than BUN_MAX_DEPTH is not followed further. A peer locked in more than one
-  // version may be bound to any of them: from production every copy counts as reached, from development none does,
-  // so no package is marked development-only that production might use.
+  // Bun can bind production peers outside the requesting package's install path, even with one version locked.
+  // Visit all possible production copies once per peer name. Only follow an unambiguous local copy from development.
   const reach = (start: string[], production: boolean): Set<string> => {
     const seen = new Set<string>();
     const expanded = new Set<string>();
     const queue = [...start];
+    const enqueuePeerCopies = (name: string): void => {
+      if (expanded.has(name)) return;
+      expanded.add(name);
+      for (const key of keysByName.get(name) ?? []) {
+        if (!seen.has(key)) queue.push(key);
+      }
+    };
+    if (production) {
+      for (const name of workspacePeers) enqueuePeerCopies(name);
+    }
     while (queue.length) {
       const key = queue.pop()!;
       if (seen.has(key)) continue;
@@ -241,9 +252,9 @@ function bunDevOnly(
       for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
         if (!isObject(entry[2][field])) continue;
         for (const dep of Object.keys(entry[2][field] as object)) {
-          if (field === "peerDependencies" && (versionsByName.get(dep)?.size ?? 0) > 1) {
-            if (production && !expanded.has(dep)) { expanded.add(dep); for (const copy of keysByName.get(dep)!) if (!seen.has(copy)) queue.push(copy); }
-            continue;
+          if (field === "peerDependencies") {
+            if (production) enqueuePeerCopies(dep);
+            else if ((versionsByName.get(dep)?.size ?? 0) > 1) continue;
           }
           const next = resolveKey(names, dep);
           if (next !== undefined && !seen.has(next)) queue.push(next);

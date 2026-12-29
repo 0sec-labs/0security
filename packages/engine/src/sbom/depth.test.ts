@@ -312,6 +312,27 @@ describe("bun.lock", () => {
     const twoCopies = library.replace('"typescript": ["typescript@5.4.0", "", {}, ""],', '"typescript": ["typescript@5.4.0", "", {}, ""], "x": ["x@1.0.0", "", { "dependencies": { "file-type": "^19", }, }, ""], "x/file-type": ["file-type@19.0.0", "", {}, ""],').replace('"typescript": "^5.0.0", }', '"typescript": "^5.0.0", "x": "^1.0.0", }');
     expect(parseBunLock(twoCopies).filter(component => component.name === "file-type").map(component => `${component.version}${component.dev ? " dev" : ""}`)).toEqual(["20.4.1", "19.0.0"]);
   });
+  it("keeps a production peer and its dependencies when the only copy is outside the requesting path", () => {
+    const packages = {
+      "plugin": ["plugin@1.0.0", "", { peerDependencies: { host: "^1.0.0" } }, ""],
+      "tester": ["tester@1.0.0", "", { dependencies: { host: "^1.0.0" } }, ""],
+      "tester/host": ["host@1.0.0", "", { dependencies: { helper: "^1.0.0" } }, ""],
+      "helper": ["helper@1.0.0", "", {}, ""],
+    };
+    const root = { name: "app", devDependencies: { tester: "^1.0.0" } };
+    const cases = [
+      { "": { ...root, dependencies: { plugin: "^1.0.0" } } },
+      {
+        "": root,
+        "packages/one": { name: "one", peerDependencies: { host: "^1.0.0" } },
+        "packages/two": { name: "two", peerDependencies: { host: "^1.0.0" } },
+      },
+    ];
+    for (const workspaces of cases) {
+      const lock = JSON.stringify({ lockfileVersion: 1, workspaces, packages });
+      expect(parseBunLock(lock).filter(component => component.dev).map(component => component.name)).toEqual(["tester"]);
+    }
+  });
   it("keeps the integrity hash, marks another registry, and reads nothing from broken text", () => {
     const components = parseBunLock(lock);
     expect(find(components, "express").hashes).toEqual([{ alg: "SHA-512", content: LODASH_HEX }]);
