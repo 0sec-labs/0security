@@ -27,7 +27,7 @@ export function isMetadataFileName(name: string): boolean {
 }
 
 /** Key names that hold a credential; the value is then checked with the shared secret heuristics. */
-const SECRET_KEY = /(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credential|bearer)/i;
+const SECRET_KEY = /(?:token(?!iz)|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credential|bearer)/i;
 /** Key names that contain "token" or "key" but hold ids, counts and special-token strings. */
 const NOT_SECRET_KEY = /(?:_ids?|tokens|_length|_len|_size|_type|_class|_map|_dim|_count|_index|_prob|_penalty|_tokenizer|_file|_path)$|^(?:bos|eos|pad|unk|sep|cls|mask|additional_special)_token/i;
 const ASSIGNMENT = /(["']?)([A-Za-z0-9_.-]{2,64})\1\s*[:=]\s*["']?([^"'\s,}#]{8,})/g;

@@ -54,6 +54,11 @@ describe("metadata text", () => {
   it("leaves special tokens, ids, references and placeholders alone", () => {
     const text = JSON.stringify({ eos_token: "</s>", unk_token: "<unk>", token: "${HF_TOKEN}", api_key: "your-api-key-here", auth_token: "changeme", vocab_size: 32000, torch_dtype: "bfloat16" }, null, 2);
     expect(scanMetadataText(text, "config.json").findings).toEqual([]);
+    // replit/replit-code-v1-3b's config.json names its tokenizer's repository; "tokenizer" is not "token".
+    const tokenizer = JSON.stringify({ tokenizer_name: "replit/replit-code-v1-3b", tokenizer_name_or_path: "mistralai/Mistral-7B-v0.1" }, null, 2);
+    expect(scanMetadataText(tokenizer, "config.json").findings).toEqual([]);
+    const secret = JSON.stringify({ tokenizer_api_key: "Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0L" }, null, 2);
+    expect(scanMetadataText(secret, "config.json").findings.map(finding => finding.name)).toEqual(["secret in 'tokenizer_api_key'"]);
   });
   it("flags paste sites, tunnels, request catchers, webhooks, bare IPs and plain-HTTP downloads, not ordinary links", () => {
     expect(suspiciousUrl("https://pastebin.com/raw/abc")).toMatch(/paste/);
