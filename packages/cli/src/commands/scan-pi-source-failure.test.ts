@@ -6,7 +6,7 @@ describe("recoverPiSourceScan split failure preservation", () => {
     { firstHasFailure: true, secondHasFailure: false },
     { firstHasFailure: false, secondHasFailure: true },
   ])("keeps the error and failure metadata from the same half ($firstHasFailure, $secondHasFailure)", async ({ firstHasFailure, secondHasFailure }) => {
-    const transientFailure = { cause: "provider_rate_limit", transient: true } as const;
+    const transientFailure = { cause: "provider_rate_limit", transient: true, message: "HTTP 429 rate limit" } as const;
     let calls = 0;
     const first: PiSourceScanResult = {
       findings: [], reviewed: [], costUsd: 0.01, outputCapped: true, error: "output cap reached",
