@@ -109,7 +109,7 @@ export function scanText(rel: string, text: string, options: Pick<ScanOptions, "
     findings = findings.concat(scanAllowedTools(rel, text));
     if (AGENT_MARKDOWN.test(options.kindPath ?? rel)) findings = findings.concat(scanAgentMarkdown(rel, text, options.kindPath ?? rel, options.allowHosts));
   }
-  findings = findings.concat(scanInjection(rel, text).slice(0, 50));
+  findings = findings.concat(scanInjection(rel, text, options.kindPath).slice(0, 50));
   return { findings: findings.slice(0, MAX_FINDINGS_PER_FILE), invalidJson };
 }
 
@@ -120,7 +120,7 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   const start = resolve(path);
   const report: AgentConfigReport = { root: start, filesScanned: [], findings: [], skipped: [], truncated: false };
   let total = 0;
-  const analyse = (real: string, rel: string, kindPath: string): void => {
+  const analyse = (real: string, rel: string, kindPath = rel): void => {
     if (total >= (options.maxTotalBytes ?? MAX_TOTAL_BYTES)) { report.truncated = true; report.skipped.push({ file: rel, reason: "budget" }); return; }
     const got = readText(real, limit);
     if ("reason" in got) { report.skipped.push({ file: rel, reason: got.reason }); return; }
@@ -137,7 +137,7 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
   const first = lstatSync(start);
   if (first.isSymbolicLink()) { symlink(start.split(sep).pop()!); return report; }
   if (first.isFile()) {
-    // A file named by the operator is scanned whatever its name is.
+    // When a file is named directly its displayed name is only the basename, but its parent directories identify the tool.
     analyse(start, start.split(sep).pop()!, start.split(sep).join("/"));
     report.findings.sort(order);
     return report;
@@ -157,13 +157,16 @@ export function scanAgentConfig(path: string, options: ScanOptions = {}): AgentC
     if (existsSync(join(fsRoot, ...parts.slice(0, index + 1), ".git"))) break;
     if (candidates.includes(index)) prefixes.push(`${parts.slice(index).join("/")}/`);
   }
-  // Use the same boundary-scoped path for selecting the file and deciding which tool reads it.
+  const hasToolFolder = (path: string): boolean => path.split("/").some(part => TOOL_DIRS.test(part));
+  // An explicit tool path inside the scan root takes precedence over a prefix inherited from outside it.
   const agentKindPath = (rel: string): string | undefined => {
+    const relativeAgentFile = isAgentFile(rel);
+    if (relativeAgentFile && hasToolFolder(rel)) return rel;
     const prefix = prefixes.findLast(candidate => isAgentFile(candidate + rel));
     if (prefix !== undefined) return prefix + rel;
-    return isAgentFile(rel) ? rel : undefined;
+    return relativeAgentFile ? rel : undefined;
   };
-  const inTool = (rel: string): boolean => [...prefixes, ""].some(prefix => (prefix + rel).split("/").some(part => TOOL_DIRS.test(part)));
+  const inTool = (rel: string): boolean => [...prefixes, ""].some(prefix => hasToolFolder(prefix + rel));
   let entries = 0;
   const walk = (dir: string, base: string, depth: number): void => {
     if (report.truncated) return;

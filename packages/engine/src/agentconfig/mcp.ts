@@ -1,6 +1,6 @@
 import { launcherIssues } from "./launchers.js";
 import type { AgentConfigFinding } from "./rules.js";
-import { looksLikeSecret, providerShape } from "./secrets.js";
+import { argumentProviderShape, looksLikeSecret, providerShape } from "./secrets.js";
 import { finding, isObject, locator, plainText, textBudget } from "./util.js";
 
 /** One MCP server entry, whatever tool's file it came from. */
@@ -63,7 +63,11 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
       if (checkRuntime) {
         for (const issue of launcherIssues(full)) found.push(finding("agent-config/mcp-unpinned-launcher", file, where(JSON.stringify(server.command[0]!)) || line, full, `${label} runs ${issue.launcher} with ${issue.spec}: ${issue.reason}.`, { severity: issue.severity }));
       }
-      for (const arg of server.command.slice(1)) { const kind = providerShape(arg.replace(/^--?[\w-]+=/, "")); if (kind) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(arg)), "(argument)", `${label} has a ${kind} in its arguments.`)); }
+      for (const arg of server.command.slice(1)) {
+        const argVal = arg.replace(/^--?[\w-]+=/, "");
+        const kind = argumentProviderShape(argVal);
+        if (kind) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(arg)), "(argument)", `${label} has a ${kind} in its arguments.`));
+      }
     }
     for (const [section, table] of [["env", server.env], ["headers", server.headers]] as const) {
       for (const [key, raw] of Object.entries(table)) {

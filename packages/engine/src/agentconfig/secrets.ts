@@ -48,21 +48,62 @@ export function providerShape(raw: string): string | undefined {
   return PROVIDER_PREFIXES.find(entry => entry.pattern.test(value))?.label;
 }
 
-/** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
-export function looksLikeSecret(raw: string, options: { allowEnvPlaceholders?: boolean } = {}): SecretMatch | undefined {
-  const value = strip(raw);
-  const open = value.indexOf("${");
-  if (open >= 0 && value.includes("}", open)) {
-    // ${NAME:-default} uses the default when NAME is unset (Claude Code .mcp.json, Copilot MCP config), so a literal default is a committed value.
-    for (const [, fallback] of value.matchAll(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}$]*)\}/g)) { const found = fallback ? looksLikeSecret(fallback, options) : undefined; if (found) return found; }
-    return undefined;
+const MAX_REFERENCE_DEPTH = 4;
+
+/** Read each braced reference once, including any nested defaults. An unfinished reference has no default. */
+function* environmentReferences(value: string) {
+  let start = value.indexOf("${");
+  while (start >= 0) {
+    let depth = 1;
+    let end = start + 2;
+    for (; end < value.length && depth; end += 1) {
+      if (value[end] === "}") depth -= 1;
+      else if (value[end] === "$" && value[end + 1] === "{") { depth += 1; end += 1; }
+    }
+    if (depth) return;
+    const body = value.slice(start + 2, end - 1);
+    const prefix = /^[A-Za-z_][A-Za-z0-9_]*:-/.exec(body)?.[0];
+    yield { start, end, fallback: prefix ? body.slice(prefix.length) : undefined };
+    start = value.indexOf("${", end);
   }
+}
+
+/** A literal default is a committed value. The depth limit bounds work on nested defaults and joined literal text. */
+function scanReferenceValues<T>(raw: string, detect: (value: string) => T | undefined, includeRemainder: boolean, depth = 0): T | undefined {
+  if (depth > MAX_REFERENCE_DEPTH) return undefined;
+  const value = strip(raw);
+  const remainder: string[] = [];
+  let end = 0;
+  for (const reference of environmentReferences(value)) {
+    if (reference.fallback) {
+      const found = scanReferenceValues(reference.fallback, detect, includeRemainder, depth + 1);
+      if (found !== undefined) return found;
+    }
+    if (includeRemainder && reference.start > end) remainder.push(value.slice(end, reference.start));
+    end = reference.end;
+  }
+  if (!end || !includeRemainder) return detect(value);
+  if (end < value.length) remainder.push(value.slice(end));
+  return scanReferenceValues(remainder.join(""), detect, includeRemainder, depth + 1);
+}
+
+/** Arguments require a provider-shaped token, either directly or in a literal default. */
+export function argumentProviderShape(raw: string): string | undefined {
+  return scanReferenceValues(raw, providerShape, false);
+}
+
+/** A credential held in an env value or header, or nothing when the value is empty, a reference to the environment or a placeholder. */
+export function looksLikeSecret(raw: string, { allowEnvPlaceholders = false }: { allowEnvPlaceholders?: boolean } = {}): SecretMatch | undefined {
+  return scanReferenceValues(raw, value => literalSecret(value, allowEnvPlaceholders), true);
+}
+
+function literalSecret(value: string, allowEnvPlaceholders: boolean): SecretMatch | undefined {
   if (value.length < 8 || REFERENCE.test(value)) return undefined;
   const provider = providerShape(value);
   if (provider) return { kind: provider, redacted: redact(value) };
-  if (options.allowEnvPlaceholders && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
+  if (allowEnvPlaceholders && (FAKE.test(value) || FILE_PATH.test(value))) return undefined;
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value) || /\s/.test(value)) return undefined;
-  if (value.length >= 20 && /^[A-Za-z0-9+/=_.~-]+$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
+  if (value.length >= 20 && /^[A-Za-z0-9+/=_.~$-]+$/.test(value) && !/^\$[A-Za-z_][A-Za-z0-9_]*(?:[-_.:/]\$[A-Za-z_][A-Za-z0-9_]*)*$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) >= 3.5) return { kind: "high-entropy value", redacted: redact(value) };
   return undefined;
 }
 
