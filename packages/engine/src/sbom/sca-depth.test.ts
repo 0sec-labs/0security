@@ -42,6 +42,49 @@ describe("fixed version", () => {
     expect(compareVersions("v0.9.0", "0.10.0")).toBe(-1);
     expect(compareVersions("1.0", "1.0.0")).toBe(0);
   });
+  it("compares the numbers in a pre-release ending as numbers", () => {
+    for (const [newer, older] of [["1.0-rc10", "1.0-rc2"], ["1.0-alpha10", "1.0-alpha2"], ["1.0-rc.10", "1.0-rc.2"]] as const) {
+      expect(compareVersions(newer, older)).toBe(1);
+      expect(compareVersions(older, newer)).toBe(-1);
+    }
+  });
+  it("compares SemVer prerelease identifiers for the SemVer-based ecosystems", () => {
+    for (const type of ["npm", "cargo", "golang", "nuget", "hex", "pub"]) {
+      expect(compareVersions("1.0.0-rc10", "1.0.0-rc2", type)).toBe(-1);
+      expect(compareVersions("1.0.0-alpha10", "1.0.0-alpha2", type)).toBe(-1);
+      expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.2", type)).toBe(1);
+      expect(compareVersions("1.0.0-rc.2+build.1", "1.0.0-rc.10", type)).toBe(-1);
+      expect(compareVersions("1.0.0-rc.10", "1.0.0", type)).toBe(-1);
+      expect(compareVersions("1.0.0-nightly", "1.0.0", type)).toBe(-1);
+      expect(compareVersions("1.0.0-9", "1.0.0-rc.1", type)).toBe(-1);
+      expect(compareVersions("1.0.0-rc.9007199254740992", "1.0.0-rc.9007199254740993", type)).toBe(-1);
+    }
+  });
+  it("applies SemVer case and metadata rules with NuGet and Dart Pub conventions", () => {
+    expect(compareVersions("1.0.0-Alpha", "1.0.0-alpha", "npm")).toBe(-1);
+    expect(compareVersions("1.0.0-rc.2+linux", "1.0.0-rc.2+mac", "npm")).toBe(0);
+    expect(compareVersions("1.0.0+linux", "1.0.0+mac", "npm")).toBe(0);
+    expect(compareVersions("1.0.0-Alpha", "1.0.0-alpha", "nuget")).toBe(0);
+    expect(compareVersions("1.0.0.0-nightly", "1.0.0", "nuget")).toBe(-1);
+    expect(compareVersions("1.0.0+2", "1.0.0+10", "pub")).toBe(-1);
+    expect(compareVersions("1.0.0", "1.0.0+2", "pub")).toBe(-1);
+  });
+  it("picks the fix version by the package's ecosystem", () => {
+    const record = [{ ranges: [{ type: "ECOSYSTEM", events: [{ fixed: "1.0.0-rc2" }] }] }];
+    expect(fixesFor(record, "pkg:npm/x@1.0.0-rc10").fixedVersion).toBe("1.0.0-rc2");
+    expect(fixesFor(record, "pkg:pypi/x@1.0.0-rc10").fixedVersion).toBeUndefined();
+  });
+  it("finds newer releases by the package's ecosystem", async () => {
+    const fetcher = (async () => new Response(JSON.stringify({ versions: [{ versionKey: { version: "1.0.0-rc2" }, isDefault: true }] }))) as typeof fetch;
+    const { notes } = await checkOutdated({ components: [{ purl: "pkg:npm/x@1.0.0-rc10" }, { purl: "pkg:pypi/x@1.0.0-rc10" }] }, { fetch: fetcher });
+    expect(notes.map(note => note.purl)).toEqual(["pkg:npm/x@1.0.0-rc10"]);
+  });
+  it("excludes arbitrary npm prereleases from the number of releases behind", async () => {
+    const versions = ["1.0.1-9", "1.0.1-nightly", "1.0.1"].map(version => ({ versionKey: { version }, isDefault: version === "1.0.1" }));
+    const fetcher = (async () => new Response(JSON.stringify({ versions }))) as typeof fetch;
+    const { notes } = await checkOutdated({ components: [{ purl: "pkg:npm/x@1.0.0" }] }, { fetch: fetcher });
+    expect(notes).toMatchObject([{ latest: "1.0.1", releasesBehind: 1 }]);
+  });
 });
 
 describe("malicious packages", () => {

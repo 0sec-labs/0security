@@ -280,6 +280,8 @@ on the GitHub Release tag.
 - Windows AppContainer sandbox (#962, #1359, review of #1145): a run killed by a timeout or an abort is cleaned up afterwards (a program still running in its AppContainer is ended, then the grants, the profile and a per-run journal under `%LOCALAPPDATA%\0security\appcontainers` are removed); ACL edits are serialised by a named mutex so concurrent runs on one folder cannot lose each other's entries; no grant is added for programs under the Windows, Program Files or ProgramData folders; the startup check now creates a throwaway AppContainer profile and says why when it cannot.
 - 0verse: malformed JSON-RPC requests to the MCP stub get JSON-RPC errors instead of a crash (#1469), firmware unpacking skips symlinks that point outside the extracted folder and bounds-checks ELF symbol tables (#1470), truncated ELF and Mach-O headers are noted instead of crashing triage (#1468), and the Windows crash oracle reads only the debugger's report, so target output cannot fake a crash (#1471).
 
+- SBOM: version ordering now ranks `rc10` after `rc2` for Maven, PyPI, RubyGems and Composer. npm, Cargo, Go, NuGet, Hex and Dart Pub compare numeric identifiers such as `rc.10` and `rc.2` by value and rank single identifiers such as `rc10` and `rc2` lexically. NuGet compares labels without regard to case, and Dart Pub uses build suffixes as a tiebreaker (#1650).
+
 ### Security
 
 - `css-what` (pulled in by `svgo` through `css-select`) is pinned to 8.1.0 or later with a pnpm override, which fixes GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. `svgo` still optimises SVGs with it, through both `import` and `require`.
