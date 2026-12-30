@@ -7,7 +7,7 @@ import { loadManagedWorker } from "../worker-deploy.js";
 import { registerHostedSandboxCommands } from "./hosted-sandbox.js";
 import { printJson, renderTable, sinks, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
 
-/** Registered computers (the web Computers page): id, name, host and whether 0 deployed and can reconnect it. */
+/** Registered computers (the web Environments page): id, name, host and whether 0 deployed and can reconnect it. */
 export function runComputersList(options: JsonOption & { enginesConfig?: string }, deps: ConsoleCommandDeps = {}): void {
   const io = sinks(deps);
   try {
@@ -43,13 +43,13 @@ export function registerWorkerCommand(program: Command): void {
   const deploy = worker
     .command("add")
     .alias("deploy")
-    .description("Add a remote computer: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it")
+    .description("Add a remote environment: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it")
     .option("--ssh <user@host>", "SSH target host (BatchMode; key auth from ssh config/agent)")
     .option("--lima <name>", "Lima instance name", "zero-worker")
     .option("--target-git <url>", "HTTPS URL of a Git repository the remote server clones into the engine folder instead of the bundled demo target")
     .option("--ssh-config <path>", "OpenSSH config file for the SSH target (e.g. a Lima instance's ssh.config)")
     .option("--engine-port <port>", "Engine port on the remote server (default: stable port derived from host)")
-    .option("--trust-new-host", "Trust and remember the computer's SSH host key if it is not known yet", false)
+    .option("--trust-new-host", "Trust and remember the environment's SSH host key if it is not known yet", false)
     .option("--forward-provider-key", "Forward this environment’s OPENAI_API_KEY to the remote engine (user-owned hosts only)", false)
     .action(async (opts: { ssh?: string; lima: string; targetGit?: string; enginePort?: string; forwardProviderKey: boolean; trustNewHost: boolean; sshConfig?: string; enginesConfig?: string }) => {
       const port = opts.enginePort === undefined ? undefined : /^\d+$/.test(opts.enginePort.trim()) ? Number(opts.enginePort.trim()) : Number.NaN;
@@ -85,7 +85,7 @@ export function registerWorkerCommand(program: Command): void {
 
   const remove = worker
     .command("remove <id>")
-    .description("Remove a remote environment from this machine: closes the tunnel and forgets its saved connection (files on the remote computer stay)")
+    .description("Remove a remote environment from this machine: closes the tunnel and forgets its saved connection (files on the remote environment stay)")
     .action((backendId: string, opts: { enginesConfig?: string }) => {
       try {
         new BackendConnectionRegistry(opts.enginesConfig ? { configPath: opts.enginesConfig } : {}).remove(backendId);

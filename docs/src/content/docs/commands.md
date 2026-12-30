@@ -488,7 +488,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -899,7 +899,7 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -4549,7 +4549,7 @@ Policy cannot override instructions against committing, pushing or merging. Keep
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -4838,7 +4838,7 @@ Exit codes:
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -5121,7 +5121,7 @@ Exit codes:
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -5219,7 +5219,7 @@ Exit codes:
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -5668,7 +5668,7 @@ Check the returned backend ID and connection details, then select that environme
 | `--target-git <url>` | — | HTTPS URL of a Git repository the remote server clones into the engine folder instead of the bundled demo target |
 | `--ssh-config <path>` | — | OpenSSH config file for the SSH target (e.g. a Lima instance's ssh.config) |
 | `--engine-port <port>` | — | Engine port on the remote server (default: stable port derived from host) |
-| `--trust-new-host` | `false` | Trust and remember the environment SSH host key if it is not known yet |
+| `--trust-new-host` | `false` | Trust and remember the environment's SSH host key if it is not known yet |
 | `--forward-provider-key` | `false` | Forward this environment’s OPENAI_API_KEY to the remote engine (user-owned hosts only) |
 | `--engines-config <path>` | — | Engine registry path |
 
@@ -6700,7 +6700,7 @@ Create a thread, send the first prompt and print its ID. With `--wait`, block un
 | `--timeout <seconds>` | `600` | Maximum seconds to wait with --wait |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6729,7 +6729,7 @@ Cancel a thread's active work. `--force` force stops owned execution that did no
 | `--force` | — | Force stop owned execution that did not drain |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6757,7 +6757,7 @@ Re-run the last turn of a thread.
 | --- | --- | --- |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6789,7 +6789,7 @@ Change a thread's model, reasoning effort, mode or folder. An environment is cho
 | `--folder <path>` | — | Folder the thread works in |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6819,7 +6819,7 @@ Rename a thread, or generate a new title from its conversation.
 | `--regenerate` | — | Generate a new title from the conversation |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6848,7 +6848,7 @@ Erase a thread's conversation but keep the thread. Requires `--yes`.
 | `--yes` | — | Confirm the destructive action |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6876,7 +6876,7 @@ Stop and close a live thread. Its saved copy stays.
 | --- | --- | --- |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6905,7 +6905,7 @@ Archive a thread, or a retained snapshot with `--saved`.
 | `--saved` | — | The ID is a retained snapshot, not a live thread |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6935,7 +6935,7 @@ Permanently delete a thread or, with `--saved`, a retained snapshot. Requires `-
 | `--yes` | — | Confirm the destructive action |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
@@ -6966,7 +6966,7 @@ Export a thread transcript as JSON or Markdown.
 | `-o, --output <file>` | — | Write to a file instead of stdout |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote environment |
+| `--computer <id>` | — | Use a registered remote computer |
 | `--engine <id>` | — |  |
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |

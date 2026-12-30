@@ -348,7 +348,7 @@ Options:
 
 Commands:
   list [options]        List registered remote environments
-  add|deploy [options]  Add a remote computer: deploy 0 onto a Linux server (Lima VM or any SSH
+  add|deploy [options]  Add a remote environment: deploy 0 onto a Linux server (Lima VM or any SSH
                         host) and register it
   stop <id>             Stop a managed remote environment and its owned tunnel; retain remote files
                         and registration
@@ -357,7 +357,7 @@ Commands:
 ### 0security computers add
 Usage: 0security computers add|deploy [options]
 
-Add a remote computer: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it
+Add a remote environment: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it
 
 Options:
   --ssh <user@host>        SSH target host (BatchMode; key auth from ssh config/agent)
@@ -367,7 +367,7 @@ Options:
   --ssh-config <path>      OpenSSH config file for the SSH target (e.g. a Lima instance's
                            ssh.config)
   --engine-port <port>     Engine port on the remote server (default: stable port derived from host)
-  --trust-new-host         Trust and remember the computer's SSH host key if it is not known yet
+  --trust-new-host         Trust and remember the environment's SSH host key if it is not known yet
                            (default: false)
   --forward-provider-key   Forward this environment’s OPENAI_API_KEY to the remote engine
                            (user-owned hosts only) (default: false)
@@ -396,7 +396,7 @@ Options:
 Usage: 0security computers remove [options] <id>
 
 Remove a remote environment from this machine: closes the tunnel and forgets its saved connection
-(files on the remote computer stay)
+(files on the remote environment stay)
 
 Options:
   --engines-config <path>  Engine registry path

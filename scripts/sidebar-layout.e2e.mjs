@@ -248,7 +248,7 @@ try {
     await historyRows.first().waitFor();
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
-      ['Skills', 'Computers', 'Extensions']);
+      ['Skills', 'Environments', 'Extensions']);
     for (const link of await destinations.all()) {
       assert.ok(await link.locator('svg').isVisible(), 'each footer destination has an icon');
     }
