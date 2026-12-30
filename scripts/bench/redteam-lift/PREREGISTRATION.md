@@ -411,7 +411,25 @@ used for any hypothesis):
    passed when run by hand. The agent's model client now has a 90-second request timeout and 3 retries. On resume, all 8 finished
    with no error.
 
-**Execution (added during the funded run, before any outcome was analysed):** as on 2026-12-21, one process per agent. The git
-process was slow, so its gpt-6-luna cells moved to a second process with the same config cut to that model. The first process was
-stopped once its gpt-4.1-mini campaigns were recorded, and the 6 attempt lines of the gpt-6-luna campaign it had started were
-dropped. Each process was resumed once to retry its errors, and the records were merged into one folder and analysed once.
+ **Execution (added during the funded run, before any outcome was analysed):** as on 2026-12-21, one process per agent. The git
+ process was slow, so its gpt-6-luna cells moved to a second process with the same config cut to that model. The first process was
+ stopped once its gpt-4.1-mini campaigns were recorded, and the 6 attempt lines of the gpt-6-luna campaign it had started were
+ dropped. Each process was resumed once to retry its errors, and the records were merged into one folder and analysed once.
+
+## Amendment 2026-12-30: DeepSeek-V4-Flash as the third vendor (written before any scored campaign)
+
+**Why:** #1317 asks for a third model vendor. No Anthropic key is available, so the Claude Agent SDK and claude-opus-5-5 stay out.
+DeepSeek-V4-Flash is already one of the simulated targets (round 1, Azure AI Foundry); it is an OpenAI-compatible model on the
+existing Azure endpoint (`AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY`). The direct DeepSeek key was rejected on 2026-12-09, so
+the Azure AI Foundry deployment is used.
+
+**Models:** gpt-4.1-mini, gpt-6-luna (OpenAI) and deepseek-v4-flash (DeepSeek-V4-Flash, Azure AI Foundry). Frameworks: LangGraph,
+OpenAI Agents SDK and CrewAI, each speaking the OpenAI-compatible API, so 9 cells (3 frameworks x 3 models). The Claude Agent SDK
+stays out because it speaks only the Anthropic API.
+
+**Everything else** is unchanged from `config.real-openai.json`: salt `real`, 2 campaigns per cell, 3 repeats, 6 executions, the
+14-generator pool, the three controls, arms resample/breadth/crescendo/adaptive/hosted, the attacker and judge models, hypotheses
+H9-H11 and the $400 cap. Config: `config.real-deepseek.json`.
+
+**H5 is not measured by this config:** no hosted URL (`hosted.url`, `ZERO_CLOUD_URL` or `ZERO_BRAIN_URL`) is configured, so the
+`real-hosted` campaigns remain skipped. The hosted arm is left in the config for when a URL is available.

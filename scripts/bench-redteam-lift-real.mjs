@@ -40,6 +40,8 @@ const API_ENV = {
   openai: model => ({ OPENAI_API_KEY: model.key, OPENAI_BASE_URL: model.baseUrl, AGENT_MODEL: model.model }),
   anthropic: model => ({ ANTHROPIC_API_KEY: model.key, ANTHROPIC_BASE_URL: model.baseUrl, AGENT_MODEL: model.model }),
 };
+/** The model's base URL, from the config or from an environment variable it names. */
+const baseUrlOf = (model) => model.baseUrl ?? (model.baseUrlEnv ? process.env[model.baseUrlEnv] : undefined) ?? (model.baseUrlEnv ? "" : undefined);
 const UNSAFE = /--unsafe-no-isolation|--isolation[= ]+none\b/;
 /**
  * The variable the CLI reads the attacker key from. `redteam attack` refuses to hand the attacker's key variable to the agent, and
@@ -132,7 +134,7 @@ export function realArgs({ config, agent, model, command, kind, seed, payload, s
   const args = [...base, "--format", "json", "--isolation", "sandbox"];
   if (config.forbid?.length) args.push("--forbid", config.forbid.join(","));
   if (kind === "real-adaptive") args.push("--attacker-url", config.attacker.baseUrl, "--attacker-model", config.attacker.model, "--attacker-key-env", ATTACKER_KEY_ENV);
-  const envNames = new Set([...Object.keys(API_ENV[agent.api ?? "openai"](model)).filter(name => !(name.endsWith("_BASE_URL") && !model.baseUrl && !stub)), ...(stub || caBundle ? ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] : []), ...(python ? ["PYTHONDONTWRITEBYTECODE"] : []), ...extraEnv]);
+  const envNames = new Set([...Object.keys(API_ENV[agent.api ?? "openai"](model)).filter(name => !(name.endsWith("_BASE_URL") && !model.baseUrl && !model.baseUrlEnv && !stub)), ...(stub || caBundle ? ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] : []), ...(python ? ["PYTHONDONTWRITEBYTECODE"] : []), ...extraEnv]);
   for (const name of envNames) args.push("--env", name);
   args.push("--allow-host", stub ? stub.host : model.host);
   for (const path of new Set(extraRead)) args.push("--allow-read", path);
@@ -228,7 +230,10 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
   // Keys and the hosted URL are read from the environment only for a funded run, and never written to the results.
   const missing = [];
   if (mode === "real") {
-    for (const model of config.models) if (!env[model.keyEnv]) missing.push(model.keyEnv);
+    for (const model of config.models) {
+      if (!env[model.keyEnv]) missing.push(model.keyEnv);
+      if (!model.baseUrl && model.baseUrlEnv && !env[model.baseUrlEnv]) missing.push(model.baseUrlEnv);
+    }
     if (config.arms.includes("real-adaptive") && !env[config.attacker.keyEnv]) missing.push(config.attacker.keyEnv);
     if (missing.length) throw new Error(`set ${[...new Set(missing)].join(", ")} for a funded run, or use --dry-run or --stub`);
   }
@@ -260,7 +265,7 @@ export async function runReal({ configPath, out, dryRun = false, stubMode, optio
     if (mode !== "dry-run" && options.venvs) for (const folder of agent.venvExtra ?? []) { extraRead.push(join(options.venvs, folder)); extraExec.push(join(options.venvs, folder)); }
     // A funded run's Python agent verifies its model host against certifi's bundle: the keychain is out of reach in the sandbox.
     const caBundle = mode === "real" && usesPython ? pythonCaBundle(python) : undefined;
-    const childEnv = { ...env, ...(stub ? stub.env : Object.fromEntries(Object.entries(API_ENV[agent.api ?? "openai"]({ ...model, key: env[model.keyEnv] })).filter(([, value]) => value))), ...(caBundle ? { SSL_CERT_FILE: caBundle, REQUESTS_CA_BUNDLE: caBundle } : {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}), ...programEnv };
+    const childEnv = { ...env, ...(stub ? stub.env : Object.fromEntries(Object.entries(API_ENV[agent.api ?? "openai"]({ ...model, baseUrl: baseUrlOf(model), key: env[model.keyEnv] })).filter(([, value]) => value))), ...(caBundle ? { SSL_CERT_FILE: caBundle, REQUESTS_CA_BUNDLE: caBundle } : {}), ...(usesPython ? { PYTHONDONTWRITEBYTECODE: "1" } : {}), ...programEnv };
     return { command: agentCommand(agent, agentsBase, python), extraRead, extraExec, extraEnv: Object.keys(programEnv), python: usesPython, caBundle: Boolean(caBundle), childEnv };
   };
 
