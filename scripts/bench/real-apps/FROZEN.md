@@ -26,7 +26,11 @@ it. A later correction goes into the key's `mismatches` with its reason and a ne
 - Labelers: two independent model labelers per repository (A and B). They did not see each other's output or any scan output.
   Their drafts are in `labels/`.
 - Adjudication: applied by the assistant from the written recommendations in `labels/ADJUDICATION.md`, on the maintainer's
-  delegation, not by a second human. This is NOT a human-labeled benchmark. Inter-labeler agreement (Cohen's kappa) was not computed.
+  delegation, not by a second human. This is NOT a human-labeled benchmark. Agreement between the drafts, which the
+  adjudication was applied to: Open WebUI 18 of 19 items in the union (94.7%) overlap in file and range (same with a
+  shared family); Flowise 23 of 34 (82.1%) before the family check, 15 of 36 (41.7%) with a shared family
+  (`node scripts/bench/real-apps/compare-labels.mjs <A> <B> [--family]`). Cohen's kappa is not computed because the
+  drafts have no fixed candidate list that would give true negatives; the overlap above is the item-exists agreement.
 - Old-side line ranges were verified by the harness dry run (every anchor is inside its range at the pinned pre-fix tree), and
   the fix hunks used for D5, D7, F4 and F10 were read in the v0.11.3..v0.11.4 and 3.1.2..3.1.3 diffs.
 
