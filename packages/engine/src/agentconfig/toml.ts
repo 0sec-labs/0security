@@ -1,7 +1,7 @@
 import { isObject } from "./util.js";
 
 /**
- * A small reader for the TOML a coding tool's config uses: tables, strings, booleans, numbers, one-line arrays and one-line inline tables.
+ * A small reader for the TOML a coding tool's config uses: tables, strings, booleans, numbers, arrays (on one line or several) and one-line inline tables.
  * Anything else on a line is skipped. It exists so Codex's config.toml can be checked; it is not a general TOML parser.
  */
 const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);
@@ -38,12 +38,36 @@ function stripComment(raw: string): string {
   return raw;
 }
 
+/** How many square brackets the text leaves open, outside quoted strings. The text has no comment. */
+function openBrackets(text: string): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === "\"") i++;
+      else if (ch === quote) quote = "";
+    } else if (ch === "\"" || ch === "'") quote = ch;
+    else if (ch === "[") depth++;
+    else if (ch === "]") depth--;
+  }
+  return depth;
+}
+
+/** The most lines and characters, line breaks included, one array may span. */
+const MAX_ARRAY_LINES = 500;
+const MAX_ARRAY_CHARS = 20000;
+
 const path = (header: string): string[] => [...header.matchAll(/"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+)/g)].map(match => match[1] ?? match[2] ?? match[3]!);
 
 export function parseSimpleToml(text: string): Record<string, unknown> {
   const root: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   let table = root;
-  for (const rawLine of text.split(/\r\n|\r|\n/).slice(0, 20000)) {
+  const lines = text.split(/\r\n|\r|\n/).slice(0, 20000);
+  const brackets: number[] = [];
+  const lineBrackets = (line: number): number => (brackets[line] ??= openBrackets(stripComment(lines[line]!)));
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]!;
     if (rawLine.length > 4000) continue;
     const line = rawLine.replace(/^\s+/, "");
     if (!line || line.startsWith("#")) continue;
@@ -55,7 +79,23 @@ export function parseSimpleToml(text: string): Record<string, unknown> {
     }
     const pair = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=\s*(.*)$/.exec(line);
     if (!pair) continue;
-    const parsed = value(stripComment(pair[2]!));
+    let raw = stripComment(pair[2]!);
+    // An array may continue over the following lines until its brackets close. One that never closes, or that runs into a line
+    // too long to read, is read as before, so the tables after it are still read.
+    if (raw.trimStart().startsWith("[") && openBrackets(raw) > 0) {
+      const last = Math.min(lines.length, index + MAX_ARRAY_LINES);
+      let end = index;
+      let depth = openBrackets(raw);
+      let chars = raw.length;
+      // This reader takes each string to end on its own line, so each line is counted on its own, once per file.
+      while (depth > 0 && end + 1 < last && lines[end + 1]!.length <= 4000 && chars + 1 + lines[end + 1]!.length <= MAX_ARRAY_CHARS) {
+        end++;
+        depth += lineBrackets(end);
+        chars += 1 + lines[end]!.length;
+      }
+      if (depth <= 0) { raw = [raw, ...lines.slice(index + 1, end + 1).map(stripComment)].join("\n"); index = end; }
+    }
+    const parsed = value(raw);
     if (parsed !== undefined && !UNSAFE.has(pair[1]!.replace(/^"|"$/g, ""))) table[pair[1]!.replace(/^"|"$/g, "")] = parsed;
   }
   return root;
