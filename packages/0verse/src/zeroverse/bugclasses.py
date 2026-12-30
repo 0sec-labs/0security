@@ -318,11 +318,16 @@ def _size_arg_idents(code: str) -> list[str]:
     return out
 
 
+# One step of a C argument scan: a whole string/char literal, else one character.
+# Brackets and commas inside a literal are text, not call syntax.
+_C_TOKEN = re.compile(r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|.''', re.DOTALL)
+
+
 def _arg_count(args: str) -> int:
     depth, n = 0, 1
     if args.strip() == "":
         return 0
-    for ch in args:
+    for ch in _C_TOKEN.findall(args):
         if ch in "([":
             depth += 1
         elif ch in ")]":
@@ -435,7 +440,7 @@ _FMT_CALLS: tuple[tuple[str, int], ...] = (
 def _arg_at(args: str, idx: int) -> str | None:
     """Split a (shallow) C arg list and return arg ``idx`` trimmed, or None."""
     depth, cur, parts = 0, "", []
-    for ch in args:
+    for ch in _C_TOKEN.findall(args):
         if ch == "," and depth == 0:
             parts.append(cur)
             cur = ""
@@ -511,13 +516,13 @@ def fmtstring_lens(decompiled_c: dict[str, str]) -> list[Finding]:
 def _balanced_args(code: str, open_paren: int) -> str | None:
     """Return the substring between a call's matching parentheses (shallow)."""
     depth = 0
-    for i in range(open_paren, len(code)):
-        if code[i] == "(":
+    for tok in _C_TOKEN.finditer(code, open_paren):
+        if tok[0] == "(":
             depth += 1
-        elif code[i] == ")":
+        elif tok[0] == ")":
             depth -= 1
             if depth == 0:
-                return code[open_paren + 1:i]
+                return code[open_paren + 1:tok.start()]
     return None
 
 
