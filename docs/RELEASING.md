@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds the Node package once on Linux, smoke-tests it, publishes the GitHub Release (the npm tarball `0security.tgz`, the pinned Foxguard binaries, `install.sh`, `checksums.txt` and its signature) with the notes from `docs/CHANGELOG.md`, (when enabled) the npm packages, and (when enabled) the `0security` Python package on PyPI. Releases ship no standalone `0` binaries: 0security needs Node.js 24, or runs from the container image. This file is the process around that tag.
+A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which builds the Node package once on Linux, smoke-tests it, publishes the GitHub Release (the npm tarball `0security.tgz`, the pinned Foxguard binaries, `install.sh`, `checksums.txt` and its signature) with the notes from `docs/CHANGELOG.md`, and (when enabled) the npm packages. npm is the only registry: the `0security` Python package in `packages/python` is not published to PyPI. Releases ship no standalone `0` binaries: 0security needs Node.js 24, or runs from the container image. This file is the process around that tag.
 
 ## Cadence
 
@@ -95,15 +95,9 @@ The release commit changes exactly these, and `node scripts/bump-docs-pins.mjs -
 
 A pin is found by shape, not by file. Historical sentences ("failed on v0.47.0") match no shape and stay. A version written in a new shape that no rule knows is not caught: when you add a new pin to a doc, add a rule to `RULES` in `scripts/bump-docs-pins.mjs` with a test in `scripts/bump-docs-pins.test.mjs`. Do not hand-edit a pin the script can move.
 
-## The Python package on PyPI
+## The Python package
 
-`packages/python` (distribution `0security`, import `zerosecurity`) is published by two jobs of `release.yml`. `pypi-build` runs on every release run, dry runs included: it fails when `pyproject.toml` differs from `package.json` (or, for a real release, from the tag), builds the sdist and wheel with `uv build`, and installs and imports the wheel in a fresh venv. `pypi-publish` uploads those files after the GitHub Release with PyPI Trusted Publishing (OIDC, no API token) in the `pypi` environment. It stays off until the repository variable `PYPI_PUBLISH_ENABLED` is `true`; while it is off, `pypi-build` still runs and its notice says how to enable publishing. As for npm, only stable `x.y.z` releases are published: a prerelease tag builds the package and skips the upload with a notice. A rerun skips files already on PyPI. A version on PyPI can never be replaced; to pull a bad one, yank it on pypi.org and fix forward.
-
-One-time setup to turn publishing on:
-
-1. On pypi.org (Account settings, Publishing, "Add a new pending publisher", GitHub tab), add a pending trusted publisher: PyPI project name `0security`, owner `0sec-labs`, repository `0security`, workflow name `release.yml`, environment `pypi`. The first publish creates the project; then add the other maintainers on pypi.org.
-2. Set the repository variable (Settings, Secrets and variables, Actions, Variables): `PYPI_PUBLISH_ENABLED` = `true`. The next stable release publishes.
-3. Optional: GitHub creates the `pypi` environment on first use; to gate it, create it first in the repository settings, limit it to `v*` tags and add required reviewers.
+`packages/python` (distribution `0security`, import `zerosecurity`) is not published: 0security ships on one registry, npm. Users install the package from the repository (`pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"`) next to the npm CLI. `bump-docs-pins.mjs` still moves its `pyproject.toml` version with the npm version. `scripts/check-workflow-triggers.mjs` fails any workflow that uploads to PyPI; publishing there again is a maintainer decision that needs a new release job and that check changed in the same PR.
 
 ## Shipping a patch from an older release (hotfix path)
 
@@ -215,13 +209,12 @@ Never delete or move a tag. Take the least step that stops the harm:
    - `gh release edit v0.49.0 --prerelease` removes it from "Latest" (`install.sh` then installs the newest non-prerelease). Add a line to its notes saying what is wrong and which version to use (`gh release edit v0.49.0 --notes-file <file>`).
    - Docker: `:latest` and `:X.Y` move only when a release publishes, and no workflow moves them back to an older version. Retagging in ghcr is a manual maintainer action; until the fix ships, tell users to pin `:<previous version>`.
    - npm, when `NPM_PUBLISH_ENABLED` is on: `npm deprecate 0security@0.49.0 "<reason>; use 0.48.1"`. Never reuse a version number.
-   - PyPI: yank `0security` 0.49.0 on pypi.org (Manage project, Releases) with the reason. A yanked version is still installable when pinned exactly.
 3. Fix forward with the next patch, naming the fix in its `### Fixed` section. Deleting the GitHub Release is the last resort: it removes the notes and the assets people may be downloading.
 4. If a pin moved to the bad release (`--pin-action`), move it back in a PR: `node scripts/bump-docs-pins.mjs --pin-action <good version>`.
 
 ## The dry run
 
-`release.yml` also runs on every push to `main` that touches the package's inputs and nightly, and in those cases it is a dry run: it builds the bundle, packs and smoke-tests the npm packages, installs the staged assets with `install.sh`, and publishes nothing. To dry-run a branch by hand: Actions, "0: Release", Run workflow, pick the branch, set `tag` to the commit or tag to build (a commit is accepted for a dry run) and tick `dry_run`. From the CLI: `gh workflow run release.yml --ref <branch> -f tag=<sha> -f dry_run=true`. Do this on the release PR before merging when the release changes the build, the CLI entry point or the packaging. A green dry run on the commit you are about to tag is the best evidence the tag will publish; if the nightly dry run on `main` is red, fix that before Thursday, not after tagging.
+`release.yml` also runs on every push to `main` that touches the package's inputs and nightly, and in those cases it is a dry run: it builds the bundle, packs and smoke-tests the npm packages, runs the packed `0security.tgz` with `npx` (`scripts/smoke-npx.mjs`), installs the staged assets with `install.sh`, and publishes nothing. To dry-run a branch by hand: Actions, "0: Release", Run workflow, pick the branch, set `tag` to the commit or tag to build (a commit is accepted for a dry run) and tick `dry_run`. From the CLI: `gh workflow run release.yml --ref <branch> -f tag=<sha> -f dry_run=true`. Do this on the release PR before merging when the release changes the build, the CLI entry point or the packaging. A green dry run on the commit you are about to tag is the best evidence the tag will publish; if the nightly dry run on `main` is red, fix that before Thursday, not after tagging.
 
 For changes to the Pi runtime or its provider routes, use the [Pi release checks](decisions/pi-migration.md#run-the-release-checks) to verify the packaged defensive workflows and record the tested revision.
 
