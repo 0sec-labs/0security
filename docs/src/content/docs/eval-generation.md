@@ -75,7 +75,7 @@ Preview with `--yaml`. Choose `--kind deterministic`, `--kind rubric` or the def
 
 ## Compare prompt variants
 
-Start with one prompt, stable case IDs and a [generation model](/ai-security/#tailored-payloads-from-your-own-model). Open **AI Testing → Prompt optimization → Auto-improve**, or run the command below. Sending templates and running tests can incur charges.
+Start with one prompt, stable case IDs and a [generation model](/ai-security/#tailored-payloads-from-your-own-model). Open **AI Evals → Prompt optimization → Auto-improve**, or run the command below. Sending templates and running tests can incur charges.
 
 Use `--min-savings 30` to require 30% lower target cost. In the console, set **Minimum target savings** to filter recommendations.
 

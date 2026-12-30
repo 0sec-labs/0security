@@ -39,7 +39,7 @@ export function adoptCommands(program: Command, only?: string): void {
 }
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ["AI Testing", ["test", "improve", "compare", "prompts"]],
+  ["AI Evals", ["test", "improve", "compare", "prompts"]],
   ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "verify", "threads", "sentinels"]],
   ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
   ["Account", ["login", "whoami", "logout"]],

@@ -9,7 +9,7 @@ Open **Evaluations** from your project folder.
 0security redteam serve --config redteam.yaml
 ```
 
-Switch workspaces in the sidebar. Use **AI Testing** for evaluations, **AI Security** for assessments and [model scans](/ai-security/#scan-models-from-the-console), and **Code Security** for findings.
+Switch workspaces in the sidebar. Use **AI Evals** for evaluations, **AI Security** for assessments and [model scans](/ai-security/#scan-models-from-the-console), and **Code Security** for findings.
 
 Use `--no-open` for the console address or `--dir <folder>/.redteam/runs` to select a run folder.
 
@@ -91,7 +91,7 @@ In **Review assignment**, choose **Quality** or **Safety** and the item to revie
 
 ## Setup
 
-Choose **AI Testing → Evaluations → New evaluation** or **AI Security → Red teaming**. For assessments, edit `?config=<file>` or [load an example](/ai-security/#start-from-an-example). You can also use [CLI setup](/commands/#redteam-setup).
+Choose **AI Evals → Evaluations → New evaluation** or **AI Security → Red teaming**. For assessments, edit `?config=<file>` or [load an example](/ai-security/#start-from-an-example). You can also use [CLI setup](/commands/#redteam-setup).
 
 1. **Targets.** Enter variable names, never keys. **Test target** sends one request to supported remote targets. Local processes require a run.
 2. **App.** Set the purpose and [import policies](/ai-security/#policies-and-intents-from-a-file). Owners can [discover remote targets](/ai-security/#discover-a-target). Review suggestions before accepting them.

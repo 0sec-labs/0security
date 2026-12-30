@@ -62,7 +62,7 @@ import { registerFormalVerifyCommand } from "./formal-verify.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerLoginCommand, registerLogoutCommand, registerWhoamiCommand } from "./cloud-auth.js";
-import { registerTestCommand, registerImproveCommand, registerCompareCommand } from "./ai-testing.js";
+import { registerTestCommand, registerImproveCommand, registerCompareCommand } from "./ai-evals.js";
 import { registerEvalCommand } from "./eval.js";
 import { registerPromptsCommand } from "./prompts.js";
 import { registerPolicyCommand } from "./policy.js";

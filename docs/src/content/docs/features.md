@@ -11,10 +11,10 @@ tableOfContents:
 - **Verify a fix** with your own [tests](/finding-fixes/#fix-a-finding). Rerun them in [CI](/redteam-ci/).
 
 :::tip[Get started]
-[Compare saved replies](/ai-testing/#run-a-test-offline) without an API key or [scan a folder](/scan-code/#scan-a-folder) with a configured model.
+[Compare saved replies](/ai-evals/#run-a-test-offline) without an API key or [scan a folder](/scan-code/#scan-a-folder) with a configured model.
 :::
 
-## AI Testing
+## AI Evals
 
 The [offline example](/prompt-evals/#try-the-offline-example) compares two prompts on two cases. Only the second prompt gets both right.
 
