@@ -141,11 +141,11 @@ export const RELEASES: readonly Release[] = [
     version: "0.40.0",
     date: "2026-11-19",
     title: "Scan a code base, as a thread",
-    summary: "0 scan is back: it scans a folder or git repository in a thread and prints the findings as a report. Findings, Extensions and Computers get a cleaner layout.",
+    summary: "0 scan is back: it scans a folder or git repository in a thread and prints the findings as a report. Findings, Extensions and Environments get a cleaner layout.",
     highlights: [
       { icon: "ShieldCheck", title: "0 scan", text: "Run 0 scan on a folder or a git URL. It lists every entry point, checks each one and records findings with file and line. Pick json, md, sarif, html or pdf, set a budget, and use --fail-on in CI. In chat, /scan does the same in the current thread." },
       { icon: "ListChecks", title: "One flaw, one finding", text: "Findings of a scan that point at the same lines are merged, and a scan no longer loses a finding to another scan's. A finding with an unknown category is kept as other." },
-      { icon: "Palette", title: "Cleaner pages", text: "Findings is a full-width list with a page for each finding. Extensions and Computers are plain rows like Skills." },
+      { icon: "Palette", title: "Cleaner pages", text: "Findings is a full-width list with a page for each finding. Extensions and Environments are plain rows like Skills." },
     ],
   },
   {
@@ -167,7 +167,7 @@ export const RELEASES: readonly Release[] = [
     highlights: [
       { icon: "ListChecks", title: "One Memory", text: "Plain notes per folder or global that threads read each turn. Notes a thread adds after reading untrusted content wait in a Proposed inbox until you accept them, and secrets are never saved." },
       { icon: "Palette", title: "Appearance in one place", text: "Settings > Appearance is one page, and six new backgrounds: Dither (flow), Contours, Glyph contours, Fish school, Plankton and Ink." },
-      { icon: "Wrench", title: "One width everywhere", text: "Agents, Skills, Memory, Computers and Extensions line up on one page width. `0 memory export --to AGENTS.md` writes your notes as a file you can review." },
+      { icon: "Wrench", title: "One width everywhere", text: "Agents, Skills, Memory, Environments and Extensions line up on one page width. `0 memory export --to AGENTS.md` writes your notes as a file you can review." },
     ],
   },
   {
@@ -265,10 +265,10 @@ export const RELEASES: readonly Release[] = [
     version: "0.29.0",
     date: "2026-11-14",
     title: "A new look",
-    summary: "A calmer console in the Capy style, with Themes, Computers and a skills directory.",
+    summary: "A calmer console in the Capy style, with Themes, Environments and a skills directory.",
     highlights: [
       { icon: "Palette", title: "New look and Themes", text: "The console follows the Capy style with a neutral accent. Pick a Theme, or switch back to orange, in Settings." },
-      { icon: "Laptop", title: "Computers and Sentinels", text: "Connect and manage the machines missions run on, and start from ten Sentinel presets such as Fix Engineer and Secrets Hunter." },
+      { icon: "Laptop", title: "Environments and Sentinels", text: "Connect and manage the machines missions run on, and start from ten Sentinel presets such as Fix Engineer and Secrets Hunter." },
       { icon: "Puzzle", title: "Skills: Installed and Explore", text: "Browse a GitHub skills directory, preview a skill, and add it at a pinned version." },
       { icon: "Gauge", title: "Smoother everyday use", text: "Recommended models, key checks when you connect, visible retries on rate limits, and fixes for deleting and retrying missions." },
     ],

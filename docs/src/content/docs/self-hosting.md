@@ -312,7 +312,7 @@ sh 0-bundle/install-bundle.sh
 
 For clusters, publish internally and set [Helm chart](#run-on-kubernetes-with-helm) values `image.repository` and `image.tag`.
 
-Point every computer or pod at an in-network OpenAI-compatible gateway ([Custom and local providers](/models/#custom-and-local-providers)):
+Point every environment or pod at an in-network OpenAI-compatible gateway ([Custom and local providers](/models/#custom-and-local-providers)):
 
 ```bash
 export DO_NOT_TRACK=1

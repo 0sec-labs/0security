@@ -15,7 +15,7 @@ import { SettingsRow, SettingsSection, SettingsValueRow } from "./settings-secti
 const MAX_CHATS = 40;
 type ChatUsage = { id: string; title: string; model: string; inputTokens: number; outputTokens: number; costUsd?: number };
 
-/** Spend and tokens of the chats open on this computer. This computer keeps no per-day history, so none is shown. */
+/** Spend and tokens of the chats open on this environment. This environment keeps no per-day history, so none is shown. */
 export function UsageSettings() {
   const { listConsoleSessions, getConsoleSnapshot, client } = useBackendApi();
   const usage = useQuery({ queryKey: queryKeys.settingsUsage(client.backendId), refetchInterval: 15_000, queryFn: async ({ signal }) => {

@@ -5,13 +5,13 @@ export class BackendClient {
   #lifetime = new AbortController();
   constructor(backendId: string, private readonly transport: (path: string, init?: RequestInit) => Promise<Response>, private readonly descriptor?: BackendDescriptor) {
     BackendResourceRefSchema.parse({ backendId, id: "client" });
-    if (descriptor && descriptor.id !== backendId) throw new Error("Computer descriptor belongs to another computer.");
+    if (descriptor && descriptor.id !== backendId) throw new Error("Environment descriptor belongs to another environment.");
     this.backendId = backendId;
   }
   get signal(): AbortSignal { return this.#lifetime.signal; }
   route(path: string): string {
     const parsed = new URL(path, "http://backend.invalid");
-    if (!path.startsWith("/api/") || path.includes("\\") || parsed.origin !== "http://backend.invalid" || !parsed.pathname.startsWith("/api/") || path.startsWith("/api/backends")) throw new Error("Computer requests require an API path.");
+    if (!path.startsWith("/api/") || path.includes("\\") || parsed.origin !== "http://backend.invalid" || !parsed.pathname.startsWith("/api/") || path.startsWith("/api/backends")) throw new Error("Environment requests require an API path.");
     return this.backendId === "local" ? path : `/api/backends/${encodeURIComponent(this.backendId)}/proxy${path}`;
   }
   async request(path: string, init?: RequestInit): Promise<Response> {
@@ -24,7 +24,7 @@ export class BackendClient {
     this.signal.throwIfAborted();
     return response;
   }
-  dispose(): void { this.#lifetime.abort(new DOMException("Computer view disconnected.", "AbortError")); }
+  dispose(): void { this.#lifetime.abort(new DOMException("Environment view disconnected.", "AbortError")); }
 }
 
 export function backendStorageKey(backendId: string, key: string): string {

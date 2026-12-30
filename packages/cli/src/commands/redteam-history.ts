@@ -256,8 +256,8 @@ export function registerRedteamHistoryCommands(redteam: Command, deps: HistoryDe
     .option("--config <file>", cfg).requiredOption("--keep <n>", "How many runs to keep", (v: string) => Number(v))
     .action((options: HistoryOptions) => { process.exitCode = runHistoryPrune(options, deps); });
   history.command("publish <run>").description("Send one saved run to your own 0security console and print its share link. Nothing is sent without --console-url; ZERO_REDTEAM_SHARING=off turns this off")
-    .option("--config <file>", cfg).requiredOption("--console-url <url>", "Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this computer)")
-    .option("--token-env <name>", `Environment variable holding the console token (default ${DEFAULT_TOKEN_ENV}); a console on this computer is found without it`)
+    .option("--config <file>", cfg).requiredOption("--console-url <url>", "Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this environment)")
+    .option("--token-env <name>", `Environment variable holding the console token (default ${DEFAULT_TOKEN_ENV}); a console on this environment is found without it`)
     .option("--kind <kind>", "attack or eval: `latest` then means the newest run of that kind")
     .action(async (run: string, options: PublishOptions) => { process.exitCode = await runHistoryPublish(run, options); });
   history.command("export <run>").description("Write one saved run to a file (owner-only)")

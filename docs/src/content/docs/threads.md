@@ -77,4 +77,4 @@ Call `0security api` with `--engine-token-env ZERO_AGENT_TOKEN`. Never pass raw 
 ## Related
 
 - [Skills](/skills/) can require checks for [Verified](/finding-evidence/#verified-and-not-verified) status.
-- [Schedule reviews](/sentinels/) or [choose a computer](/computers/).
+- [Schedule reviews](/sentinels/) or [choose an environment](/environments/).

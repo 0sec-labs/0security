@@ -101,7 +101,7 @@ function Triggers({ sentinel, readOnly }: { sentinel: Sentinel; readOnly: boolea
   const list = triggers.data?.triggers ?? [];
   const canAdd = !readOnly && sentinel.status !== "archived" && !triggers.error;
   return <Section title="Triggers">
-    {triggers.error ? <p className="text-sm text-muted-foreground-1">Triggers aren't available on this computer.</p>
+    {triggers.error ? <p className="text-sm text-muted-foreground-1">Triggers aren't available on this environment.</p>
       : list.length > 0 ? <ul className="divide-y-[0.5px] divide-border-1">{list.map(trigger => <TriggerRow key={trigger.id} sentinel={sentinel} trigger={trigger} readOnly={readOnly} onEnable={setReviewing} />)}</ul>
       : triggers.isLoading ? null : <p className="text-sm text-muted-foreground-1">Nothing wakes it yet. You can still write to it.</p>}
     {canAdd && <Button type="button" variant="ghost" size="xs" className="-ml-2" onClick={() => setAdding(true)}><Plus aria-hidden="true" />Add trigger</Button>}

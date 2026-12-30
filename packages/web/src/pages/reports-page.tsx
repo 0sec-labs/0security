@@ -28,7 +28,7 @@ export function ReportsPage() {
     <PageHeader title="Reports" summary="Download findings or an individual scan as PDF, HTML, Markdown, JSON or SARIF." />
     {error && <ErrorState error={error} onRetry={() => void refetch()} />}
     {isLoading && <LoadingState label="Reports" />}
-    {data && !groups.length && !reports.length && <EmptyState icon={<FileText />} title="No reports yet" body="Reports appear here when a scan is recorded on this computer." />}
+    {data && !groups.length && !reports.length && <EmptyState icon={<FileText />} title="No reports yet" body="Reports appear here when a scan is recorded on this environment." />}
     {groups.length > 0 && <section aria-label="Findings summary" className="space-y-4 rounded-(--radius-card) border-[0.5px] border-border-1 bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>

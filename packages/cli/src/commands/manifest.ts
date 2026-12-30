@@ -39,7 +39,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   skills: "Skills and extensions: list, add",
   models: "Models and provider connections",
   policy: "Central policy for runners: status of the signed policy a CI runner or managed machine applies",
-  computers: "Remote computers that run 0",
+  computers: "Remote environments that run 0",
   config: "Settings, API keys, team and setup checks (config doctor)",
   license: "License meter: count the active developers for the yearly true-up",
   login: "Sign in to 0security Cloud (free account for hosted attack generation): sends a one-time code to your email",

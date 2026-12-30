@@ -6,7 +6,7 @@
 export const VOCAB = {
   mission: { singular: "conversation", plural: "conversations", Singular: "Conversation", Plural: "Conversations" },
   sentinel: { singular: "profile", plural: "profiles", Singular: "Profile", Plural: "Profiles" },
-  computer: { singular: "computer", plural: "computers", Singular: "Computer", Plural: "Computers" },
+  computer: { singular: "environment", plural: "environments", Singular: "Environment", Plural: "Environments" },
 } as const;
 
 type Noun = { readonly singular: string; readonly plural: string; readonly Singular: string; readonly Plural: string };

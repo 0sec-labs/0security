@@ -100,9 +100,9 @@ docker compose pull && docker compose up -d
 
 Migrations run at startup. Rollback requires the backup and previous tag.
 
-### Remote computers over SSH
+### Remote environments over SSH
 
-`0security computers add --ssh user@host` (or Settings) connects a [remote computer](/computers/) from the container. Host key checking stays on.
+`0security computers add --ssh user@host` (or Settings) connects a [remote environment](/environments/) from the container. Host key checking stays on.
 
 ```bash
 ssh-keygen -t ed25519 -f zero_ed25519 -N ""                 # add the .pub to the remote authorized_keys
@@ -114,7 +114,7 @@ docker run -d ... \
   ghcr.io/0sec-labs/0security:v0.49.0
 ```
 
-Use Linux with Node.js, Bash, SSH and provider access. Reconnect under **Computers** after restarts.
+Use Linux with Node.js, Bash, SSH and provider access. Reconnect under **Environments** after restarts.
 
 ### Pull request reviews
 
@@ -255,7 +255,7 @@ An external head hash also detects truncation.
 ### Not supported
 
 - Shared SQLite volumes or multiple replicas outside the PostgreSQL [preview](/high-availability/).
-- Per-customer isolation: everyone who signs in shares one computer and its data.
+- Per-customer isolation: everyone who signs in shares one environment and its data.
 - Webhooks other than the GitHub pull request webhook and per-trigger webhooks.
 - Internet access without a TLS-terminating proxy.
 
@@ -640,4 +640,4 @@ Browser sessions use the same routes without `/v1` (`/api/findings/<finding id>`
 
 Manual and scheduled deletions log `findings.delete`. Triage history preserves actors and reasons only.
 
-Missing results don’t mark findings fixed. Computers keep separate results.
+Missing results don’t mark findings fixed. Environments keep separate results.

@@ -459,7 +459,7 @@ function ConsolePageContent({
       replaceChatInPlace(created.id, created.title || v("New {mission}"), backendId);
     } catch (error) {
       if (isRequestCancellation(error)) return;
-      setNotice(error instanceof Error ? error.message : v("Couldn't open {a mission} on that computer."));
+      setNotice(error instanceof Error ? error.message : v("Couldn't open {a mission} on that environment."));
     }
   };
   const settingsQuery = useQuery({

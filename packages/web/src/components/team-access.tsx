@@ -102,7 +102,7 @@ const menuSeparator = <MenuPrimitive.Separator className="-mx-1 my-1 h-px bg-bor
 
 /**
  * Capy-style footer account button and its upward menu. Shared by the main and settings sidebars.
- * Local mode shows "Local / This computer"; team mode shows the signed-in user and workspace.
+ * Local mode shows "Local / This environment"; team mode shows the signed-in user and workspace.
  */
 export function AccountMenu({ settingsHref = "/settings", compact = false }: { settingsHref?: string; compact?: boolean }) {
   const team = useTeamAccess();
@@ -123,7 +123,7 @@ export function AccountMenu({ settingsHref = "/settings", compact = false }: { s
     finally { setBusy(false); }
   };
   const name = user ? user.displayName : "Local";
-  const subtitle = user ? team.workspace?.name ?? "Team" : "This computer";
+  const subtitle = user ? team.workspace?.name ?? "Team" : "This environment";
   const initial = (user ? user.displayName.trim().charAt(0) : "L").toUpperCase() || "?";
   return <MenuPrimitive.Root>
     <MenuPrimitive.Trigger ref={(node: HTMLElement | null) => { drawer.current = node?.closest<HTMLElement>('[data-slot="sheet-content"]') ?? null; }} aria-label={`Account: ${name}`} title={compact ? name : undefined} className={cn("flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md p-1.5 text-left outline-none select-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:outline-ring-inset", compact && "w-auto shrink-0 p-1")}>

@@ -1,6 +1,6 @@
 import type { SVGProps } from "react"
 
-/** Simple laptop glyph for "runs on this computer" (24px grid, 2px rounded strokes). */
+/** Simple laptop glyph for "runs on this environment" (24px grid, 2px rounded strokes). */
 export function LaptopIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className ?? "size-(--icon-sm)"} {...props}>
