@@ -1,8 +1,0 @@
-{
-  "description": "Container images on ghcr.io/0sec-labs that anonymous users can pull. scripts/ci-image-contract.test.mjs fails when a CI template or the CI docs point a pipe: or image: line at an image that is not in `published`. Move an image over only after an anonymous pull of its release tag succeeded.",
-  "published": [
-    "ghcr.io/0sec-labs/0security"
-  ],
-  "unpublished": {},
-  "metadataOnly": []
-}
