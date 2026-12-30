@@ -11,7 +11,7 @@ import { useDashboardPanel } from "@/components/dashboard-panel";
 import { SharedWorkspaceLayout } from "@/components/shared-workspace-layout";
 import { SettingsNavigation } from "@/console/settings-navigation";
 import { consoleReturn } from "@/components/console-control/control-ui";
-import { ConsoleNavigationOpenButton, ConsoleNavigationRail, useShellNavigationShortcuts, useSidebarShortcut } from "@/console/navigation-rail";
+import { CompactNavigation, ConsoleNavigationOpenButton, ConsoleNavigationRail, useShellNavigationShortcuts, useSidebarShortcut } from "@/console/navigation-rail";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { SidebarLayout, SIDEBAR_DEFAULT_WIDTH, useMobileSidebar } from "@/ui/components/sidebar";
 import { usePersistentState } from "@/lib/use-persistent-state";
@@ -79,6 +79,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <SidebarLayout open={sidebarOpen} width={sidebarWidth} onWidthChange={setSidebarWidth} onOpenChange={setSidebarOpen}
       sidebar={isSettings ? <SettingsNavigation returnTo={consoleReturn(search)} onToggle={toggleSidebar} /> : <ConsoleNavigationRail onToggle={toggleSidebar} onHistorySlot={setHistorySlot} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} />}
       mobileSidebar={<MobileSidebar settings={isSettings} returnTo={consoleReturn(search)} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} onHistorySlot={setDrawerHistorySlot} />}
+      compactRail={!isSettings && <CompactNavigation onToggle={toggleSidebar} />}
       openControl={<ConsoleNavigationOpenButton onToggle={toggleSidebar} />}>
       {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(mode !== "appsec" ? <RecentAiWork /> : <HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
       {isConsole ? children : <SharedWorkspaceLayout onNew={mode === "appsec" ? () => navigate(newChatPath(mode)) : undefined}>
