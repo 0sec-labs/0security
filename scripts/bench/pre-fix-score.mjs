@@ -2,6 +2,36 @@
 // Every number is "strict, unreviewed": the automatic matcher in match.mjs, no hand credit for near misses.
 import { scoreFindings } from "./match.mjs";
 
+/** Item-bootstrap 95% interval for a recall, resampling the key's items. Pooled = found across all runs divided by
+ * items x runs; union = any run found the item. A deterministic PRNG keeps the numbers reproducible. */
+export function bootstrapRecall(items, foundIdsPerRun, { resamples = 10000, seed = 1 } = {}) {
+  const total = items.length;
+  if (!total || !foundIdsPerRun.length) return { pooled: [0, 0], union: [0, 0], resamples };
+  const hits = items.map((id) => foundIdsPerRun.filter((set) => set.includes(id)).length);
+  const runs = foundIdsPerRun.length;
+  let state = seed >>> 0;
+  const next = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
+  const pooled = [];
+  const union = [];
+  for (let b = 0; b < resamples; b += 1) {
+    let p = 0;
+    let u = 0;
+    for (let i = 0; i < total; i += 1) {
+      const j = Math.floor(next() * total);
+      p += hits[j] / runs;
+      if (hits[j]) u += 1;
+    }
+    pooled.push(p / total);
+    union.push(u / total);
+  }
+  const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(q * (s.length - 1))]; };
+  return {
+    pooled: [quantile(pooled, 0.025), quantile(pooled, 0.975)],
+    union: [quantile(union, 0.025), quantile(union, 0.975)],
+    resamples,
+  };
+}
+
 /** Class of an item for per-class recall, from its first category. */
 export function classOf(item) {
   const c = [].concat(item.category)[0];

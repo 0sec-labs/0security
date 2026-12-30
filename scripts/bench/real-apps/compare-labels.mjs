@@ -3,7 +3,8 @@
 //   node scripts/bench/real-apps/compare-labels.mjs labels/flowise-A.json labels/flowise-B.json
 // Two items agree when they sit in the same file and their line ranges are within LINE_TOLERANCE of each other. "primary"
 // agreement compares the main ranges only; "any" also lets an alsoAt range match. Pairing is greedy and one-to-one, primary
-// matches first. Categories are printed for the pairs but do not decide agreement. No model call, nothing is written.
+// matches first. Categories are printed for the pairs; with `--family` the items must also share a category (the design's
+// "same file and ranges within 5 lines with same family"). No model call, nothing is written.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,16 +22,18 @@ function rangesOf(item) {
 const overlap = (x, y) => x[0] === y[0] && x[1] <= y[2] + LINE_TOLERANCE && y[1] <= x[2] + LINE_TOLERANCE;
 const primaryMatch = (a, b) => overlap(rangesOf(a)[0] ?? [], rangesOf(b)[0] ?? []);
 const anyMatch = (a, b) => rangesOf(a).some((r) => rangesOf(b).some((s) => overlap(r, s)));
+const families = (item) => [item.category].flat().filter(Boolean);
+const sameFamily = (a, b) => { const fa = families(a), fb = families(b); return fa.some((x) => fb.includes(x)); };
 const where = (item) => ({ id: item.id, path: item.path, lines: `${item.startLine}-${item.endLine}`, category: item.category });
 
 /** Pairs the items of two label objects and lists the ones with no partner. */
-export function compareLabels(a, b) {
+export function compareLabels(a, b, { family = false } = {}) {
   const ia = itemsOf(a);
   const ib = itemsOf(b);
   const used = new Set();
   const pairs = [];
   const take = (item, test, via) => {
-    const j = ib.findIndex((other, i) => !used.has(i) && test(item, other));
+    const j = ib.findIndex((other, i) => !used.has(i) && test(item, other) && (!family || sameFamily(item, other)));
     if (j < 0) return false;
     used.add(j);
     pairs.push({ a: item.id, b: ib[j].id, via, path: item.path });
@@ -61,7 +64,7 @@ export function render(r) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [pa, pb, ...rest] = process.argv.slice(2);
-  if (!pa || !pb) { console.error("usage: node scripts/bench/real-apps/compare-labels.mjs <labels-A.json> <labels-B.json> [--json]"); process.exit(2); }
-  const result = compareLabels(JSON.parse(readFileSync(pa, "utf8")), JSON.parse(readFileSync(pb, "utf8")));
+  if (!pa || !pb) { console.error("usage: node scripts/bench/real-apps/compare-labels.mjs <labels-A.json> <labels-B.json> [--json] [--family]"); process.exit(2); }
+  const result = compareLabels(JSON.parse(readFileSync(pa, "utf8")), JSON.parse(readFileSync(pb, "utf8")), { family: rest.includes("--family") });
   console.log(rest.includes("--json") ? JSON.stringify(result, null, 1) : render(result));
 }
