@@ -10,6 +10,8 @@ npm-out/
 **/.0/dev-engines/
 .DS_Store
 .cache/
+/0verse/.0verse-cache/
+/0verse/0verse-out/
 .claude/
 .omx/
 pnpm-publish-summary.json
