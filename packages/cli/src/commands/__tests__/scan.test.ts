@@ -3,7 +3,7 @@ import { CoverageLedger, LedgerCoordinator, osecDB } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { sourceReviewPathsDigest } from "../../source-review-selection.js";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -2928,6 +2928,16 @@ describe("headlessConsoleArgs", () => {
     expect(headlessConsoleArgs("/app/dist/index.mjs")).toEqual(["/app/dist/index.mjs", "--headless", "--port", "0"]);
     expect(headlessConsoleArgs("/$bunfs/root/0")).toEqual(["--headless", "--port", "0"]);
     expect(headlessConsoleArgs(undefined)).toEqual(["--headless", "--port", "0"]);
+  });
+
+  it("follows the extensionless link npm and npx run (node_modules/.bin/0security) to the script", () => {
+    const dir = mkdtempSync(join(tmpdir(), "headless-link-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "0.js"), "");
+    symlinkSync(join(dir, "bin", "0.js"), join(dir, "0security"));
+    const script = realpathSync(join(dir, "bin", "0.js"));
+    expect(headlessConsoleArgs(join(dir, "0security"))).toEqual([script, "--headless", "--port", "0"]);
   });
 });
 

@@ -51,11 +51,21 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 
 ## Quick start
 
+0security is one npm package for Node.js 24 or newer. Try it without installing, or install it:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+npx 0security --help          # run it once, nothing to install
+npm install -g 0security      # or install the `0security` command (alias `0`)
 ```
 
-The installer needs Node.js 24 or newer. It installs the `0security` npm package (verified against the release checksums) with its short alias `0`, plus the foxguard scanner. [Windows, npm, Docker and source installs](https://0.security/docs/)
+npm is the only package registry 0security publishes to. The `0security` package is not on npm yet: it is published from the first release with npm publishing turned on. Until then, use the install script, which installs the same package from the GitHub release (verified against the release checksums) with the foxguard scanner, or Docker:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+docker run --rm ghcr.io/0sec-labs/0security:latest --help
+```
+
+[Windows, Docker and source installs](https://0.security/docs/)
 
 [Auto-improve a prompt](#auto-improve-a-prompt) · [Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 

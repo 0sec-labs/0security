@@ -8,7 +8,7 @@ import { metricIdentityEnv, type MetricIdentity } from "../run-metrics.js";
  * Bitbucket token and the webhook secret, so run it on a machine that holds nothing else you cannot lose.
  */
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -59,9 +59,10 @@ export function headRefspec(pr: PullRequest): string {
 
 export function gitScanRunner(options: RunnerOptions): ReviewRunner {
   const exec = options.exec ?? defaultExec;
-  const entry = process.argv[1];
+  let entry: string | undefined = process.argv[1];
+  try { if (entry) entry = realpathSync(entry); } catch { entry = undefined; }
   const sourceEntry = entry && /\.[cm]?[jt]s$/.test(entry) && !/[\/]\$bunfs[\/]|[\\/]~BUN[\\/]/i.test(entry);
-  const command = options.scanCommand ?? [process.execPath, ...(sourceEntry ? [entry] : [])];
+  const command = options.scanCommand ?? [process.execPath, ...(sourceEntry ? [entry!] : [])];
   /** The environment as it is when a scan starts, without the secrets. */
   const hidden = [...SECRET_VARIABLES, ...(options.secretVariables ?? [])];
   const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !hidden.includes(name)));

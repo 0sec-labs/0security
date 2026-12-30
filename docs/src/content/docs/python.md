@@ -5,11 +5,11 @@ description: Check replies in Python and pytest with the 0security CLI.
 
 ## Install
 
-Use Python 3.10+ and a [source build](/#install) of the CLI. From the repository root, run:
+The Python package is not on PyPI; 0security ships on npm only. Install it from the repository, next to the npm CLI it drives (Python 3.10+, Node.js 24):
 
 ```sh
-pip install ./packages/python
-export ZEROSECURITY_CLI="node $PWD/packages/cli/dist/index.js"
+pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
+npm install -g 0security
 ```
 
 `zerosecurity` wraps the CLI's `--format json` output in typed results. Set `DO_NOT_TRACK=1` to disable [usage reporting](/data-flow/).
@@ -17,11 +17,12 @@ export ZEROSECURITY_CLI="node $PWD/packages/cli/dist/index.js"
 <details>
 <summary>Other installation options</summary>
 
-If matching releases exist, use `pip install 0security` and `npm install -g 0security`. Otherwise use Git or [uv](https://docs.astral.sh/uv/).
+From a checkout with a [source build](/#install) of the CLI:
 
 ```sh
-pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
-# or, from a checkout:
+pip install ./packages/python
+export ZEROSECURITY_CLI="node $PWD/packages/cli/dist/index.js"
+# or build a wheel with uv:
 uv build --directory packages/python && pip install packages/python/dist/*.whl
 ```
 

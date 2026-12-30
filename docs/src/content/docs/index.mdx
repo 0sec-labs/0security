@@ -35,10 +35,18 @@ import { Aside, Icon, Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Install
 
-Build from source for the [offline example](/ai-evals/#run-a-test-offline). You need Node.js 24+ and pnpm.
+0security is one npm package and needs Node.js 24+. npm is its only package registry. The package is not on npm yet: it is published from the first release with npm publishing turned on. Until then, use the install script, Docker or a source build.
 
 </div>
 <Tabs syncKey="install">
+  <TabItem label="npm" icon="seti:npm">
+    ```bash wrap
+    npx 0security --help       # try it, nothing to install
+    npm install -g 0security   # install the 0security command (alias 0)
+    ```
+
+    npm installs the [foxguard scanner](/self-hosting/#verify-a-release) for Linux x64 and arm64, macOS arm64 and Windows x64 as an optional dependency.
+  </TabItem>
   <TabItem label="Source" icon="github">
     ```bash wrap
     git clone https://github.com/0sec-labs/0security.git
@@ -48,7 +56,7 @@ Build from source for the [offline example](/ai-evals/#run-a-test-offline). You 
     node packages/cli/dist/index.js web
     ```
 
-    For `0` or `0security`, use `node /path/to/0security/packages/cli/dist/index.js`. [Foxguard setup](/self-hosting/#verify-a-release)
+    The [offline example](/ai-evals/#run-a-test-offline) needs a source build (and pnpm). For `0` or `0security`, use `node /path/to/0security/packages/cli/dist/index.js`. [Foxguard setup](/self-hosting/#verify-a-release)
   </TabItem>
   <TabItem label="macOS / Linux" icon="laptop">
     ```bash wrap
@@ -129,7 +137,7 @@ Export findings as `sarif` or `json` with `--format`. [Check pull requests](/ci/
 
 ### Install a specific version
 
-Use the [macOS / Linux command](#install) with the release tag you need. Match the installer to that release.
+With npm, run `npm install -g 0security@<version>`. Otherwise use the [macOS / Linux command](#install) with the release tag you need. Match the installer to that release.
 
 ### Update
 

@@ -3,15 +3,16 @@
 Run [0security](https://github.com/0sec-labs/0security) prompt evals and red-team configs from Python, check single
 replies with any assertion from the catalog, and assert on them in pytest.
 
-The package drives the `0security` CLI you have installed (`npm install -g 0security`) with `--format json`. It needs
-Python 3.10 or newer, has no dependencies and sends nothing itself.
+The package drives the `0security` CLI with `--format json`, so it needs the npm CLI (`npm install -g 0security`, or
+`npx 0security` on demand). It needs Python 3.10 or newer, has no dependencies and sends nothing itself.
+
+It is not published to PyPI; 0security ships on npm only. Install it from the repository:
 
 ```sh
-pip install 0security
+pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"
 ```
 
-Each 0security release publishes it to PyPI with the CLI's version. For an unreleased change, install it from the
-repository: `pip install "0security @ git+https://github.com/0sec-labs/0security#subdirectory=packages/python"`.
+To pin a release, add its tag after the repository URL: `...github.com/0sec-labs/0security@v<version>#subdirectory=...`.
 
 ```python
 from zerosecurity import assert_eval, check, run_evals

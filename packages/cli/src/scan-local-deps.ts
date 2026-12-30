@@ -2,7 +2,7 @@
  * Local dependencies of `0 scan` that touch the machine (the headless console child and the findings databases).
  * Kept apart from scan.ts so the command file stays within its size cap.
  */
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
@@ -14,7 +14,11 @@ import { ensureChildCleanup, spawnOwned, stopTree } from "./child-lifecycle.js";
  * this one exit with "already running" and leave the scan without a console.
  */
 export function headlessConsoleArgs(entry: string | undefined, dbPath?: string): string[] {
-  return [...(entry && /\.[cm]?js$/.test(entry) ? [entry] : []), "--headless", "--port", "0", ...(dbPath ? ["--db-path", dbPath] : [])];
+  // npm and npx start the CLI through a link without an extension (node_modules/.bin/0security -> 0security/bin/0.js), so
+  // follow links before deciding whether node runs a script.
+  let script = entry;
+  try { if (script) script = realpathSync(script); } catch { /* not on disk: a compiled binary's virtual path */ }
+  return [...(script && /\.[cm]?js$/.test(script) ? [script] : []), "--headless", "--port", "0", ...(dbPath ? ["--db-path", dbPath] : [])];
 }
 
 /** One finding's declared-scope label, as stored. */
