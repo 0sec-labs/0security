@@ -14,7 +14,7 @@ import type { PanelViewComponents } from "./panel-view-host";
 
 /**
  * What the chat that owns the right panel hands to its views. Dockview renders every panel in the root's React tree,
- * so views would otherwise see the wrong backend and handlers when a docked chat on another computer is focused.
+ * so views would otherwise see the wrong backend and handlers when a docked chat on another environment is focused.
  */
 export type PanelScope = {
   /** Re-provides the owning chat's backend contexts around a view. */

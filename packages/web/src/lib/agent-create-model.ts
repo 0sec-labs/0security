@@ -15,7 +15,7 @@ export interface AgentDraft {
   avatarTouched: boolean;
   /** Absolute folder path the sentinel works on; "" means none chosen. */
   folder: string;
-  /** Backend id; "local" is this computer. */
+  /** Backend id; "local" is this environment. */
   computerId: string;
   /** Null follows the current default model. */
   model: AgentModelPick | null;

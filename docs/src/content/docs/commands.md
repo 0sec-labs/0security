@@ -19,7 +19,7 @@ tableOfContents:
 | Automate | [automation](#automation) · [sentinels](#sentinels) · [api](#api) | [Automations](/sentinels/) |
 | Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
 | Use hosted attack generation | [login](#login) · [whoami](#whoami) · [logout](#logout) | [Data flow](/data-flow/#hosted-generation-on-by-default) |
-| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
+| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Environments](/environments/), [Central policy](/central-policy/) |
 
 ## The twenty-three commands
 
@@ -1092,7 +1092,7 @@ Check local runtime prerequisites and suggest the next command
 | --- | --- | --- |
 | `--local` | — | Check local models and hardware (see --local --help) |
 | `--offline` | — | Inventory local runtimes without network access |
-| `--discard-reports` | — | Delete crash reports waiting for review on this computer |
+| `--discard-reports` | — | Delete crash reports waiting for review on this environment |
 | `--json` | — | Print JSON |
 
 Subcommands: [upgrade](#doctor-upgrade) · [workbench](#doctor-workbench).
@@ -2549,8 +2549,8 @@ Publishes one saved run to `--console-url` and prints its [share link](/redteam-
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
-| `--console-url <url>` **required** | — | Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this computer) |
-| `--token-env <name>` | — | Environment variable holding the console token (default ZERO_CONSOLE_TOKEN); a console on this computer is found without it |
+| `--console-url <url>` **required** | — | Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this environment) |
+| `--token-env <name>` | — | Environment variable holding the console token (default ZERO_CONSOLE_TOKEN); a console on this environment is found without it |
 | `--kind <kind>` | — | attack or eval: `latest` then means the newest run of that kind |
 
 #### redteam history export
@@ -5613,7 +5613,7 @@ Symlinks are removed as links and never followed. The browser's reset-database a
 
 ### computers
 
-Add and manage remote computers. A computer is a remote 0 engine that runs threads and automations on its host. Select it in the browser's computer menu to work there.
+Add and manage remote environments. An environment is a remote 0 engine that runs threads and automations on its host. Select it in the browser environment menu to work there.
 
 ```text
 0security computers
@@ -5624,8 +5624,8 @@ Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#compute
 
 #### computers list
 
-List the registered remote computers with their host and whether 0 deployed them
-(managed computers can be reconnected and stopped from here).
+List the registered remote environments with their host and whether 0 deployed them
+(managed environments can be reconnected and stopped from here).
 
 ```text
 0security computers list [options]
@@ -5659,7 +5659,7 @@ Use `--target-git` with an `https://` URL to clone your repository into the remo
 
 `--forward-provider-key` sends your `OPENAI_API_KEY` to the remote engine. Use it only for a host you own.
 
-Check the returned backend ID and connection details, then select that computer in the browser before starting remote work.
+Check the returned backend ID and connection details, then select that environment in the browser before starting remote work.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -5668,15 +5668,15 @@ Check the returned backend ID and connection details, then select that computer 
 | `--target-git <url>` | — | HTTPS URL of a Git repository the remote server clones into the engine folder instead of the bundled demo target |
 | `--ssh-config <path>` | — | OpenSSH config file for the SSH target (e.g. a Lima instance's ssh.config) |
 | `--engine-port <port>` | — | Engine port on the remote server (default: stable port derived from host) |
-| `--trust-new-host` | `false` | Trust and remember the computer's SSH host key if it is not known yet |
-| `--forward-provider-key` | `false` | Forward this computer's OPENAI_API_KEY to the remote engine (user-owned hosts only) |
+| `--trust-new-host` | `false` | Trust and remember the environment's SSH host key if it is not known yet |
+| `--forward-provider-key` | `false` | Forward this environment’s OPENAI_API_KEY to the remote engine (user-owned hosts only) |
 | `--engines-config <path>` | — | Engine registry path |
 
 Aliases: `deploy`.
 
 #### computers repair
 
-Reconnect from saved deployment details. Repair starts the retained engine if needed and restores its SSH tunnel. It preserves remote files and refuses to replace unrelated processes or use occupied ports. Add the computer again if deployment files are missing.
+Reconnect from saved deployment details. Repair starts the retained engine if needed and restores its SSH tunnel. It preserves remote files and refuses to replace unrelated processes or use occupied ports. Add the environment again if deployment files are missing.
 
 ```text
 0security computers repair <id>
@@ -5693,7 +5693,7 @@ Aliases: `reconnect`.
 
 #### computers stop
 
-Stop a computer deployed by 0 and close its tunnel. The command verifies deployment details, remote working directory, process ID and command before signaling. The workspace and registration remain available.
+Stop an environment deployed by 0 and close its tunnel. The command verifies deployment details, remote working directory, process ID and command before signaling. The workspace and registration remain available.
 
 ```text
 0security computers stop <id>
@@ -5705,8 +5705,8 @@ Stop a computer deployed by 0 and close its tunnel. The command verifies deploym
 
 #### computers remove
 
-Remove a remote computer from this machine: closes the tunnel and forgets its
-saved connection. Files on the remote computer stay in place.
+Remove a remote environment from this machine: closes the tunnel and forgets its
+saved connection. Files on the remote environment stay in place.
 
 ```text
 0security computers remove [options] <id>
@@ -5744,7 +5744,7 @@ Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-
 
 Choose E2B, Vercel Sandbox or boxd for this machine. Only operators can set this private home-directory preference. Repositories cannot override it.
 
-Uploads require `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+Uploads require `--allow-hosted-sandbox`. See [Hosted sandboxes](/environments/#hosted-sandboxes-opt-in).
 
 ```text
 0security computers sandbox setup [options]
@@ -6767,7 +6767,7 @@ Re-run the last turn of a thread.
 
 #### threads set
 
-Change a thread's model, reasoning effort, mode or folder. A computer is chosen when the thread starts.
+Change a thread's model, reasoning effort, mode or folder. An environment is chosen when the thread starts.
 
 ```text
 0security threads set [options] <id>
@@ -7838,7 +7838,7 @@ Logs stay local unless you attach an archive from `0security logs export`.
 0security config team
 ```
 
-Provision opt-in accounts for a team engine you control. Local use without accounts stays the default. Creating a config does not activate it on a running host. See [Team workspaces](/computers/) for roles and deployment boundaries.
+Provision opt-in accounts for a team engine you control. Local use without accounts stays the default. Creating a config does not activate it on a running host. See [Team workspaces](/environments/) for roles and deployment boundaries.
 
 Subcommands: [init](#config-team-init) · [add-user](#config-team-add-user) · [list](#config-team-list) · [set-team](#config-team-set-team) · [remove-team](#config-team-remove-team) · [service-account](#config-team-service-account).
 

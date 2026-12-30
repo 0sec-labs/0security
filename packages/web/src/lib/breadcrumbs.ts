@@ -44,7 +44,7 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
         return [{ label: "Skills", to: "/skills" }, { label: browse ? "Browse" : "Installed" }];
       }
     case "extensions": return [{ label: "Extensions" }];
-    case "computers": return list("Computers", "/computers");
+    case "computers": return list("Environments", "/computers");
     case "supply-chain": return list("Supply chain", "/supply-chain");
     case "cryptography": return list("Cryptography", "/cryptography");
     case "reports": return list("Reports", "/reports");

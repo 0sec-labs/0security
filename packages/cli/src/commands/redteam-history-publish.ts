@@ -40,8 +40,8 @@ const isLoopback = (host: string): boolean => host === "localhost" || host === "
 export function consoleBase(given: string): URL {
   let url: URL;
   try { url = new URL(given); } catch { throw new UsageError("--console-url must be a URL such as https://console.example.com."); }
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new UsageError("--console-url must start with https:// (or http:// for a console on this computer).");
-  if (url.protocol === "http:" && !isLoopback(url.hostname)) throw new UsageError("--console-url must use https:// unless the console runs on this computer; the token would travel in clear text.");
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new UsageError("--console-url must start with https:// (or http:// for a console on this environment).");
+  if (url.protocol === "http:" && !isLoopback(url.hostname)) throw new UsageError("--console-url must use https:// unless the console runs on this environment; the token would travel in clear text.");
   if (url.username || url.password) throw new UsageError("--console-url must not contain a user name or password; put the token in an environment variable.");
   if (url.search || url.hash) throw new UsageError("--console-url must not have a query or fragment.");
   return url;

@@ -43,7 +43,7 @@ export function ConnectionLost({ backendId, message, onReachable }: { backendId:
     <main className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
       <WifiOff aria-hidden="true" className="size-6 text-muted-foreground-2" />
       <div role="status" className="space-y-1">
-        <p className="text-sm font-medium text-foreground">Can't reach this computer</p>
+        <p className="text-sm font-medium text-foreground">Can't reach this environment</p>
         <p className="text-sm text-muted-foreground">{detail ? "" : checking ? "Checking…" : "Trying again automatically"}</p>
         {detail && <p className="max-w-sm text-xs text-muted-foreground-1">{detail}</p>}
       </div>

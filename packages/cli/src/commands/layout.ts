@@ -232,7 +232,7 @@ const NEW_FORM_HELP: Readonly<Record<string, string>> = {
   "skills add": "<src> may be a catalog id, a repository, a folder of skills or a bundle. An extension is <repo>@<full sha>: you see one prompt first. Also: --mcp <url> adds an MCP server as a local extension, --preview checks a folder, --remove <name> removes a skill.",
   "models list": "Also: --usage shows tokens and cost, --recommended the suggested models.",
   "computers list": "--hosts lists SSH hosts you could add.",
-  "computers add": "--repair <id> reconnects a computer.",
+  "computers add": "--repair <id> reconnects an environment.",
   "config get": "No key: show the configuration. --all lists every setting, --export [file] writes it. Namespaces: audit, team, github, api.keys.",
   "config set": "--from-file <file> imports, --reset [keys...] resets. Namespaces: api.key <name> [--revoke <id>], team <init|add-user>, db <repair|reset>, github <connect|repos>.",
   "findings list": "Also: --format sarif|json|md exports, --import <report> imports a report.",

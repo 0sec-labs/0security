@@ -19,7 +19,7 @@ export function RunsPage() {
     <>
       <PageHeader
         title="Runs"
-        summary="Scans and workflows on this computer, including runs without findings."
+        summary="Scans and workflows on this environment, including runs without findings."
         actions={
           <Button variant="outline" size="sm" onClick={refresh} disabled={runs.isFetching || dashboard.isFetching}>
             <RefreshCw aria-hidden="true" className="size-3.5" /> Refresh

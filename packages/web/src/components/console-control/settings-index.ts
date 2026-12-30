@@ -48,7 +48,7 @@ const categoryKeywords: Record<SettingsPageId, string> = {
   appearance: "theme light dark mode colors accent background font size text motion browser density compact spacing profile",
   threads: "thread threads chat chats summarize compaction context title titles name archive idle subagents concurrency depth fan out parallel transcript work log tool calls reasoning timestamps time elapsed timer cost spend tokens context window meter",
   usage: "usage spend cost tokens model chats billing credits activity",
-  helpers: "helpers helper agents subagents where agents run computer sandbox extensions",
+  helpers: "helpers helper agents subagents where agents run environment sandbox extensions",
   notifications: "notifications alerts browser notify sound chime sound permission desktop approval question finished scan fix pull request hidden tab webhooks webhook siem hmac signed events integrations",
   instructions: "instructions agents.md global folder guidance rules markdown",
   git: "git github pull requests prs branch publish fixes connection sign in device code gh cli permissions token repository repositories repos commit visibility default branch agents",

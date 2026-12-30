@@ -14,7 +14,7 @@ export function ConnectModelStep() {
     <h2 className="font-medium text-foreground">Connect a model to get started</h2>
     <p className="mt-1 text-muted-foreground-2">None of your connections can answer right now, so nothing was sent. Add a working one and 0 will pick up where you left off.</p>
     <Button type="button" variant="secondary" size="sm" className="mt-3" onClick={() => setOpen(true)}>Add connection</Button>
-    <ConnectionSheet open={open} onOpenChange={setOpen} providers={providers.data?.providers ?? []} hostName="this computer"
+    <ConnectionSheet open={open} onOpenChange={setOpen} providers={providers.data?.providers ?? []} hostName="this environment"
       onConnected={() => { setOpen(false); const text = heldMissionStart(); holdMissionStart(null); if (text) requestMissionStart(text); }} />
   </section>;
 }

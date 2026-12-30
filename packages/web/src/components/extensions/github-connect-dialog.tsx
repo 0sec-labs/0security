@@ -23,7 +23,7 @@ export function GitHubConnectDialog({ open, onClose }: { open: boolean; onClose:
   const phase = data?.deviceAuth.phase;
   const note = !touched ? null : running ? (data?.deviceAuth.userCode ? null : "Waiting for a code from GitHub…") : phase === "timeout" ? "The code expired. Try again." : phase === "failed" ? data?.deviceAuth.message || "Sign-in failed." : null;
   const deviceUrl = safeDeviceUrl(data?.deviceAuth.verificationUrl);
-  const computer = data?.computer ?? "this computer";
+  const computer = data?.computer ?? "this environment";
   return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
     <DialogContent showCloseButton={false} className="sm:max-w-md rounded-md">
       <DialogHeader><DialogTitle>Connect GitHub</DialogTitle><DialogDescription>So 0 can read your repositories and pull requests.</DialogDescription></DialogHeader>

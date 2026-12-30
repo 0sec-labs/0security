@@ -11,7 +11,7 @@ Create a profile for the environment, an automation for the task and a trigger f
 
 1. Run `0security` and open **Code Security → Automations**.
 2. Choose **Create profile** or **Profile settings → New profile**.
-3. Name the profile, confirm the folder, computer and model, then save.
+3. Name the profile, confirm the folder, environment and model, then save.
 
 <a id="automations"></a>
 
@@ -223,7 +223,7 @@ List presets with `0security sentinels list --presets`. Manage saved tasks with 
 0security sentinels set SENTINEL_ID --state deleted --yes
 ```
 
-Running, deleting or enabling triggers requires `--yes`. For console profiles use `--engine-url` and `--engine-token-env`. See [Computers](/computers/) and [Commands](/commands/).
+Running, deleting or enabling triggers requires `--yes`. For console profiles use `--engine-url` and `--engine-token-env`. See [Environments](/environments/) and [Commands](/commands/).
 
 ## Next steps
 

@@ -63,7 +63,7 @@ export function WorkersPage() {
       await cache.invalidateQueries({ queryKey: queryKeys.workerBackends() });
       await cache.invalidateQueries({ queryKey: queryKeys.managedWorkers() });
     } catch (cause) {
-      setError(errorText(cause, "Couldn’t add this computer. Check that you can sign in to it with SSH, then try again."));
+      setError(errorText(cause, "Couldn’t add this environment. Check that you can sign in to it with SSH, then try again."));
     } finally {
       setBusy(null);
     }
@@ -75,7 +75,7 @@ export function WorkersPage() {
     try {
       const created = await createChatOnExecutionHost(backendId, { title: v("New {mission}"), role: "audit" });
       navigate(backendRouteHref(backendId, `/chats/${encodeURIComponent(created.id)}`));
-    } catch (cause) { setError(errorText(cause, v("Couldn’t create {a mission} on this computer."))); }
+    } catch (cause) { setError(errorText(cause, v("Couldn’t create {a mission} on this environment."))); }
     finally { setBusy(null); }
   };
 
@@ -85,7 +85,7 @@ export function WorkersPage() {
     try {
       await workerControlJson(`/api/backends/${encodeURIComponent(backendId)}/handshake`);
       await cache.invalidateQueries({ queryKey: queryKeys.workerBackends() });
-    } catch (cause) { setError(errorText(cause, "Couldn’t connect to this computer.")); }
+    } catch (cause) { setError(errorText(cause, "Couldn’t connect to this environment.")); }
     finally { setBusy(null); }
   };
 
@@ -96,7 +96,7 @@ export function WorkersPage() {
       await workerControlJson("/api/control/repair-worker", { method: "POST", body: JSON.stringify({ backendId: backend.id }) });
       await Promise.all([cache.invalidateQueries({ queryKey: queryKeys.workerBackends() }), cache.invalidateQueries({ queryKey: queryKeys.managedWorkers() })]);
       connection?.reconnect();
-    } catch (cause) { setError(errorText(cause, "Couldn’t reconnect this computer.")); }
+    } catch (cause) { setError(errorText(cause, "Couldn’t reconnect this environment.")); }
     finally { setBusy(null); }
   };
 
@@ -109,7 +109,7 @@ export function WorkersPage() {
       setStopCandidate(null);
       await cache.invalidateQueries({ queryKey: queryKeys.workerBackends() });
       if (connection?.backendId === stoppedId) navigate(backendRouteHref("local", "/computers"));
-    } catch (cause) { setError(errorText(cause, "Couldn’t stop this computer.")); }
+    } catch (cause) { setError(errorText(cause, "Couldn’t stop this environment.")); }
     finally { setBusy(null); }
   };
 
@@ -123,7 +123,7 @@ export function WorkersPage() {
       await cache.invalidateQueries({ queryKey: queryKeys.workerBackends() });
       await cache.invalidateQueries({ queryKey: queryKeys.managedWorkers() });
       if (connection?.backendId === removedId) navigate(backendRouteHref("local", "/computers"));
-    } catch (cause) { setError(errorText(cause, "Couldn’t remove this computer.")); }
+    } catch (cause) { setError(errorText(cause, "Couldn’t remove this environment.")); }
     finally { setBusy(null); }
   };
 
@@ -133,12 +133,12 @@ export function WorkersPage() {
 
   return (
     <>
-      <PageHeader title="Computers" summary="Where conversations run." actions={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => { setError(""); setAddOpen(true); }}><Plus aria-hidden="true" className="size-4" />Add computer</Button>} />
+      <PageHeader title="Environments" summary="Where conversations run." actions={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => { setError(""); setAddOpen(true); }}><Plus aria-hidden="true" className="size-4" />Add environment</Button>} />
 
-      <section aria-label="Computers" className="flex flex-col gap-4">
-        {loadingBackends && <LoadingState label="Loading computers…" rows={2} />}
-        {backends.error && <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive"><p>Couldn’t load your computers. {backends.error.message}</p><Button size="sm" variant="outline" onClick={() => void backends.refetch()}>Try again</Button></div>}
-        {availableHosts.length > 0 && <ul aria-label="Your computers" className="flex flex-col gap-1">
+      <section aria-label="Environments" className="flex flex-col gap-4">
+        {loadingBackends && <LoadingState label="Loading environments…" rows={2} />}
+        {backends.error && <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive"><p>Couldn’t load your environments. {backends.error.message}</p><Button size="sm" variant="outline" onClick={() => void backends.refetch()}>Try again</Button></div>}
+        {availableHosts.length > 0 && <ul aria-label="Your environments" className="flex flex-col gap-1">
           {availableHosts.map(backend => {
             const connected = backend.status === "connected";
             const isManaged = managed.data?.workers.some(worker => worker.backendId === backend.id) ?? false;
@@ -159,31 +159,31 @@ export function WorkersPage() {
           })}
         </ul>}
         {error && !addOpen && !stopCandidate && !removeCandidate && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {result && <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground-1">Computer added. Ready to start conversations.<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void openHostChat(result.backendId)}>{busy === `open:${result.backendId}` ? "Opening…" : v("New {mission}")}</Button></p>}
+        {result && <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground-1">Environment added. Ready to start conversations.<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void openHostChat(result.backendId)}>{busy === `open:${result.backendId}` ? "Opening…" : v("New {mission}")}</Button></p>}
       </section>
 
       <Dialog open={addOpen} onOpenChange={open => { if (!open && !busy) setAddOpen(false); }}>
-        <DialogContent className="rounded-md"><DialogHeader><DialogTitle>Add computer</DialogTitle></DialogHeader>
+        <DialogContent className="rounded-md"><DialogHeader><DialogTitle>Add environment</DialogTitle></DialogHeader>
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">Signs in with your SSH keys and installs 0 on a Linux computer.</p>
+            <p className="text-sm text-muted-foreground">Signs in with your SSH keys and installs 0 on a Linux environment.</p>
             {hosts.error && <p role="alert" className="text-sm text-destructive">{hosts.error.message}</p>}
             {(hosts.data?.hosts ?? []).length > 0 ? <>
-              <div className="relative"><Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search saved computers" className="pl-8" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search computers saved in your SSH settings" /></div>
+              <div className="relative"><Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search saved environments" className="pl-8" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search environments saved in your SSH settings" /></div>
               <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-[var(--radius-menu,12px)] border border-border">
                 {discovered.map(host => <li key={host.alias} className="flex items-center gap-3 px-3 py-2 text-sm">
                   <div className="min-w-0 flex-1"><p className="truncate font-medium">{host.alias}</p><p className="truncate text-xs text-muted-foreground">{[host.user, host.hostname].filter(Boolean).join("@")}</p></div>
                   <Button size="sm" variant="outline" className="shrink-0" disabled={busy !== null} onClick={() => deploy({ ssh: host.alias, ...(targetGit ? { targetGit } : {}), forwardProviderKey: forwardKey, ...(trustHost ? { trustNewHost: true } : {}) }, host.alias)}><Play aria-hidden="true" />{busy === host.alias ? "Adding…" : "Add"}</Button>
                 </li>)}
-                {discovered.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">No matching computers.</li>}
+                {discovered.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">No matching environments.</li>}
               </ul>
-            </> : hosts.isSuccess && <p className="text-sm text-muted-foreground">No saved computers found in your SSH settings. Enter one below.</p>}
-            <Disclosure summary={<>Another computer or options</>} triggerClassName="cursor-pointer py-1 text-xs text-muted-foreground">
+            </> : hosts.isSuccess && <p className="text-sm text-muted-foreground">No saved environments found in your SSH settings. Enter one below.</p>}
+            <Disclosure summary={<>Another environment or options</>} triggerClassName="cursor-pointer py-1 text-xs text-muted-foreground">
               <form className="space-y-3 pt-2" onSubmit={event => { event.preventDefault(); if (ssh.trim()) deploy({ ssh: ssh.trim(), ...(targetGit.trim() ? { targetGit: targetGit.trim() } : {}), forwardProviderKey: forwardKey, ...(trustHost ? { trustNewHost: true } : {}) }, "manual"); }}>
                 <label className="block space-y-1 text-xs text-muted-foreground"><span>Address (user@host, or a name from your SSH settings)</span><Input value={ssh} onChange={event => setSsh(event.target.value)} placeholder="user@host" disabled={busy !== null} /></label>
                 <label className="block space-y-1 text-xs text-muted-foreground"><span>Code to work on (optional)</span><Input value={targetGit} onChange={event => setTargetGit(event.target.value)} placeholder="https://github.com/org/repo.git" disabled={busy !== null} /></label>
-                <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" className="mt-0.5" checked={forwardKey} onChange={event => setForwardKey(event.target.checked)} disabled={busy !== null} /><span>Share my OpenAI key (your own computers only)</span></label>
+                <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" className="mt-0.5" checked={forwardKey} onChange={event => setForwardKey(event.target.checked)} disabled={busy !== null} /><span>Share my OpenAI key (your own environments only)</span></label>
                 <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" className="mt-0.5" checked={trustHost} onChange={event => setTrustHost(event.target.checked)} disabled={busy !== null} /><span>First connection: trust and remember it</span></label>
-                <Button type="submit" size="sm" variant="outline" disabled={busy !== null || !ssh.trim()}>{busy === "manual" ? "Adding… this can take a few minutes" : "Add computer"}</Button>
+                <Button type="submit" size="sm" variant="outline" disabled={busy !== null || !ssh.trim()}>{busy === "manual" ? "Adding… this can take a few minutes" : "Add environment"}</Button>
               </form>
             </Disclosure>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -192,14 +192,14 @@ export function WorkersPage() {
       </Dialog>
       <ConfirmDialog open={stopCandidate !== null} onOpenChange={open => { if (!open) setStopCandidate(null); }} pending={busy !== null} destructive
         title={`Stop ${stopCandidate?.name}?`}
-        description="Conversations running on that computer stop. You can reconnect it later."
+        description="Conversations running on that environment stop. You can reconnect it later."
         error={error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         confirmLabel={busy === "stop" ? "Stopping…" : "Stop 0"} onConfirm={() => void stopEngine()} />
       <ConfirmDialog open={removeCandidate !== null} onOpenChange={open => { if (!open) setRemoveCandidate(null); }} pending={busy !== null} destructive
         title={`Remove ${removeCandidate?.name}?`}
-        description="Takes it out of this list. 0 stays installed on that computer."
+        description="Takes it out of this list. 0 stays installed on that environment."
         error={error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        confirmLabel={busy === "remove" ? "Removing…" : "Remove computer"} onConfirm={() => void removeBackend()} />
+        confirmLabel={busy === "remove" ? "Removing…" : "Remove environment"} onConfirm={() => void removeBackend()} />
     </>
   );
 }

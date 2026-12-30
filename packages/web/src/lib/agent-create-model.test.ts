@@ -6,7 +6,7 @@ const preset = { id: "pr-security-reviewer", name: "PR Security Reviewer", avata
 const withSchedule = { suggestedAutomations: [{ name: "Weekly", trigger: { kind: "schedule", cadence: "weekly" }, runIn: "sentinel-home" }, { name: "Manual", trigger: { kind: "manual" }, runIn: "new-mission" }] } as Pick<SentinelPreset, "suggestedAutomations">;
 
 describe("new sentinel draft", () => {
-  it("starts blank with the default avatar, this computer and the default model", () => {
+  it("starts blank with the default avatar, this environment and the default model", () => {
     const draft = newAgentDraft({ folder: "/work/app" });
     expect(draft).toMatchObject({ presetId: "", name: "", folder: "/work/app", computerId: "local", model: null, avatar: { color: AGENT_COLORS[0], icon: "agent" } });
     expect(new Set(AGENT_COLORS).size).toBe(AGENT_COLORS.length);

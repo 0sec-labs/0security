@@ -38,7 +38,7 @@ export function githubHeadline(account: GitHubPublicationAccount): string {
   return "Not connected";
 }
 
-/** Ordered connection options. The CLI login is only listed once it exists on this computer. */
+/** Ordered connection options. The CLI login is only listed once it exists on this environment. */
 export function githubMethods(account: GitHubPublicationAccount): { value: GitHubMethod; label: string }[] {
   const methods: { value: GitHubMethod; label: string }[] = [];
   if (account.connected && account.source === "cli" && account.account) methods.push({ value: "cli", label: `GitHub CLI login (${account.account})` });

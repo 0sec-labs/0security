@@ -20,7 +20,7 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/redteam/reports", label: "AI reports", icon: FileText },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
-  { to: "/computers", label: "Computers", icon: CapyDevicesIcon },
+  { to: "/computers", label: "Environments", icon: CapyDevicesIcon },
   { to: "/extensions", label: "Extensions", icon: CapyPuzzleIcon },
   { to: "/settings", label: "Settings", icon: CapySettingsIcon },
 ] as const;

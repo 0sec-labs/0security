@@ -718,7 +718,7 @@ export function registerDashboardCommand(program: Command): void {
                 }).strict().parse(await readJson(req));
                 try { validateWorkerOptions(body); } catch (cause) {
                   const message = cause instanceof Error ? cause.message : "";
-                  throw new WebRequestError(message.startsWith("--ssh") ? "Enter a host name or user@host." : message.startsWith("--lima") ? "Enter a valid instance name." : message.startsWith("--target-git") ? "Enter an https:// repository URL without spaces or quotes." : "Check the computer details and try again.", 400);
+                  throw new WebRequestError(message.startsWith("--ssh") ? "Enter a host name or user@host." : message.startsWith("--lima") ? "Enter a valid instance name." : message.startsWith("--target-git") ? "Enter an https:// repository URL without spaces or quotes." : "Check the environment details and try again.", 400);
                 }
                 const compiledBinary = import.meta.url.startsWith("file:///$bunfs/") || import.meta.url.startsWith("/$bunfs/");
                 const args = [...(compiledBinary ? [] : [resolveCliEntrypoint()]), "worker", "deploy", ...(body.ssh ? ["--ssh", body.ssh] : ["--lima", body.lima ?? "zero-worker"]), ...(body.targetGit ? ["--target-git", body.targetGit] : []), ...(body.enginePort ? ["--engine-port", String(body.enginePort)] : []), ...(body.forwardProviderKey ? ["--forward-provider-key"] : []), ...(body.trustNewHost ? ["--trust-new-host"] : []), ...(opts.enginesConfig ? ["--engines-config", opts.enginesConfig] : [])];
@@ -729,7 +729,7 @@ export function registerDashboardCommand(program: Command): void {
                       // The CLI explains what went wrong in its last stderr line; progress lines come before it.
                       const reason = (stderr.trim().split("\n").at(-1)?.replace(/^error:\s*/, "").trim() ?? "").replace(/, or add it again with --trust-new-host to trust it on first connection\./, ", or tick “This is the first time I connect to it” under Another computer or options and try again.");
                       const explained = reason.length > 0 && reason.length <= 600 && !/^\s*at /.test(reason);
-                      reject(new WebRequestError(explained ? reason : "Could not set up the computer. Check that you can sign in to it with SSH, then try again.", /source checkout has not been bundled|does not include the files/.test(reason) ? 422 : 502)); return;
+                      reject(new WebRequestError(explained ? reason : "Could not set up the environment. Check that you can sign in to it with SSH, then try again.", /source checkout has not been bundled|does not include the files/.test(reason) ? 422 : 502)); return;
                     }
                     try { resolveDeploy(JSON.parse(stdout)); } catch { reject(new WebRequestError("Worker deployment returned an invalid result.", 502)); }
                   });

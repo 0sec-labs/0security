@@ -58,7 +58,7 @@ Use `0security config doctor --offline` for inventory without network calls. The
 | `skills-catalog` | `api.github.com` | Console skills directory. Read-only, via your `gh` login. |
 | `github-repository-list` | `api.github.com` | Console repository picker. Read-only, via `gh`. |
 | `github-gh-commands` | GitHub, through `gh` | `findings upload`, host integrations. The request you asked for. |
-| `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote computer | `computers add`. |
+| `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote environment | `computers add`. |
 | `hosted-sandbox` | `api.e2b.app`, `sandbox.e2b.app`, Vercel Sandbox or `boxd.sh` | Operator-only `computers sandbox setup` enables `computers sandbox run --allow-hosted-sandbox <provider>`. Sends listed files, command and vendor key. Excludes environment and model credentials. |
 
 ## Hosted generation (on by default)

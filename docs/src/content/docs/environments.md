@@ -1,5 +1,5 @@
 ---
-title: Computers
+title: Environments
 description: Run jobs on a remote machine and manage them from the console or CLI.
 ---
 
@@ -18,7 +18,7 @@ Connect over SSH with key authentication, or create a Lima VM.
 0security computers add --lima zero-worker     # a Lima VM
 ```
 
-List your computers to find the worker ID.
+List your environments to find the worker ID.
 
 ```bash
 0security computers list
@@ -42,7 +42,7 @@ See all [worker flags](/commands/#computers).
 Unknown hosts need `--trust-new-host`. Use `--forward-provider-key` only with trusted hosts. It sends `OPENAI_API_KEY`.
 :::
 
-## Run a computer by hand
+## Run an environment by hand
 
 Use a local listener and an SSH tunnel to connect without deploying a worker through the CLI.
 
@@ -70,11 +70,11 @@ ssh -N -L 48124:127.0.0.1:48123 user@server
 | `--engine-time-cap <ms>` | Per automation run. Default `600000`. |
 | `--engine-cost-cap <usd>` | Per automation run. Default `5`. |
 
-Clients can only lower limits; they cannot replace the server's workspace, provider or model.
+Environments can only lower limits; they cannot replace the server's workspace, provider or model.
 
-## Register the computer
+## Register the environment
 
-Save your computer’s connection in `~/.0/engines.json` or pass `--engines-config <path>` to use a different file.
+Save your environment’s connection in `~/.0/engines.json` or pass `--engines-config <path>` to use a different file.
 
 ```json
 {
@@ -90,7 +90,7 @@ Save your computer’s connection in `~/.0/engines.json` or pass `--engines-conf
 }
 ```
 
-Store the variable name only. Pin identity with `expectedEngineId`. Select a computer to resolve paths remotely. Unreachable hosts stop execution.
+Store the variable name only. Pin identity with `expectedEngineId`. Select an environment to resolve paths remotely. Unreachable hosts stop execution.
 
 <a id="use-your-local-codex-model-on-a-remote-thread"></a>
 
@@ -152,7 +152,7 @@ E2B and Vercel lack live verification.
 
 ## Work lifecycle
 
-Closing the connection leaves work running. Cancel on the owning computer. Approvals apply per request. Stopping the computer preserves saved records.
+Closing the connection leaves work running. Cancel on the owning environment. Approvals apply per request. Stopping the environment preserves saved records.
 
 Next: [Automations](/sentinels/#automations), [Server mode](/server-mode/).
 

@@ -4,5 +4,5 @@ export const osLabel = (os: string | undefined): string | null => os ? OS[os.toL
 
 export function computerLine(input: { local: boolean; os?: string; status: string }): string {
   const status = input.status === "connected" ? "Connected" : input.status === "connecting" ? "Connecting…" : "Disconnected";
-  return [input.local ? "This computer" : null, osLabel(input.os), status].filter(Boolean).join(" · ");
+  return [input.local ? "This environment" : null, osLabel(input.os), status].filter(Boolean).join(" · ");
 }

@@ -29,7 +29,7 @@ describe("resolveCrumbs", () => {
     ["/skills", "?skill=review", "Code review", [{ label: "Skills", to: "/skills" }, { label: "Installed", to: "/skills" }, { label: "Code review" }]],
     ["/skills/catalog/o~r~x", "", "Semgrep Scan", [{ label: "Skills", to: "/skills" }, { label: "Browse", to: "/skills?tab=browse" }, { label: "Semgrep Scan" }]],
     ["/extensions", "", undefined, [{ label: "Extensions" }]],
-    ["/computers", "", undefined, [{ label: "Computers" }]],
+    ["/computers", "", undefined, [{ label: "Environments" }]],
     ["/redteam", "", undefined, [{ label: "Evaluations" }]],
     ["/cryptography", "", undefined, [{ label: "Cryptography" }]],
     ["/supply-chain", "", undefined, [{ label: "Supply chain" }]],
@@ -57,7 +57,7 @@ describe("resolveCrumbs", () => {
     expect(resolveCrumbs(path, search, label)).toEqual(expected);
   });
   it("ignores blank labels", () => {
-    expect(resolveCrumbs("/computers", "", "  ")).toEqual([{ label: "Computers" }]);
+    expect(resolveCrumbs("/computers", "", "  ")).toEqual([{ label: "Environments" }]);
   });
 });
 

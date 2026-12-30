@@ -58,7 +58,7 @@ export function SentinelProfileDialog({ sentinel, readOnly, open, onOpenChange }
       <DialogContent className="sm:max-w-[448px]" data-testid="agent-profile">
         <DialogHeader>
           <DialogTitle className="sr-only">Profile</DialogTitle>
-          <DialogDescription className="sr-only">Name, job, folder, computer and model.</DialogDescription>
+          <DialogDescription className="sr-only">Name, job, folder, environment and model.</DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col items-center gap-3 pt-1">
