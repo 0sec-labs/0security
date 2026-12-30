@@ -1,0 +1,41 @@
+# Copy to terraform.tfvars (gitignored) and edit. Then:
+#   terraform init && terraform plan && terraform apply
+# Docs: https://0.security/docs/self-hosting/#create-the-cluster-on-eks-with-terraform
+
+region       = "eu-central-1"
+cluster_name = "zero"
+
+# Narrow to your office or VPN. Empty keeps the API private-only.
+cluster_endpoint_public_access_cidrs = ["203.0.113.10/32"]
+
+# Optional public hostname for the Ingress. Leave empty and use kubectl port-forward.
+hostname = "0.example.com"
+
+# When set, Terraform creates Secret `access_token_secret_name` in the namespace.
+# Generate with: openssl rand -base64 32
+access_token             = ""
+access_token_secret_name = "zero-secrets"
+
+# Both the inference-profile ARN and the foundation-model ARN behind it.
+bedrock_model_arns = [
+  "arn:aws:bedrock:eu-central-1:111122223333:inference-profile/*",
+  "arn:aws:bedrock:*::foundation-model/*",
+]
+
+# Extra Helm values (YAML string), merged over the module defaults.
+chart_values = <<-YAML
+  model:
+    provider: bedrock
+    name: global.anthropic.claude-sonnet-5-5
+  extraEnv:
+    - name: DO_NOT_TRACK
+      value: "1"
+  # team:
+  #   config:
+  #     workspace: { id: security, name: Security }
+  #     oidc:
+  #       issuer: https://identity.example.com
+  #       clientId: your-client-id
+  #       clientSecretEnv: ZERO_TEAM_OIDC_SECRET
+  #       redirectUri: https://0.example.com/api/team/auth/callback
+YAML

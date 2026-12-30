@@ -1,0 +1,28 @@
+# CI only: the HA shape that helm lint and helm template must render (scripts/helm-chart.test.mjs).
+# Not an install example; copy values.example.yaml instead.
+replicaCount: 3
+secrets:
+  existingSecret: zero-secrets
+highAvailability:
+  enabled: true
+  databaseSecret:
+    name: zero-db
+  licenseSecret:
+    name: zero-license
+  databaseCIDRs:
+    - 10.0.0.0/24
+  antiAffinity: hard
+team:
+  config:
+    workspace: { id: security, name: Security }
+    users:
+      - { id: alex, name: Alex, role: owner, oidcSub: provider-subject-id }
+ingress:
+  enabled: true
+  className: nginx
+  host: 0.example.com
+  tlsSecretName: zero-tls
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/session-cookie-name: zero-replica
+    nginx.ingress.kubernetes.io/affinity-mode: persistent

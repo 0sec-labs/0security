@@ -1,0 +1,88 @@
+# Production-shaped values for the 0 console. Copy and edit; do not commit secrets.
+# Install: helm upgrade --install zero deploy/helm/zero -n zero -f values.example.yaml
+# Docs: https://0.security/docs/self-hosting/#run-on-kubernetes-with-helm
+
+image:
+  # Pin a digest in production after `cosign verify`.
+  tag: "v0.49.0"
+  pullPolicy: IfNotPresent
+
+secrets:
+  # Create first: kubectl -n zero create secret generic zero-secrets \
+  #   --from-literal=ZERO_ACCESS_TOKEN="$(openssl rand -base64 32)" \
+  #   --from-literal=ZERO_TEAM_OIDC_SECRET="..."
+  existingSecret: zero-secrets
+
+# Model endpoint. Credentials come from the Secret or the pod identity (IRSA / Entra).
+model:
+  provider: bedrock
+  name: global.anthropic.claude-sonnet-5-5
+  awsRegion: eu-central-1
+  # baseUrl: https://vpce-....bedrock-runtime.eu-central-1.vpce.amazonaws.com
+  # azureEntra: true   # with Azure OpenAI + workload identity
+
+# Team OIDC. Put the client secret in the Secret as ZERO_TEAM_OIDC_SECRET.
+team:
+  config:
+    workspace: { id: security, name: Security }
+    users:
+      - { id: alex, name: Alex, role: owner, oidcSub: provider-subject-id }
+    oidc:
+      issuer: https://identity.example.com
+      clientId: your-client-id
+      clientSecretEnv: ZERO_TEAM_OIDC_SECRET
+      redirectUri: https://0.example.com/api/team/auth/callback
+
+persistence:
+  size: 50Gi
+  storageClassName: zero-gp3   # encrypted gp3 from deploy/terraform/eks
+  retain: true
+
+serviceAccount:
+  create: true
+  annotations:
+    # eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/zero-zero
+    # azure.workload.identity/client-id: <client-id>
+
+ingress:
+  enabled: true
+  className: nginx
+  host: 0.example.com
+  tlsSecretName: zero-tls
+  # tlsTerminatedUpstream: true
+
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # Narrow to your model / IdP CIDRs in production.
+  egressCIDRs:
+    - 0.0.0.0/0
+  egressPorts:
+    - 443
+
+extraEnv:
+  - name: DO_NOT_TRACK
+    value: "1"
+
+trustedProxy: ""   # set to the ingress controller addresses or pod CIDR
+
+# Several replicas on one shared PostgreSQL database (preview, license feature ha).
+# Create the Secrets first:
+#   kubectl -n zero create secret generic zero-db --from-file=database-url=./database-url
+#   kubectl -n zero create secret generic zero-license --from-file=license=./license.txt
+# highAvailability:
+#   enabled: true
+#   replicas: 2
+#   databaseSecret: { name: zero-db, key: database-url }
+#   licenseSecret: { name: zero-license, key: license }
+#   databaseCIDRs: ["10.0.0.0/24"]   # where the database is; needed with networkPolicy
+#   antiAffinity: soft               # hard needs at least as many nodes as replicas
+# Keep a browser on one replica: a live Thread stays on the replica that runs it.
+# ingress:
+#   annotations:
+#     nginx.ingress.kubernetes.io/affinity: cookie
+#     nginx.ingress.kubernetes.io/session-cookie-name: zero-replica
+#     nginx.ingress.kubernetes.io/affinity-mode: persistent

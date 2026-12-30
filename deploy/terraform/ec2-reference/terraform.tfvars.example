@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars (gitignored) and edit. Then:
+#   terraform init && terraform plan && terraform apply
+# Docs: https://0.security/docs/aws-reference/
+
+region = "eu-central-1"
+domain = "zero.example.com"
+
+# Required, no default. A release newer than v0.49.0: https://github.com/0sec-labs/0security/releases
+release_tag = "v0.50.0"
+
+# "source" builds the image on the instance from the release tag; "image" pulls the published image.
+install_method = "source"
+
+# Networks allowed to reach HTTPS (and port 80 for the certificate).
+ingress_cidrs = ["203.0.113.0/24"]
+
+# Empty keeps SSH closed; use SSM Session Manager.
+ssh_cidrs = []
+
+# Written to /data/team.json. Register https://<domain>/api/team/auth/callback with your identity provider.
+oidc_issuer        = "https://identity.example.com"
+oidc_client_id     = "your-client-id"
+owner_oidc_subject = ""

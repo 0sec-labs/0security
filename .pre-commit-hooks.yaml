@@ -1,0 +1,10 @@
+# pre-commit hooks (https://pre-commit.com). They call the 0security CLI on your PATH (npm i -g 0security, or the
+# release binary); nothing is downloaded and no model or network is used. See docs/src/content/docs/ai-security.md.
+- id: 0security-scan-models
+  name: 0security model file scan
+  description: Scan staged model files (pickle, PyTorch, Keras, SavedModel, ONNX, GGUF, skops, archives) and the configs next to them for code that runs when they are loaded, and for credentials. Files are read as bytes, never loaded.
+  entry: 0security sbom scan-models --only-model-files
+  language: system
+  pass_filenames: true
+  require_serial: true
+  files: '(?i)(\.(pkl|pickle|joblib|pt|pth|ckpt|dill|sav|bin|npy|npz|safetensors|gguf|onnx|tflite|h5|hdf5|keras|skops|zip|tar|tgz|7z|ya?ml)|\.tar\.gz|(^|/)(saved_model\.pb|tokenizer_config\.json|chat_template\.json|chat_template\.jinja|(generation_|preprocessor_|adapter_|processor_)?config\.json|params\.json|readme\.md|model[_-]?card\.md|metadata\.md))$'

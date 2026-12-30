@@ -1,0 +1,106 @@
+#!/bin/bash
+# Start script for the 0 reference instance. Terraform renders this file (templatefile) into the
+# instance user data; cloud-init runs it once, as root, on the first boot. Log: /var/log/cloud-init-output.log
+set -euo pipefail
+
+RELEASE_TAG="${release_tag}"
+INSTALL_METHOD="${install_method}"
+DOMAIN="${domain}"
+REGION="${region}"
+SSM_PREFIX="${ssm_prefix}"
+DATA_VOLUME_ID="${data_volume_id}"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2 git
+# Ubuntu 24.04 has no awscli package; the snap is the AWS CLI v2.
+command -v aws >/dev/null 2>&1 || snap install aws-cli --classic
+export PATH="$PATH:/snap/bin"
+
+# The data volume, found by its volume ID (Nitro instances name NVMe devices in attach order, not by /dev/sdf).
+DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(printf '%s' "$DATA_VOLUME_ID" | tr -d -)"
+for _ in $(seq 1 150); do [ -b "$DEV" ] && break; sleep 2; done
+[ -b "$DEV" ] || { echo "data volume $DATA_VOLUME_ID did not appear" >&2; exit 1; }
+blkid "$DEV" >/dev/null || mkfs -t ext4 "$DEV"
+UUID="$(blkid -s UUID -o value "$DEV")"
+mkdir -p /data
+grep -q "UUID=$UUID " /etc/fstab || echo "UUID=$UUID /data ext4 defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q /data || mount /data
+chown 1000:1000 /data
+chmod 700 /data
+
+mkdir -p /opt/zero
+cd /opt/zero
+[ -d src ] || git clone --depth 1 --branch "$RELEASE_TAG" https://github.com/0sec-labs/0security.git src
+cp src/deploy/compose/docker-compose.yml src/deploy/compose/docker-compose.data-disk.yml src/deploy/compose/Caddyfile .
+
+if [ "$INSTALL_METHOD" = "source" ]; then
+  # A plain build of the release tag. It embeds no telemetry keys; DO_NOT_TRACK=1 below turns telemetry off anyway.
+  docker build -f src/deploy/docker/Dockerfile -t 0:local src
+  IMAGE="0:local"
+else
+  IMAGE="ghcr.io/0sec-labs/0security:$RELEASE_TAG"
+  docker pull "$IMAGE"
+fi
+
+# Every parameter under the prefix becomes one line NAME=value in .env.
+umask 077
+aws ssm get-parameters-by-path --region "$REGION" --path "$SSM_PREFIX" --recursive --with-decryption \
+  --query "Parameters[*].[Name,Value]" --output text |
+  while IFS=$'\t' read -r name value; do printf '%s=%s\n' "$(basename "$name")" "$value"; done > .env
+
+cat >> .env <<EOF
+ZERO_DOMAIN=$DOMAIN
+ZERO_PUBLIC_URL=https://$DOMAIN
+ZERO_ALLOWED_HOSTS=$DOMAIN
+ZERO_DATA_DIR=/data
+DO_NOT_TRACK=1
+COMPOSE_FILE=docker-compose.yml:docker-compose.data-disk.yml:docker-compose.reference.yml
+EOF
+chmod 600 .env
+
+# Team file with OIDC (from the Terraform variables, or placeholders to replace).
+[ -f /data/team.json ] || printf '%s' "${team_json_b64}" | base64 -d > /data/team.json
+chown 1000:1000 /data/team.json
+chmod 600 /data/team.json
+
+cat > docker-compose.reference.yml <<EOF
+services:
+  zero:
+    image: $IMAGE
+    pull_policy: never
+    command: ["--host", "0.0.0.0", "--server-mode", "--team-config", "/data/team.json"]
+EOF
+
+# Used by teardown.sh (through SSM Run Command): writes the whole audit log to /data/audit-final.ndjson
+# and prints its size and SHA-256.
+cat > export-audit.sh <<'EXPORT'
+#!/bin/bash
+set -euo pipefail
+cd /opt/zero
+out=/data/audit-final.ndjson
+if ! docker compose exec -T zero node /app/dist/0.js config audit-export --since 3650d -o "$out" >&2; then
+  # Without the audit-export license feature, page through the free audit-log command, oldest first.
+  echo "audit-export was refused; reading the log with audit-log instead" >&2
+  docker compose exec -T zero node - > "$out.tmp" <<'PAGER'
+const { execFileSync } = require("node:child_process");
+const events = [];
+let before = null;
+for (;;) {
+  const args = ["/app/dist/0.js", "config", "audit-log", "--json", "--limit", "500", ...(before ? ["--before", String(before)] : [])];
+  const page = JSON.parse(execFileSync(process.execPath, args, { encoding: "utf8", maxBuffer: 1 << 28 }));
+  events.push(...page.events);
+  if (!page.nextBefore) break;
+  before = page.nextBefore;
+}
+for (const event of events.reverse()) process.stdout.write(JSON.stringify(event) + "\n");
+PAGER
+  mv "$out.tmp" "$out"
+fi
+chmod 600 "$out"
+gzip -c "$out" | base64 -w0 > "$out.gz.b64"
+printf 'size %s sha256 %s\n' "$(stat -c %s "$out.gz.b64")" "$(sha256sum "$out" | cut -d' ' -f1)"
+EXPORT
+chmod 700 export-audit.sh
+
+docker compose --profile proxy up -d

@@ -1,0 +1,9 @@
+# yamllint settings for the red-team CI templates: `yamllint -c deploy/ci/redteam/.yamllint.yml deploy/ci/redteam/`.
+# Long comment lines are allowed, `on:` is GitHub's key and not a boolean, and the templates are single documents.
+extends: default
+rules:
+  line-length: disable
+  document-start: disable
+  truthy: disable
+  comments:
+    min-spaces-from-content: 1
