@@ -60,37 +60,48 @@ const MAX_ARRAY_CHARS = 20000;
 
 const path = (header: string): string[] => [...header.matchAll(/"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+)/g)].map(match => match[1] ?? match[2] ?? match[3]!);
 
+const TABLE_HEADER = /^\[\[?([^\]]+)\]\]?\s*(?:#.*)?$/;
+const ASSIGNMENT = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=\s*(.*)$/;
+
 export function parseSimpleToml(text: string): Record<string, unknown> {
   const root: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   let table = root;
   const lines = text.split(/\r\n|\r|\n/).slice(0, 20000);
-  const brackets: number[] = [];
-  const lineBrackets = (line: number): number => (brackets[line] ??= openBrackets(stripComment(lines[line]!)));
+  const brackets: Array<number | null | undefined> = [];
+  const lineBrackets = (line: number): number | null => {
+    const cached = brackets[line];
+    if (cached !== undefined) return cached;
+    const text = stripComment(lines[line]!).trimStart();
+    const depth = TABLE_HEADER.test(text) || ASSIGNMENT.test(text) ? null : openBrackets(text);
+    brackets[line] = depth;
+    return depth;
+  };
   for (let index = 0; index < lines.length; index++) {
     const rawLine = lines[index]!;
     if (rawLine.length > 4000) continue;
     const line = rawLine.replace(/^\s+/, "");
     if (!line || line.startsWith("#")) continue;
-    const header = /^\[\[?([^\]]+)\]\]?\s*(?:#.*)?$/.exec(line);
+    const header = TABLE_HEADER.exec(line);
     if (header) {
       table = root;
       for (const part of path(header[1]!).slice(0, 8)) { if (UNSAFE.has(part)) { table = Object.create(null) as Record<string, unknown>; break; } const next = table[part]; table = isObject(next) ? next : (table[part] = Object.create(null)) as Record<string, unknown>; }
       continue;
     }
-    const pair = /^("[^"]+"|[A-Za-z0-9_.-]+)\s*=\s*(.*)$/.exec(line);
+    const pair = ASSIGNMENT.exec(line);
     if (!pair) continue;
     let raw = stripComment(pair[2]!);
-    // An array may continue over the following lines until its brackets close. One that never closes, or that runs into a line
-    // too long to read, is read as before, so the tables after it are still read.
-    if (raw.trimStart().startsWith("[") && openBrackets(raw) > 0) {
+    // A new table or assignment ends recovery from an incomplete array.
+    let depth = raw.trimStart().startsWith("[") ? openBrackets(raw) : 0;
+    if (depth > 0) {
       const last = Math.min(lines.length, index + MAX_ARRAY_LINES);
       let end = index;
-      let depth = openBrackets(raw);
       let chars = raw.length;
       // This reader takes each string to end on its own line, so each line is counted on its own, once per file.
       while (depth > 0 && end + 1 < last && lines[end + 1]!.length <= 4000 && chars + 1 + lines[end + 1]!.length <= MAX_ARRAY_CHARS) {
+        const continuation = lineBrackets(end + 1);
+        if (continuation === null) break;
         end++;
-        depth += lineBrackets(end);
+        depth += continuation;
         chars += 1 + lines[end]!.length;
       }
       if (depth <= 0) { raw = [raw, ...lines.slice(index + 1, end + 1).map(stripComment)].join("\n"); index = end; }

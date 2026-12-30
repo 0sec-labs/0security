@@ -930,6 +930,13 @@ describe("audit: parsing", () => {
     expect(rules(severalLines)).toEqual(rules(oneLine));
     expect(rules(severalLines)).toEqual(expect.arrayContaining(["agent-config/mcp-secret", "agent-config/mcp-unpinned-launcher"]));
   });
+  it("recovers at new TOML statements before a stray closing bracket", () => {
+    const parsed = parseSimpleToml([
+      "[a]", "args = [", '  "first",', 'cwd = "."',
+      "[b]", 'command = "node"', "]", 'args = [', '  "second",', "]",
+    ].join("\n"));
+    expect(parsed).toEqual({ a: { args: [], cwd: "." }, b: { command: "node", args: ["second"] } });
+  });
   it("keeps reading the tables after a TOML array that never closes", () => {
     const parsed = parseSimpleToml('[a]\nargs = [\n  "x",\n[mcp_servers.y]\ncommand = "node"\nnote = "a ] inside a string"\n');
     expect(parsed).toEqual({ a: { args: [] }, mcp_servers: { y: { command: "node", note: "a ] inside a string" } } });
