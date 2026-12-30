@@ -194,6 +194,7 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
+        ZERO_INSTALL_METHOD: action
       run: |
         set -euo pipefail
         case "$VERSION" in ""|*[!0-9.]*) echo "::error::version must look like 0.41.0"; exit 1 ;; esac

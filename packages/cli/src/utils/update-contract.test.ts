@@ -193,6 +193,9 @@ describe("install kind", () => {
     expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env, inContainer: no, writable: no, platform: "linux" })).toMatchObject({ kind: "binary", managed: false, instruction: "0security config doctor upgrade" });
     // Without the wrapper's variables the same path is an npm install.
     expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env: {}, inContainer: no, writable: yes, platform: "linux" })).toMatchObject({ kind: "npm", managed: false });
+    const actionEnv = { ZERO_INSTALL_METHOD: "action", ZERO_INSTALL_DIR: "/home/a/.0/bin" };
+    expect(isNpmStyleInstall({ argv1, execPath: "/usr/bin/node", env: actionEnv })).toBe(false);
+    expect(detectInstallKind({ argv1, execPath: "/usr/bin/node", env: actionEnv, inContainer: no, writable: yes, platform: "linux" })).toEqual({ kind: "binary", managed: true, dir: "/home/a/.0/bin" });
   });
   it("never self-updates an offline bundle install, even in a writable folder or a container, and says to build a newer bundle", () => {
     const env = { ZERO_INSTALL_METHOD: "bundle", ZERO_INSTALL_DIR: "/home/a/.0/bin" };

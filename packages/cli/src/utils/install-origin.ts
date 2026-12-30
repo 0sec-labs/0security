@@ -9,11 +9,12 @@ interface Origin { argv1?: string; execPath?: string; env?: NodeJS.ProcessEnv }
 
 /**
  * The folder of an install made by install.sh. Its `0security` wrapper runs the npm package on Node.js and sets
- * ZERO_INSTALL_METHOD=script and ZERO_INSTALL_DIR; such an install updates by running install.sh again into that folder.
+ * ZERO_INSTALL_METHOD=script (or =action inside the GitHub Action) and ZERO_INSTALL_DIR; such an install updates by
+ * running install.sh again into that folder.
  */
 export function scriptInstallDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const dir = env["ZERO_INSTALL_DIR"];
-  return env["ZERO_INSTALL_METHOD"] === "script" && dir ? dir : undefined;
+  return (env["ZERO_INSTALL_METHOD"] === "script" || env["ZERO_INSTALL_METHOD"] === "action") && dir ? dir : undefined;
 }
 
 /**
