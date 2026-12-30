@@ -32,21 +32,29 @@ export function createOptimisticSend(shown: ConsoleSessionSnapshot, sessionId: s
   };
 }
 
-function arrived(server: ConsoleSessionSnapshot, item: OptimisticSend) {
-  if (item.queued) {
-    // A queued message that already started shows up as a turn instead of staying queued.
-    return server.queuedMessages.length >= item.expectedQueued || turnCount(server, item.text) >= item.expectedTurns;
-  }
-  return turnCount(server, item.text) >= item.expectedTurns;
+function arrivalCheck(server: ConsoleSessionSnapshot) {
+  let counts: Map<string, number> | undefined;
+  return (item: OptimisticSend) => {
+    // A confirmed queue entry needs no transcript. A queued message may also have started.
+    if (item.queued && server.queuedMessages.length >= item.expectedQueued) return true;
+    if (!counts) {
+      counts = new Map();
+      for (const { user } of reduceConversation(server)) {
+        counts.set(user.text, (counts.get(user.text) ?? 0) + 1);
+      }
+    }
+    return (counts.get(item.text) ?? 0) >= item.expectedTurns;
+  };
 }
 
 export function settledSends(server: ConsoleSessionSnapshot, pending: OptimisticSend[]): OptimisticSend[] {
-  return pending.filter((item) => arrived(server, item));
+  return pending.filter(arrivalCheck(server));
 }
 
 /** The thread as the person expects to see it: their just-sent messages are already there, in place, until the server confirms them. */
 export function withOptimisticSends(server: ConsoleSessionSnapshot, sessionId: string, pending: OptimisticSend[]): ConsoleSessionSnapshot {
-  const waiting = pending.filter((item) => item.sessionId === sessionId && !arrived(server, item));
+  const arrived = arrivalCheck(server);
+  const waiting = pending.filter((item) => item.sessionId === sessionId && !arrived(item));
   if (!waiting.length) return server;
   const sent = waiting.filter((item) => !item.queued);
   const queued = waiting.filter((item) => item.queued);

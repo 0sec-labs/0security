@@ -60,3 +60,16 @@ describe("optimistic sends", () => {
     expect(withOptimisticSends(server, "other", [createOptimisticSend(server, "s", { text: "x" })])).toBe(server);
   });
 });
+
+it("reduces history once per batch and skips it for queue confirmations", () => {
+  let reads = 0;
+  const server = { ...snap([user("go"), user("stay")]), get events() { reads++; return []; } };
+  const pending = ["go", "stay", "wait"].map(text => createOptimisticSend(snap([]), "s", { text }));
+  expect(settledSends(server, pending)).toEqual(pending.slice(0, 2));
+  expect(reads).toBe(1);
+  expect(withOptimisticSends(server, "s", pending.slice(0, 2))).toBe(server);
+  expect(reads).toBe(2);
+  const queued = pending.map(item => ({ ...item, queued: true, expectedQueued: 0 }));
+  expect(settledSends(server, queued)).toEqual(queued);
+  expect(reads).toBe(2);
+});
