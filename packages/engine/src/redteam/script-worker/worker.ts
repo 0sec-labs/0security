@@ -69,6 +69,7 @@ export class ScriptWorker {
   private nextId = 1;
   private failures = 0;
   private closed = false;
+  private closing: Promise<void> | undefined;
   private broken: ScriptWorkerError | undefined;
   private tail = "";
   /** Processes killed (timeout, abort, too large) that may not have exited yet; close() waits for them. */
@@ -237,26 +238,30 @@ export class ScriptWorker {
   }
 
   /** Stops the worker: asks the script to finish by closing its stdin, then kills it after a short grace period. Safe to call twice. */
-  async close(): Promise<void> {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
     this.closed = true;
-    const child = this.child;
-    this.child = undefined; this.ready = undefined;
-    if (this.pending) this.pending.reject(new ScriptWorkerError("the script worker was closed", "closed"));
-    // A killed process can outlive kill() for a moment; on Windows it keeps its working folder in use until it is gone.
-    const killed = this.exiting.size ? new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, 2000);
-      void Promise.all(this.exiting).then(() => { clearTimeout(timer); resolve(); });
-    }) : undefined;
-    if (!child) { await killed; return; }
-    await killed;
-    await new Promise<void>(resolve => {
-      const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* ignore */ } }, 1000);
-      const done = (): void => { clearTimeout(timer); live.delete(child); resolve(); };
-      if (child.exitCode !== null || child.signalCode !== null) return done();
-      child.once("exit", done);
-      try { child.stdin.end(); } catch { try { child.kill("SIGKILL"); } catch { /* ignore */ } }
-    });
+    this.closing = (async () => {
+      const child = this.child;
+      this.child = undefined; this.ready = undefined;
+      if (this.pending) this.pending.reject(new ScriptWorkerError("the script worker was closed", "closed"));
+      // A killed process can outlive kill() for a moment; on Windows it keeps its working folder in use until it is gone.
+      const killed = this.exiting.size ? new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 2000);
+        void Promise.all(this.exiting).then(() => { clearTimeout(timer); resolve(); });
+      }) : undefined;
+      if (!child) { if (killed) await killed; return; }
+      if (killed) await killed;
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* ignore */ } }, 1000);
+        const done = (): void => { clearTimeout(timer); live.delete(child); resolve(); };
+        if (child.exitCode !== null || child.signalCode !== null) return done();
+        child.once("exit", done);
+        child.once("error", done);
+        try { child.stdin.end(); } catch { try { child.kill("SIGKILL"); } catch { /* ignore */ } }
+      });
+    })();
+    return this.closing;
   }
 }
 
