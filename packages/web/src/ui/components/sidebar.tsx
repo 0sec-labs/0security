@@ -36,6 +36,7 @@ function SidebarLayout({
   sidebar,
   mobileSidebar,
   openControl,
+  compactRail,
   children,
   className,
 }: {
@@ -49,6 +50,7 @@ function SidebarLayout({
   mobileSidebar?: React.ReactNode
   /** Single floating control (the open button) shown at the panel's top-left while the sidebar is closed. */
   openControl?: React.ReactNode
+  compactRail?: React.ReactNode
   children: React.ReactNode
   className?: string
 }) {
@@ -137,10 +139,12 @@ function SidebarLayout({
         data-slot="sidebar-gap"
         className={cn(
           "relative shrink-0 transition-[width] duration-[var(--duration-base,200ms)] ease-[var(--ease-out-quint,cubic-bezier(.23,1,.32,1))] group-data-[dragging]/sidebar:duration-0 motion-reduce:transition-none max-lg:hidden",
-          open ? "w-(--sidebar-width)" : "w-0",
-          "[html[data-sidebar=closed]_&]:w-0"
+          open ? "w-(--sidebar-width)" : compactRail ? "w-12" : "w-0",
+          compactRail ? "[html[data-sidebar=closed]_&]:w-12" : "[html[data-sidebar=closed]_&]:w-0"
         )}
-      />
+      >
+        {!open && compactRail}
+      </div>
       <div
         data-slot="sidebar-container"
         inert={!open}
@@ -179,13 +183,12 @@ function SidebarLayout({
         data-sidebar-closed={!open || undefined}
         className={cn(
           "relative isolate flex min-w-0 flex-1 flex-col overflow-clip bg-panel transition-[margin-left] duration-[var(--duration-base,200ms)] ease-[var(--ease-out-quint,cubic-bezier(.23,1,.32,1))] group-data-[dragging]/sidebar:duration-0 motion-reduce:transition-none lg:my-2 lg:mr-2 lg:rounded-[var(--radius-panel)] lg:border-[0.5px] lg:border-[var(--card-hairline)] lg:shadow-[var(--shadow-card)]",
-          // Closed: the strip is gone and the panel keeps an 8px chrome gutter. The dock tab strip gets a left inset
-          // wide enough for the floating open button (8px gutter + 28px button + 4px gap).
+          // Only the floating open button needs extra room in the dock tab strip.
           "[&_.dv-tabs-and-actions-container]:transition-[padding] [&_.dv-tabs-and-actions-container]:duration-[var(--duration-base,200ms)]",
-          open ? "lg:ml-0" : "lg:ml-2 lg:[&_.dv-tabs-and-actions-container]:pl-[44px]!"
+          open || compactRail ? "lg:ml-0" : "lg:ml-2 lg:[&_.dv-tabs-and-actions-container]:pl-[44px]!"
         )}
       >
-        {!open && openControl && (
+        {!open && !compactRail && openControl && (
           <div data-slot="sidebar-open-control" className="absolute top-1.5 left-2 z-[var(--z-top-bar,10)] max-lg:hidden">{openControl}</div>
         )}
         {children}

@@ -53,7 +53,7 @@ export class PipelineRepository extends Repository {
   }
 
 
-  listRecentEvents(limit = 50) {
+  private selectEvents() {
     return this.db
       .select({
         id: schema.pipelineEvents.id,
@@ -70,7 +70,11 @@ export class PipelineRepository extends Repository {
       })
       .from(schema.pipelineEvents)
       .innerJoin(schema.scans, eq(schema.pipelineEvents.scanId, schema.scans.id))
-      .leftJoin(schema.findings, eq(schema.pipelineEvents.findingId, schema.findings.id))
+      .leftJoin(schema.findings, eq(schema.pipelineEvents.findingId, schema.findings.id));
+  }
+
+  listRecentEvents(limit = 50) {
+    return this.selectEvents()
       .orderBy(desc(schema.pipelineEvents.timestamp))
       .limit(limit)
       .all();
@@ -85,32 +89,14 @@ export class PipelineRepository extends Repository {
     cursor: { timestamp: number; id: string } | undefined,
     limit = 250,
   ) {
-    const selectEvents = () => this.db
-      .select({
-        id: schema.pipelineEvents.id,
-        scanId: schema.pipelineEvents.scanId,
-        scanTarget: schema.scans.target,
-        stage: schema.pipelineEvents.stage,
-        eventType: schema.pipelineEvents.eventType,
-        findingId: schema.pipelineEvents.findingId,
-        findingFingerprint: schema.findings.fingerprint,
-        agentRole: schema.pipelineEvents.agentRole,
-        source: schema.pipelineEvents.source,
-        payload: schema.pipelineEvents.payload,
-        timestamp: schema.pipelineEvents.timestamp,
-      })
-      .from(schema.pipelineEvents)
-      .innerJoin(schema.scans, eq(schema.pipelineEvents.scanId, schema.scans.id))
-      .leftJoin(schema.findings, eq(schema.pipelineEvents.findingId, schema.findings.id));
-
     if (!cursor) {
-      return selectEvents()
+      return this.selectEvents()
         .orderBy(asc(schema.pipelineEvents.timestamp), asc(schema.pipelineEvents.id))
         .limit(limit)
         .all();
     }
 
-    return selectEvents()
+    return this.selectEvents()
       .where(or(
         gt(schema.pipelineEvents.timestamp, cursor.timestamp),
         and(
@@ -136,29 +122,23 @@ export class PipelineRepository extends Repository {
     status: string;
   }): void {
     const now = new Date().toISOString();
+    const fields = {
+      turnCount: session.turnCount,
+      messages: JSON.stringify(session.messages),
+      toolContext: JSON.stringify(session.toolContext),
+      status: session.status,
+      updatedAt: now,
+    };
     this.db
       .insert(schema.agentSessions)
       .values({
         id: session.id,
         scanId: session.scanId,
         agentRole: session.agentRole,
-        turnCount: session.turnCount,
-        messages: JSON.stringify(session.messages),
-        toolContext: JSON.stringify(session.toolContext),
-        status: session.status,
         createdAt: now,
-        updatedAt: now,
+        ...fields,
       })
-      .onConflictDoUpdate({
-        target: schema.agentSessions.id,
-        set: {
-          turnCount: session.turnCount,
-          messages: JSON.stringify(session.messages),
-          toolContext: JSON.stringify(session.toolContext),
-          status: session.status,
-          updatedAt: now,
-        },
-      })
+      .onConflictDoUpdate({ target: schema.agentSessions.id, set: fields })
       .run();
     this.repos.caseGraph.syncSessionGraph(session);
   }

@@ -176,7 +176,7 @@ export function ConsoleNavigationRail({
       <SidebarHeader>
         <WorkspaceSwitcher mobile={mobile} />
         <div className="ml-auto flex items-center">
-          <Tooltip content="Search anything" shortcut="⌘K" side="bottom">
+          <Tooltip content="Search anything" shortcut="⌘K" side="bottom" delay={650}>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -188,7 +188,7 @@ export function ConsoleNavigationRail({
               <Search />
             </Button>
           </Tooltip>
-          <Tooltip content="Close sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom">
+          <Tooltip content="Close sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom" delay={650}>
             <Button
               type="button"
               variant="ghost"
@@ -261,10 +261,41 @@ export function ConsoleNavigationRail({
   );
 }
 
-/** The one floating control left on the chrome while the sidebar is closed. Search and new chat stay on the palette and shortcuts. */
+const compactPaths = {
+  appsec: ["/chats", "/findings", "/supply-chain", "/cryptography", "/reports", "/sentinels", "/runs"],
+  ai: ["/redteam", "/optimization", "/redteam/reports"],
+  security: ["/redteam/security", "/redteam/proofs", "/redteam/setup", "/redteam/models"],
+};
+
+export function CompactNavigation({ onToggle }: { onToggle: () => void }) {
+  const mode = useWorkspaceMode();
+  const { search } = useLocation();
+  const config = new URLSearchParams(search).get("config");
+  const itemClass = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground-1 transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset active:bg-border-1 aria-[current=page]:bg-secondary aria-[current=page]:text-foreground motion-reduce:transition-none [&_svg]:size-4";
+
+  return (
+    <nav aria-label="Compact workspace navigation" className="flex h-full w-12 flex-col items-center gap-1 overflow-y-auto py-3">
+      <ConsoleNavigationOpenButton onToggle={onToggle} />
+      <Tooltip content="Search anything" shortcut="⌘K" side="right" delay={0}>
+        <button className={itemClass} aria-label="Search anything" onClick={event => openAppSearch("all", event.currentTarget)}>
+          <Search />
+        </button>
+      </Tooltip>
+      <div className="my-1 h-px w-5 shrink-0 bg-border-1" />
+      {WORKSPACE_DESTINATIONS.filter(item => compactPaths[mode].includes(item.to)).map(({ label, to, icon: Icon }) => (
+        <Tooltip key={to} content={label} side="right" delay={0}>
+          <NavLink end={to === "/redteam"} to={mode === "appsec" ? to : withConfig(to, config)} aria-label={label} className={itemClass}>
+            {to === "/redteam/security" ? <FileChartColumn aria-hidden="true" /> : <Icon aria-hidden="true" />}
+          </NavLink>
+        </Tooltip>
+      ))}
+    </nav>
+  );
+}
+
 export function ConsoleNavigationOpenButton({ onToggle }: { onToggle: () => void }) {
   return (
-    <Tooltip content="Open sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom">
+    <Tooltip content="Open sidebar" shortcut={shortcutHint("sidebar.toggle")} side="right" delay={0}>
       <Button
         type="button"
         variant="ghost"

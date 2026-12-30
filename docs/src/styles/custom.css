@@ -730,3 +730,12 @@ mobile-starlight-toc .dropdown a[aria-current='true'] { color: var(--foreground)
     to { opacity: 1; transform: translateX(0); }
   }
 }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .docs-nav-link:is(:hover, :focus-visible) .docs-nav-icon { color: var(--caution); }
+  .docs-nav-details:not([open]) > summary:is(:hover, :focus-visible) .docs-nav-caret {
+    transform: translateX(2px);
+    color: var(--foreground);
+  }
+  .docs-nav-link:active { background: var(--border-1); }
+}

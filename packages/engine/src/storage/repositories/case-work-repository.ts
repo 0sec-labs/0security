@@ -11,27 +11,21 @@ export class CaseWorkRepository extends Repository {
 
   upsertCase(record: Omit<CaseRecord, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string }): void {
     const now = new Date().toISOString();
+    const fields = {
+      target: record.target,
+      targetType: record.targetType,
+      latestScanId: record.latestScanId ?? null,
+      status: record.status,
+      updatedAt: record.updatedAt ?? now,
+    };
     this.db
       .insert(schema.cases)
       .values({
         id: record.id,
-        target: record.target,
-        targetType: record.targetType,
-        latestScanId: record.latestScanId ?? null,
-        status: record.status,
         createdAt: record.createdAt ?? now,
-        updatedAt: record.updatedAt ?? now,
+        ...fields,
       })
-      .onConflictDoUpdate({
-        target: schema.cases.id,
-        set: {
-          target: record.target,
-          targetType: record.targetType,
-          latestScanId: record.latestScanId ?? null,
-          status: record.status,
-          updatedAt: record.updatedAt ?? now,
-        },
-      })
+      .onConflictDoUpdate({ target: schema.cases.id, set: fields })
       .run();
   }
 
@@ -48,35 +42,25 @@ export class CaseWorkRepository extends Repository {
 
   upsertWorkItem(record: Omit<WorkItemRecord, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string }): void {
     const now = new Date().toISOString();
+    const fields = {
+      caseId: record.caseId,
+      findingFingerprint: record.findingFingerprint ?? null,
+      kind: record.kind,
+      title: record.title,
+      owner: record.owner ?? null,
+      status: record.status,
+      summary: record.summary ?? null,
+      dependsOn: record.dependsOn ?? null,
+      updatedAt: record.updatedAt ?? now,
+    };
     this.db
       .insert(schema.workItems)
       .values({
         id: record.id,
-        caseId: record.caseId,
-        findingFingerprint: record.findingFingerprint ?? null,
-        kind: record.kind,
-        title: record.title,
-        owner: record.owner ?? null,
-        status: record.status,
-        summary: record.summary ?? null,
-        dependsOn: record.dependsOn ?? null,
         createdAt: record.createdAt ?? now,
-        updatedAt: record.updatedAt ?? now,
+        ...fields,
       })
-      .onConflictDoUpdate({
-        target: schema.workItems.id,
-        set: {
-          caseId: record.caseId,
-          findingFingerprint: record.findingFingerprint ?? null,
-          kind: record.kind,
-          title: record.title,
-          owner: record.owner ?? null,
-          status: record.status,
-          summary: record.summary ?? null,
-          dependsOn: record.dependsOn ?? null,
-          updatedAt: record.updatedAt ?? now,
-        },
-      })
+      .onConflictDoUpdate({ target: schema.workItems.id, set: fields })
       .run();
   }
 
@@ -127,33 +111,24 @@ export class CaseWorkRepository extends Repository {
 
   upsertArtifact(record: Omit<ArtifactRecord, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string }): void {
     const now = new Date().toISOString();
+    const fields = {
+      caseId: record.caseId,
+      findingFingerprint: record.findingFingerprint ?? null,
+      workItemId: record.workItemId ?? null,
+      kind: record.kind,
+      label: record.label,
+      content: record.content ?? null,
+      metadata: record.metadata ? JSON.stringify(record.metadata) : null,
+      updatedAt: record.updatedAt ?? now,
+    };
     this.db
       .insert(schema.artifacts)
       .values({
         id: record.id,
-        caseId: record.caseId,
-        findingFingerprint: record.findingFingerprint ?? null,
-        workItemId: record.workItemId ?? null,
-        kind: record.kind,
-        label: record.label,
-        content: record.content ?? null,
-        metadata: record.metadata ? JSON.stringify(record.metadata) : null,
         createdAt: record.createdAt ?? now,
-        updatedAt: record.updatedAt ?? now,
+        ...fields,
       })
-      .onConflictDoUpdate({
-        target: schema.artifacts.id,
-        set: {
-          caseId: record.caseId,
-          findingFingerprint: record.findingFingerprint ?? null,
-          workItemId: record.workItemId ?? null,
-          kind: record.kind,
-          label: record.label,
-          content: record.content ?? null,
-          metadata: record.metadata ? JSON.stringify(record.metadata) : null,
-          updatedAt: record.updatedAt ?? now,
-        },
-      })
+      .onConflictDoUpdate({ target: schema.artifacts.id, set: fields })
       .run();
   }
 

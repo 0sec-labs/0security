@@ -13,39 +13,27 @@ export class WorkerRepository extends Repository {
     heartbeatAt?: string;
   }): void {
     const now = new Date().toISOString();
+    const fields = {
+      role: record.role,
+      status: record.status,
+      label: record.label,
+      currentCaseId: record.currentCaseId ?? null,
+      currentWorkItemId: record.currentWorkItemId ?? null,
+      currentScanId: record.currentScanId ?? null,
+      pid: record.pid ?? null,
+      host: record.host ?? null,
+      lastError: record.lastError ?? null,
+      heartbeatAt: record.heartbeatAt ?? now,
+      updatedAt: record.updatedAt ?? now,
+    };
     this.db
       .insert(schema.workers)
       .values({
         id: record.id,
-        role: record.role,
-        status: record.status,
-        label: record.label,
-        currentCaseId: record.currentCaseId ?? null,
-        currentWorkItemId: record.currentWorkItemId ?? null,
-        currentScanId: record.currentScanId ?? null,
-        pid: record.pid ?? null,
-        host: record.host ?? null,
-        lastError: record.lastError ?? null,
-        heartbeatAt: record.heartbeatAt ?? now,
         startedAt: record.startedAt ?? now,
-        updatedAt: record.updatedAt ?? now,
+        ...fields,
       })
-      .onConflictDoUpdate({
-        target: schema.workers.id,
-        set: {
-          role: record.role,
-          status: record.status,
-          label: record.label,
-          currentCaseId: record.currentCaseId ?? null,
-          currentWorkItemId: record.currentWorkItemId ?? null,
-          currentScanId: record.currentScanId ?? null,
-          pid: record.pid ?? null,
-          host: record.host ?? null,
-          lastError: record.lastError ?? null,
-          heartbeatAt: record.heartbeatAt ?? now,
-          updatedAt: record.updatedAt ?? now,
-        },
-      })
+      .onConflictDoUpdate({ target: schema.workers.id, set: fields })
       .run();
   }
 
