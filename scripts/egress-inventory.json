@@ -2,6 +2,45 @@
   "description": "Every place in packages/ that can make an outbound network call. scripts/check-egress-inventory.mjs fails when a source file matches an outbound pattern and is not listed under `files` here. docs/src/content/docs/data-flow.md is the human-readable view; the same test keeps its destinations in sync.",
   "entries": [
     {
+      "id": "local-doctor",
+      "class": "local",
+      "destinations": [
+        "loopback model server"
+      ],
+      "files": [
+        "packages/cli/src/local-doctor.ts"
+      ],
+      "when": "config doctor --local lists models. --guide also reads local metadata. --verify checks a selected model.",
+      "sent": "Model list requests or one synthetic chat prompt with the selected ID. The server can forward requests.",
+      "disable": "Use config doctor --offline for inventory only."
+    },
+    {
+      "id": "managed-litellm",
+      "class": "operator",
+      "destinations": [
+        "Python and package registries via uv"
+      ],
+      "files": [
+        "packages/cli/src/managed-litellm.ts"
+      ],
+      "when": "config doctor --local --setup installs a private Python environment. Verification uses the selected loopback server.",
+      "sent": "Python and package version requests during setup. Verification uses the local-doctor payload.",
+      "disable": "ZERO_OFFLINE=1 restricts setup to cache. Skip --verify to avoid inference."
+    },
+    {
+      "id": "local-model-download",
+      "class": "operator",
+      "destinations": [
+        "Ollama model registry via the local daemon"
+      ],
+      "files": [
+        "packages/cli/src/local-model-setup.ts"
+      ],
+      "when": "config doctor --local --pull NAME:TAG --confirm-download",
+      "sent": "The model name and tag.",
+      "disable": "Omit --confirm-download or set ZERO_OFFLINE=1."
+    },
+    {
       "id": "usage-analytics-posthog",
       "class": "automatic",
       "destinations": [

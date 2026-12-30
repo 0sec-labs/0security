@@ -611,6 +611,8 @@ Check this machine and the engine, then suggest the next command
 
 Options:
   --fix              Repair the local database
+  --local            Check local models and hardware (see --local --help)
+  --offline          Inventory local runtimes without network access
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 
@@ -888,6 +890,8 @@ Usage: 0security config doctor [options] [command]
 Check local runtime prerequisites and suggest the next command
 
 Options:
+  --local            Check local models and hardware (see --local --help)
+  --offline          Inventory local runtimes without network access
   --discard-reports  Delete crash reports waiting for review on this computer
   --json             Print JSON
   -h, --help         display help for command

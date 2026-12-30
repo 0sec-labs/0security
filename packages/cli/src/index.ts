@@ -7,7 +7,12 @@ import { VERSION } from "@0/engine/shared";
 
 const args = process.argv.slice(2);
 const only = args.length === 1 ? args[0] : undefined;
-if (only === "--version" || only === "-V") {
+// Keep local diagnostics outside the regular startup path, even for malformed options.
+const doctorArgs = args[0] === "config" && args[1] === "doctor" ? args.slice(2) : args[0] === "doctor" ? args.slice(1) : undefined;
+if (doctorArgs?.some(arg => arg === "--local" || arg === "--offline")) {
+  const { localDoctorMain } = await import("./local-doctor.js");
+  process.exitCode = await localDoctorMain(doctorArgs);
+} else if (only === "--version" || only === "-V") {
   process.stdout.write(`${VERSION}\n`);
 } else if (only === "--help" || only === "-h" || only === "help") {
   const { createRootProgram, addCommandStubs } = await import("./program.js");
