@@ -72,13 +72,27 @@ const MAX_POSTHOG_LABELS = 64;
  * boolean label on each event, so real use inside CI (the GitHub Action, pipelines) can be
  * told apart from people at a terminal. It never changes whether anything is sent.
  */
-function runsInCi(env: NodeJS.ProcessEnv = process.env): boolean {
-  const value = env["CI"]?.trim().toLowerCase();
-  return value !== undefined && value !== "" && value !== "0" && value !== "false" && value !== "no";
+function envIsSet(value: string | undefined): boolean {
+  const v = value?.trim().toLowerCase();
+  return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no";
+}
+
+/** The CI system running this process, or undefined outside CI. A fixed list: other CI becomes "other". */
+export const CI_PROVIDERS = ["github", "gitlab", "jenkins", "azure", "circleci", "bitbucket", "other"] as const;
+
+function ciProvider(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!envIsSet(env["CI"])) return undefined;
+  if (envIsSet(env["GITHUB_ACTIONS"])) return "github";
+  if (envIsSet(env["GITLAB_CI"])) return "gitlab";
+  if (envIsSet(env["JENKINS_URL"])) return "jenkins";
+  if (envIsSet(env["TF_BUILD"])) return "azure";
+  if (envIsSet(env["CIRCLECI"])) return "circleci";
+  if (envIsSet(env["BITBUCKET_BUILD_NUMBER"])) return "bitbucket";
+  return "other";
 }
 
 /** How this copy of 0 was installed. A fixed list: any other value is reported as "other". */
-export const INSTALL_METHODS = ["script", "bundle", "npm", "docker", "source"] as const;
+export const INSTALL_METHODS = ["script", "bundle", "npm", "npx", "action", "docker", "source"] as const;
 export const INSTALL_METHOD_ENV = "ZERO_INSTALL_METHOD";
 
 function finiteInstallMethod(value: unknown): string | undefined {
@@ -92,13 +106,13 @@ function finiteInstallMethod(value: unknown): string | undefined {
 export const POSTHOG_PROPERTY_KEYS = [
   "tool_counts", "error_counts", "finding_severity_counts", "finding_class_counts",
   "turn_count", "duration_ms", "cost_usd",
-  "version", "surface", "os", "arch", "runtime", "channel", "ci", "install_method",
+  "version", "surface", "os", "arch", "runtime", "channel", "ci", "ci_provider", "install_method",
   "$lib", "$geoip_disable", "$process_person_profile", "$ip",
 ] as const;
 
 /** Common properties every PostHog event carries (usage and lifecycle alike). */
 const POSTHOG_COMMON_KEYS = [
-  "version", "surface", "os", "arch", "runtime", "channel", "ci", "install_method",
+  "version", "surface", "os", "arch", "runtime", "channel", "ci", "ci_provider", "install_method",
   "$lib", "$geoip_disable", "$process_person_profile", "$ip",
 ] as const;
 
@@ -502,7 +516,7 @@ export interface AnalyticsPipelineOptions {
   surface?: AnalyticsSurface;
   /** Release channel label (finite, e.g. "beta" | "dev"); anything else becomes "unknown". */
   releaseChannel?: string;
-  /** How 0 was installed: "script" | "bundle" | "npm" | "docker" | "source". The ZERO_INSTALL_METHOD variable wins; anything else becomes "other". */
+  /** How 0 was installed: "script" | "bundle" | "npm" | "npx" | "action" | "docker" | "source". The ZERO_INSTALL_METHOD variable wins; anything else becomes "other". */
   installMethod?: string;
   /**
    * Built-in tool names. Only these appear as `tool_counts` labels in PostHog
@@ -995,6 +1009,7 @@ class AnalyticsPipeline {
     if (!d) return null;
     if (!hasEntries(d.tools) && !hasEntries(d.severities) && !hasEntries(d.classes) && !hasEntries(d.errors) && d.turns === 0 && d.durationMs === 0 && d.costUsd === 0) return null;
     const runtime = detectRuntime();
+    const provider = ciProvider();
     const properties: Record<string, unknown> = {
       tool_counts: collapseCounts(d.tools, (name) =>
         this.knownTools.has(name) ? name : name.startsWith("mcp__") ? "mcp" : null),
@@ -1013,7 +1028,8 @@ class AnalyticsPipeline {
       arch: finiteArch(),
       runtime: runtime === "node" || runtime === "bun" ? runtime : "other",
       channel: this.releaseChannel,
-      ci: runsInCi(),
+      ci: provider !== undefined,
+      ...(provider !== undefined ? { ci_provider: provider } : {}),
       install_method: this.resolveInstallMethod(),
       $lib: "0security",
       $geoip_disable: true,
@@ -1043,6 +1059,7 @@ class AnalyticsPipeline {
   private buildLifecycleEvent(entry: { ts: number; lifecycle: LifecycleEntry }, distinctId: string): Record<string, unknown> | null {
     const l = entry.lifecycle;
     const runtime = detectRuntime();
+    const provider = ciProvider();
     const properties: Record<string, unknown> = {
       version: typeof VERSION === "string" ? VERSION : "unknown",
       surface: this.surface,
@@ -1050,7 +1067,8 @@ class AnalyticsPipeline {
       arch: finiteArch(),
       runtime: runtime === "node" || runtime === "bun" ? runtime : "other",
       channel: this.releaseChannel,
-      ci: runsInCi(),
+      ci: provider !== undefined,
+      ...(provider !== undefined ? { ci_provider: provider } : {}),
       install_method: this.resolveInstallMethod(),
       $lib: "0security",
       $geoip_disable: true,

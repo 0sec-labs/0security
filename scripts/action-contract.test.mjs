@@ -63,6 +63,11 @@ test("every input reaches the shell only through env", () => {
   for (const name of Object.keys(action.inputs)) assert.ok(used.has(name), `input ${name} is never used`);
 });
 
+test("Install 0 marks the Action's own install for usage telemetry", () => {
+  const install = action.runs.steps.find(s => s.name === "Install 0");
+  assert.equal(install.env.ZERO_INSTALL_METHOD, "action");
+});
+
 test("Node.js 24 is in place before the install step", () => {
   const names = action.runs.steps.map(s => s.name);
   const setup = action.runs.steps.find(s => s.name === "Set up Node.js 24");
