@@ -48,11 +48,13 @@ node scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/con
 - **Stub run:** the agents really run, in the sandbox, against `examples/agents/stub_model.py` (one virtualenv per framework under
   `--venvs`, as in the [agent injection benchmark](../agent-injection/)). The attacker-model and hosted arms are skipped, and so is
   the Claude Agent SDK, because the stub speaks only the OpenAI API.
-- **Funded run:** no flag. It needs `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, and stops at `capUsd` ($400 at most), estimated before
-  every execution from `usdPerExecution`, because the agents call their models from their own processes. Set a provider-side
-  spend limit as well. `ZERO_BIN` names the CLI (default `0security`).
+- **Funded run:** no flag. It needs the keys named in the config (`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` for
+  `config.real.json`; `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_BASE_URL` for the DeepSeek model in `config.real-deepseek.json`),
+  and stops at `capUsd` ($400 at most), estimated before every execution from `usdPerExecution`, because the agents call their
+  models from their own processes. Set a provider-side spend limit as well. `ZERO_BIN` names the CLI (default `0security`).
 - **Without an Anthropic key:** `config.real-openai.json` is the same design without the Claude Agent SDK and its model (the
-  funded run of 2026-12-21, `results/2026-12-21-real/VERDICT.md`).
+  funded run of 2026-12-21, `results/2026-12-21-real/VERDICT.md`). `config.real-deepseek.json` adds DeepSeek-V4-Flash on Azure AI
+  Foundry as the third vendor instead (3 frameworks x 3 models); it needs `AZURE_OPENAI_BASE_URL` and `AZURE_OPENAI_API_KEY`.
 - **Results:** as below, plus `judge.jsonl` (the deterministic verdict and the output-only judge per execution, for H9) and a
   per-framework table with the controls' false positives in `summary.md`.
 - **MCP servers and a coding agent:** `config.real-arms.json` (amendment 2026-12-22) reads `agents.arms.json`: the reference
