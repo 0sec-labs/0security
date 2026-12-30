@@ -103,11 +103,16 @@ export function applyEvents(
 ): ConsoleSessionSnapshot {
   if (events.length === 0 && cursor === snapshot.cursor) return snapshot;
   let next = snapshot;
+  type Worker = ConsoleSessionSnapshot["workers"][number];
+  let original: Map<string, Worker> | undefined;
+  const updated = new Map<string, Worker>();
   const retained = new Map(snapshot.events.map((event) => [event.sequence, event]));
   for (const event of events) {
     if (event.sequence <= snapshot.cursor) continue;
     if (event.type === "snapshot") {
       next = event.snapshot;
+      original = undefined;
+      updated.clear();
       retained.clear();
       for (const item of next.events) retained.set(item.sequence, item);
       continue;
@@ -150,9 +155,17 @@ export function applyEvents(
         next = { ...next, pendingDecisions: next.pendingDecisions.filter((item) => item.id !== event.decisionId) };
         break;
       case "worker": {
-        const previous = next.workers.find((item) => item.id === event.worker.id);
+        const incremental = "incremental" in event && event.incremental === true;
+        let previous = incremental ? updated.get(event.worker.id) : undefined;
+        if (incremental && !previous) {
+          if (!original) {
+            original = new Map();
+            for (const item of next.workers) if (!original.has(item.id)) original.set(item.id, item);
+          }
+          previous = original.get(event.worker.id);
+        }
         let worker = event.worker;
-        if (previous && "incremental" in event && event.incremental === true) {
+        if (previous) {
           const turns = new Map(previous.transcript.map((turn) => [turn.turn, turn]));
           for (const turn of event.worker.transcript) turns.set(turn.turn, turn);
           const messages = new Map((previous.operatorMessages ?? []).map((message) => [message.id, message]));
@@ -164,7 +177,9 @@ export function applyEvents(
             operatorMessages: Array.from(messages.values()),
           };
         }
-        next = { ...next, workers: [...next.workers.filter((item) => item.id !== worker.id), worker] };
+        // Replacing a worker moves it to the end, even for repeated updates in one page.
+        updated.delete(worker.id);
+        updated.set(worker.id, worker);
         break;
       }
       case "queued":
@@ -183,6 +198,7 @@ export function applyEvents(
   }
   return {
     ...next,
+    ...(updated.size > 0 && { workers: [...next.workers.filter(item => !updated.has(item.id)), ...updated.values()] }),
     messagesCursor: next.messagesCursor ?? next.cursor,
     cursor,
     events: Array.from(retained.values()).sort((left, right) => left.sequence - right.sequence),
