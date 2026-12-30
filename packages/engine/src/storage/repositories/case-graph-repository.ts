@@ -245,16 +245,6 @@ export class CaseGraphRepository extends Repository {
   }
 
 
-  private roleToWorkItemKind(role: string): WorkItemRecord["kind"] | null {
-    if (role === "discovery") return "surface_map";
-    if (role === "attack") return "poc_build";
-    if (role === "verify") return "blind_verify";
-    if (role === "review" || role === "audit") return "hypothesis";
-    if (role === "report") return "human_review";
-    return null;
-  }
-
-
   private workItemTemplate(kind: WorkItemRecord["kind"]): {
     title: string;
     owner: string | null;

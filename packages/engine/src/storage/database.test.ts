@@ -274,3 +274,23 @@ describe("osecDB presentation event cursor", () => {
     });
   });
 });
+
+it("updates mutable fields while preserving creation times and session identity", () => {
+  withTempDb((db) => {
+    const scanId = db.createScan({ target: "https://example.com", depth: "default" } as Parameters<typeof db.createScan>[0]);
+    const first = "2026-01-01T00:00:00Z";
+    for (const [i, createdAt] of [first, "2026-01-02T00:00:00Z"].entries()) {
+      db.upsertCase({ id: "case", target: "example.com", targetType: "web-app", status: i ? "done" : "open", createdAt });
+      db.upsertWorkItem({ id: "task", caseId: "case", kind: "human_review", title: "Review", status: i ? "done" : "todo", createdAt });
+      db.upsertArtifact({ id: "art", caseId: "case", kind: "analysis", label: "Notes", metadata: { i }, createdAt });
+      db.upsertWorker({ id: "worker", role: "orchestrator", status: "idle", label: String(i), startedAt: createdAt });
+      db.saveSession({ id: "session", scanId, agentRole: "role" + i, turnCount: i, messages: [i], toolContext: {}, status: "active" });
+    }
+    expect(db.getCase("case")).toMatchObject({ createdAt: first, status: "done" });
+    expect(db.listWorkItems({ caseId: "case" })[0]).toMatchObject({ createdAt: first, status: "done" });
+    expect(db.listArtifacts({ caseId: "case" })[0]).toMatchObject({ createdAt: first, metadata: '{"i":1}' });
+    expect(db.listWorkers()[0]).toMatchObject({ startedAt: first, label: "1" });
+    expect(db.getSessionById("session")).toMatchObject({ agentRole: "role0", turnCount: 1, messages: "[1]" });
+    db.close();
+  });
+});
