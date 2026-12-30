@@ -13,7 +13,7 @@ import { SettingsRow, SettingsSection } from "./settings-section";
 import { deliveriesPath, deliverySummary, webhookEventLabel, webhookFormProblem, webhookPath, WEBHOOK_EVENT_LABELS, WEBHOOKS_PATH, type OutboundWebhook, type WebhookDelivery, type WebhooksResponse } from "./webhooks-model";
 
 /**
- * Outbound webhooks: signed POSTs of finding and red-team events to the owner's own endpoints. Off until an endpoint is added.
+ * Outbound webhooks: signed POSTs of finding and run events to the owner's own endpoints. Off until an endpoint is added.
  * A secret is shown once, right after it is made, and lives only in this component's state.
  */
 export function WebhooksSettings() {
@@ -63,7 +63,7 @@ export function WebhooksSettings() {
   const toggleEvent = (event: string, on: boolean, current: readonly string[]) => (on ? [...new Set([...current, event])] : current.filter(item => item !== event));
 
   const allEvents = list.data?.events ?? Object.keys(WEBHOOK_EVENT_LABELS);
-  return <div id="setting-webhooks" tabIndex={-1} className="scroll-mt-6 outline-none"><SettingsSection id="settings-webhooks" title="Webhooks" description="Send signed finding and red-team events to your own SIEM, ticket tool or script. Off until you add an endpoint."
+  return <div id="setting-webhooks" tabIndex={-1} className="scroll-mt-6 outline-none"><SettingsSection id="settings-webhooks" title="Webhooks" description="Send signed finding and run events to your own SIEM, ticket tool or script. Off until you add an endpoint."
     action={canManage && !adding ? <Button variant="outline" size="sm" onClick={() => { setAdding(true); setSecret(null); setError(""); setMessage(""); }}>Add webhook</Button> : undefined}>
     {!canManage ? <p className="p-4 text-sm text-muted-foreground-2">Your workspace owner manages webhooks.</p> : <>
       {secret && <div role="status" className="space-y-3 p-4">

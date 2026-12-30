@@ -1,23 +1,27 @@
-import { Sparkles, ScanLine, Boxes, KeyRound, ShieldCheck, FileText, FlaskConical, History } from "lucide-react";
+import { Sparkles, ScanLine, Boxes, KeyRound, ShieldCheck, FileChartColumn, Database, FileText, FlaskConical, History, Library } from "lucide-react";
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
-import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
+import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
 
 /** One destination inventory for desktop and touch navigation. */
 export const WORKSPACE_DESTINATIONS = [
   { to: "/chats", label: VOCAB.mission.Plural, icon: CapyThreadListIcon },
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
-  { to: "/redteam", label: "Evaluations", icon: CapyShieldIcon },
+  { to: "/evals", label: "Evaluations", icon: FileChartColumn },
+  { to: "/evals/datasets", label: "Datasets", icon: Database },
+  { to: "/evals/prompts", label: "Prompt library", icon: Library },
+  { to: "/prompts", label: "Prompt files", icon: FileText },
+  { to: "/evals/traces", label: "Production traces", icon: History },
+  { to: "/optimization", label: "Prompt optimization", icon: Sparkles },
+  { to: "/evals/reports", label: "Reports", icon: FileText },
   { to: "/sentinels", label: "Automations", icon: CapyAgentIcon },
   { to: "/supply-chain", label: "Supply chain", icon: Boxes },
   { to: "/cryptography", label: "Cryptography", icon: KeyRound },
-  { to: "/optimization", label: "Prompt optimization", icon: Sparkles },
-  { to: "/redteam/security", label: "Security assessments", icon: ShieldCheck },
+  { to: "/redteam/security", label: "Assessments", icon: ShieldCheck },
   { to: "/redteam/proofs", label: "Proofs", icon: FlaskConical },
   { to: "/redteam/models", label: "Model scans", icon: ScanLine },
   { to: "/redteam/setup", label: "Red teaming", icon: ShieldCheck },
   { to: "/reports", label: "Code Security reports", icon: FileText },
-  { to: "/redteam/reports", label: "AI reports", icon: FileText },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Environments", icon: CapyDevicesIcon },
@@ -25,9 +29,11 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/settings", label: "Settings", icon: CapySettingsIcon },
 ] as const;
 
+/** AI Evals destinations in sidebar order; all are also in WORKSPACE_DESTINATIONS for search and the compact rail. */
+export const EVAL_DESTINATIONS = ["/evals", "/evals/datasets", "/evals/prompts", "/prompts", "/evals/traces", "/optimization", "/evals/reports"] as const;
 /** Shared across workspace modes, in display order. */
 export const WORKSPACE_TOOLS = ["/skills", "/extensions", "/computers"] as const;
-export const SIDEBAR_DESTINATIONS = ["/findings", "/redteam", ...WORKSPACE_TOOLS] as const;
+export const SIDEBAR_DESTINATIONS = ["/findings", "/evals", ...WORKSPACE_TOOLS] as const;
 
 /** Whether a sidebar destination is highlighted for the (canonical, basename-free) current path. */
 export function isSidebarDestinationActive(to: string, currentPath: string): boolean {
@@ -54,6 +60,11 @@ export const LEGACY_REDIRECTS: readonly LegacyRedirect[] = [
   { from: "/threads", routes: ["/threads", "/threads/:fingerprint"], to: "/findings", keep: "path" },
   { from: "/automations", routes: ["/automations", "/workflows", "/audits", "/launcher", "/launch"], to: "/sentinels", keep: "query" },
   { from: "/console", routes: ["/console", "/console/*"], to: "/chats", keep: "path" },
+  { from: "/redteam", routes: ["/redteam"], to: "/evals", keep: "query" },
+  { from: "/redteam/reports", routes: ["/redteam/reports"], to: "/evals/reports", keep: "query" },
+  { from: "/redteam/prompts", routes: ["/redteam/prompts", "/redteam/prompts/*"], to: "/evals/prompts", keep: "path" },
+  { from: "/redteam/datasets", routes: ["/redteam/datasets", "/redteam/datasets/*"], to: "/evals/datasets", keep: "path" },
+  { from: "/redteam/traces", routes: ["/redteam/traces"], to: "/evals/traces", keep: "query" },
   { from: "/workers", routes: ["/workers", "/workers/*"], to: "/computers", keep: "path" },
   { from: "/engines", routes: ["/engines"], to: "/computers", keep: "path" },
   { from: "/explore", routes: ["/explore", "/plugins/explore"], to: "/extensions", keep: "none" },
@@ -95,19 +106,21 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/reports", variant: "list" },
   { path: "/runs", variant: "list" },
   { path: "/optimization", variant: "list" },
+  { path: "/evals", variant: "list" },
+  { path: "/evals/reports", variant: "list" },
+  { path: "/evals/setup", variant: "form" },
+  { path: "/evals/runs/:id", variant: "full" },
+  { path: "/evals/prompts", variant: "list" },
+  { path: "/evals/prompts/:hash", variant: "list" },
+  { path: "/evals/datasets", variant: "list" },
+  { path: "/evals/datasets/files/:name", variant: "list" },
+  { path: "/evals/datasets/:hash", variant: "list" },
+  { path: "/evals/traces", variant: "list" },
   { path: "/redteam/security", variant: "list" },
-  { path: "/redteam", variant: "list" },
   { path: "/redteam/runs/:id", variant: "full" },
   { path: "/redteam/proofs", variant: "list" },
   { path: "/redteam/proofs/:id", variant: "full" },
-  { path: "/redteam/reports", variant: "list" },
   { path: "/redteam/setup", variant: "form" },
-  { path: "/redteam/prompts", variant: "list" },
-  { path: "/redteam/prompts/:hash", variant: "list" },
-  { path: "/redteam/datasets", variant: "list" },
-  { path: "/redteam/datasets/files/:name", variant: "list" },
-  { path: "/redteam/datasets/:hash", variant: "list" },
-  { path: "/redteam/traces", variant: "list" },
   { path: "/redteam/models", variant: "list" },
   { path: "/redteam/models/:id", variant: "full" },
   { path: "/prompts", variant: "list" },

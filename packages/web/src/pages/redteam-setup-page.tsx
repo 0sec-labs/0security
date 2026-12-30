@@ -29,7 +29,7 @@ import { TargetsStep } from "@/redteam/setup/targets-step";
 import type { ExampleOption, SetupFormState } from "@/redteam/setup/types";
 
 /**
- * `/redteam/setup`: builds redteam.yaml step by step (targets, app, generators, strategies, run, review). `?config=` opens an
+ * `/redteam/setup` (and `/evals/setup` for evaluations): builds redteam.yaml step by step (targets, app, generators, strategies, run, review). `?config=` opens an
  * existing file in the builder. The server validates and refuses to replace a file unless asked. Load example fills the form from
  * the same named examples as `redteam init --example`; each runs offline against the echo target until it is swapped for a real one.
  */
@@ -77,7 +77,7 @@ export function RedteamSetupPage() {
       onSuccess: result => {
         setConfirmReplace(false); setSaved({ ...result, output: target });
         // Save and run: start the new config, then watch it on the runs page.
-        if (run) void job.run(target, form.evals ? "evals" : "run").then(started => { if (started) navigate(withConfig(form.evals ? "/redteam" : "/redteam/security", target)); });
+        if (run) void job.run(target, form.evals ? "evals" : "run").then(started => { if (started) navigate(withConfig(form.evals ? "/evals" : "/redteam/security", target)); });
       },
       onError: error => { if (error instanceof ApiError && error.status === 409) setConfirmReplace(true); },
     });
@@ -89,7 +89,7 @@ export function RedteamSetupPage() {
 
   if (options.isLoading || loaded.isLoading) return <LoadingState label="Loading setup" variant="form" />;
   if (options.error || !options.data) return options.error ? <ErrorState error={options.error} onRetry={() => void options.refetch()} /> : null;
-  if (evaluation && config && !loaded.data?.form?.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/redteam", config)}>Back to runs</Link></p>;
+  if (evaluation && config && !loaded.data?.form?.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/evals", config)}>Back to runs</Link></p>;
   const data = options.data;
   const index = steps.findIndex(item => item.id === step);
   const outputArg = saved && !/^[a-zA-Z0-9_./-]+$/.test(saved.output)
@@ -140,13 +140,13 @@ export function RedteamSetupPage() {
         <Field label="Output file" className="w-72">{id => <Input id={id} className="font-mono" value={output} onChange={event => setOutput(event.target.value)} />}</Field>
         <Button type="submit" variant="accent" disabled={save.isPending}>{save.isPending ? "Saving…" : `Save ${fileName}`}</Button>
         <Button type="button" variant="secondary" disabled={save.isPending || job.pending} onClick={() => submit(false, true)}>Save and run</Button>
-        <Button type="button" variant="ghost" render={<Link to={withConfig(evaluation ? "/redteam" : "/redteam/security", config)} />}>Back to runs</Button>
+        <Button type="button" variant="ghost" render={<Link to={withConfig(evaluation ? "/evals" : "/redteam/security", config)} />}>Back to runs</Button>
       </div>
     </form>
     {saved ? <Card role="status" className="mt-6 gap-3 p-5">
       <p className="text-sm font-medium break-words">Saved <code className="font-mono text-xs">{saved.path}</code></p>
       <div className="flex items-start gap-2"><TextBlock className="flex-1">{runCommand}</TextBlock><CopyButton text={runCommand} label="command" /></div>
-      <div><Button variant="secondary" size="sm" render={<Link to={withConfig(evaluation ? "/redteam" : "/redteam/security", saved.output === "redteam.yaml" ? config : saved.output)} />}>Go to runs</Button></div>
+      <div><Button variant="secondary" size="sm" render={<Link to={withConfig(evaluation ? "/evals" : "/redteam/security", saved.output === "redteam.yaml" ? config : saved.output)} />}>Go to runs</Button></div>
     </Card> : null}
     <ConfirmDialog open={confirmReplace} onOpenChange={open => { if (!save.isPending) setConfirmReplace(open); }} title="Replace the existing file?"
       description={`${output.trim() || "redteam.yaml"} already exists. Replace it?`}

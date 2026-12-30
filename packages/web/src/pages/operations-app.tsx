@@ -21,7 +21,7 @@ import {
   OptimizationPage, EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetFilePage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamProofPage, RedteamProofsPage, RedteamRunPage, RedteamRunsPage, RedteamTracesPage, InventoryPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { useWorkspaceMode } from "@/components/workspace-mode";
-import { workspaceHome } from "@/lib/workspace-mode";
+import { isEvaluationSetup, workspaceHome } from "@/lib/workspace-mode";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { matchShortcut } from "@/lib/shortcuts";
 import { LEGACY_REDIRECTS } from "@/lib/workspace-navigation";
@@ -90,6 +90,10 @@ export function OperationsApp() {
   const legacyRedirect = ({ from, to, keep }: typeof LEGACY_REDIRECTS[number]) => (
     <Navigate to={{ pathname: keep === "path" ? `${to}${location.pathname.slice(from.length)}` : to, ...(keep === "none" ? {} : { search: location.search, hash: location.hash }) }} replace />
   );
+  // /redteam/setup stays for red-teaming; old evaluation setup links move to /evals/setup.
+  const legacySetup = isEvaluationSetup(new URLSearchParams(location.search))
+    ? <Navigate to={{ pathname: "/evals/setup", search: location.search, hash: location.hash }} replace />
+    : <RedteamSetupPage />;
   const loadingDashboard = usePendingGate(dashboardQuery.isLoading) || dashboardQuery.isLoading;
   const dashboard = dashboardQuery.data;
   const startChat = (
@@ -128,19 +132,21 @@ export function OperationsApp() {
             <Route path="/reports" element={<ReportsPage />} />
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/optimization" element={<OptimizationPage />} />
-            <Route path="/redteam" element={<RedteamRunsPage key="eval" />} />
+            <Route path="/evals" element={<RedteamRunsPage key="eval" />} />
+            <Route path="/evals/reports" element={<EvaluationsPage />} />
+            <Route path="/evals/setup" element={<RedteamSetupPage />} />
+            <Route path="/evals/runs/:id" element={<RedteamRunPage />} />
+            <Route path="/evals/prompts" element={<RedteamPromptsPage />} />
+            <Route path="/evals/prompts/:hash" element={<RedteamPromptPage />} />
+            <Route path="/evals/datasets" element={<RedteamDatasetsPage />} />
+            <Route path="/evals/datasets/files/:name" element={<RedteamDatasetFilePage />} />
+            <Route path="/evals/datasets/:hash" element={<RedteamDatasetPage />} />
+            <Route path="/evals/traces" element={<RedteamTracesPage />} />
             <Route path="/redteam/security" element={<RedteamRunsPage key="security" security />} />
-            <Route path="/redteam/reports" element={<EvaluationsPage />} />
-            <Route path="/redteam/setup" element={<RedteamSetupPage />} />
+            <Route path="/redteam/setup" element={legacySetup} />
             <Route path="/redteam/runs/:id" element={<RedteamRunPage />} />
             <Route path="/redteam/proofs" element={<RedteamProofsPage />} />
             <Route path="/redteam/proofs/:id" element={<RedteamProofPage />} />
-            <Route path="/redteam/prompts" element={<RedteamPromptsPage />} />
-            <Route path="/redteam/prompts/:hash" element={<RedteamPromptPage />} />
-            <Route path="/redteam/datasets" element={<RedteamDatasetsPage />} />
-            <Route path="/redteam/datasets/files/:name" element={<RedteamDatasetFilePage />} />
-            <Route path="/redteam/datasets/:hash" element={<RedteamDatasetPage />} />
-            <Route path="/redteam/traces" element={<RedteamTracesPage />} />
             <Route path="/redteam/models" element={<ModelScansPage />} />
             <Route path="/redteam/models/:id" element={<ModelScanPage />} />
             <Route path="/prompts" element={<PromptsPage />} />

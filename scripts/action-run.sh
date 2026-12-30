@@ -602,7 +602,7 @@ cmd_config_plan() {
   local base_dir="$TMP_REAL/0-config-base"
   if ! paths_match; then
     out run false; out status skipped
-    summary "## 0 red-team config run"
+    summary "## 0 config run"
     summary ""
     summary "- Skipped: no changed file matches paths ($(clean "$PATHS"))."
     summary ""
@@ -694,7 +694,7 @@ cmd_config() {
   mkdir -p "$RES_DIR" "$BASE_DIR"
   rm -f "$RES_DIR"/*.json "$RES_DIR"/*.md
   if [ -n "$CFG_SHA" ] && [ "${BASE_CACHE_HIT:-}" != true ]; then rm -f "$BASE_DIR"/*; fi
-  summary "## 0 red-team config run"
+  summary "## 0 config run"
   summary ""
   [ -z "$CFG_SHA" ] || summary "- Compared with the base commit $CFG_SHA$([ "${BASE_CACHE_HIT:-}" = true ] && printf ' (cached base run)')."
   [ -z "$EVALS_REL" ] || one_config eval "$EVALS_REL" "Prompt evals"
@@ -713,7 +713,7 @@ cmd_config() {
   out code "$WORST"
   case $WORST in 0) STATUS=complete ;; 1) STATUS=failed ;; *) STATUS=inconclusive ;; esac
   out status "$STATUS"
-  out coverage "Ran the repository's red-team config files$([ -n "$CFG_SHA" ] && printf ' on head and on the base commit'). No isolation; a clean result is not proof of safety."
+  out coverage "Ran the repository's config files$([ -n "$CFG_SHA" ] && printf ' on head and on the base commit'). No isolation; a clean result is not proof of safety."
   exit 0
 }
 

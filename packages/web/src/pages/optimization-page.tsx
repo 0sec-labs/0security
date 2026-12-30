@@ -37,7 +37,7 @@ export function OptimizationPage() {
           params.set("run", id);
           setSearch(params);
         }} options={runs.map(run => ({ value: run.id, label: (run.description || run.configFile) + " · " + displayTime(run.createdAt) + " · " + run.id.slice(-8) }))} />
-        <Link className="self-start text-sm text-muted-foreground-1 underline underline-offset-4 hover:text-foreground" to={withConfig("/redteam/runs/" + encodeURIComponent(selected.id), config, { tab: "overview" })}>View quality, latency and cost</Link>
+        <Link className="self-start text-sm text-muted-foreground-1 underline underline-offset-4 hover:text-foreground" to={withConfig("/evals/runs/" + encodeURIComponent(selected.id), config, { tab: "overview" })}>View quality, latency and cost</Link>
         <Run key={JSON.stringify([client.backendId, config, selected.id])} id={selected.id} />
       </div> : search.has("run") ? <div className="space-y-3 text-sm">
         <p>This evaluation is unavailable.</p>
@@ -46,7 +46,7 @@ export function OptimizationPage() {
         <h2 className="text-base font-medium">Start with a baseline</h2>
         <p className="text-sm text-muted-foreground-1">Test your current prompt first. If you already have a test suite and a generation model, choose Auto-improve to try alternatives.</p>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" variant="accent" render={<Link to={withConfig("/redteam", config)} />}>Go to evaluations</Button>
+          <Button size="sm" variant="accent" render={<Link to={withConfig("/evals", config)} />}>Go to evaluations</Button>
           <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh runs</Button>
         </div>
         <TestingCommand improve />

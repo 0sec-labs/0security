@@ -171,7 +171,7 @@ jobs:
           # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
           code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
           cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
-          if [ "$code" -eq 2 ]; then msg="Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; echo "::error title=Red-team evals inconclusive::$msg"; printf '### Red-team evals: inconclusive\n\n%s\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
+          if [ "$code" -eq 2 ]; then msg="Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; echo "::error title=Prompt evals inconclusive::$msg"; printf '### Prompt evals: inconclusive\n\n%s\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
           [ "$code" -eq 0 ] || exit "$code"
           exit "$cmp"
       - name: Summarise for the pull request
@@ -247,7 +247,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           marker='<!-- 0security-redteam -->'
-          body="$(printf '%s\n' "$marker"; cat redteam-comment-*.md 2>/dev/null || echo 'No red-team summary: the jobs wrote no results.')"
+          body="$(printf '%s\n' "$marker"; cat redteam-comment-*.md 2>/dev/null || echo 'No summary: the jobs wrote no results.')"
           id="$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)"
           if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" > /dev/null
           else gh api "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null; fi
@@ -399,7 +399,7 @@ redteam-comment:
       import { readdirSync, readFileSync } from "node:fs";
       const marker = "<!-- 0security-redteam -->";
       const parts = readdirSync(".").filter(f => /^redteam-comment-.*[.]md$/.test(f)).sort().map(f => readFileSync(f, "utf8"));
-      const body = [marker, ...(parts.length ? parts : ["No red-team summary: the jobs wrote no results."])].join("\n");
+      const body = [marker, ...(parts.length ? parts : ["No summary: the jobs wrote no results."])].join("\n");
       const api = `${process.env.CI_API_V4_URL}/projects/${process.env.CI_PROJECT_ID}/merge_requests/${process.env.CI_MERGE_REQUEST_IID}/notes`;
       const headers = { "PRIVATE-TOKEN": process.env.REDTEAM_NOTE_TOKEN, "content-type": "application/json" };
       const notes = await (await fetch(`${api}?per_page=100&sort=desc&order_by=updated_at`, { headers })).json();
@@ -437,7 +437,7 @@ pipelines:
   pull-requests:
     "**":
       - step:
-          name: 0 redteam evals
+          name: 0 prompt evals
           script:
             - *install
             # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
@@ -571,7 +571,7 @@ variables:
 
 jobs:
   - job: evals
-    displayName: 0 redteam evals
+    displayName: 0 prompt evals
     condition: ne(variables['System.PullRequest.IsFork'], 'True')
     pool:
       vmImage: ubuntu-latest
@@ -613,7 +613,7 @@ jobs:
         inputs:
           testResultsFormat: JUnit
           testResultsFiles: redteam-evals.xml
-          testRunTitle: 0 redteam evals
+          testRunTitle: 0 prompt evals
       - bash: cp redteam-evals.xml redteam-eval-results.json "$BUILD_ARTIFACTSTAGINGDIRECTORY/" 2>/dev/null || true
         displayName: Collect the reports
         condition: always()
@@ -824,7 +824,7 @@ install: skip
 
 jobs:
   include:
-    - name: 0 redteam evals
+    - name: 0 prompt evals
       env: REDTEAM_GATE=evals # A separate cache per job
       script:
         - |

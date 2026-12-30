@@ -50,19 +50,22 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "reports": return list("Reports", "/reports");
     case "runs": return list("Runs", "/runs");
     case "optimization": return list("Prompt optimization", "/optimization");
+    case "evals":
+      if (second === "reports") return list("Reports", "/evals/reports");
+      if (second === "setup") return [{ label: "Evaluations", to: "/evals" }, { label: "Setup" }];
+      if (second === "traces") return [{ label: "Evaluations", to: "/evals" }, { label: "Production traces" }];
+      if (second === "datasets") return third ? [{ label: "Datasets", to: "/evals/datasets" }, { label: label ?? "Dataset" }] : [{ label: "Datasets" }];
+      if (second === "prompts") return [{ label: "Evaluations", to: "/evals" }, ...(third ? [{ label: "Prompt library", to: "/evals/prompts" }, { label: label ?? "Prompt" }] : [{ label: "Prompt library" }])];
+      return list("Evaluations", "/evals", "Run");
     case "redteam":
       if (second === "security") return [{ label: "Assessments" }];
       if (second === "proofs") return third ? [{ label: "Proofs", to: "/redteam/proofs" }, { label: label ?? "Proof" }] : [{ label: "Proofs" }];
       if (second === "runs" && new URLSearchParams(search).get("workspace") === "security") return list("Assessments", "/redteam/security", "Run");
-      if (second === "reports") return list("Reports", "/redteam/reports");
-      if (second === "setup" && !isEvaluationSetup(new URLSearchParams(search))) return [{ label: "Red teaming" }];
-      if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
-      if (second === "traces") return [{ label: "Evaluations", to: "/redteam" }, { label: "Production traces" }];
       if (second === "models") return third ? [{ label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Model scans" }];
-      if (second === "datasets") return third ? [{ label: "Datasets", to: "/redteam/datasets" }, { label: label ?? "Dataset" }] : [{ label: "Datasets" }];
-      if (second === "prompts") return [{ label: "Evaluations", to: "/redteam" }, ...(third ? [{ label: "Prompt library", to: "/redteam/prompts" }, { label: label ?? "Prompt" }] : [{ label: "Prompt library" }])];
-      return list("Evaluations", "/redteam", "Run");
-    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files" }];
+      if (second === "setup" && !isEvaluationSetup(new URLSearchParams(search))) return [{ label: "Red teaming" }];
+      if (second === "setup") return [{ label: "Evaluations", to: "/evals" }, { label: "Setup" }];
+      return list("Evaluations", "/evals", "Run");
+    case "prompts": return second ? [{ label: "Evaluations", to: "/evals" }, { label: "Prompt files", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/evals" }, { label: "Prompt files" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;

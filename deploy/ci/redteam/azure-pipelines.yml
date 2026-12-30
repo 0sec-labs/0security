@@ -17,7 +17,7 @@ variables:
 
 jobs:
   - job: evals
-    displayName: 0 redteam evals
+    displayName: 0 prompt evals
     condition: ne(variables['System.PullRequest.IsFork'], 'True')
     pool:
       vmImage: ubuntu-latest
@@ -59,7 +59,7 @@ jobs:
         inputs:
           testResultsFormat: JUnit
           testResultsFiles: redteam-evals.xml
-          testRunTitle: 0 redteam evals
+          testRunTitle: 0 prompt evals
       - bash: cp redteam-evals.xml redteam-eval-results.json "$BUILD_ARTIFACTSTAGINGDIRECTORY/" 2>/dev/null || true
         displayName: Collect the reports
         condition: always()

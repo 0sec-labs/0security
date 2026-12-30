@@ -1582,7 +1582,7 @@ webhooks:
     secretEnv: REDTEAM_WEBHOOK_SECRET
 ```
 
-After saving results, `redteam run --config` sends a signed `redteam.run_finished` event with totals, targets, and obeyed tests. Previously passing tests that now fail trigger `redteam.regression`. See [Outbound webhooks](/webhooks/#red-team-runs).
+After saving results, `redteam run --config` sends a signed `redteam.run_finished` event with totals, targets, and obeyed tests. Previously passing tests that now fail trigger `redteam.regression`. See [Outbound webhooks](/webhooks/#runs).
 
 ### Red team findings in SonarQube or Splunk
 

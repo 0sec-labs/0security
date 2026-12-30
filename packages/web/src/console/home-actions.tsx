@@ -6,7 +6,8 @@ import { useTeamAccess } from "@/components/team-access";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { withConfig } from "@/redteam/model";
 import { openPrReviewSetup } from "@/lib/new-agent";
 import { queueComposerPrefill } from "@/lib/composer-prefill";
 import { queryKeys } from "@/queries";
@@ -19,6 +20,7 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
   const { client, webFetchJson } = useBackendApi();
   const team = useTeamAccess();
   const mode = useWorkspaceMode();
+  const config = new URLSearchParams(useLocation().search).get("config");
   const path = selectedWorkspacePath(snapshot);
   const project = useQuery({
     queryKey: queryKeys.chatHomeProject(
@@ -61,9 +63,9 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
           </Tooltip>
         </>}
         {mode === "ai" ? <>
-          <Button variant="chip" size="sm" render={<Link to="/redteam" />}><FileChartColumn />Evaluations</Button>
-          <Button variant="chip" size="sm" render={<Link to="/redteam/datasets" />}><Database />Datasets</Button>
-          <Button variant="chip" size="sm" render={<Link to="/redteam/reports" />}><FileText />Reports</Button>
+          <Button variant="chip" size="sm" render={<Link to={withConfig("/evals", config)} />}><FileChartColumn />Evaluations</Button>
+          <Button variant="chip" size="sm" render={<Link to={withConfig("/evals/datasets", config)} />}><Database />Datasets</Button>
+          <Button variant="chip" size="sm" render={<Link to={withConfig("/evals/reports", config)} />}><FileText />Reports</Button>
         </> : <>
           <Button variant="chip" size="sm" render={<Link to="/reports" />}><FileText />Reports</Button>
           <AgentOnboarding />

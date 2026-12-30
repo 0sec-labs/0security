@@ -71,7 +71,7 @@ const pageRows: { title: string; category: SettingsPageId; keywords: string; key
   { title: "Thread finished", category: "notifications", keywords: "complete done", key: "notifications-mission-finished" },
   { title: "Thread needs your approval", category: "notifications", keywords: "approve decision permission", key: "notifications-mission-approval" },
   { title: "Thread asked a question", category: "notifications", keywords: "ask answer", key: "notifications-mission-question" },
-  { title: "Webhooks", category: "notifications", keywords: "webhook siem ticket endpoint hmac signed secret findings red team events deliveries", key: "webhooks" },
+  { title: "Webhooks", category: "notifications", keywords: "webhook siem ticket endpoint hmac signed secret findings eval runs events deliveries", key: "webhooks" },
   { title: "Global instructions", category: "instructions", keywords: "agents.md every thread", key: "instructions-global" },
   { title: "Folder instructions", category: "instructions", keywords: "agents.md folder", key: "instructions-workspace" },
   { title: "Repository search", category: "git", keywords: "owner name github visibility branch agents used by", key: "repositories-search" },

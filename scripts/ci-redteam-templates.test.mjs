@@ -231,8 +231,8 @@ test("every template says plainly that exit 2 is inconclusive, never a pass, and
   writeFileSync(log, "");
   const result = spawnSync("bash", ["-e", "-c", github], { cwd: dir, encoding: "utf8", env: { PATH: `${fakeBin(dir)}:/usr/bin:/bin`, FAKE_LOG: log, FAKE_RUN_EXIT: "2", FAKE_COMPARE_EXIT: "0", GITHUB_STEP_SUMMARY: summary } });
   assert.equal(result.status, 2);
-  assert.match(readFileSync(summary, "utf8"), /### Red-team evals: inconclusive/);
-  assert.match(result.stdout, /::error title=Red-team evals inconclusive::/);
+  assert.match(readFileSync(summary, "utf8"), /### Prompt evals: inconclusive/);
+  assert.match(result.stdout, /::error title=Prompt evals inconclusive::/);
   assert.equal(runGate(github, { run: 0 }).status, 0, "a clear run writes no summary and needs none");
 });
 

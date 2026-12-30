@@ -63,7 +63,7 @@ export function DeleteRunButton({ run, config }: { run: RunMeta; config: string 
       description={`Run ${run.id} and its triage (status, comments) are removed from .redteam/ for good. Findings already sent stay in Findings.`}
       confirmLabel="Delete" destructive pending={remove.isPending} spinner
       error={remove.error ? <p role="alert" className="text-sm text-destructive">{errorText(remove.error)}</p> : null}
-      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setOpen(false); toast({ title: "Run deleted" }); navigate(withConfig(run.kind === "attack" ? "/redteam/security" : "/redteam", config)); } })} />
+      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setOpen(false); toast({ title: "Run deleted" }); navigate(withConfig(run.kind === "attack" ? "/redteam/security" : "/evals", config)); } })} />
   </>;
 }
 
@@ -79,7 +79,7 @@ export function ImportRunButton({ config }: { config: string | undefined }) {
   const upload = useImportRedteamRun(config);
   const navigate = useNavigate();
   const send = (file: { text: string; name: string }, choice: { newId?: boolean; force?: boolean } = {}) => upload.mutate({ ...file, ...choice }, {
-    onSuccess: run => { setConflict(null); toast(importNotice(run)); navigate(withConfig(`/redteam/runs/${run.id}`, config)); },
+    onSuccess: run => { setConflict(null); toast(importNotice(run)); navigate(withConfig(`${run.kind === "attack" ? "/redteam/runs" : "/evals/runs"}/${run.id}`, config, run.kind === "attack" ? { workspace: "security" } : undefined)); },
     onError: error => {
       if (error instanceof ImportDuplicateError) setConflict({ ...file, message: error.message, existing: error.existing });
       else if (error instanceof ApiError && error.status === 409) setConflict({ ...file, message: error.message });
@@ -99,7 +99,7 @@ export function ImportRunButton({ config }: { config: string | undefined }) {
       description={conflict?.existing ? `This file is already imported as ${conflict.existing}. Open that run, or keep both to store a second copy.` : "Keep both stores the file under a new id. Replace overwrites the saved run with the file."}
       confirmLabel={conflict?.existing ? "Open saved run" : "Keep both"} cancelLabel="Cancel" pending={upload.isPending} spinner
       onConfirm={() => {
-        if (conflict?.existing) { const id = conflict.existing; setConflict(null); navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }
+        if (conflict?.existing) { const id = conflict.existing; setConflict(null); navigate(withConfig(`/evals/runs/${encodeURIComponent(id)}`, config)); }
         else if (conflict) send(conflict, { newId: true });
       }}>
       <div className="flex justify-start">{conflict?.existing

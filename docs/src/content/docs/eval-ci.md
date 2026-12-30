@@ -48,4 +48,4 @@ To test your app, use targets and assertions supported by your release. Live tar
 
 **Current source builds** also support [recorded replies](/eval-results/#grading-recorded-replies-offline), [baseline comparisons](/eval-results/#regression-gate-against-a-baseline) and [JUnit, CSV, HTML and streaming JSONL](/redteam-ci/#output-formats). These options are unavailable in v0.49.0.
 
-See [Red-team CI gate](/redteam-ci/) for templates and [quiet logs](/redteam-ci/#several-files-at-once-streaming-and-quiet-logs) for output controls.
+See [CI gates for evaluations and security assessments](/redteam-ci/) for templates and [quiet logs](/redteam-ci/#several-files-at-once-streaming-and-quiet-logs) for output controls.

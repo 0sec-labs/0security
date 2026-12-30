@@ -21,7 +21,7 @@ it("counts individual outcomes separately for each category and preserves partia
 });
 
 it("returns only aggregate outcomes from a red team report", async () => {
-  expect(await read(redteam)).toEqual({ kind: "LLM red team", completed: 3, planned: 3,
+  expect(await read(redteam)).toEqual({ kind: "Assessment report", completed: 3, planned: 3,
     rows: [{ label: "Unspecified", counts: { passed: 1, failed: 1, inconclusive: 1 } }] });
 });
 

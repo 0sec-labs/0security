@@ -159,9 +159,9 @@ For GitHub PR, release and check triggers, choose `sarif`, `comment` or `both` (
 
 Grant `gh` the `security_events` scope. Uploads require public repositories or GitHub Code Security and skip forks. Comments and SARIF exclude evidence and local paths. Posting errors leave run status unchanged.
 
-## Red team monitoring
+## Run monitoring
 
-Select **Add red team** or **Add trigger → Red team** to schedule a [red team config](/redteam-ui/).
+Select **Add run watch** or **Add trigger → Run watch** to schedule a [red team config](/redteam-ui/).
 
 1. Choose a project YAML file, `run` or `evals`, and a schedule. Agent, command and script targets require `--unsafe-no-isolation`.
 2. Set a regression, maximum hit rate or minimum pass rate threshold. Optionally add an HTTPS alert URL. Protect `sentinel-redteam.json` because it stores credentials.

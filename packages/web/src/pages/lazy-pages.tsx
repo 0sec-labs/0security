@@ -104,6 +104,7 @@ export function routeForPath(pathname: string): RouteName | undefined {
     case "supply-chain": case "cryptography": return "inventory";
     case "reports": return "reports";
     case "runs": return "runs";
+    case "evals": return second === "reports" ? "evaluations" : second === "setup" ? "redteamSetup" : second === "prompts" || second === "datasets" ? "redteamLibrary" : second === "traces" ? "redteamTraces" : "redteam";
     case "redteam": return second === "reports" ? "evaluations" : second === "setup" ? "redteamSetup" : second === "prompts" || second === "datasets" ? "redteamLibrary" : second === "models" ? "modelScans" : second === "traces" ? "redteamTraces" : "redteam";
     case "optimization": return "optimization";
     case "prompts": return "prompts";

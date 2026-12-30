@@ -7,9 +7,10 @@ describe("job helpers", () => {
     for (const status of statuses) expect([JOB_LABEL[status], JOB_TONE[status]].every(Boolean)).toBe(true);
     expect(statuses.filter(jobDone)).toEqual(statuses.slice(1));
     const runId = "20261201T000000Z-aaaaaaaa";
-    expect(jobRunHref({ runId, config: "a/redteam.yaml", status: "failed" })).toBe(`/redteam/runs/${runId}?config=a%2Fredteam.yaml`);
-    expect(jobRunHref({ runId, config: "redteam.yaml", status: "running" })).toBeUndefined();
-    expect(jobRunHref({ config: "redteam.yaml", status: "error" })).toBeUndefined();
+    expect(jobRunHref({ runId, kind: "evals", config: "a/redteam.yaml", status: "failed" })).toBe(`/evals/runs/${runId}?config=a%2Fredteam.yaml`);
+    expect(jobRunHref({ runId, kind: "run", config: "a/redteam.yaml", status: "failed" })).toBe(`/redteam/runs/${runId}?workspace=security&config=a%2Fredteam.yaml`);
+    expect(jobRunHref({ runId, kind: "evals", config: "redteam.yaml", status: "running" })).toBeUndefined();
+    expect(jobRunHref({ config: "redteam.yaml", kind: "evals", status: "error" })).toBeUndefined();
   });
 
   it("formats elapsed time", () => {

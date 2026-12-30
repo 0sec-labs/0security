@@ -37,6 +37,6 @@ describe("production trace runs", () => {
   });
 
   it("is a console route", () => {
-    expect(routeForPath("/redteam/traces")).toBe("redteamTraces");
+    expect(routeForPath("/evals/traces")).toBe("redteamTraces");
   });
 });

@@ -28,7 +28,7 @@ import { ProofPanel, ProofTestBadge } from "@/redteam/proof";
 export { RedteamProofPage } from "@/redteam/proof";
 export { RedteamProofsPage } from "@/redteam/proof-list";
 
-/** `/redteam/runs/:id`: the run report, with re-run (re-score for a production trace run), Send to Findings and per-result triage. */
+/** `/evals/runs/:id` (or `/redteam/runs/:id`): the run report, with re-run (re-score for a production trace run), Send to Findings and per-result triage. */
 export function RedteamRunPage() {
   const config = useRedteamConfig();
   return <RunReport
@@ -38,17 +38,17 @@ export function RedteamRunPage() {
   />;
 }
 
-/** `/redteam`: saved red team runs, read from the project's `.redteam/runs` folder. */
+/** `/evals`: saved evaluation runs, read from the project's `.redteam/runs` folder. */
 export function RedteamRunsPage({ security = false }: { security?: boolean }) {
   const config = useRedteamConfig();
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
   const [params] = useSearchParams();
-  const example = withConfig("/redteam", config, { example: "comparison" });
+  const example = withConfig("/evals", config, { example: "comparison" });
   const runs = query.data?.runs.filter(run => run.kind === (security ? "attack" : "eval")) ?? [];
   if (!security && params.get("example") === "comparison") return <>
     <PageHeader title="Example comparison" actions={
-      <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam", config)} />}><ArrowLeft />Project runs</Button>
+      <Button variant="ghost" size="sm" render={<Link to={withConfig("/evals", config)} />}><ArrowLeft />Project runs</Button>
     } />
     <EvaluationStart />
   </>;
@@ -81,7 +81,7 @@ export function RedteamRunsPage({ security = false }: { security?: boolean }) {
               <TestingCommand />
             </>}
           </Card> : <RunsBody data={{ ...query.data, runs }} config={config} />}
-          {query.data.runs.length > runs.length && <Link className="self-start text-sm text-muted-foreground-1 hover:underline" to={withConfig(security ? "/redteam" : "/redteam/security", config)}>
+          {query.data.runs.length > runs.length && <Link className="self-start text-sm text-muted-foreground-1 hover:underline" to={withConfig(security ? "/evals" : "/redteam/security", config)}>
             {security ? "View evaluations" : "View security assessments"} ({query.data.runs.length - runs.length}) <ArrowUpRight className="inline size-3.5" aria-hidden="true" />
           </Link>}
           <Skipped data={query.data} />
@@ -130,7 +130,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
         <Button size="sm" variant="outline" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
       } /> : <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-card">
         {shown.map(run => <li key={run.id}>
-          <Link to={withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config, { workspace: run.kind === "attack" ? "security" : undefined })}
+          <Link to={withConfig(`${run.kind === "attack" ? "/redteam/runs" : "/evals/runs"}/${encodeURIComponent(run.id)}`, config, { workspace: run.kind === "attack" ? "security" : undefined })}
             className="flex flex-col gap-3 rounded-md p-4 text-sm outline-none hover:bg-secondary focus-visible:outline-ring-inset sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">

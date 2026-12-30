@@ -58,7 +58,7 @@ To publish a CI run to your console, use the engine token.
 ```bash
 export ZERO_CONSOLE_TOKEN=...   # the console's engine token (server mode: the variable named by --engine-token-env)
 0security redteam history publish latest --console-url "$ZERO_CONSOLE_URL"
-# https://console.example.com/redteam/runs/20261210T100000Z-0a1b2c3d
+# https://console.example.com/evals/runs/20261210T100000Z-0a1b2c3d
 ```
 
 - Specify `--console-url`. Remote consoles require HTTPS and `ZERO_CONSOLE_TOKEN` or `--token-env`. Local consoles can work without a token.

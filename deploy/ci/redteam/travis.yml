@@ -33,7 +33,7 @@ install: skip
 
 jobs:
   include:
-    - name: 0 redteam evals
+    - name: 0 prompt evals
       env: REDTEAM_GATE=evals # A separate cache per job
       script:
         - |

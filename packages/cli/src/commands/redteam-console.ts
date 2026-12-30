@@ -62,7 +62,7 @@ export async function openConsolePage(page: string, open: boolean | undefined): 
 
 export async function runServe(options: ServeOptions): Promise<void> {
   const config = configFor(options);
-  await openConsolePage(pageFor("/redteam", "config", config, await consoleFolder(), line => process.stderr.write(line)), options.open);
+  await openConsolePage(pageFor("/evals", "config", config, await consoleFolder(), line => process.stderr.write(line)), options.open);
 }
 
 export async function runSetup(options: SetupOptions): Promise<void> {

@@ -17,7 +17,7 @@ function Check({ id, label, checked, onChange }: { id: string; label: string; ch
   return <label htmlFor={id} className="flex items-center gap-2 text-sm"><input id={id} type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked} onChange={event => onChange(event.target.checked)} />{label}</label>;
 }
 
-/** The fields of a red team watch. New and changed watches are off until turned on. */
+/** The fields of a run watch (eval, trace or red-team config). New and changed watches are off until turned on. */
 export function RedteamWatchFields({ draft, setDraft, editing, hasAlert }: { draft: WatchDraft; setDraft: (update: (current: WatchDraft) => WatchDraft) => void; editing?: boolean; hasAlert?: string }) {
   const set = <K extends keyof WatchDraft>(key: K, value: WatchDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
   const setSchedule = <K extends keyof TriggerDraft>(key: K, value: TriggerDraft[K]) => setDraft(current => ({ ...current, schedule: { ...current.schedule, [key]: value } }));
@@ -54,11 +54,11 @@ export function RedteamWatchDialog({ sentinel, watch, open, onOpenChange }: { se
       if (watch) await update.mutateAsync({ id: watch.id, version: watch.version, patch: parsed.request });
       else { await create.mutateAsync(parsed.request); setDraft(blankWatchDraft()); }
       onOpenChange(false);
-    } catch (cause) { setError(errorText(cause, "Unable to save the red team watch.")); }
+    } catch (cause) { setError(errorText(cause, "Unable to save the run watch.")); }
   };
   return <Dialog open={open} onOpenChange={next => { onOpenChange(next); if (!next) setError(""); }}>
     <DialogContent className="sm:max-w-md">
-      <DialogHeader><DialogTitle>{watch ? "Edit red team" : "Add red team"}</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>{watch ? "Edit run watch" : "Add run watch"}</DialogTitle></DialogHeader>
       <div className="space-y-3">
         <RedteamWatchFields draft={draft} setDraft={setDraft} editing={Boolean(watch)} hasAlert={watch?.alert?.host} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -74,7 +74,7 @@ function WatchRow({ sentinel, watch, readOnly }: { sentinel: Sentinel; watch: Re
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const locked = readOnly || sentinel.status === "archived" || Boolean(watch.otherFolder);
-  const change = async (action: () => Promise<unknown>) => { setError(""); try { await action(); } catch (cause) { setError(errorText(cause, "Unable to change the red team watch.")); } };
+  const change = async (action: () => Promise<unknown>) => { setError(""); try { await action();     } catch (cause) { setError(errorText(cause, "Unable to change the run watch.")); } };
   const last = watch.history[0];
   const when = watch.otherFolder ? "Other project folder" : !watch.enabled ? "Off" : watch.nextFireAt ? `Next ${displayTime(watch.nextFireAt, watch.schedule.timezone)}` : "On";
   return <li className="py-2" data-slot="redteam-watch">
@@ -84,13 +84,13 @@ function WatchRow({ sentinel, watch, readOnly }: { sentinel: Sentinel; watch: Re
         <span className="block truncate text-sm">{watch.config} · {watch.kind === "evals" ? "evals" : watch.kind === "traces" ? "production traces" : "run"}</span>
         <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground-1">{last && <span aria-label={OUTCOME_LABEL[last.status]} className={cn("size-1.5 shrink-0 rounded-full", OUTCOME_TONE[last.status])} />}{watch.summary} · {when}</span>
       </button>
-      <Switch aria-label={`${watch.enabled ? "Turn off" : "Turn on"} red team ${watch.config}`} checked={watch.enabled} disabled={locked || update.isPending}
+      <Switch aria-label={`${watch.enabled ? "Turn off" : "Turn on"} run watch for ${watch.config}`} checked={watch.enabled} disabled={locked || update.isPending}
         onCheckedChange={enabled => void change(() => update.mutateAsync({ id: watch.id, version: watch.version, patch: { enabled } }))} />
     </div>
     {open && <div className="space-y-2 pt-2 pl-6">
       <p className="text-xs text-muted-foreground-1">Fail on: {describeFailOn(watch.failOn)}{watch.alert ? ` · alert ${watch.alert.host}` : ""}{watch.unsafeNoIsolation ? " · unsafe" : ""}</p>
       {watch.history.length > 0 ? <ul className="space-y-1" aria-label="Last runs">
-        {watch.history.slice(0, 10).map(outcome => { const href = outcomeHref(outcome, watch.config); return <li key={`${outcome.at}-${outcome.jobId ?? ""}`} className="flex items-center gap-2 text-xs">
+        {watch.history.slice(0, 10).map(outcome => { const href = outcomeHref(outcome, watch.config, watch.kind); return <li key={`${outcome.at}-${outcome.jobId ?? ""}`} className="flex items-center gap-2 text-xs">
           <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", OUTCOME_TONE[outcome.status])} />
           <span className="w-16 shrink-0">{OUTCOME_LABEL[outcome.status]}</span>
           {href ? <Link to={href} className="shrink-0 tabular-nums underline-offset-2 hover:underline">{displayTime(outcome.at)}</Link> : <span className="shrink-0 tabular-nums">{displayTime(outcome.at)}</span>}
@@ -108,7 +108,7 @@ function WatchRow({ sentinel, watch, readOnly }: { sentinel: Sentinel; watch: Re
   </li>;
 }
 
-/** The Sentinel's scheduled red team runs and their last outcomes. Hidden where the console has none and none can be added. */
+/** The Sentinel's scheduled run watches (evals, traces, red team) and their last outcomes. Hidden where the console has none and none can be added. */
 export function RedteamWatches({ sentinel, readOnly }: { sentinel: Sentinel; readOnly: boolean }) {
   const watches = useRedteamWatches(sentinel.id);
   const [adding, setAdding] = useState(false);
@@ -116,10 +116,10 @@ export function RedteamWatches({ sentinel, readOnly }: { sentinel: Sentinel; rea
   if (watches.error) return null;
   const canAdd = !readOnly && sentinel.status !== "archived";
   if (!list.length && !canAdd) return null;
-  return <section className="space-y-2" aria-label="Red team">
-    <h2 className="text-xs font-medium text-muted-foreground-1">Red team</h2>
+  return <section className="space-y-2" aria-label="Run watches">
+    <h2 className="text-xs font-medium text-muted-foreground-1">Run watches</h2>
     {list.length > 0 && <ul className="divide-y-[0.5px] divide-border-1">{list.map(watch => <WatchRow key={watch.id} sentinel={sentinel} watch={watch} readOnly={readOnly} />)}</ul>}
-    {canAdd && <Button type="button" variant="ghost" size="xs" className="-ml-2" onClick={() => setAdding(true)}><Plus aria-hidden="true" />Add red team</Button>}
+    {canAdd && <Button type="button" variant="ghost" size="xs" className="-ml-2" onClick={() => setAdding(true)}><Plus aria-hidden="true" />Add run watch</Button>}
     <RedteamWatchDialog sentinel={sentinel} open={adding} onOpenChange={setAdding} />
   </section>;
 }

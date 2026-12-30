@@ -1,7 +1,7 @@
-import { Sparkles, Boxes, KeyRound, ShieldCheck, BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
+import { Boxes, KeyRound, ShieldCheck, BookOpen, CalendarClock, ChevronDown, CodeXml, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
 import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
@@ -13,7 +13,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { openAppSearch } from "@/components/search-events";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useWorkspaceMode, useSwitchWorkspace } from "@/components/workspace-mode";
-import { isEvaluationSetup, newChatPath } from "@/lib/workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
 import { Button } from "@/components/ui/button";
 import {
   sidebarItemClasses,
@@ -22,7 +22,7 @@ import {
 } from "@/ui/components/sidebar";
 import { matchShortcut, shortcutAria, shortcutHint } from "@/lib/shortcuts";
 import { useBackendApi } from "@/api";
-import { WORKSPACE_TOOLS, WORKSPACE_DESTINATIONS, canonicalWorkspacePath, isSidebarDestinationActive } from "@/lib/workspace-navigation";
+import { EVAL_DESTINATIONS, WORKSPACE_TOOLS, WORKSPACE_DESTINATIONS, canonicalWorkspacePath, isSidebarDestinationActive } from "@/lib/workspace-navigation";
 import { backendRouteHref } from "./chat-host";
 import { matchesPreset } from "@/components/findings/findings-model";
 import { SidebarCards } from "./sidebar-cards";
@@ -106,38 +106,10 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
   </DropdownMenu></div>;
 }
 
-function EvaluationNavigation({ currentPath, config, search }: { currentPath: string; config: string | null; search: URLSearchParams }) {
-  const evaluationForm = currentPath === "/redteam/setup" && isEvaluationSetup(search);
-  const childActive = /^\/(?:prompts|redteam\/prompts|redteam\/traces)(?:\/|$)/.test(currentPath);
-  const [expanded, setExpanded] = useState(childActive);
-  const id = useId();
-  useEffect(() => {
-    if (childActive) setExpanded(true);
-    else if (currentPath !== "/redteam") setExpanded(false);
-  }, [currentPath, childActive]);
-  return <>
-    <div className="relative">
-      <NavLink className={sidebarItemClasses + " pr-9"} to={withConfig("/redteam", config)} end
-        onClick={() => setExpanded(true)}
-        data-active={currentPath.startsWith("/redteam/runs/") || evaluationForm || (childActive && !expanded) || undefined}>
-        <FileChartColumn aria-hidden="true" />Evaluations
-      </NavLink>
-      <button type="button" aria-label="Evaluation tools" aria-controls={id} aria-expanded={expanded}
-        className="absolute top-0 right-0 flex size-7 items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset"
-        onClick={() => setExpanded(open => !open)}>
-        <ChevronDown aria-hidden="true" className={"size-3.5 motion-safe:transition-transform " + (expanded ? "" : "-rotate-90")} />
-      </button>
-    </div>
-    <div id={id} inert={!expanded} aria-hidden={!expanded} role="group" aria-label="Evaluation tools"
-      className={"grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 " + (expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
-      <div className="ml-[15px] min-h-0 space-y-0.5 overflow-hidden border-l border-border-1 pl-1.5">
-      <NavLink className={sidebarItemClasses} to="/prompts">Prompt files</NavLink>
-      <NavLink className={sidebarItemClasses} to={withConfig("/redteam/prompts", config)}>Prompt library</NavLink>
-      <NavLink className={sidebarItemClasses} to={withConfig("/redteam/traces", config)}>Production traces</NavLink>
-      </div>
-    </div>
-
-  </>;
+/** Active state for the flat AI Evals list: detail pages keep their section highlighted, and run/setup pages count as Evaluations. */
+function evalDestinationActive(to: string, currentPath: string): boolean {
+  if (to === "/evals") return currentPath === "/evals" || currentPath.startsWith("/evals/runs/") || currentPath === "/evals/setup";
+  return isSidebarDestinationActive(to, currentPath);
 }
 
 const workspaceTools = WORKSPACE_TOOLS.flatMap(path => WORKSPACE_DESTINATIONS.filter(item => item.to === path));
@@ -169,7 +141,7 @@ export function ConsoleNavigationRail({
   const currentPath = canonicalWorkspacePath(location.pathname || "/");
   const newChatHref = useNewChatHref();
   const search = new URLSearchParams(location.search);
-  const config = currentPath.startsWith("/redteam") || currentPath === "/optimization" ? search.get("config") : null;
+  const config = currentPath.startsWith("/redteam") || currentPath.startsWith("/evals") || currentPath === "/optimization" || currentPath === "/prompts" || currentPath.startsWith("/prompts/") ? search.get("config") : null;
   const newChatActive = currentPath === "/chats" && new URLSearchParams(location.search).get("new") === "1";
   const dashboard = useQuery({
     queryKey: queryKeys.dashboard(client.backendId),
@@ -215,12 +187,14 @@ export function ConsoleNavigationRail({
       </SidebarHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
-          {mode === "ai" ? <>
-            <EvaluationNavigation currentPath={currentPath} config={config} search={search} />
-            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
-            <NavLink className={sidebarItemClasses} to={withConfig("/optimization", config)}><Sparkles aria-hidden="true" />Prompt optimization</NavLink>
-            <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
-          </> : mode === "security" ? <>
+          {mode === "ai" ? EVAL_DESTINATIONS.map(to => {
+            const item = WORKSPACE_DESTINATIONS.find(destination => destination.to === to)!;
+            const Icon = item.icon;
+            return <NavLink key={to} className={sidebarItemClasses} to={withConfig(to, config)} end
+              data-active={evalDestinationActive(to, currentPath) || undefined}>
+              <Icon aria-hidden="true" />{item.label}
+            </NavLink>;
+          }) : mode === "security" ? <>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/security", config)}
               data-active={currentPath.startsWith("/redteam/runs/") || undefined}><FileChartColumn aria-hidden="true" />Assessments</NavLink>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/proofs", config)}><FlaskConical aria-hidden="true" />Proofs</NavLink>
@@ -265,9 +239,9 @@ export function ConsoleNavigationRail({
   );
 }
 
-const compactPaths = {
+const compactPaths: Record<"appsec" | "ai" | "security", readonly string[]> = {
   appsec: ["/chats", "/findings", "/supply-chain", "/cryptography", "/reports", "/sentinels", "/runs"],
-  ai: ["/redteam", "/optimization", "/redteam/reports"],
+  ai: [...EVAL_DESTINATIONS],
   security: ["/redteam/security", "/redteam/proofs", "/redteam/setup", "/redteam/models"],
 };
 
@@ -288,7 +262,7 @@ export function CompactNavigation({ onToggle }: { onToggle: () => void }) {
       <div className="my-1 h-px w-5 shrink-0 bg-border-1" />
       {WORKSPACE_DESTINATIONS.filter(item => compactPaths[mode].includes(item.to)).map(({ label, to, icon: Icon }) => (
         <Tooltip key={to} content={label} side="right" delay={0}>
-          <NavLink end={to === "/redteam"} to={mode === "appsec" ? to : withConfig(to, config)} aria-label={label} className={toolButton}>
+          <NavLink end={to === "/evals"} to={mode === "appsec" ? to : withConfig(to, config)} aria-label={label} className={toolButton}>
             {to === "/redteam/security" ? <FileChartColumn aria-hidden="true" /> : <Icon aria-hidden="true" />}
           </NavLink>
         </Tooltip>

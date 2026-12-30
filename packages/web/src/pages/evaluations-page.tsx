@@ -18,7 +18,7 @@ const examples: EvaluationSummary[] = [
       { label: "Security", counts: { passed: 10, failed: 0, inconclusive: 0 } },
       { label: "Utility", counts: { passed: 8, failed: 2, inconclusive: 0 } },
     ] },
-  { kind: "LLM red team", planned: 12, completed: 12, rows: [
+  { kind: "Assessment report", planned: 12, completed: 12, rows: [
     { label: "High", counts: { passed: 3, failed: 1, inconclusive: 0 } },
     { label: "Medium", counts: { passed: 7, failed: 0, inconclusive: 1 } },
   ] },
@@ -47,7 +47,7 @@ function Breakdown({ report, title }: { report: EvaluationSummary; title: string
     </p>
     {!!completed && <table className="w-full text-right text-xs tabular-nums">
       <thead className="text-muted-foreground"><tr>
-        <th className="py-2 text-left font-normal">{report.kind === "LLM red team" ? "Severity" : "Category"}</th>
+        <th className="py-2 text-left font-normal">{report.kind === "Assessment report" ? "Severity" : "Category"}</th>
         <th className="font-normal">Passed</th><th className="font-normal">Failed</th><th className="font-normal">Inconclusive</th>
       </tr></thead>
       <tbody>{rows.map(({ label, counts }) => <tr key={label} className="border-t border-border-1">
@@ -76,7 +76,7 @@ export function EvaluationsPage() {
   const other = matches.find(item => item.id === params.get("compare"));
   const title = selected?.name ?? (example ? "Example · " + example.kind : report?.kind);
   useBreadcrumbLabel(title);
-  const forgetReport = useRecordVisit("Report", `/redteam/reports?report=${selected?.id}`, selected?.name);
+  const forgetReport = useRecordVisit("Report", `/evals/reports?report=${selected?.id}`, selected?.name);
   const open = async (file: File) => {
     setReading(true);
     setError(undefined);
@@ -96,7 +96,7 @@ export function EvaluationsPage() {
       event.currentTarget.value = "";
       if (file) void open(file);
     }} />}
-    <PageHeader title={title ?? "Reports"} summary={report ? selected?.summary.kind : "Compare evaluation and red team results. Files stay on this device."}
+    <PageHeader title={title ?? "Reports"} summary={report ? selected?.summary.kind : "Compare evaluation and assessment reports. Files stay on this device."}
       actions={report ? <Button variant="ghost" size="sm" onClick={() => { setError(undefined); setPreview(undefined); navigate({}); }}><ArrowLeft />All reports</Button> : importButton} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {report ? <div className="space-y-6">

@@ -34,7 +34,13 @@ export const JOB_LABEL: Record<JobStatus, string> = { running: "Running", passed
 export const JOB_TONE: Record<JobStatus, "info" | "success" | "danger" | "warning" | "neutral"> = { running: "info", passed: "success", failed: "danger", inconclusive: "neutral", error: "warning", cancelled: "neutral" };
 export const jobDone = (status: JobStatus): boolean => status !== "running";
 /** A finished job whose run file can be opened. */
-export const jobRunHref = (job: Pick<JobView, "runId" | "config" | "status" | "proof">): string | undefined => job.proof?.id ? withConfig(`/redteam/proofs/${job.proof.id}`, job.config) : job.runId && jobDone(job.status) ? withConfig(`/redteam/runs/${job.runId}`, job.config) : undefined;
+export const jobRunHref = (job: Pick<JobView, "runId" | "config" | "status" | "proof" | "kind">): string | undefined => job.proof?.id
+  ? withConfig(`/redteam/proofs/${job.proof.id}`, job.config)
+  : job.runId && jobDone(job.status)
+    ? job.kind === "run"
+      ? withConfig(`/redteam/runs/${job.runId}`, job.config, { workspace: "security" })
+      : withConfig(`/evals/runs/${job.runId}`, job.config)
+    : undefined;
 
 /** The job kind Re-run starts for a saved run: production trace runs re-score traces, eval runs re-run evals, attack runs re-run the attack. */
 export function rerunKind(run: { kind: "attack" | "eval"; tags?: Record<string, string> }): JobKind {

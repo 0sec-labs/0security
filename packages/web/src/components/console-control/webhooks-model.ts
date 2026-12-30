@@ -6,9 +6,9 @@ export const WEBHOOK_EVENT_LABELS: Record<string, string> = {
   "finding.created": "Finding created",
   "finding.status_changed": "Finding status changed",
   "finding.severity_changed": "Finding severity changed",
-  "finding.comment_added": "Comment on a red-team result",
-  "redteam.run_finished": "Red-team run finished",
-  "redteam.regression": "Red-team regression",
+  "finding.comment_added": "Comment on a run result",
+  "redteam.run_finished": "Run finished",
+  "redteam.regression": "Regression",
 };
 export const webhookEventLabel = (event: string): string => WEBHOOK_EVENT_LABELS[event] ?? event;
 

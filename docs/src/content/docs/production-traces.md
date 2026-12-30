@@ -179,4 +179,4 @@ Open **AI Evals → Evaluations → Production traces**. Select a run for replie
 
 ## Alerts with automations
 
-In [Automations](/sentinels/), select **Add red team → Kind → Production traces (tracing.pull)**. Set **Max pass drop (points)** against the previous trace run for that config.
+In [Automations](/sentinels/), select **Add run watch → Kind → Production traces (tracing.pull)**. Set **Max pass drop (points)** against the previous trace run for that config.

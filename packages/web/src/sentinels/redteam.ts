@@ -56,8 +56,12 @@ export function watchRequestFromDraft(draft: WatchDraft, editing = false): { ok:
 
 /** "Regressions, hit rate > 20%, pass < 80%". */
 export const describeFailOn = (failOn: FailOn): string => [failOn.regressions ? "regressions" : "", failOn.maxHitRate !== null ? `hit rate > ${failOn.maxHitRate}%` : "", failOn.minPass !== null ? `pass < ${failOn.minPass}%` : "", failOn.maxPassDrop !== null && failOn.maxPassDrop !== undefined ? `pass drop > ${failOn.maxPassDrop} pts` : ""].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase());
-/** The run report of an outcome, in the console. */
-export const outcomeHref = (outcome: WatchOutcome, config: string): string | undefined => outcome.runId ? withConfig(`/redteam/runs/${outcome.runId}`, config) : undefined;
+/** The run report of an outcome, in the console. Attack watches open Assessments; eval and trace watches open Evaluations. */
+export const outcomeHref = (outcome: WatchOutcome, config: string, kind?: WatchKind): string | undefined => outcome.runId
+  ? kind === "run"
+    ? withConfig(`/redteam/runs/${outcome.runId}`, config, { workspace: "security" })
+    : withConfig(`/evals/runs/${outcome.runId}`, config)
+  : undefined;
 /** "pass 82% · 3 new" for a finished outcome; the reason for an error or a skip. */
 export function outcomeSummary(outcome: WatchOutcome): string {
   if (outcome.status === "running") return "";

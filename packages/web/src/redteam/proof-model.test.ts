@@ -68,6 +68,6 @@ describe("proof model", () => {
     expect(proofForRow(list, "other", "t|S45|bot|1")).toBeUndefined();
     expect(proofForTest(list, "t")?.id).toBe("pf-0000000000000001");
     expect(proofHref("pf-0000000000000001", "a/redteam.yaml")).toBe("/redteam/proofs/pf-0000000000000001?config=a%2Fredteam.yaml");
-    expect(jobRunHref({ config: "redteam.yaml", status: "running", proof: { action: "reproduce", id: "pf-0000000000000001" } })).toBe("/redteam/proofs/pf-0000000000000001?config=redteam.yaml");
+    expect(jobRunHref({ config: "redteam.yaml", kind: "proof", status: "running", proof: { action: "reproduce", id: "pf-0000000000000001" } })).toBe("/redteam/proofs/pf-0000000000000001?config=redteam.yaml");
   });
 });
