@@ -7,10 +7,18 @@ export function registerDoctorCommand(program: Command): void {
   program
     .command("doctor")
     .description("Check local runtime prerequisites and suggest the next command")
+    .option("--local", "Check local models and hardware (see --local --help)")
+    .option("--offline", "Inventory local runtimes without network access")
     .option("--discard-reports", "Delete crash reports waiting for review on this computer")
     .option("--json", "Print JSON")
-    .action(async (options: { discardReports?: boolean; json?: boolean }, command: Command) => {
+    .action(async (options: { local?: boolean; offline?: boolean; discardReports?: boolean; json?: boolean }, command: Command) => {
       if (command.args.length) throw new Error(`Unknown check "${command.args[0]}". Use upgrade, workbench or checks, or no argument for the summary.`);
+      if (options.local || options.offline) {
+        if (options.discardReports) throw new Error("Run --discard-reports separately.");
+        const { runLocalDoctor } = await import("../local-doctor.js");
+        process.exitCode = await runLocalDoctor([options.offline ? "--offline" : "--local", ...(options.json ? ["--json"] : [])]);
+        return;
+      }
       const pending = await import("../state/pending-diagnostics.js");
       if (options.discardReports) {
         const removed = pending.discardPendingReports();

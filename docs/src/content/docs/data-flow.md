@@ -17,6 +17,16 @@ Disables telemetry, diagnostics, feedback, updates, model and price lookups, and
 
 User-initiated requests still work. Firewall isolated networks. Inspect `~/.0/analytics-sent.log` and run `node scripts/airgap/verify-no-egress.mjs` ([Air-gapped installation](/self-hosting/#air-gapped-installation)).
 
+## Local model setup
+
+Use `0security config doctor --offline` for inventory without network calls. The CLI also sets `DO_NOT_TRACK=1` when `ZERO_OFFLINE=1`. A loopback server can forward requests to a remote provider.
+
+| Entry | Destination | Sent |
+| --- | --- | --- |
+| `local-doctor` | Loopback model server | `--local` requests model lists. `--guide` reads local metadata. `--verify` sends a model ID and one synthetic prompt. |
+| `managed-litellm` | Python and package registries via uv | `--local --setup` requests Python and package versions. Set `ZERO_OFFLINE=1` to use cached files only. |
+| `local-model-download` | Ollama registry via the local daemon | `--pull` sends the model name and tag only with `--confirm-download`. Set `ZERO_OFFLINE=1` to block downloads. |
+
 ## Telemetry
 
 `DO_NOT_TRACK=1` stops both.

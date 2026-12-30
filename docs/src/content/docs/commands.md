@@ -139,6 +139,8 @@ Check this machine and the engine, including which OS sandbox backends are avail
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--fix` | — | Repair the local database |
+| `--local` | — | Check local models and hardware (see --local --help) |
+| `--offline` | — | Inventory local runtimes without network access |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
@@ -1088,6 +1090,8 @@ Check local runtime prerequisites and suggest the next command
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--local` | — | Check local models and hardware (see --local --help) |
+| `--offline` | — | Inventory local runtimes without network access |
 | `--discard-reports` | — | Delete crash reports waiting for review on this computer |
 | `--json` | — | Print JSON |
 
