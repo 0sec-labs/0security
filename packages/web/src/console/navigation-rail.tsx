@@ -4,7 +4,7 @@ import { queryKeys } from "@/queries";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CapyChevronUpIcon, CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
+import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
 import { PanelLeftIcon } from "@/ui/icons/panel";
 import { BrandGlyph } from "@/components/brand-glyph";
 import { AccountMenu } from "@/components/team-access";
@@ -152,37 +152,6 @@ function WorkspaceShortcuts({ side }: { side: "top" | "right" }) {
   ));
 }
 
-function WorkspaceFooter({ settingsHref }: { settingsHref: string }) {
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <SidebarFooter>
-      <div id={id} role="group" aria-label="Workspace tools" inert={!expanded} aria-hidden={!expanded}
-        className={"grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 " + (expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
-        <div className="min-h-0 space-y-0.5 overflow-hidden">
-          {workspaceTools.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} className={sidebarItemClasses}>
-              <Icon aria-hidden="true" />{label}
-            </NavLink>
-          ))}
-        </div>
-      </div>
-      <div className="flex items-center gap-1">
-        <AccountMenu compact settingsHref={settingsHref} />
-        <div role="group" aria-label="Workspace shortcuts" className="ml-auto flex items-center">
-          {expanded ? <span className="px-1 text-xs text-muted-foreground-1">Workspace</span> : <WorkspaceShortcuts side="top" />}
-          <Tooltip content={expanded ? "Collapse workspace" : "Show workspace labels"} side="top">
-            <button type="button" className={toolButton} aria-controls={id} aria-expanded={expanded}
-              aria-label="Workspace" onClick={() => setExpanded(open => !open)}>
-              <CapyChevronUpIcon aria-hidden="true" className={"motion-safe:transition-transform " + (expanded ? "rotate-180" : "")} />
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-    </SidebarFooter>
-  );
-}
-
 export function ConsoleNavigationRail({
   settingsHref,
   mobile = false,
@@ -286,7 +255,12 @@ export function ConsoleNavigationRail({
         </div>
       </div>
       <SidebarCards />
-      <WorkspaceFooter settingsHref={settingsHref} />
+      <SidebarFooter className="flex-row items-center justify-between gap-1">
+        <AccountMenu compact settingsHref={settingsHref} />
+        <div role="group" aria-label="Workspace shortcuts" className="flex items-center">
+          <WorkspaceShortcuts side="top" />
+        </div>
+      </SidebarFooter>
     </nav>
   );
 }
