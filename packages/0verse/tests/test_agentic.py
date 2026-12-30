@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from zeroverse import agentic
 from zeroverse.backends.ghidra import ProgramMeta
 
@@ -691,6 +693,43 @@ def test_arg_provenance_error_paths_are_honest() -> None:
     # a missing function / empty sink
     assert "not found" in tb.arg_provenance("nope", "read_val", 0)
     assert "empty sink_call" in tb.arg_provenance("feed", "", 0)
+
+
+@pytest.mark.parametrize(
+    ("code", "sink", "index", "expression", "origins", "operators"),
+    [
+        # a comma or bracket in the format used to shift or drop the later arguments
+        ('sprintf(b, "id,%s", s);', "sprintf", 2, "s", {"s": "parameter"}, []),
+        ('sprintf(b, "%s)", s);', "sprintf", 2, "s", {"s": "parameter"}, []),
+        (r'sprintf(b, "\"(%s", s);', "sprintf", 2, "s", {"s": "parameter"}, []),
+        ("put(b, ',', n);", "put", 2, "n", {"n": "parameter"}, []),
+        # words and operators in a message are not variables or arithmetic
+        ('warn("bad n-size * s");', "warn", 0, '"bad n-size * s"', {}, []),
+        ('warn(L"n");', "warn", 0, 'L"n"', {}, []),
+        # a call named in a message is not a call site
+        (
+            'puts("malloc(4) failed"); p = malloc(n * 8);',
+            "malloc", 0, "n * 8", {"n": "parameter"}, ["multiply(*)"],
+        ),
+        # "len = %d" is not the assignment to len, and "s" is not the parameter s
+        (
+            'printf("len = %d", len); len = *(int *)(s + 8); memcpy(d, s, len);',
+            "memcpy", 2, "len", {"len": "struct-field"}, [],
+        ),
+        ('v = lookup("s"); use(v);', "use", 0, "v", {"v": "call-return"}, []),
+    ],
+)
+def test_arg_provenance_reads_text_in_literals_as_data(
+    code: str, sink: str, index: int, expression: str, origins: dict[str, str], operators: list[str]
+) -> None:
+    body = f"void f(char *s, int n) {{ {code} }}"
+    prov = agentic.analyze_arg_provenance(
+        "f", body, sink, index, agentic._signature_params(body)
+    )
+    assert prov.found, prov.error
+    assert prov.expression == expression
+    assert {f.name: f.origin for f in prov.factors} == origins
+    assert prov.operators == operators
 
 
 def test_arg_provenance_routes_through_dispatch_with_string_index() -> None:
