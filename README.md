@@ -46,7 +46,7 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 | Workspace | What you can test |
 | --- | --- |
 | **Code Security** | [Review code changes](https://0.security/docs/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
-| **AI Testing** | [Compare prompts and models](https://0.security/docs/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://0.security/docs/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
+| **AI Evals** | [Compare prompts and models](https://0.security/docs/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://0.security/docs/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
 | **AI Security** | [Red team a model, app or agent](https://0.security/docs/ai-security/#red-team-from-a-config-file). [Inspect model files](https://0.security/docs/ai-security/#check-model-files) before loading them and [review agent permissions](https://0.security/docs/ai-security/#check-agent-configuration). |
 
 ## Quick start
@@ -84,7 +84,7 @@ Only scan code you own or are authorized to test.
 
 ### Test and improve an AI application
 
-With the [current source build](https://0.security/docs/ai-testing/) and an `evaluation.yaml` in your project, run the following commands.
+With the [current source build](https://0.security/docs/ai-evals/) and an `evaluation.yaml` in your project, run the following commands.
 
 ```bash
 0 test                           # Measure the current prompt
@@ -130,7 +130,7 @@ For a live app, [configure a target](https://0.security/docs/prompt-evals/) and 
 
 ### Compare prompts in the console
 
-Run `0security` and select **AI Testing → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
+Run `0security` and select **AI Evals → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
 
 <p align="center">
   <picture>

@@ -80,7 +80,7 @@ function useNewChatHref() {
 
 const modes = {
   appsec: { label: "Code Security", description: "Code, dependencies and cryptography", icon: CodeXml },
-  ai: { label: "AI Testing", description: "Prompts, datasets and model quality", icon: FlaskConical },
+  ai: { label: "AI Evals", description: "Prompts, datasets and model quality", icon: FlaskConical },
   security: { label: "AI Security", description: "Assessments and model scans", icon: ShieldCheck },
 } as const;
 

@@ -148,7 +148,7 @@ Check this machine and the engine, including which OS sandbox backends are avail
 
 ### test
 
-Run [AI tests](/ai-testing/) from `evaluation.yaml`. Grade recorded replies offline or send each case to configured targets. Use `--results baseline.json` to save a comparison point.
+Run [AI evals](/ai-evals/) from `evaluation.yaml`. Grade recorded replies offline or send each case to configured targets. Use `--results baseline.json` to save a comparison point.
 
 ```text
 0security test [options]
@@ -297,7 +297,7 @@ Read a local run export and convert it to an evaluation report. See [supported i
 
 ### improve
 
-Generate and evaluate alternatives for one baseline using [Auto-improve](/ai-testing/). Additional rounds send earlier drafts and aggregate development feedback to your generation model. The recommendation is saved alongside results. The suite exit status includes the baseline.
+Generate and evaluate alternatives for one baseline using [Auto-improve](/ai-evals/). Additional rounds send earlier drafts and aggregate development feedback to your generation model. The recommendation is saved alongside results. The suite exit status includes the baseline.
 
 ```text
 0security improve [options]

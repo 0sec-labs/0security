@@ -11,6 +11,7 @@ export default defineConfig({
   // Every URL of a retired page points at the page that now holds its content.
   redirects: Object.fromEntries(Object.entries({
     "/agent-loop": "/threads/",
+    "/ai-testing": "/ai-evals/",
     "/app": "/threads/",
     "/architecture": "/computers/",
     "/automations": "/sentinels/#automations",
@@ -202,10 +203,10 @@ export default defineConfig({
             { label: "Quickstart", slug: "index" },
             { label: "What 0security can do", slug: "features" },
             {
-              label: "AI Testing",
+              label: "AI Evals",
               collapsed: true,
               items: [
-                { label: "Start testing", slug: "ai-testing" },
+                { label: "Start evals", slug: "ai-evals" },
                 { label: "Evaluations", slug: "prompt-evals" },
                 { label: "Datasets", slug: "datasets" },
                 { label: "Assertions", slug: "eval-assertions" },

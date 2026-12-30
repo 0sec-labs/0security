@@ -21,13 +21,13 @@ For a [source build](/#install), replace `0` with `node /path/to/0security/packa
 
 ## Try the offline example
 
-Open the sample project [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. Use a [current source build](/ai-testing/#run-a-test-offline) to grade the recorded replies.
+Open the sample project [examples/support-routing](https://github.com/0sec-labs/0security/tree/main/examples/support-routing) in your checkout. Use a [current source build](/ai-evals/#run-a-test-offline) to grade the recorded replies.
 
 ```bash
 0 test --config evaluation.yaml --model-outputs replies/comparison.json --no-history
 ```
 
-**3 of 4 replies pass** (exit `1`). The candidate passes both cases. The baseline fails one. See [AI Testing](/ai-testing/). Refresh [recorded replies](/eval-results/#grading-recorded-replies-offline) when prompts change.
+**3 of 4 replies pass** (exit `1`). The candidate passes both cases. The baseline fails one. See [AI Evals](/ai-evals/). Refresh [recorded replies](/eval-results/#grading-recorded-replies-offline) when prompts change.
 
 Check the candidate alone.
 
@@ -39,7 +39,7 @@ Check the candidate alone.
 
 Expect **2/2 pass** (exit `0`). Missing replies fail this check.
 
-[Agent prompt for the offline example](/ai-testing/#offline-agent-prompt)
+[Agent prompt for the offline example](/ai-evals/#offline-agent-prompt)
 
 ## Review results
 

@@ -9,12 +9,12 @@ Options:
   -c, --continue                   With -p: continue the most recent thread
   -r, --resume <id>                With -p: continue a saved thread
 
-AI Testing:
+AI Evals:
   test [options]                   Test AI outputs against expected behavior using live models or
                                    recorded replies
   improve [options]                Generate prompt alternatives and verify quality and savings on
                                    held-out cases
-  compare [options] <a> <b>        Compare two AI test runs and report regressions and fixes
+  compare [options] <a> <b>        Compare two AI eval runs and report regressions and fixes
   prompts                          Version prompts kept as files in the repository: versions, labels
                                    such as production, diffs and rendering; offline
 
@@ -330,7 +330,7 @@ Options:
 ### 0security compare
 Usage: 0security compare [options] <a> <b>
 
-Compare two AI test runs and report regressions and fixes
+Compare two AI eval runs and report regressions and fixes
 
 Options:
   --config <file>    Read saved runs next to this test configuration (default: "evaluation.yaml")
