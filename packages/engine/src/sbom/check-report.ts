@@ -47,17 +47,19 @@ const statusCounts = (advisories: Advisory[]): Map<string, number> => {
 /** One line for each ecosystem with advisories, which counts the statuses, for the end of a text report. */
 export function usageSummary(advisories: Advisory[], scan: UsageScan, ignoredNotImported: boolean): string {
   const isNpm = (advisory: Advisory): boolean => advisory.purl.startsWith("pkg:npm/");
+  const isPypi = (advisory: Advisory): boolean => advisory.purl.startsWith("pkg:pypi/");
   const summary = (label: string, counts: Map<string, number>, size: ScanSize): string => {
     const parts = ["symbol-imported", "imported", "test-only", "not-imported", "unknown"].filter(key => counts.get(key)).map(key => `${counts.get(key)} ${key}`);
     return `${label} (${size.filesScanned} source files read): ${parts.join(", ")}. This is import evidence, not reachability; severity is unchanged.${scanIsComplete(size) ? "" : ` ${scanLimitText(size)} Advisories with no import found are marked unknown, not not-imported.`}`;
   };
   const lines: string[] = [];
   if (scan.mavenAdvisories) {
-    const counts = statusCounts(advisories.filter(advisory => !isNpm(advisory)));
+    const counts = statusCounts(advisories.filter(advisory => !isNpm(advisory) && !isPypi(advisory)));
     lines.push(`${summary("Usage", counts, scan)}${ignoredNotImported ? ` ${counts.get("not-imported") ?? 0} not-imported advisories are listed but do not set the exit code.${counts.get("unknown") ? ` ${counts.get("unknown")} unknown advisories still set it.` : ""}` : ""}`);
   }
   if (scan.npm) lines.push(`${summary("npm usage", statusCounts(advisories.filter(isNpm)), scan.npm)}${ignoredNotImported ? " --ignore-not-imported is for Maven advisories only, so every npm advisory still sets the exit code." : ""}`);
-  return lines.length ? lines.join("\n") : `Usage: no Maven or npm advisories to check against the source (${scan.filesScanned} source files read).`;
+  if (scan.pypi) lines.push(`${summary("PyPI usage", statusCounts(advisories.filter(isPypi)), scan.pypi)}${ignoredNotImported ? " --ignore-not-imported is for Maven advisories only, so every PyPI advisory still sets the exit code." : ""}`);
+  return lines.length ? lines.join("\n") : `Usage: no Maven, npm or PyPI advisories to check against the source (${scan.filesScanned} source files read).`;
 }
 
 const severityText = (advisory: Advisory): string => `${advisory.severity}${advisory.cvss !== undefined ? ` (CVSS ${advisory.cvss.toFixed(1)})` : ""}`;

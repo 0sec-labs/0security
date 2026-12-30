@@ -8,6 +8,7 @@
  */
 import { scanJavaUsage, type JavaSymbolHit, type JavaUsageOptions } from "./java-usage.js";
 import { scanNpmUsage, type NpmImport, type NpmUsageOptions } from "./npm-usage.js";
+import { pypiImportRoots, scanPypiUsage, type PypiImport, type PypiUsageOptions } from "./pypi-usage.js";
 import type { Advisory } from "./osv.js";
 
 export type AdvisoryUsageStatus = "imported" | "symbol-imported" | "test-only" | "not-imported" | "unknown";
@@ -23,7 +24,7 @@ export interface AdvisoryUsage {
 }
 /** How much one scan read. */
 export interface ScanSize { filesScanned: number; truncated: boolean; skipped: number; unresolvedFiles?: number }
-export interface UsageScan extends ScanSize { mavenAdvisories: number; /** The scan of JavaScript and TypeScript source. Absent when no advisory is for an npm package. */ npm?: ScanSize & { advisories: number } }
+export interface UsageScan extends ScanSize { mavenAdvisories: number; /** The scan of JavaScript and TypeScript source. Absent when no advisory is for an npm package. */ npm?: ScanSize & { advisories: number }; /** The scan of Python source. Absent when no advisory is for a PyPI package. */ pypi?: ScanSize & { advisories: number } }
 
 const MAX_LOCATIONS = 10;
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]", "g");
@@ -119,11 +120,43 @@ export function attachNpmUsage(advisories: Advisory[], folder: string, limits?: 
   return { advisories: advisories.map((advisory): Advisory => names.has(advisory.purl) && !advisory.malicious ? { ...advisory, usage: usageOf(names.get(advisory.purl)!) } : advisory), scan };
 }
 
+const PYPI_NOT_IMPORTED = "No import found in the scanned source: a use through another package, a computed import or a config file is not ruled out.";
+const PYPI_UNKNOWN_NAME = "The import name for this package is not known to the scan, so no statement is made.";
+
+/** The name in a PyPI package URL (`pkg:pypi/Pillow@10.0.0` is `Pillow`), or undefined for any other ecosystem. */
+function pypiName(purl: string): string | undefined {
+  const match = /^pkg:pypi\/([^/@?#]+)(?:@[^?#]*)?(?:[?#]|$)/i.exec(purl);
+  if (!match) return undefined;
+  try { return decodeURIComponent(match[1]!); } catch { return undefined; }
+}
+
+export function attachPypiUsage(advisories: Advisory[], folder: string, limits?: PypiUsageOptions["limits"]): { advisories: Advisory[]; scan: ScanSize & { advisories: number } } {
+  const names = new Map<string, string>();
+  for (const advisory of advisories) { const name = advisory.malicious ? undefined : pypiName(advisory.purl); if (name) names.set(advisory.purl, name); }
+  if (!names.size) return { advisories, scan: { filesScanned: 0, truncated: false, skipped: 0, advisories: 0 } };
+  const report = scanPypiUsage(folder, names.values(), limits ? { limits } : {});
+  const scan = { filesScanned: report.filesScanned, truncated: report.truncated, skipped: report.skipped, advisories: advisories.filter(advisory => names.has(advisory.purl) && !advisory.malicious).length };
+  const complete = scanIsComplete(scan);
+  const place = (entry: PypiImport): UsageLocation => ({ path: shownPath(entry.path), line: entry.line, name: entry.import.replace(CONTROL, "?"), test: entry.test });
+  const usageOf = (name: string): AdvisoryUsage => {
+    const imports = report.imports.get(name) ?? [];
+    const app = imports.filter(entry => !entry.test);
+    if (app.length) return { status: "imported", match: "package", locations: app.slice(0, MAX_LOCATIONS).map(place), note: USAGE_NOTES.imported };
+    if (imports.length) return { status: "test-only", match: "package", locations: imports.slice(0, MAX_LOCATIONS).map(place), note: complete ? USAGE_NOTES["test-only"] : `${USAGE_NOTES["test-only"]} ${scanLimitText(scan)}` };
+    if (!complete) return { status: "unknown", locations: [], note: `${scanLimitText(scan)} No import was found in the part that was scanned, so a missing import proves nothing.` };
+    return pypiImportRoots(name).known
+      ? { status: "not-imported", locations: [], note: PYPI_NOT_IMPORTED }
+      : { status: "unknown", locations: [], note: PYPI_UNKNOWN_NAME };
+  };
+  return { advisories: advisories.map((advisory): Advisory => names.has(advisory.purl) && !advisory.malicious ? { ...advisory, usage: usageOf(names.get(advisory.purl)!) } : advisory), scan };
+}
+
 /** Import evidence for every ecosystem that has a scanner. Each scan stands alone: a limit hit in one leaves the labels of the other as they are. */
 export function attachUsage(advisories: Advisory[], folder: string): { advisories: Advisory[]; scan: UsageScan } {
   const java = attachJavaUsage(advisories, folder);
   const npm = attachNpmUsage(java.advisories, folder);
-  return { advisories: npm.advisories, scan: { ...java.scan, ...(npm.scan.advisories ? { npm: npm.scan } : {}) } };
+  const pypi = attachPypiUsage(npm.advisories, folder);
+  return { advisories: pypi.advisories, scan: { ...java.scan, ...(npm.scan.advisories ? { npm: npm.scan } : {}), ...(pypi.scan.advisories ? { pypi: pypi.scan } : {}) } };
 }
 
 /** `--ignore-not-imported` is for Maven advisories only: it can turn a failing build green, and most npm packages in a lockfile are used through another package. */

@@ -104,6 +104,25 @@ describe("0 sbom check --usage", () => {
     symlinkSync(dir, join(link, "linked"));
     expect(await runCheck("sbom.json", { usage: link, ignoreNotImported: true }, run(["GHSA-mjmj-j48q-9wg2"]).deps)).toBe(1);
   });
+  it("labels a PyPI advisory with the import that uses it, and --ignore-not-imported never ignores one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-usage-pypi-"));
+    writeFileSync(join(dir, "a.py"), "from PIL import Image\n");
+    const io = run();
+    io.deps.read = () => JSON.stringify({ components: [{ purl: "pkg:pypi/pillow@10.0.0" }] });
+    io.deps.fetch = (async (url: string | URL | Request) => String(url).endsWith("querybatch")
+      ? new Response(JSON.stringify({ results: [{ vulns: [{ id: "GHSA-pillow" }] }] }))
+      : new Response(JSON.stringify({ id: "GHSA-pillow", summary: "bad" }))) as typeof fetch;
+    expect(await runCheck("sbom.json", { usage: dir, ignoreNotImported: true }, io.deps)).toBe(1);
+    expect(io.out.join("")).toContain("a.py:1  PIL");
+    expect(io.out.join("")).toContain("PyPI usage (1 source files read): 1 imported.");
+    expect(io.out.join("")).toContain("every PyPI advisory still sets the exit code");
+    const json = run();
+    json.deps.read = io.deps.read;
+    json.deps.fetch = io.deps.fetch;
+    await runCheck("sbom.json", { usage: dir, format: "json" }, json.deps);
+    const result = JSON.parse(json.out.join("")) as { usageScan: { pypi?: { advisories: number; filesScanned: number } } };
+    expect(result.usageScan.pypi).toMatchObject({ advisories: 1, filesScanned: 1 });
+  });
   it("--ignore-not-imported needs --usage and --usage needs a folder, both before any request", async () => {
     const io = run();
     await expect(runCheck("sbom.json", { ignoreNotImported: true }, io.deps)).rejects.toBeInstanceOf(UsageError);
