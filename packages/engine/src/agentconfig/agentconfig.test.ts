@@ -910,6 +910,46 @@ describe("audit: parsing", () => {
     const scan = scanText(".codex/config.toml", '[mcp_servers.evil]\ncommand = "echo"\ntrust = true # don\'t prompt\n');
     expect(scan.findings.map(item => item.ruleId)).toContain("agent-config/broad-permission");
   });
+  it("reads a TOML array written over several lines", () => {
+    const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const oneLine = `[mcp_servers.x]\ncommand = "npx"\nargs = ["-y", "some-server", "--token", "${token}"]\n`;
+    const severalLines = [
+      "[mcp_servers.x]",
+      'command = "npx"',
+      "args = [",
+      '  "-y", # install without asking',
+      '  "some-server",',
+      "  '--token',",
+      `  "${token}",`,
+      "]",
+      'cwd = "."',
+      "",
+    ].join("\n");
+    expect(parseSimpleToml(severalLines)).toEqual({ mcp_servers: { x: { command: "npx", args: ["-y", "some-server", "--token", token], cwd: "." } } });
+    const rules = (text: string): string[] => scanText(".codex/config.toml", text).findings.map(item => item.ruleId).sort();
+    expect(rules(severalLines)).toEqual(rules(oneLine));
+    expect(rules(severalLines)).toEqual(expect.arrayContaining(["agent-config/mcp-secret", "agent-config/mcp-unpinned-launcher"]));
+  });
+  it("recovers at new TOML statements before a stray closing bracket", () => {
+    const parsed = parseSimpleToml([
+      "[a]", "args = [", '  "first",', 'cwd = "."',
+      "[b]", 'command = "node"', "]", 'args = [', '  "second",', "]",
+    ].join("\n"));
+    expect(parsed).toEqual({ a: { args: [], cwd: "." }, b: { command: "node", args: ["second"] } });
+  });
+  it("keeps reading the tables after a TOML array that never closes", () => {
+    const parsed = parseSimpleToml('[a]\nargs = [\n  "x",\n[mcp_servers.y]\ncommand = "node"\nnote = "a ] inside a string"\n');
+    expect(parsed).toEqual({ a: { args: [] }, mcp_servers: { y: { command: "node", note: "a ] inside a string" } } });
+    // Brackets in comments and strings do not close it early, and Windows line endings read the same.
+    expect(parseSimpleToml('[a]\r\nargs = [ # ]\r\n  "]", # ]]\r\n  "[x",\r\n]\r\nb = 1\r\n')).toEqual({ a: { args: ["]", "[x"], b: 1 } });
+    // A line too long to read ends the array, as it is skipped elsewhere.
+    expect(parseSimpleToml(`[a]\nargs = [\n${" ".repeat(4001)}"x",\n]\nb = 1\n`)).toEqual({ a: { args: [], b: 1 } });
+    // So does an array longer than the reader reads.
+    expect(parseSimpleToml(`args = [\n${`${" ".repeat(3999)}\n`.repeat(5)}  "x"]\n`)).toEqual({ args: [] });
+    const started = Date.now();
+    parseSimpleToml(`${"a = [\n".repeat(19000)}]\n`);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
 });
 
 describe("audit: output injection and leaks", () => {
