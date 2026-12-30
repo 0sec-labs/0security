@@ -4,7 +4,7 @@ import { queryKeys } from "@/queries";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
+import { CapyChevronUpIcon, CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
 import { PanelLeftIcon } from "@/ui/icons/panel";
 import { BrandGlyph } from "@/components/brand-glyph";
 import { AccountMenu } from "@/components/team-access";
@@ -22,7 +22,7 @@ import {
 } from "@/ui/components/sidebar";
 import { matchShortcut, shortcutAria, shortcutHint } from "@/lib/shortcuts";
 import { useBackendApi } from "@/api";
-import { SIDEBAR_DESTINATIONS, WORKSPACE_DESTINATIONS, canonicalWorkspacePath, isSidebarDestinationActive } from "@/lib/workspace-navigation";
+import { WORKSPACE_TOOLS, WORKSPACE_DESTINATIONS, canonicalWorkspacePath, isSidebarDestinationActive } from "@/lib/workspace-navigation";
 import { backendRouteHref } from "./chat-host";
 import { matchesPreset } from "@/components/findings/findings-model";
 import { SidebarCards } from "./sidebar-cards";
@@ -140,6 +140,49 @@ function EvaluationNavigation({ currentPath, config, search }: { currentPath: st
   </>;
 }
 
+const workspaceTools = WORKSPACE_TOOLS.flatMap(path => WORKSPACE_DESTINATIONS.filter(item => item.to === path));
+
+const toolButton = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground-1 transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset active:bg-border-1 aria-[current=page]:bg-secondary aria-[current=page]:text-foreground motion-reduce:transition-none [&_svg]:size-4";
+
+function WorkspaceShortcuts({ side }: { side: "top" | "right" }) {
+  return workspaceTools.map(({ to, label, icon: Icon }) => (
+    <Tooltip key={to} content={label} side={side} delay={side === "right" ? 0 : undefined}>
+      <NavLink to={to} aria-label={label} className={toolButton}><Icon aria-hidden="true" /></NavLink>
+    </Tooltip>
+  ));
+}
+
+function WorkspaceFooter({ settingsHref }: { settingsHref: string }) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <SidebarFooter>
+      <div id={id} role="group" aria-label="Workspace tools" inert={!expanded} aria-hidden={!expanded}
+        className={"grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 " + (expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
+        <div className="min-h-0 space-y-0.5 overflow-hidden">
+          {workspaceTools.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} className={sidebarItemClasses}>
+              <Icon aria-hidden="true" />{label}
+            </NavLink>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center gap-1">
+        <AccountMenu compact settingsHref={settingsHref} />
+        <div role="group" aria-label="Workspace shortcuts" className="ml-auto flex items-center">
+          {expanded ? <span className="px-1 text-xs text-muted-foreground-1">Workspace</span> : <WorkspaceShortcuts side="top" />}
+          <Tooltip content={expanded ? "Collapse workspace" : "Show workspace labels"} side="top">
+            <button type="button" className={toolButton} aria-controls={id} aria-expanded={expanded}
+              aria-label="Workspace" onClick={() => setExpanded(open => !open)}>
+              <CapyChevronUpIcon aria-hidden="true" className={"motion-safe:transition-transform " + (expanded ? "rotate-180" : "")} />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+    </SidebarFooter>
+  );
+}
+
 export function ConsoleNavigationRail({
   settingsHref,
   mobile = false,
@@ -167,9 +210,7 @@ export function ConsoleNavigationRail({
     refetchOnWindowFocus: true,
   });
   const findingCount = dashboard.data?.groups.filter(group => matchesPreset(group, "review")).length ?? 0; // findings waiting on a person
-  const destinations = SIDEBAR_DESTINATIONS.flatMap((to) => WORKSPACE_DESTINATIONS.filter((item) => item.to === to));
   const active = (to: string) => isSidebarDestinationActive(to, currentPath);
-  const iconLink = "relative inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground-1 outline-none hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset data-[active]:bg-secondary data-[active]:text-foreground [&_svg]:size-4";
 
   return (
     <nav aria-label="Command Center navigation" className="flex h-full min-h-0 w-full flex-col pt-2">
@@ -223,7 +264,7 @@ export function ConsoleNavigationRail({
             <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
               <BookOpen aria-hidden="true" />Repositories
             </NavLink>
-            {destinations.filter(item => item.to === "/findings").map(({ to, label, icon: Icon }) => (
+            {WORKSPACE_DESTINATIONS.filter(item => item.to === "/findings").map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to} data-active={active(to) || undefined} className={sidebarItemClasses}>
                 <Icon aria-hidden="true" />{label}
                 {findingCount > 0 && <span aria-label={`${findingCount} to review`} className="ml-auto text-xs tabular-nums">{findingCount > 99 ? "99+" : findingCount}</span>}
@@ -245,18 +286,7 @@ export function ConsoleNavigationRail({
         </div>
       </div>
       <SidebarCards />
-      <SidebarFooter className="flex-row items-center justify-between gap-1">
-        <AccountMenu compact settingsHref={settingsHref} />
-        <div role="group" aria-label="Workspace tools" className="flex flex-1 items-center justify-evenly">
-          {destinations.filter(item => item.to !== "/findings" && item.to !== "/redteam").map(({ to, label, icon: Icon }) => (
-            <Tooltip key={to} content={label} side="top">
-              <NavLink to={to} aria-label={label} data-active={active(to) || undefined} className={iconLink}>
-                <Icon aria-hidden="true" />
-              </NavLink>
-            </Tooltip>
-          ))}
-        </div>
-      </SidebarFooter>
+      <WorkspaceFooter settingsHref={settingsHref} />
     </nav>
   );
 }
@@ -271,24 +301,28 @@ export function CompactNavigation({ onToggle }: { onToggle: () => void }) {
   const mode = useWorkspaceMode();
   const { search } = useLocation();
   const config = new URLSearchParams(search).get("config");
-  const itemClass = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground-1 transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset active:bg-border-1 aria-[current=page]:bg-secondary aria-[current=page]:text-foreground motion-reduce:transition-none [&_svg]:size-4";
+
 
   return (
     <nav aria-label="Compact workspace navigation" className="flex h-full w-12 flex-col items-center gap-1 overflow-y-auto py-3">
       <ConsoleNavigationOpenButton onToggle={onToggle} />
       <Tooltip content="Search anything" shortcut="⌘K" side="right" delay={0}>
-        <button className={itemClass} aria-label="Search anything" onClick={event => openAppSearch("all", event.currentTarget)}>
+        <button className={toolButton} aria-label="Search anything" onClick={event => openAppSearch("all", event.currentTarget)}>
           <Search />
         </button>
       </Tooltip>
       <div className="my-1 h-px w-5 shrink-0 bg-border-1" />
       {WORKSPACE_DESTINATIONS.filter(item => compactPaths[mode].includes(item.to)).map(({ label, to, icon: Icon }) => (
         <Tooltip key={to} content={label} side="right" delay={0}>
-          <NavLink end={to === "/redteam"} to={mode === "appsec" ? to : withConfig(to, config)} aria-label={label} className={itemClass}>
+          <NavLink end={to === "/redteam"} to={mode === "appsec" ? to : withConfig(to, config)} aria-label={label} className={toolButton}>
             {to === "/redteam/security" ? <FileChartColumn aria-hidden="true" /> : <Icon aria-hidden="true" />}
           </NavLink>
         </Tooltip>
       ))}
+      <div role="group" aria-label="Workspace tools" className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2">
+        <div className="mb-1 h-px w-5 bg-border-1" />
+        <WorkspaceShortcuts side="right" />
+      </div>
     </nav>
   );
 }

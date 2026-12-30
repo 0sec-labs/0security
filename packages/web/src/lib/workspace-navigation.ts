@@ -25,8 +25,9 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/settings", label: "Settings", icon: CapySettingsIcon },
 ] as const;
 
-/** Findings and footer shortcuts shared with the navigation rail. */
-export const SIDEBAR_DESTINATIONS = ["/findings", "/redteam", "/skills", "/computers", "/extensions"] as const;
+/** Shared across workspace modes, in display order. */
+export const WORKSPACE_TOOLS = ["/skills", "/extensions", "/computers"] as const;
+export const SIDEBAR_DESTINATIONS = ["/findings", "/redteam", ...WORKSPACE_TOOLS] as const;
 
 /** Whether a sidebar destination is highlighted for the (canonical, basename-free) current path. */
 export function isSidebarDestinationActive(to: string, currentPath: string): boolean {

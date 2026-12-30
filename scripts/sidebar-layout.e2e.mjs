@@ -246,12 +246,21 @@ try {
     assert.equal(await page.getByText('Agent v2').count(), 0);
     await switchWorkspace('AI Evals', 'Code Security');
     await historyRows.first().waitFor();
-    const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
-    assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
-      ['Skills', 'Environments', 'Extensions']);
+    const workspaceToggle = nav.getByRole('button', { name: 'Workspace', exact: true });
+    assert.equal(await workspaceToggle.getAttribute('aria-expanded'), 'false');
+    const shortcuts = nav.getByRole('group', { name: 'Workspace shortcuts' }).getByRole('link');
+    assert.deepEqual(await shortcuts.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
+      ['Skills', 'Extensions', 'Environments']);
+    await workspaceToggle.click();
+    const workspaceTools = nav.getByRole('group', { name: 'Workspace tools' });
+    await workspaceTools.waitFor();
+    const destinations = workspaceTools.getByRole('link');
+    assert.deepEqual(await destinations.allTextContents(), ['Skills', 'Extensions', 'Environments']);
     for (const link of await destinations.all()) {
-      assert.ok(await link.locator('svg').isVisible(), 'each footer destination has an icon');
+      assert.ok(await link.locator('svg').isVisible(), 'each workspace destination has an icon');
     }
+    await workspaceToggle.click();
+    await workspaceTools.waitFor({ state: 'hidden' });
     const rows = await historyRows.evaluateAll(links => links.map(row => {
       const r = row.getBoundingClientRect(), line2 = row.querySelector('[data-slot="thread-line2"]')?.getBoundingClientRect();
       const tile = row.querySelector('[data-slot="thread-folder-tile"]')?.getBoundingClientRect();

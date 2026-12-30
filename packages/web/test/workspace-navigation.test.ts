@@ -22,9 +22,9 @@ test("compatibility paths preserve resource identities and only replace whole ro
 });
 
 test("the sidebar lists shared shortcuts, in order, with no overflow menu", () => {
-  expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/redteam", "/skills", "/computers", "/extensions"]);
+  expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/redteam", "/skills", "/extensions", "/computers"]);
   const labels = SIDEBAR_DESTINATIONS.map(to => WORKSPACE_DESTINATIONS.find(item => item.to === to)?.label);
-  expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Environments", "Extensions"]);
+  expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Extensions", "Environments"]);
 });
 
 test("sidebar active state: Skills owns /skills*, Extensions owns /extensions", () => {
