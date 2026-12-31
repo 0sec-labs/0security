@@ -952,6 +952,75 @@ describe("audit: parsing", () => {
   });
 });
 
+describe("audit: MCP finding lines", () => {
+  it("reports each server's findings on that server's lines", () => {
+    const text = [
+      "{",
+      '  "mcpServers": {',
+      '    "first": {',
+      '      "command": "npx",',
+      '      "args": ["wrapper", "bunx", "inner-server@latest"],',
+      '      "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" }',
+      "    },",
+      '    "pinned": { "command": "npx", "args": ["pinned-server@1.2.3"] },',
+      '    "second": {',
+      '      "command": "npx",',
+      '      "args": ["second-server"],',
+      '      "env": { "GITHUB_TOKEN": "ghp_abcdefghijklmnopqrstuvwxyz0123456789" }',
+      "    }",
+      "  }",
+      "}",
+    ].join("\n");
+    const lines = scanText(".mcp.json", text).findings
+      .filter(item => item.ruleId !== "agent-config/mcp-project-autostart")
+      .map(item => [item.ruleId, item.message.slice(0, 22), item.line]);
+    expect(lines).toEqual([
+      ["agent-config/mcp-unpinned-launcher", 'MCP server "first" run', 4],
+      ["agent-config/mcp-unpinned-launcher", 'MCP server "first" run', 4],
+      ["agent-config/mcp-unpinned-launcher", 'MCP server "second" ru', 10],
+      ["agent-config/mcp-secret", 'MCP server "second" ha', 12],
+    ]);
+  });
+  const launcherLines = (file: string, text: string) => scanText(file, text).findings
+    .filter(item => item.ruleId === "agent-config/mcp-unpinned-launcher")
+    .map(item => [item.message.slice(0, 22), item.line]);
+  it("finds a server's lines in TOML tables, with Unix or Windows line ends", () => {
+    const text = ['[mcp_servers.first]', 'command = "npx"', 'args = ["pkg@1.2.3"]', '[mcp_servers.second]', 'command = "npx"', 'args = ["other"]', ""];
+    for (const end of ["\n", "\r\n"]) expect(launcherLines(".codex/config.toml", text.join(end))).toEqual([['MCP server "second" ru', 5]]);
+  });
+  it("does not take a value that matches a later server's name for that server", () => {
+    const text = ['{"mcpServers":{', '  "first":{"args":["pkg@1.2.3","second"],', '    "command":"npx"},', '  "second":{"command":"npx","args":["other"]}', "}}"].join("\n");
+    expect(launcherLines(".mcp.json", text)).toEqual([['MCP server "second" ru', 4]]);
+  });
+  it("finds a server's lines when servers are checked in another order than the file's", () => {
+    const text = ['{"mcpServers":{', '  "2":{"command":"npx","args":["other"]},', '  "1":{"command":"node","args":["npx"]}', "}}"].join("\n");
+    expect(launcherLines(".mcp.json", text)).toEqual([['MCP server "2" runs np', 2]]);
+  });
+  it("does not take a key inside another server for a server's name", () => {
+    const text = ['{"mcpServers":{', '  "2":{"command":"npx","args":["other"]},', '  "1":{"command":"node","env":{"2":"example"}},', '  "3":{"command":"npx","args":["pkg@1.2.3"]}', "}}"].join("\n");
+    expect(launcherLines(".mcp.json", text)).toEqual([['MCP server "2" runs np', 2]]);
+  });
+  it("scans a server with a very long name", () => {
+    const text = JSON.stringify({ mcpServers: { ["a".repeat(100_000)]: { command: "npx", args: ["other"] } } });
+    expect(launcherLines(".mcp.json", text).map(([, line]) => line)).toEqual([1]);
+  });
+});
+
+describe("audit: MCP servers on this machine", () => {
+  const insecure = (url: string) => scanText(".mcp.json", JSON.stringify({ mcpServers: { local: { url } } })).findings.filter(item => item.ruleId === "agent-config/mcp-remote-insecure").length;
+  it("does not report plain http to an address that stays on this machine", () => {
+    for (const url of ["http://localhost:8000/mcp", "http://127.0.0.1:8000/mcp", "http://127.1:8000/mcp", "http://[::1]:8000/mcp", "http://0.0.0.0:8000/mcp", "http://0:7071/mcp", "http://00.0.0.0:8000/mcp", "http://[::]:8000/mcp"]) expect(insecure(url), url).toBe(0);
+  });
+  it("still reports plain http to another host", () => {
+    for (const url of ["http://192.168.0.10:8000/mcp", "http://0.0.0.1:8000/mcp", "http://0.0.0.0.example.com/mcp", "http://[::ffff:0:0]:8000/mcp", "http://mcp.example.com/mcp"]) expect(insecure(url), url).toBe(1);
+  });
+  it("does not check an address on this machine against the allowed hosts", () => {
+    const found = (url: string) => scanText(".mcp.json", JSON.stringify({ mcpServers: { local: { url } } }), { allowHosts: ["mcp.example.com"] }).findings.filter(item => item.ruleId === "agent-config/mcp-remote-insecure").length;
+    expect(found("https://0.0.0.0:8443/mcp")).toBe(0);
+    expect(found("https://other.example.org/mcp")).toBe(1);
+  });
+});
+
 describe("audit: output injection and leaks", () => {
   // Skipped on Windows: Windows file names cannot contain control characters or bidi marks, so the fixture cannot be created.
   it.skipIf(process.platform === "win32")("neutralises escapes, bidi, markup, mentions and references in every printed field", () => {

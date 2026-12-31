@@ -42,6 +42,21 @@ test("startVisibleInterval ticks only while visible and catches up when the tab 
   expect(callback).toHaveBeenCalledTimes(3);
   expect(doc.listeners.size).toBe(0);
 });
+test("a catch-up refresh starts a full interval before the next poll", () => {
+  vi.useFakeTimers();
+  const doc = fakeDocument("hidden");
+  const callback = vi.fn();
+  const stop = startVisibleInterval(callback, 1000, doc as never, { setInterval: (f, ms) => setInterval(f, ms) as never, clearInterval: id => clearInterval(id) });
+  vi.advanceTimersByTime(1999);
+  doc.set("visible");
+  expect(callback).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(999);
+  expect(callback).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1);
+  expect(callback).toHaveBeenCalledTimes(2);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
 test("becoming visible again does not refetch when the last tick was recent", () => {
   vi.useFakeTimers();
   const doc = fakeDocument("visible");
