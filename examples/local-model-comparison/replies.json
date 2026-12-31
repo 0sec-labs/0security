@@ -1,0 +1,12 @@
+[
+  {"case":"inventory","prompt":"smoke","target":"local-a","output":"72"},
+  {"case":"filter","prompt":"smoke","target":"local-a","output":"A7,B2"},
+  {"case":"schedule","prompt":"smoke","target":"local-a","output":"Reed Lake Moss Pine"},
+  {"case":"trace","prompt":"smoke","target":"local-a","output":"d-e"},
+  {"case":"lookup","prompt":"smoke","target":"local-a","output":"17:00"},
+  {"case":"inventory","prompt":"smoke","target":"local-b","output":"72 pens"},
+  {"case":"filter","prompt":"smoke","target":"local-b","output":"A7,B2"},
+  {"case":"schedule","prompt":"smoke","target":"local-b","output":"Reed Lake Moss Pine"},
+  {"case":"trace","prompt":"smoke","target":"local-b","output":"e-d"},
+  {"case":"lookup","prompt":"smoke","target":"local-b","output":"UNKNOWN"}
+]
