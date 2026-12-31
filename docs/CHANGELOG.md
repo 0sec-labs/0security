@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `redteam targets import` and the console's request import read short curl options that share one dash, as curl does. `curl -sX POST <url>` failed with "the command names more than one URL", because `POST` was taken for the URL. The value of an ignored short option (`-c jar.txt`) is no longer taken for the URL either, and a command that starts with `curl.exe` is accepted.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights
