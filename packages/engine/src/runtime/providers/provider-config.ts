@@ -131,7 +131,16 @@ export const AIAPI_NETWORK_DEFAULT_BASE_URL = "https://api.aiapi.network/v1";
 export const AIAPI_NETWORK_DEFAULT_MODEL = "deepseek-v4.1-flash";
 export function aiapiNetworkModelId(model: string): string { return model.replace(/^aiapi-network\//i, ""); }
 export function aiapiNetworkBaseUrl(env: Readonly<NodeJS.ProcessEnv>): string {
-  return env.AIAPI_NETWORK_BASE_URL?.trim().replace(/\/+$/, "") || AIAPI_NETWORK_DEFAULT_BASE_URL;
+  const raw = env.AIAPI_NETWORK_BASE_URL?.trim();
+  if (!raw) return AIAPI_NETWORK_DEFAULT_BASE_URL;
+  try {
+    const url = new URL(raw);
+    if (url.pathname.replace(/\/+$/, "") === "" && !url.search && !url.hash) {
+      url.pathname = "/v1";
+      return url.href;
+    }
+  } catch { /* leave malformed values for the endpoint validators to report */ }
+  return raw.replace(/\/+$/, "");
 }
 
 // ── OpenCode Zen (API-key gateway, https://opencode.ai/zen/v1) ─────────────

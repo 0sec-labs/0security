@@ -141,6 +141,42 @@ describe("parseSarif", () => {
     expect(parsed.findings[3]).toMatchObject({ ruleId: "SEC-002", title: "By legacy ruleIndex", severity: "medium", cwe: ["CWE-328"] });
   });
 
+  it("reads rules from tool.extensions, where CodeQL puts them with --sarif-group-rules-by-pack", () => {
+    const rule = (id: string, score: string, cwe: string) => ({ id, defaultConfiguration: { level: "error" }, properties: { "security-severity": score, tags: ["security", `external/cwe/cwe-${cwe}`] } });
+    const parsed = parseSarif(JSON.stringify({ version: "2.1.0", runs: [{
+      tool: {
+        driver: { name: "CodeQL", guid: "driver-guid", rules: [rule("driver/low", "1.0", "200"), rule("shared/id", "1.0", "200")] },
+        extensions: [
+          { name: "codeql/other-queries" },
+          { name: "codeql/javascript-queries", guid: "pack-guid", rules: [rule("js/sql-injection", "8.8", "089"), rule("js/code-injection", "9.3", "094"), rule("shared/id", "9.9", "078")] },
+        ],
+      },
+      results: [
+        { ruleId: "js/code-injection", rule: { id: "js/code-injection", index: 1, toolComponent: { index: 1 } }, message: { text: "id and index" } },
+        { ruleId: "js/sql-injection", message: { text: "id only" } },
+        { rule: { index: 0, toolComponent: { index: 1 } }, message: { text: "index only" } },
+        { ruleId: "shared/id", rule: { index: 2, toolComponent: { index: 1 } }, message: { text: "id also in the driver" } },
+        { ruleId: "shared/id", ruleIndex: 1, message: { text: "id also in the extension" } },
+        { rule: { index: 1, toolComponent: { guid: "PACK-GUID" } }, message: { text: "component by guid" } },
+        { rule: { index: 1, toolComponent: { name: "codeql/javascript-queries" } }, message: { text: "component by name" } },
+        { rule: { index: 0, toolComponent: { guid: "driver-guid" } }, message: { text: "driver by guid" } },
+        { rule: { index: 0, toolComponent: { index: 7 } }, message: { text: "no such component" } },
+        { rule: { index: 0, toolComponent: { name: "missing" } }, message: { text: "no such name" } },
+      ],
+    }] }));
+    expect(parsed.findings.map(f => [f.description.split("\n")[0], f.ruleId, f.severity, f.cwe[0]])).toEqual([
+      ["id and index", "js/code-injection", "critical", "CWE-94"],
+      ["id only", "js/sql-injection", "high", "CWE-89"],
+      ["index only", "js/sql-injection", "high", "CWE-89"],
+      ["id also in the driver", "shared/id", "critical", "CWE-78"],
+      ["id also in the extension", "shared/id", "low", "CWE-200"],
+      ["component by guid", "js/code-injection", "critical", "CWE-94"],
+      ["component by name", "js/code-injection", "critical", "CWE-94"],
+      ["driver by guid", "driver/low", "low", "CWE-200"],
+      ["no such component", "unknown-rule", "medium", undefined],
+      ["no such name", "unknown-rule", "medium", undefined],
+    ]);
+  });
   it("ignores invalid or out-of-range rule indices without resolving an unrelated rule", () => {
     const rules = [{ id: "SEC-001", shortDescription: { text: "Hardcoded Secret" }, properties: { "security-severity": "9.1", tags: ["CWE-798"] } }];
     for (const bad of [{ rule: { index: -1 } }, { rule: { index: 0.5 } }, { rule: { index: 99 } }, { rule: { index: "0" } }, { rule: {} }, { ruleIndex: -1 }, { rule: { index: 99 }, ruleIndex: 0 }]) {

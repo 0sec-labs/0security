@@ -224,7 +224,7 @@ Set `GMI_API_KEY` and select `--model gmi/<org>/<model>` or `ZERO_SELECTED_PROVI
 
 ### AI API (aiapi.network)
 
-Create a key at [aiapi.network/keys](https://aiapi.network/keys), set `AIAPI_NETWORK_API_KEY` and select `--model aiapi-network/<model>` or `ZERO_SELECTED_PROVIDER=aiapi-network`. The default model is `deepseek-v4.1-flash`. Override the endpoint with `AIAPI_NETWORK_BASE_URL`.
+Create a key at [aiapi.network/keys](https://aiapi.network/keys), set `AIAPI_NETWORK_API_KEY` and select `--model aiapi-network/<model>` or `ZERO_SELECTED_PROVIDER=aiapi-network` with `ZERO_MODEL=deepseek-v4.1-flash`. The default model is `deepseek-v4.1-flash`. Override the endpoint with `AIAPI_NETWORK_BASE_URL`; a bare origin gets `/v1` added.
 
 Costs are estimated with 0's built-in rates for the model name, where it has one, not with AI API's own prices.
 

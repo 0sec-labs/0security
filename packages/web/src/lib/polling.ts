@@ -14,13 +14,19 @@ export function pollInterval(active: boolean, activeMs: number, idleMs: number |
 
 /**
  * setInterval that only ticks while the tab is visible and runs `callback` once when the tab becomes visible again after
- * at least `ms` hidden, so a backgrounded tab costs no requests but returns fresh. `ms === false` disables it.
+ * a missed poll. The next tick is a full interval after that catch-up.
  */
 export function startVisibleInterval(callback: () => void, ms: number, doc: Document = document, win: Pick<Window, "setInterval" | "clearInterval"> = window, now: () => number = Date.now): () => void {
   let last = now();
   const run = () => { last = now(); callback(); };
-  const timer = win.setInterval(() => { if (documentVisible(doc)) run(); }, ms);
-  const onVisible = () => { if (documentVisible(doc) && now() - last >= ms) run(); };
+  const tick = () => { if (documentVisible(doc)) run(); };
+  let timer = win.setInterval(tick, ms);
+  const onVisible = () => {
+    if (!documentVisible(doc) || now() - last < ms) return;
+    win.clearInterval(timer);
+    timer = win.setInterval(tick, ms);
+    run();
+  };
   doc.addEventListener("visibilitychange", onVisible);
   return () => { win.clearInterval(timer); doc.removeEventListener("visibilitychange", onVisible); };
 }

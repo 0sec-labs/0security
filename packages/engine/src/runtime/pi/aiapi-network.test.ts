@@ -58,11 +58,15 @@ describe("AI API (aiapi.network) transport", () => {
     expect(headers.get("Authorization")).toBe("Bearer synthetic-aiapi-key");
   });
 
-  it("honours AIAPI_NETWORK_BASE_URL", async () => {
+  it.each([
+    ["https://gateway.example/v1/", "https://gateway.example/v1/chat/completions"],
+    ["https://gateway.example", "https://gateway.example/v1/chat/completions"],
+    ["https://gateway.example/", "https://gateway.example/v1/chat/completions"],
+  ])("uses AIAPI_NETWORK_BASE_URL %s", async (baseUrl, expected) => {
     const fetchMock = vi.fn<typeof fetch>(reply());
     vi.stubGlobal("fetch", fetchMock);
-    await make({ provider: "aiapi-network", env: { ...ENV, AIAPI_NETWORK_BASE_URL: "https://gateway.example/v1/" } }).executeNative("Review", messages, []);
-    expect(fetchMock.mock.calls[0][0]).toBe("https://gateway.example/v1/chat/completions");
+    await make({ provider: "aiapi-network", env: { ...ENV, AIAPI_NETWORK_BASE_URL: baseUrl } }).executeNative("Review", messages, []);
+    expect(fetchMock.mock.calls[0][0]).toBe(expected);
   });
 
   it("lists text models only", async () => {

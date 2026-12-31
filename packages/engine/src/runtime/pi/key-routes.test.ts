@@ -90,7 +90,7 @@ const replyFor = (r: Route, text: string, usage?: { in: number; out: number; cac
 const impls = { "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
 const saved = { ...process.env };
 beforeEach(() => {
-  for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE_OPENAI|TOGETHER|GMI)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|ZAI|REQUIRE|PROMPT_CACHE|MAX_COMPLETION)/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE_OPENAI|TOGETHER|GMI|AIAPI_NETWORK)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|ZAI|REQUIRE|PROMPT_CACHE|MAX_COMPLETION)/.test(k)) delete process.env[k];
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
 

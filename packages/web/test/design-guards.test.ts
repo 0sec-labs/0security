@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const SRC = join(__dirname, "..", "src");
@@ -43,7 +43,7 @@ function files(dir: string): string[] {
   });
 }
 
-const sources = files(SRC).map(path => ({ path: relative(SRC, path), lines: readFileSync(path, "utf8").split("\n") }));
+const sources = files(SRC).map(path => ({ path: relative(SRC, path).split(sep).join("/"), lines: readFileSync(path, "utf8").split("\n") }));
 const offenders = (pattern: RegExp, allowed: Record<string, string>) =>
   sources.filter(file => !(file.path in allowed)).flatMap(file => file.lines.flatMap((line, index) => pattern.test(line) ? [`${file.path}:${index + 1}`] : []));
 const ROUNDED = /\brounded(-[a-z]{1,2})?-(lg|xl|2xl|3xl)\b/;
