@@ -22,3 +22,6 @@ spec/evidence-v1/** -text
 
 # Compared byte for byte with the generated schema (LF) by json-schema.test.ts.
 deploy/npm/redteam.schema.json text eol=lf
+
+# The web theme test compares the generated stylesheet byte for byte.
+packages/web/src/color-themes.css text eol=lf
