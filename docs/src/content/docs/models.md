@@ -35,6 +35,7 @@ Without a model, `0security scan` exits 2. Leads remain unverified. `--prepass o
 | OpenCode Zen | `OPENCODE_API_KEY` (`OPENCODE_BASE_URL` changes the endpoint) |
 | Together AI | `TOGETHER_API_KEY` ([details](#together-ai)) |
 | GMI Cloud | `GMI_API_KEY` ([details](#gmi-cloud)) |
+| AI API (aiapi.network) | `AIAPI_NETWORK_API_KEY` ([details](#ai-api-aiapinetwork)) |
 | Amazon Bedrock | AWS credential chain, with `ZERO_SELECTED_PROVIDER=bedrock` ([details](#amazon-bedrock)) |
 
 `0security config doctor` reports `configured`, `bad` or `missing`. Test configured keys separately.
@@ -221,6 +222,12 @@ Together IDs look like other providers', so pin the provider or prefix the model
 
 Set `GMI_API_KEY` and select `--model gmi/<org>/<model>` or `ZERO_SELECTED_PROVIDER=gmi`. Override the endpoint with `GMI_BASE_URL`.
 
+### AI API (aiapi.network)
+
+Create a key at [aiapi.network/keys](https://aiapi.network/keys), set `AIAPI_NETWORK_API_KEY` and select `--model aiapi-network/<model>` or `ZERO_SELECTED_PROVIDER=aiapi-network`. The default model is `deepseek-v4.1-flash`. Override the endpoint with `AIAPI_NETWORK_BASE_URL`.
+
+Costs are estimated with 0's built-in rates for the model name, where it has one, not with AI API's own prices.
+
 ### Qwen, OpenRouter, xAI and Kimi
 
 - Qwen: set `QWEN_BASE_URL` for your product and region. Key types are not interchangeable.
@@ -245,6 +252,7 @@ Missing credentials trigger [ambient priority](#ambient-priority).
 | --- | --- |
 | `together/` | Together |
 | `gmi/` | GMI (prefix removed) |
+| `aiapi-network/` | AI API (aiapi.network) (prefix removed) |
 | `openrouter/` | OpenRouter |
 | `glm-`, `z-ai/` | Z.ai |
 | `qwen` | Qwen |
@@ -257,7 +265,7 @@ Missing credentials trigger [ambient priority](#ambient-priority).
 
 ### Ambient priority
 
-ChatGPT Codex, DeepSeek, OpenRouter, Azure OpenAI, OpenAI, Z.ai, Kimi, Qwen, xAI, OpenCode Zen, Anthropic, Together, GMI.
+ChatGPT Codex, DeepSeek, OpenRouter, Azure OpenAI, OpenAI, Z.ai, Kimi, Qwen, xAI, OpenCode Zen, Anthropic, Together, GMI, AI API (aiapi.network).
 
 Unpinned `--api-key` selects OpenRouter (`sk-or-`), Anthropic (`sk-ant-`) or OpenAI-compatible (other). Prefer environment variables to avoid shell history.
 

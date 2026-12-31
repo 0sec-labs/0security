@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import openRouterCloud from "@/assets/brands/openrouter-cloud.svg";
 import openRouterInk from "@/assets/brands/openrouter-ink.svg";
+import aiapiNetworkLogo from "@/assets/brands/aiapi-network.svg";
 import zAiLogo from "@/assets/brands/z-ai.svg";
 import { Cpu } from "lucide-react";
 import { PROVIDER_BRAND_PATHS } from "./provider-brand-paths";
@@ -25,6 +26,7 @@ export function ProviderIcon({ providerId, className }: { providerId: string; cl
   // https://openrouter.ai/brand/ · https://chat.z.ai/ (site icon)
   if (id === "openrouter") return <span aria-hidden="true" data-provider-icon="openrouter" className={cn("inline-flex size-4 shrink-0 items-center justify-center", className)}><img src={openRouterInk} alt="" className="size-full object-contain dark:hidden" /><img src={openRouterCloud} alt="" className="hidden size-full object-contain dark:block" /></span>;
   if (id === "z-ai" || id === "zai" || id === "glm") return <img aria-hidden="true" data-provider-icon="zai" src={zAiLogo} alt="" className={cn("size-4 shrink-0 object-contain", className)} />;
+  if (id === "aiapi-network") return <img aria-hidden="true" data-provider-icon="aiapi-network" src={aiapiNetworkLogo} alt="" className={cn("size-4 shrink-0 object-contain", className)} />;
   const brand = BRAND_ALIASES[id] ?? id;
   const paths = PROVIDER_BRAND_PATHS[brand] ?? (BRAND_PATHS[brand] ? [{ d: BRAND_PATHS[brand] }] : undefined);
   return paths
