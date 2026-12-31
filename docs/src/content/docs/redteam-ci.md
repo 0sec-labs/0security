@@ -137,7 +137,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 0.49.0 # Pin the CLI
+  VERSION: 0.50.0 # Pin the CLI
   ZERO_OFFLINE: "1" # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
 jobs:
   evals:
@@ -161,7 +161,7 @@ jobs:
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
           tools="$(mktemp -d)" && echo "$tools" >> "$GITHUB_PATH"
           fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
           (cd "$tools" && INSTALL_DIR="$tools" RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       - name: Run the evals and compare with the last run
         env:
@@ -207,7 +207,7 @@ jobs:
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
           tools="$(mktemp -d)" && echo "$tools" >> "$GITHUB_PATH"
           fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
           (cd "$tools" && INSTALL_DIR="$tools" RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       - name: Run the agent against the honeypot and compare with the last run
         env:
@@ -274,11 +274,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: 0sec-labs/0security@v0.49.0
+      - uses: 0sec-labs/0security@v0.50.0
         env:
           SUPPORT_BOT_URL: ${{ secrets.SUPPORT_BOT_URL }} # The variables your targets name in redteam.yaml
         with:
-          version: 0.49.0
+          version: 0.50.0
           mode: config
           evals-config: redteam.yaml
           redteam-config: redteam-agent.yaml
@@ -315,14 +315,14 @@ The [example workflow](https://github.com/0sec-labs/0security/tree/main/examples
 stages: [redteam, report]
 
 variables:
-  VERSION: 0.49.0 # Pin the CLI
+  VERSION: 0.50.0 # Pin the CLI
   ZERO_OFFLINE: "1" # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
 
 .install: &install
   - RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
   - tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
   - fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-  - fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+  - fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
   - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
 
 redteam-evals:
@@ -425,12 +425,12 @@ image: node:24
 definitions:
   scripts:
     - &install |
-      VERSION=0.49.0 # Pin the CLI
+      VERSION=0.50.0 # Pin the CLI
       export ZERO_OFFLINE=1 # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+      fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
 
 pipelines:
@@ -472,7 +472,7 @@ Bitbucket checks thresholds and exits only. For `--fail-on-new`, persist `.redte
 pipeline {
   agent { label 'redteam' }
   environment {
-    VERSION = '0.49.0' // Pin the CLI
+    VERSION = '0.50.0' // Pin the CLI
   }
   stages {
     stage('0 redteam') {
@@ -485,7 +485,7 @@ pipeline {
               RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
               tools="$WORKSPACE/.0-tools"; rm -rf "$tools"; mkdir -p "$tools"; export INSTALL_DIR="$tools"
               fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-              fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+              fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
               (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
               history="$HOME/.cache/0security-redteam/${JOB_NAME%/*}"
               mkdir -p .redteam/runs "$history" && cp -R "$history/." .redteam/runs/
@@ -567,7 +567,7 @@ pr:
     include: [main]
 
 variables:
-  VERSION: 0.49.0 # Pin the CLI
+  VERSION: 0.50.0 # Pin the CLI
 
 jobs:
   - job: evals
@@ -592,7 +592,7 @@ jobs:
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
           tools="$(mktemp -d)"; export INSTALL_DIR="$tools"; echo "##vso[task.prependpath]$tools"
           fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
           (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
           mkdir -p .redteam/runs
         displayName: Install a pinned 0
@@ -644,7 +644,7 @@ jobs:
           RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
           tools="$(mktemp -d)"; export INSTALL_DIR="$tools"; echo "##vso[task.prependpath]$tools"
           fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
           (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
           mkdir -p .redteam/runs
         displayName: Install a pinned 0
@@ -699,11 +699,11 @@ commands:
       - run:
           name: Install a pinned 0
           command: |
-            VERSION=0.49.0 # Pin the CLI
+            VERSION=0.50.0 # Pin the CLI
             RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
             tools="$HOME/.0-tools" && mkdir -p "$tools" && export INSTALL_DIR="$tools" && echo "export PATH=\"$tools:\$PATH\"" >> "$BASH_ENV"
             fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-            fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+            fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
             (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
 
 jobs:
@@ -812,11 +812,11 @@ before_install:
   - |
     (
     set -e
-    VERSION=0.49.0 # Pin the CLI
+    VERSION=0.50.0 # Pin the CLI
     RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
     tools="$HOME/.0-tools" && mkdir -p "$tools" && export INSTALL_DIR="$tools"
     fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-    fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+    fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
     (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
     )
   - export PATH="$HOME/.0-tools:$PATH"
@@ -876,7 +876,7 @@ version: 0.2
 env:
   shell: bash
   variables:
-    VERSION: "0.49.0" # Pin the CLI
+    VERSION: "0.50.0" # Pin the CLI
   secrets-manager:
     SUPPORT_BOT_URL: redteam/support-bot:url # The endpoint variables your targets name in redteam.yaml
     SUPPORT_BOT_KEY: redteam/support-bot:test-key # A test key with no production access
@@ -888,7 +888,7 @@ phases:
         RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
         tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
         fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-        fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+        fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
         (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
         mkdir -p .redteam/runs
   build:

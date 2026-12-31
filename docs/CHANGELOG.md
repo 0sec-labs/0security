@@ -12,6 +12,8 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-31
+
 ### Highlights
 
 - **Proven red-team results.** A failing red-team result can now be reproduced, fixed and re-attacked with `redteam proof`, and it is only marked verified fixed when the recorded grades show zero successes and no rise in over-refusal; the proof exports as signed evidence (#1437, #1439).
