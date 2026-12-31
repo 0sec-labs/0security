@@ -100,6 +100,7 @@ describe("PROVIDERS", () => {
     // means the picker is lying about what the machine can reach.
     expect(PROVIDERS.map((provider) => provider.id).sort()).toEqual(
       [
+        "aiapi-network",
         "anthropic",
         "azure",
         "bedrock",
@@ -133,6 +134,16 @@ describe("Together AI provider", () => {
     expect(isProviderConfigured("together", { TOGETHER_API_KEY: "   " })).toBe(false);
     expect(isProviderConfigured("together", { OPENAI_API_KEY: "synthetic-other-key", XAI_API_KEY: "synthetic-other-key" })).toBe(false);
     expect(isProviderConfigured("openai", { TOGETHER_API_KEY: "synthetic-together-key" })).toBe(false);
+  });
+});
+
+describe("AI API (aiapi.network) provider", () => {
+  it("is an API-key provider read only from AIAPI_NETWORK_API_KEY", () => {
+    expect(PROVIDERS.find((provider) => provider.id === "aiapi-network"))
+      .toMatchObject({ label: "AI API (aiapi.network)", methods: ["api-key"], auth: "api-key", envVars: ["AIAPI_NETWORK_API_KEY"] });
+    expect(isProviderConfigured("aiapi-network", { AIAPI_NETWORK_API_KEY: "synthetic-key" })).toBe(true);
+    expect(isProviderConfigured("aiapi-network", { OPENAI_API_KEY: "synthetic-other-key" })).toBe(false);
+    expect(isProviderConfigured("openai", { AIAPI_NETWORK_API_KEY: "synthetic-key" })).toBe(false);
   });
 });
 
