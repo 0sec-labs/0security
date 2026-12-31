@@ -43,6 +43,22 @@ const PATH_ENV_NAME = /(?:_(?:file|path|dir)|^GOOGLE_APPLICATION_CREDENTIALS)$/i
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
+const MAX_SERVER_NAME_SEARCH = 256;
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Where a server's name is first written as a key: `"name":` (JSON), a `[mcp_servers.name]` table (TOML),
+ * `name:` or `name =` at the start of a line, or `name: name` in a YAML list. The same text as a value is not
+ * taken for the name. -1 when the name is not found as a key, or is too long to look for.
+ */
+function serverKeyIndex(text: string, name: string): number {
+  if (name.length > MAX_SERVER_NAME_SEARCH) return -1;
+  const bare = escapeRegExp(name);
+  const written = `(?:${bare}|"${bare}"|'${bare}')`;
+  const pattern = new RegExp(`${escapeRegExp(JSON.stringify(name))}\\s*:|^[ \\t]*\\[\\[?[^\\n\\]]*\\.${written}[ \\t]*[\\].]|^[ \\t-]*${written}[ \\t]*[:=]|\\bname[ \\t]*:[ \\t]*${written}[ \\t]*\\r?$`, "gm");
+  return pattern.exec(text)?.index ?? -1;
+}
+
 export function scanMcp(file: string, text: string, servers: McpServer[], options: {
   allowHosts?: readonly string[];
   /** When the tool starts the servers, for the message. */
@@ -53,15 +69,21 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
   skipDisabledRuntimeChecks?: boolean;
 }): AgentConfigFinding[] {
   const found: AgentConfigFinding[] = [];
-  const where = locator(text);
+  const locate = locator(text);
+  // Each server's values are looked for from where its name is written as a key, so a value that another server also has is found in this one.
   for (const server of servers) {
     const checkRuntime = !(options.skipDisabledRuntimeChecks && server.disabled);
+    const serverStart = Math.max(0, serverKeyIndex(text, server.name));
+    const where = (needle: string): number => locate(needle, serverStart);
     const line = where(JSON.stringify(server.name));
     const label = `MCP server "${server.name}"`;
     const full = server.command?.join(" ");
     if (server.command && full) {
       if (checkRuntime) {
-        for (const issue of launcherIssues(full)) found.push(finding("agent-config/mcp-unpinned-launcher", file, where(JSON.stringify(server.command[0]!)) || line, full, `${label} runs ${issue.launcher} with ${issue.spec}: ${issue.reason}.`, { severity: issue.severity }));
+        // One command can hold several launchers (npx wrapping bunx): they share the command's line.
+        const issues = launcherIssues(full);
+        const commandLine = issues.length ? where(JSON.stringify(server.command[0]!)) || line : line;
+        for (const issue of issues) found.push(finding("agent-config/mcp-unpinned-launcher", file, commandLine, full, `${label} runs ${issue.launcher} with ${issue.spec}: ${issue.reason}.`, { severity: issue.severity }));
       }
       for (const arg of server.command.slice(1)) {
         const argVal = arg.replace(/^--?[\w-]+=/, "");
