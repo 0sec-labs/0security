@@ -249,7 +249,7 @@ function statedLicenses(component: BomComponentLike): Stated {
     } else if (entry.license && typeof entry.license.id === "string" && entry.license.id.trim()) {
       const text = entry.license.id.trim();
       stated.texts.push(text);
-      stated.nodes.push(SPDX_LICENSE_IDS.has(text) ? { k: "id", id: text, plus: false } : { unrecognised: text });
+      stated.nodes.push((SPDX_LICENSE_IDS.has(text) ? parseLicenseExpression(text) : undefined) ?? { unrecognised: text });   // reads the `+` of GPL-3.0+
     } else if (entry.license && typeof entry.license.name === "string" && entry.license.name.trim()) {
       const text = entry.license.name.trim();
       stated.texts.push(text);
