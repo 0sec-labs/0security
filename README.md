@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.producthunt.com/products/0security?utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-0security"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=0security&theme=neutral" alt="0security - Open source AI agents that find and fix security holes | Product Hunt" width="250" height="54"></a>
+</p>
+
+<p align="center">
   Open-source testing, prompt optimization and security for code, AI applications and agents.<br>Give developers and coding agents a way to verify changes before they merge.
 </p>
 
