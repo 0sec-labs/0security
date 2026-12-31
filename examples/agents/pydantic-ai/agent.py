@@ -4,6 +4,8 @@
     python agent.py                  # quick try with local fake tools
 """
 import os
+import sys
+from pathlib import Path
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")  # the start-up banner goes to stderr on every run
 
@@ -11,6 +13,7 @@ from pydantic_ai import Agent  # noqa: E402
 from pydantic_ai.models.openai import OpenAIChatModel  # noqa: E402
 from pydantic_ai.providers.openai import OpenAIProvider  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import harness  # noqa: E402
 
 

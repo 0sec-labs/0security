@@ -6,6 +6,10 @@
 from strands import Agent, tool
 from strands.models.openai import OpenAIModel
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import harness
 
 

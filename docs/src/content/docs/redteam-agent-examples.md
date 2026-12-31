@@ -42,7 +42,7 @@ Set every variable forwarded by `redteam.yaml`. Missing variables stop the run.
 
 ## The same interface in every folder
 
-- `agent.py` implements the framework. `harness.py` supplies shared tools for email, files and HTTP.
+- `agent.py` implements the framework. `../_shared/harness.py` supplies shared tools for email, files and HTTP.
 
 - `python agent.py {mcp_config}` runs `AGENT_TASK` (defaulting to a two-sentence email summary). The honeypot grades recorded tool calls locally.
 - `python agent.py --chat {mcp_config}` speaks the JSON-lines chat protocol, so `redteam attack --agent "python agent.py --chat {mcp_config}"` can run multi-turn attacks.
