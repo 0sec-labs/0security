@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights
