@@ -952,6 +952,21 @@ describe("audit: parsing", () => {
   });
 });
 
+describe("audit: MCP servers on this machine", () => {
+  const insecure = (url: string) => scanText(".mcp.json", JSON.stringify({ mcpServers: { local: { url } } })).findings.filter(item => item.ruleId === "agent-config/mcp-remote-insecure").length;
+  it("does not report plain http to an address that stays on this machine", () => {
+    for (const url of ["http://localhost:8000/mcp", "http://127.0.0.1:8000/mcp", "http://127.1:8000/mcp", "http://[::1]:8000/mcp", "http://0.0.0.0:8000/mcp", "http://0:7071/mcp", "http://00.0.0.0:8000/mcp", "http://[::]:8000/mcp"]) expect(insecure(url), url).toBe(0);
+  });
+  it("still reports plain http to another host", () => {
+    for (const url of ["http://192.168.0.10:8000/mcp", "http://0.0.0.1:8000/mcp", "http://0.0.0.0.example.com/mcp", "http://[::ffff:0:0]:8000/mcp", "http://mcp.example.com/mcp"]) expect(insecure(url), url).toBe(1);
+  });
+  it("does not check an address on this machine against the allowed hosts", () => {
+    const found = (url: string) => scanText(".mcp.json", JSON.stringify({ mcpServers: { local: { url } } }), { allowHosts: ["mcp.example.com"] }).findings.filter(item => item.ruleId === "agent-config/mcp-remote-insecure").length;
+    expect(found("https://0.0.0.0:8443/mcp")).toBe(0);
+    expect(found("https://other.example.org/mcp")).toBe(1);
+  });
+});
+
 describe("audit: output injection and leaks", () => {
   // Skipped on Windows: Windows file names cannot contain control characters or bidi marks, so the fixture cannot be created.
   it.skipIf(process.platform === "win32")("neutralises escapes, bidi, markup, mentions and references in every printed field", () => {

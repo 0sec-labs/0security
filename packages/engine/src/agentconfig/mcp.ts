@@ -40,7 +40,8 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
 
 const CREDENTIAL_ENV_NAME = /key|token|secret|auth|password|passphrase|credential|signature/i;
 const PATH_ENV_NAME = /(?:_(?:file|path|dir)|^GOOGLE_APPLICATION_CREDENTIALS)$/i;
-const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
+// This machine: localhost, the 127.0.0.0/8 loopback block, ::1, and the unspecified address (0.0.0.0, [::]) that local servers print. None of them reaches another host.
+const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0|\[::\])$/i;
 export const hostAllowed = (host: string, allow: readonly string[]): boolean => allow.some(entry => { const a = entry.toLowerCase(); return a.startsWith("*.") ? host.endsWith(a.slice(1)) : host === a; });
 
 export function scanMcp(file: string, text: string, servers: McpServer[], options: {
