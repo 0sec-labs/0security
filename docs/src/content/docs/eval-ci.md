@@ -26,7 +26,7 @@ The fixture executes code from the checkout. Run it only on trusted pushes or sa
           persist-credentials: false
       - name: Install a pinned 0
         env:
-          VERSION: 0.49.0 # Pin the CLI
+          VERSION: 0.50.0 # Pin the CLI
           INSTALL_FOXGUARD: "0"
         run: |
           curl -fsSL "https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}/install.sh" \

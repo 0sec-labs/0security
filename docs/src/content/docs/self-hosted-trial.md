@@ -16,13 +16,13 @@ Allow `ghcr.io`, `github.com`, model and git hosts. Bedrock needs regional runti
 ## Start with Docker
 
 ```bash
-git clone --depth 1 --branch v0.49.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
+git clone --depth 1 --branch v0.50.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
 cp .env.example .env
 ```
 
 Edit `.env` before you start the container.
 
-- Set `ZERO_IMAGE_TAG=v0.49.0` to match the checkout.
+- Set `ZERO_IMAGE_TAG=v0.50.0` to match the checkout.
 - Generate `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`.
 - Configure one model provider using the examples below. Scans require provider credentials.
 

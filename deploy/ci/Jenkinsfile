@@ -6,7 +6,7 @@
 pipeline {
   agent any
   environment {
-    VERSION = '0.49.0' // Pin the CLI
+    VERSION = '0.50.0' // Pin the CLI
     BITBUCKET_URL = 'https://bitbucket.example.com' // Data Center server
     ZEROCI_REPO = 'PROJECT/repo'
   }
@@ -20,8 +20,8 @@ pipeline {
             RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
             tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
             fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-            fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
-            fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
+            fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
+            fetch deploy/ci/scripts/0-ci-scan.sh 65263314269ebf54e37af829d656cd9d2bff438422a9463fc80986a8308e4c13
             (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
             ZEROCI_BASE_BRANCH="$CHANGE_TARGET" sh "$tools/0-ci-scan.sh"
           '''
@@ -38,8 +38,8 @@ pipeline {
             tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
             cp scan.json scan.exit scan.commit "$tools/"
             fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-            fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
-            fetch deploy/ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
+            fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
+            fetch deploy/ci/scripts/0-ci-publish.sh 36d27872d414d1b93672e2ddaf2bc32836a60b0556300e203dfbd5482163df54
             (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
             ZEROCI_OUT_DIR="$tools" ZEROCI_UPLOAD_TO=bitbucket-dc sh "$tools/0-ci-publish.sh"
           '''
