@@ -1,5 +1,5 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
+import { acceptanceExpired, executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
 import { foundInScansLine, policyReviewRows } from "./presentation.js";
 import type { ScanReport, Finding, FindingRemediation, PocStep } from "../shared/index.js";
 
@@ -303,7 +303,9 @@ function formatFinding(finding: Finding): string {
     lines.push(`- **Triage:** ${finding.triageNote}`);
   }
   if (finding.triageStatus === "accepted") {
-    lines.push(`- **Accepted risk:** ${finding.triageNote ?? "no reason recorded"}${finding.triageExpiresAt ? `; accepted until ${finding.triageExpiresAt.slice(0, 10)}` : ""}${finding.triageApprover ? `; approver (label): ${finding.triageApprover}` : ""}`);
+    const expired = acceptanceExpired(finding);
+    const until = finding.triageExpiresAt ? `; ${expired ? "expired" : "accepted until"} ${finding.triageExpiresAt.slice(0, 10)}` : "";
+    lines.push(`- **${expired ? "Acceptance expired" : "Accepted risk"}:** ${finding.triageNote ?? "no reason recorded"}${until}${finding.triageApprover ? `; approver (label): ${finding.triageApprover}` : ""}`);
   }
   if (finding.status === "false-positive") lines.push("- **Dismissed:** marked false positive; not counted above");
   if (finding.mergedFrom?.length) lines.push(`- **Also reported as:** ${finding.mergedFrom.map(item => `${inline(item.title)} (${inline(item.id)})`).join("; ")}`);

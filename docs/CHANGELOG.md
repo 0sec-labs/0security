@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+- SARIF and markdown reports treat an accepted risk past its `--expires` date as open again, as the counts, `findings list` and the DefectDojo export already do. Before, SARIF still carried it as suppressed, so GitHub code scanning kept it dismissed, and markdown still printed "Accepted risk ... accepted until" for it while counting it as a finding. Markdown now prints "Acceptance expired" with the date.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights

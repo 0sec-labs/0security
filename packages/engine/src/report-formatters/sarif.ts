@@ -1,5 +1,5 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, reproductionFor, reproductionLine, proofLine } from "../shared/index.js";
+import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttackerImpact, compareFindingsByBusinessContext, effectiveTriageStatus, findingTotals, reproductionFor, reproductionLine, proofLine } from "../shared/index.js";
 import type { PocStep, ScanReport, Finding, Severity } from "../shared/index.js";
 import { VERSION } from "../shared/index.js";
 
@@ -225,14 +225,16 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   const codeFlows = pocStepsToCodeFlows(finding.pocSteps);
   if (codeFlows) result.codeFlows = codeFlows;
 
-  if (finding.status === "false-positive" && (!finding.triageStatus || finding.triageStatus === "new")) {
+  // an acceptance past its expiry is open again, so code scanning must not keep it dismissed.
+  const triage = effectiveTriageStatus(finding);
+  if (finding.status === "false-positive" && triage === "new") {
     result.suppressions = [{ kind: "external", status: "accepted", justification: finding.triageNote ?? "Marked false positive", properties: { status: "false-positive" } }];
   }
-  if (finding.triageStatus === "accepted" || finding.triageStatus === "suppressed") {
+  if (triage === "accepted" || triage === "suppressed") {
     result.suppressions = [{
       kind: "external", status: "accepted",
       ...(finding.triageNote ? { justification: finding.triageNote } : {}),
-      properties: { triage: finding.triageStatus, ...(finding.triageExpiresAt ? { expiresAt: finding.triageExpiresAt } : {}), ...(finding.triageApprover ? { approver: finding.triageApprover } : {}) },
+      properties: { triage, ...(finding.triageExpiresAt ? { expiresAt: finding.triageExpiresAt } : {}), ...(finding.triageApprover ? { approver: finding.triageApprover } : {}) },
     }];
   }
 

@@ -78,4 +78,15 @@ describe("markdown report", () => {
     expect(markdown).toContain("- **Found in scans:** scan-a, scan-b \\(2 of 3\\), already-known");
     expect(markdown.match(/Found in scans/g)).toHaveLength(1);
   });
+
+  it("shows an accepted risk past its expiry as open again, not as accepted", () => {
+    const base = { description: "d", severity: "high", category: "path-traversal", status: "confirmed", evidence: { request: "", response: "" }, triageStatus: "accepted", triageNote: "vendor patch due", triageApprover: "security lead" };
+    const lapsed = { ...base, id: "F-1", title: "Lapsed", triageExpiresAt: "2025-01-01T23:59:59.999Z" } as unknown as Finding;
+    const held = { ...base, id: "F-2", title: "Held", triageExpiresAt: "2999-01-31T23:59:59.999Z" } as unknown as Finding;
+    const markdown = formatMarkdown({ ...report, findings: [lapsed, held], summary: { ...report.summary, totalFindings: 2, high: 2 } });
+    expect(markdown).toContain("- **Findings:** 1");
+    expect(markdown).toContain("- **Acceptance expired:** vendor patch due; expired 2025-01-01; approver (label): security lead");
+    expect(markdown).toContain("- **Accepted risk:** vendor patch due; accepted until 2999-01-31; approver (label): security lead");
+    expect(markdown.match(/Accepted risk:/g)).toHaveLength(1);
+  });
 });
