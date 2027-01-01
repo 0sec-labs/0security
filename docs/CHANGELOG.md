@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- Add Voight as an API-key provider with OpenAI-compatible model discovery. Set `VOIGHT_API_KEY`, then use a `voight/<maker>/<model>` id or `ZERO_SELECTED_PROVIDER=voight`; it is never picked by model name.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights

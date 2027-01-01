@@ -19,6 +19,7 @@ export function providerLabel(provider: ApiProvider): string {
     case "together": return "Together AI";
     case "gmi": return "GMI Cloud";
     case "aiapi-network": return "AI API (aiapi.network)";
+    case "voight": return "Voight";
     case "bedrock": return "Amazon Bedrock";
   }
 }
@@ -40,6 +41,7 @@ export function noKeyError(): string {
     "  export TOGETHER_API_KEY=...            (Together AI — open models; pin with ZERO_SELECTED_PROVIDER=together)\n" +
     "  export GMI_API_KEY=...                 (GMI Cloud — open models; pin with ZERO_SELECTED_PROVIDER=gmi)\n" +
     "  export AIAPI_NETWORK_API_KEY=...       (AI API (aiapi.network) — pin with ZERO_SELECTED_PROVIDER=aiapi-network)\n" +
+    "  export VOIGHT_API_KEY=...              (Voight — pin with ZERO_SELECTED_PROVIDER=voight)\n" +
     "  export OPENCODE_API_KEY=...            (OpenCode Zen — multi-wire gateway)"
   );
 }
