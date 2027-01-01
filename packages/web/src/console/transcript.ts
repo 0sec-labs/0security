@@ -619,8 +619,14 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
   } else {
     const matches = new Map<ReducedTurn, ReducedTurn>();
     const toolTurns = new Map<string, ReducedTurn>();
-    for (const turn of turns)
+    const positions = new Map<string, number[]>();
+    for (const [index, turn] of turns.entries()) {
       for (const tool of turn.toolCalls) toolTurns.set(tool.id, turn);
+      if (!journal.length || turn.id.startsWith("leading-")) continue;
+      const indices = positions.get(turn.user.text);
+      if (indices) indices.push(index);
+      else positions.set(turn.user.text, [index]);
+    }
     let before = turns.length;
     // Match newest first so repeated user prompts still align with their turn.
     for (let index = journal.length - 1; index >= 0; index--) {
@@ -628,13 +634,13 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
       if (!entry.id.startsWith("leading-")) {
         // A prompt received after the message snapshot is a new turn, even if its text repeats.
         if (snapshot.messagesCursor !== undefined && entry.user.sequence > snapshot.messagesCursor) continue;
-        for (let candidate = before - 1; candidate >= 0; candidate--) {
-          const turn = turns[candidate];
-          if (!turn.id.startsWith("leading-") && turn.user.text === entry.user.text) {
-            matches.set(entry, turn);
-            before = candidate;
-            break;
-          }
+        // The boundary only moves backwards, so skipped positions can never match later.
+        const indices = positions.get(entry.user.text);
+        while (indices?.length && indices[indices.length - 1] >= before) indices.pop();
+        const candidate = indices?.pop();
+        if (candidate !== undefined) {
+          matches.set(entry, turns[candidate]);
+          before = candidate;
         }
       }
       if (!matches.has(entry)) {
