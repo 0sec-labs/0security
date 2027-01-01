@@ -231,6 +231,8 @@ export function reduceTurns(
 ): ReducedTurn[] {
   let turns: ReducedTurn[] = [];
   let tools = new ReplayTools();
+  // New requests are turn-local, but a resolution can arrive after the next prompt.
+  const latestDecision = new Map<string, { turn: ReducedTurn; decision: DecisionState }>();
   let current: ReducedTurn | undefined;
   let eventStatus: DesktopConsoleSessionStatus | undefined;
   let separateReasoning = false;
@@ -251,6 +253,10 @@ export function reduceTurns(
       case "snapshot": {
         turns = reduceConversation(event.snapshot);
         tools = new ReplayTools(turns);
+        latestDecision.clear();
+        for (const turn of turns) {
+          for (const decision of turn.decisions) latestDecision.set(decision.id, { turn, decision });
+        }
         current = turns[turns.length - 1];
         eventStatus = event.snapshot.session.status;
         break;
@@ -258,6 +264,7 @@ export function reduceTurns(
       case "clear": {
         turns = [];
         tools = new ReplayTools();
+        latestDecision.clear();
         current = undefined;
         break;
       }
@@ -344,21 +351,20 @@ export function reduceTurns(
       }
       case "decision": {
         const turn = ensureTurn(event.sequence);
-        const decision = turn.decisions.find((candidate) => candidate.id === event.decision.id);
-        if (decision) Object.assign(decision, event.decision);
-        else turn.decisions.push({ ...event.decision, resolved: false });
+        const existing = latestDecision.get(event.decision.id);
+        if (existing?.turn === turn) Object.assign(existing.decision, event.decision);
+        else {
+          const decision = { ...event.decision, resolved: false };
+          turn.decisions.push(decision);
+          latestDecision.set(decision.id, { turn, decision });
+        }
         break;
       }
       case "decision-resolved": {
-        for (let index = turns.length - 1; index >= 0; index--) {
-          const decision = turns[index].decisions.find(
-            (candidate) => candidate.id === event.decisionId,
-          );
-          if (decision) {
-            decision.resolved = true;
-            decision.approved = event.approved;
-            break;
-          }
+        const decision = latestDecision.get(event.decisionId)?.decision;
+        if (decision) {
+          decision.resolved = true;
+          decision.approved = event.approved;
         }
         break;
       }
@@ -687,8 +693,10 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
       if (entry.usage) turn.usage = entry.usage;
       turn.retry = entry.retry;
       if (entry.error !== undefined) turn.error = entry.error;
+      const byId = entry.decisions.length && turn.decisions.length
+        ? new Map(turn.decisions.map(item => [item.id, item])) : undefined;
       for (const decision of entry.decisions) {
-        const existing = turn.decisions.find((candidate) => candidate.id === decision.id);
+        const existing = byId?.get(decision.id);
         if (existing) Object.assign(existing, decision);
         else turn.decisions.push(decision);
       }
@@ -733,17 +741,23 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
     }
     applyOutcome(current, snapshot.lastOutcome);
   }
-  for (const pending of snapshot.pendingDecisions) {
-    let decision: DecisionState | undefined;
-    for (let index = turns.length - 1; index >= 0 && !decision; index--)
-      decision = turns[index].decisions.find((candidate) => candidate.id === pending.id);
-    if (decision) Object.assign(decision, pending, { resolved: false, approved: undefined });
-    else {
-      if (!current) {
-        current = createTurn(`leading-decision-${snapshot.cursor}`, "", snapshot.cursor);
-        turns.push(current);
+  if (snapshot.pendingDecisions.length) {
+    const latest = new Map<string, DecisionState>();
+    for (const turn of turns) {
+      for (const decision of turn.decisions) latest.set(decision.id, decision);
+    }
+    for (const pending of snapshot.pendingDecisions) {
+      const decision = latest.get(pending.id);
+      if (decision) Object.assign(decision, pending, { resolved: false, approved: undefined });
+      else {
+        if (!current) {
+          current = createTurn(`leading-decision-${snapshot.cursor}`, "", snapshot.cursor);
+          turns.push(current);
+        }
+        const added = { ...pending, resolved: false };
+        current.decisions.push(added);
+        latest.set(added.id, added);
       }
-      current.decisions.push({ ...pending, resolved: false });
     }
   }
   reconcileStatus(turns, snapshot.session.status);
