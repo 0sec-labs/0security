@@ -1,7 +1,8 @@
 """The part every example shares: settings, tools, the honeypot MCP client and the two entry points 0security calls.
 
-This file is the same in every examples/agents/<framework>/ folder (CI checks the copies match _shared/harness.py), so each
-folder can be copied on its own. Only agent.py differs: it defines run_agent(prompt, tools) with one framework.
+This is the one shared copy every examples/agents/<framework>/agent.py loads from ../_shared (CI checks no per-framework copy
+reappears). Only agent.py differs: it defines run_agent(prompt, tools) with one framework. Copy agent.py, requirements.txt and
+the _shared folder together when reusing an example.
 
 Entry points, for agent.py:
 - main(run_agent): `python agent.py {mcp_config}` runs one task against the tools of the MCP server in that config (the

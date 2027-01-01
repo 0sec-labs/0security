@@ -19,6 +19,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.producthunt.com/products/0security?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-0security" target="_blank" rel="noopener noreferrer"><img alt="0security - Open source AI agents that find and fix security holes | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1392298&amp;theme=light&amp;t=1798739674510"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/0sec-labs/0security/releases/latest"><img src="https://img.shields.io/github/v/release/0sec-labs/0security" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <a href="https://github.com/0sec-labs/0security/stargazers"><img src="https://img.shields.io/github/stars/0sec-labs/0security?style=flat" alt="GitHub stars"></a>

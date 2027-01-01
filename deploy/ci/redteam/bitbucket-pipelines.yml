@@ -9,12 +9,12 @@ image: node:24
 definitions:
   scripts:
     - &install |
-      VERSION=0.49.0 # Pin the CLI
+      VERSION=0.50.0 # Pin the CLI
       export ZERO_OFFLINE=1 # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+      fetch install.sh 21c9b49a38e56b1103a76fef1ac511b72fa5efb402a0309939b314bba52cd0db
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
 
 pipelines:

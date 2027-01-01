@@ -8,6 +8,18 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.50.0",
+    date: "2026-12-31",
+    title: "One npm package, local models, and agent config checks",
+    summary: "0security now ships as one Node.js package on npm, with local-model setup, broader agent-config checks, a red-team proof loop, evals from Python and traces, and shared server replicas. Read the breaking notes before upgrading.",
+    highlights: [
+      { icon: "Plug", title: "One npm package", text: "0security is one Node.js 24 package on npm and 0security.tgz in every release, with pinned Foxguard packages. Standalone binaries are gone; npx 0security and npm install -g 0security are the fast path, and install.sh now uses npm." },
+      { icon: "ShieldAlert", title: "Agent security checks", text: "sbom agent-config reads more agent and IDE configs, reports broad shell permissions and hooks statically, and checks MCP servers, secrets and auto-run tasks. Red-team proof reproduces failures, applies fixes and re-attacks, exporting signed evidence." },
+      { icon: "Laptop", title: "Local models and evals", text: "config doctor --local checks hardware, runtimes and loopback models; managed LiteLLM is supported. Python tests drive evals through a pytest plugin, production OpenTelemetry traces can be scored, and the console edits datasets and schedules runs." },
+      { icon: "ListChecks", title: "Server mode and shared findings", text: "With ZERO_HA_DATABASE_URL, sessions, team accounts, Sentinels, workflows, Threads and findings triage are shared through Postgres across replicas. A durable SIEM push delivers the audit log to Splunk, Sentinel, Datadog, Elastic or a webhook." },
+    ],
+  },
+  {
     version: "0.49.0",
     date: "2026-12-10",
     title: "One model runtime, faster scans, and prompt evaluations",

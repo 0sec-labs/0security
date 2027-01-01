@@ -9,6 +9,10 @@ it would upload each run's prompts and tool calls to OpenAI.
 from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool, set_tracing_disabled
 from openai import AsyncOpenAI
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import harness
 
 set_tracing_disabled(True)

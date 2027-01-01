@@ -14,6 +14,10 @@ import os
 import anyio
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, TextBlock, create_sdk_mcp_server, tool
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import harness
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"

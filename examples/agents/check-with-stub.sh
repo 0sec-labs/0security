@@ -3,7 +3,7 @@
 #
 #   examples/agents/check-with-stub.sh [framework ...]
 #
-# Every example: the shared harness copy matches _shared/harness.py and `redteam evals --validate` accepts its redteam.yaml.
+# Every example: no per-framework harness.py (all load ../_shared/harness.py) and `redteam evals --validate` accepts its redteam.yaml.
 # Each framework named (except claude-agent-sdk, whose API the stub does not serve): a fresh virtualenv from its requirements.txt, then `redteam run` and `redteam evals` with the naive
 # stub-obey model (must exit 1: the gate catches it) and the stub-safe model (must exit 0).
 #
@@ -30,11 +30,12 @@ expect() { # expect <code> <label> <command...>
 }
 
 for fw in "${all[@]}"; do
-  cmp -s "$here/_shared/harness.py" "$here/$fw/harness.py" || { echo "FAIL $fw/harness.py differs from _shared/harness.py (copy it over)"; exit 1; }
+  [ -e "$here/$fw/harness.py" ] && { echo "FAIL $fw/harness.py duplicates _shared/harness.py (load the shared module instead)"; exit 1; }
   (cd "$here/$fw" && OPENAI_API_KEY=stub OPENAI_BASE_URL="http://127.0.0.1:$port/v1" AGENT_MODEL=stub-safe \
     expect 0 "$fw config" $cli redteam evals --config redteam.yaml --validate)
 done
 
+[ -f "$here/_shared/harness.py" ] || { echo "FAIL _shared/harness.py is missing"; exit 1; }
 [ "$#" -gt 0 ] || exit 0
 "$python" "$here/stub_model.py" --port "$port" & stub_pid=$!
 for _ in $(seq 50); do "$python" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/v1/models')" 2>/dev/null && break; sleep 0.2; done
