@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+- The verifier gate no longer lets a "fixed" claim through because another part of the reply is negated. One negated phrase anywhere ("the lint warning is not fixed", "there was no remediated config") made the whole reply count as no claim, so a reply that also said "Fixed the SQL injection" stood with a failing check, and `0security workflow` exited 0. Each negated phrase is now left out on its own before the claim is read.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights
