@@ -15,6 +15,7 @@ on the GitHub Release tag.
 ### Fixed
 
 - `findings push` no longer drops different findings of a SARIF file as duplicates when they share a fingerprint. Semgrep without a login writes the same fingerprint on every result and Gitleaks writes the commit and its author, so only one finding of each rule (for Gitleaks, of each rule and author) was sent. Results now also have to be at the same place to count as one. The server still stores findings of one rule with the same code in one file as one, which includes secrets that Gitleaks redacted.
+- Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
 
 ## [0.50.0] - 2026-12-31
 
