@@ -68,8 +68,8 @@ _INTERCEPTOR = re.compile(
 
 # The ASan shadow-memory offset literals. ``(addr >> 3) + <offset>`` is the shadow
 # address; these constants are an unmistakable ASan fingerprint (x86-64 Linux =
-# 0x7fff8000; other platforms listed for safety). An assignment whose expression
-# contains one computes a shadow address only — never program data.
+# 0x7fff8000; other platforms listed for safety). An assignment that adds one computes
+# a shadow address only — never program data.
 _SHADOW_OFFSETS: tuple[str, ...] = (
     "0x7fff8000",
     "0x7fff_8000",
@@ -80,7 +80,10 @@ _SHADOW_OFFSETS: tuple[str, ...] = (
     "0xdfff8000",
     "0xffff8000",
 )
-_SHADOW_LIT = re.compile("|".join(re.escape(o) for o in _SHADOW_OFFSETS))
+# Only as the whole constant and only when added: ``0x10000000000000`` (the implicit
+# bit of a double) starts with one, and ``n & 0xffff8000`` is an ordinary mask.
+_SHADOW_ANY = "(?:" + "|".join(re.escape(o) for o in _SHADOW_OFFSETS) + ")(?![0-9a-fA-F])"
+_SHADOW_LIT = re.compile(rf"\+\s*{_SHADOW_ANY}|\b{_SHADOW_ANY}\s*\+")
 
 
 def is_asan_instrumented(body: str) -> bool:
@@ -92,7 +95,8 @@ def is_asan_instrumented(body: str) -> bool:
         "__asan" in body
         or "__sanitizer_cov" in body
         or "__hwasan" in body
-        or _SHADOW_LIT.search(body)
+        # a stripped ASan build has no names left, only the shadow arithmetic
+        or (">> 3" in body and _SHADOW_LIT.search(body))
         or _COV_COUNTER.search(body)  # SanitizerCoverage inline-8bit-counter build
     )
 
@@ -216,9 +220,10 @@ _IF_RE = re.compile(r"\bif\s*\(")
 # e.g. ``DAT_00a2647c = DAT_00a2647c + '\x01';`` — Ghidra renders these on nearly every
 # basic block of a `-fsanitize-coverage` build, drowning the real logic (a bounds check
 # gets lost among dozens of them). Pure instrumentation; the backreference ensures LHS
-# and RHS name the SAME counter so we never delete real ``a = b + 1`` arithmetic.
+# and RHS name the SAME counter so we never delete real ``a = b + 1`` arithmetic. The
+# counters are 8-bit, so the bump is a char; ``DAT_x = DAT_x + 1`` is a program global.
 _COV_COUNTER = re.compile(
-    r"[ \t]*(DAT_[0-9a-fA-F]+)\s*=\s*\1\s*\+\s*(?:'\\x[0-9a-fA-F]{2}'|[0-9]+)\s*;[ \t]*\n?"
+    r"[ \t]*(DAT_[0-9a-fA-F]+)\s*=\s*\1\s*\+\s*'\\x[0-9a-fA-F]{2}'\s*;[ \t]*\n?"
 )
 
 
