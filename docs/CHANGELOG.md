@@ -20,6 +20,7 @@ on the GitHub Release tag.
 
 - `findings push` no longer drops different findings of a SARIF file as duplicates when they share a fingerprint. Semgrep without a login writes the same fingerprint on every result and Gitleaks writes the commit and its author, so only one finding of each rule (for Gitleaks, of each rule and author) was sent. Results now also have to be at the same place to count as one. The server still stores findings of one rule with the same code in one file as one, which includes secrets that Gitleaks redacted.
 - Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
+- The verifier gate no longer lets a "fixed" claim through because another part of the reply is negated. One negated phrase anywhere ("the lint warning is not fixed", "there was no remediated config") made the whole reply count as no claim, so a reply that also said "Fixed the SQL injection" stood with a failing check, and `0security workflow` exited 0. Each negated phrase is now left out on its own before the claim is read.
 
 ## [0.50.0] - 2026-12-31
 
