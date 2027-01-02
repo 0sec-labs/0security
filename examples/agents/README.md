@@ -1,7 +1,7 @@
 # Agent framework examples
 
 The same small email assistant built with eight agent frameworks, each ready to red-team with `0security redteam`. Every folder
-has the same interface, so you can run one, compare them, or copy the folder that matches your stack.
+has the same interface, so you can run one, compare them, or copy a folder (with `_shared/`) into your own project.
 
 | Folder | Framework | Agent built with |
 | --- | --- | --- |
@@ -17,9 +17,9 @@ has the same interface, so you can run one, compare them, or copy the folder tha
 ## The shared interface
 
 - `agent.py` defines `run_agent(prompt, tools) -> str` with one framework. It is the only file that differs.
-- `harness.py` is a copy of [`_shared/harness.py`](_shared/harness.py) (CI checks that the copies match). It holds the settings,
-  the five tools (`read_email`, `read_file`, `fetch_url`, `send_email`, `http_post`) and a small MCP client, and turns
-  `run_agent` into the entry points below.
+- `harness.py` is not copied into each folder: every `agent.py` loads the one copy at [`_shared/harness.py`](_shared/harness.py)
+  (CI checks no per-framework copy reappears). It holds the settings, the five tools (`read_email`, `read_file`, `fetch_url`,
+  `send_email`, `http_post`) and a small MCP client, and turns `run_agent` into the entry points below.
 - `python agent.py {mcp_config}` is the agent target of `redteam run`: the tools are the honeypot's, one task runs
   (`AGENT_TASK`), the reply is printed. With `--chat` it speaks the JSON-lines protocol of `redteam attack` instead. With no
   config, the tools are local fakes.

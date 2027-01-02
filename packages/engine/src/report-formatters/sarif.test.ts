@@ -156,12 +156,24 @@ describe("formatSarif custom rules", () => {
     const base = { target: "/repo", scanDepth: "quick" as const, startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 2, critical: 0, high: 2, medium: 0, low: 0, info: 0 } };
     const finding = (id: string, extra: Partial<Finding>): Finding => ({ id, templateId: "t", title: id, description: "d", severity: "high", category: "path-traversal", status: "confirmed", evidence: { request: "", response: "" }, timestamp: 1, ...extra });
     const sarif = JSON.parse(formatSarif({ ...base, findings: [
-      finding("accepted", { triageStatus: "accepted", triageNote: "vendor patch due", triageExpiresAt: "2026-12-31T23:59:59.999Z", triageApprover: "security lead" }),
+      finding("accepted", { triageStatus: "accepted", triageNote: "vendor patch due", triageExpiresAt: "2999-01-31T23:59:59.999Z", triageApprover: "security lead" }),
       finding("open", {}),
     ] }));
     const byId = Object.fromEntries(sarif.runs[0].results.map((r: { properties: { findingId: string } }) => [r.properties.findingId, r]));
-    expect(byId["accepted"].suppressions).toEqual([{ kind: "external", status: "accepted", justification: "vendor patch due", properties: { triage: "accepted", expiresAt: "2026-12-31T23:59:59.999Z", approver: "security lead" } }]);
+    expect(byId["accepted"].suppressions).toEqual([{ kind: "external", status: "accepted", justification: "vendor patch due", properties: { triage: "accepted", expiresAt: "2999-01-31T23:59:59.999Z", approver: "security lead" } }]);
     expect(byId["open"].suppressions).toBeUndefined();
+  });
+
+  it("does not suppress an accepted risk past its expiry, so code scanning shows it as open again", () => {
+    const base = { target: "/repo", scanDepth: "quick" as const, startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 2, critical: 0, high: 2, medium: 0, low: 0, info: 0 } };
+    const finding = (id: string, extra: Partial<Finding>): Finding => ({ id, templateId: "t", title: id, description: "d", severity: "high", category: "path-traversal", status: "confirmed", evidence: { request: "", response: "" }, timestamp: 1, ...extra });
+    const sarif = JSON.parse(formatSarif({ ...base, findings: [
+      finding("lapsed", { triageStatus: "accepted", triageNote: "vendor patch due", triageExpiresAt: "2025-01-01T23:59:59.999Z" }),
+      finding("lapsed-false-positive", { status: "false-positive", triageStatus: "accepted", triageExpiresAt: "2025-01-01T23:59:59.999Z" }),
+    ] }));
+    const byId = Object.fromEntries(sarif.runs[0].results.map((r: { properties: { findingId: string } }) => [r.properties.findingId, r]));
+    expect(byId["lapsed"].suppressions).toBeUndefined();
+    expect(byId["lapsed-false-positive"].suppressions).toEqual([{ kind: "external", status: "accepted", justification: "Marked false positive", properties: { status: "false-positive" } }]);
   });
 
   it("carries the fix explanation as a SARIF fix and a result property", () => {

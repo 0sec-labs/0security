@@ -1,6 +1,6 @@
 import { diag } from "../../diagnostics/channel.js";
 import { configuredAzureBaseUrl, configuredAzureCredential } from "./azure-entra.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockBaseUrl, hasBedrockCredentialSignals, togetherBaseUrl, gmiBaseUrl, aiapiNetworkBaseUrl, CODEX_API_ENDPOINT, DEEPSEEK_DEFAULT_BASE_URL, KIMI_DEFAULT_BASE_URL, OPENCODE_DEFAULT_BASE_URL, QWEN_DEFAULT_BASE_URL, XAI_DEFAULT_BASE_URL, ZAI_DEFAULT_BASE_URL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockBaseUrl, hasBedrockCredentialSignals, togetherBaseUrl, gmiBaseUrl, aiapiNetworkBaseUrl, voightBaseUrl, CODEX_API_ENDPOINT, DEEPSEEK_DEFAULT_BASE_URL, KIMI_DEFAULT_BASE_URL, OPENCODE_DEFAULT_BASE_URL, QWEN_DEFAULT_BASE_URL, XAI_DEFAULT_BASE_URL, ZAI_DEFAULT_BASE_URL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { readChatGptCodexAuthFile } from "./codex-auth.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
 
@@ -12,7 +12,7 @@ export interface FallbackEntry {
 export const FALLBACK_PROVIDERS: Readonly<Record<string, true>> = {
   openrouter: true, anthropic: true, openai: true, azure: true, deepseek: true,
   "chatgpt-codex": true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true,
-  together: true, gmi: true, "aiapi-network": true, bedrock: true,
+  together: true, gmi: true, "aiapi-network": true, voight: true, bedrock: true,
 };
 
 /**
@@ -144,6 +144,11 @@ export function resolveFailoverProvider(
       const key = apiKey ?? env.AIAPI_NETWORK_API_KEY;
       if (!key?.trim()) return undefined;
       return { apiKey: key, baseUrl: aiapiNetworkBaseUrl(env), wireApi: "chat_completions" };
+    }
+    case "voight": {
+      const key = apiKey ?? env.VOIGHT_API_KEY;
+      if (!key?.trim()) return undefined;
+      return { apiKey: key, baseUrl: voightBaseUrl(env), wireApi: "chat_completions" };
     }
     case "bedrock": {
       // No API key: the AWS SDK resolves its credential chain per request. An explicit

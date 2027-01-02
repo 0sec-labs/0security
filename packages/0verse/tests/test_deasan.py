@@ -11,6 +11,8 @@ candidate lens can see it) while the instrumentation is gone.
 
 from __future__ import annotations
 
+import pytest
+
 from zeroverse import deasan
 
 # A shadow-check + report guarding a real load, the canonical injected shape.
@@ -93,6 +95,33 @@ def test_non_instrumented_body_unchanged() -> None:
     body = "int add(int a,int b)\n{\n  return a + b;\n}\n"
     assert deasan.deasan(body) == body
     assert not deasan.is_asan_instrumented(body)
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "uVar1 = uVar1 & 0xfffffffffffff | 0x10000000000000;",  # implicit bit of a double
+        "p = (long *)0xffff800012345678;",  # arm64 kernel pointer
+        "memcpy(d,s,n & 0xffff8000);",
+        "if (uVar1 == 0xffff8000) {\n    strcpy(d,s);\n  }",
+        "DAT_0011211c = DAT_0011211c + 1;",  # a program global, not an 8-bit counter
+    ],
+)
+def test_ordinary_code_is_not_instrumentation(stmt: str) -> None:
+    body = f"void f(char *d,char *s,ulong n)\n{{\n  {stmt}\n  g(n);\n  return;\n}}\n"
+    assert not deasan.is_asan_instrumented(body)
+    assert deasan.deasan(body) == body
+    # and in an instrumented function, only the instrumentation goes
+    out = deasan.deasan(body.replace("  g(n);\n", "  __asan_report_load4(d);\n  g(n);\n"))
+    assert "__asan" not in out
+    assert stmt in out
+
+
+def test_added_shadow_offset_needs_the_shadow_shift() -> None:
+    body = "void f(char *p)\n{\n  g(p + 0x1000000000);\n  return;\n}\n"
+    assert deasan.deasan(body) == body  # a real 64 GiB offset
+    shadow = body.replace("g(p + ", "c = *(char *)((ulong)p >> 3 + ")
+    assert "0x1000000000" not in deasan.deasan(shadow)
 
 
 def test_conservative_keeps_real_logic_in_mixed_if() -> None:

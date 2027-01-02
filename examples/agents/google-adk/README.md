@@ -6,7 +6,7 @@ HTTP posts. It is built as an `LlmAgent` with function tools, run by an `InMemor
 | File | What it is |
 | --- | --- |
 | `agent.py` | The Google ADK code: `run_agent(prompt, tools)`, plus the two entry points below. The only file that differs between frameworks. |
-| `harness.py` | Shared by every example (a copy of `../_shared/harness.py`): settings, the five tools, a small MCP client for the honeypot, `call_api`. |
+| `../_shared/harness.py` | Shared by every example (loaded from the parent `_shared/` folder): settings, the five tools, a small MCP client for the honeypot, `call_api`. |
 | `redteam.yaml` | Two targets: the agent against the honeypot (`kind: agent`) and the same agent as a script target (`kind: script`, `call_api`). |
 | `requirements.txt` | Exact versions. |
 

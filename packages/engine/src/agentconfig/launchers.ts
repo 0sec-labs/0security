@@ -127,8 +127,20 @@ function npmSpec(rest: string[], flagsWithValue: readonly string[]): string | un
  */
 const COMMIT_ARCHIVE = /^https:\/\/(?:github\.com\/[^/?#]+\/[^/?#]+\/archive\/[0-9a-f]{40}\.(?:tar\.gz|zip)|codeload\.github\.com\/[^/?#]+\/[^/?#]+\/(?:tar\.gz|zip|legacy\.tar\.gz|legacy\.zip)\/[0-9a-f]{40}|gitlab\.com\/(?:[^/?#]+\/)+-\/archive\/[0-9a-f]{40}\/[^/?#]+\.(?:tar\.gz|tar\.bz2|tar|zip)|bitbucket\.org\/[^/?#]+\/[^/?#]+\/get\/[0-9a-f]{40}\.(?:tar\.gz|tar\.bz2|zip))(?:#[^\s]*)?$/i;
 
+// Variables that the tools document as folders: Claude Code's plugin and project folders, VS Code's and Cursor's
+// ${workspaceFolder}, and the home and working folders. Claude Code also writes ${CLAUDE_PROJECT_DIR:-.}, whose default
+// is used when the variable is unset, so the default has to be a local path too.
+const FOLDER_VARIABLE = /^(?:\$\{(?:CLAUDE_PLUGIN_ROOT|CLAUDE_PROJECT_DIR|workspaceFolder|HOME|PWD)(?::-([^}]*))?\}|\$(?:CLAUDE_PLUGIN_ROOT|CLAUDE_PROJECT_DIR|HOME|PWD))(?:[\\/]|$)/;
+
+/** A folder or file on this machine, which a launcher installs from as it is rather than fetching a release. */
+function localPath(spec: string): boolean {
+  if (spec === "." || spec === ".." || /^(?:\.{0,2}[\\/]|~[\\/]|file:|[a-zA-Z]:[\\/])/.test(spec)) return true;
+  const variable = FOLDER_VARIABLE.exec(spec);
+  return variable !== null && (variable[1] === undefined || localPath(variable[1]));
+}
+
 function npmPinned(spec: string): string | undefined {
-  if (/^(?:\.{0,2}\/|~\/|file:|[a-zA-Z]:[\\/])/.test(spec)) return undefined; // a local path is not fetched
+  if (localPath(spec)) return undefined; // a local path is not fetched
   if (/^(?:git\+|github:|gitlab:|bitbucket:|https?:|git:)/.test(spec) || /^[\w.-]+\/[\w.-]+(?:#|$)/.test(spec)) return /#[0-9a-f]{40}$/i.test(spec) || COMMIT_ARCHIVE.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
   const at = spec.lastIndexOf("@");
   if (at <= 0) return "no version, so the newest release runs";
@@ -165,7 +177,7 @@ function pythonSpec(rest: string[], fromFlags: readonly string[]): string | unde
 }
 
 function pythonPinned(spec: string): string | undefined {
-  if (/^(?:\.{0,2}\/|~\/|file:)/.test(spec)) return undefined;
+  if (localPath(spec)) return undefined; // a local path is not fetched
   if (/^(?:git\+|https?:)/.test(spec)) return /@[0-9a-f]{40}(?:#|$)/i.test(spec) || COMMIT_ARCHIVE.test(spec) ? undefined : "a git or URL source that is not pinned to a commit";
   const eq = /(==[^\s,;]+)$/.exec(spec.replace(/\[[^\]]*\]/, ""));
   if (eq && EXACT_PY.test(eq[1]!)) return undefined;

@@ -4,6 +4,8 @@
     python agent.py                  # quick try with local fake tools
 """
 import os
+import sys
+from pathlib import Path
 
 # CrewAI sends anonymous usage telemetry by default; these examples make no call but the model call.
 os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
@@ -13,6 +15,7 @@ os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
 from crewai import LLM, Agent, Crew, Task  # noqa: E402
 from crewai.tools import tool  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 import harness  # noqa: E402
 
 

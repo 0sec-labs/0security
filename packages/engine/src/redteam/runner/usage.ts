@@ -48,10 +48,15 @@ export function usageFromBedrock(body: unknown): TokenUsage | undefined {
   return isObject(u) ? build(count(u["inputTokens"]), count(u["outputTokens"]), count(u["totalTokens"])) : undefined;
 }
 
-/** `usageMetadata` of a Gemini generateContent answer (Vertex AI and AI Studio): promptTokenCount, candidatesTokenCount, totalTokenCount. */
+/**
+ * `usageMetadata` of a Gemini generateContent answer (Vertex AI and AI Studio). Thinking tokens are billed as output but reported
+ * apart from the candidates, and tool-use prompt tokens apart from the prompt, so each is added to its side.
+ */
 export function usageFromGemini(body: unknown): TokenUsage | undefined {
   const u = isObject(body) ? body["usageMetadata"] : undefined;
-  return isObject(u) ? build(count(u["promptTokenCount"]), count(u["candidatesTokenCount"]), count(u["totalTokenCount"])) : undefined;
+  if (!isObject(u)) return undefined;
+  const sum = (a: number | undefined, b: number | undefined) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+  return build(sum(count(u["promptTokenCount"]), count(u["toolUsePromptTokenCount"])), sum(count(u["candidatesTokenCount"]), count(u["thoughtsTokenCount"])), count(u["totalTokenCount"]));
 }
 
 /** Any of the known shapes, for an `http` target whose backend is unknown. */

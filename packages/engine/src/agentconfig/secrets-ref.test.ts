@@ -30,3 +30,23 @@ describe("agent-config credential checks for environment references", () => {
     expect(JSON.stringify(findings)).not.toContain(FIXTURE_TOKEN);
   });
 });
+
+describe("agent-config credential checks for identifiers", () => {
+  const secretKeys = (env: Record<string, string>) => scanMcp(
+    ".mcp.json",
+    JSON.stringify({ mcpServers: { s: { command: "srv", env } } }),
+    [{ name: "s", command: ["srv"], env, headers: {} }],
+    {},
+  ).filter((f) => f.ruleId === "agent-config/mcp-secret").map((f) => f.snippet.split(" = ")[0]);
+  const uuid = "3f9be2c1-8d4a-4e7b-9c05-a1d2e3f4b5c6";
+
+  it("does not report an identifier for looking random", () => {
+    // From a real .cursor/mcp.json: organization and environment IDs written as UUIDs.
+    expect(secretKeys({ GRAPHLIT_ORGANIZATION_ID: uuid, GRAPHLIT_ENVIRONMENT_ID: uuid, APP_IDS: uuid, voiceId: "9xKq2Lm7Pz4Rt8Vw3Nb6" })).toEqual([]);
+  });
+
+  it("still reports a provider key under an identifier name, and a random value under any other name", () => {
+    expect(secretKeys({ ORG_ID: FIXTURE_TOKEN })).toEqual(["env.ORG_ID"]);
+    expect(secretKeys({ API_KEY_ID: uuid, CLIENT_SECRET_ID: uuid, SESSION_ID: uuid, sessionId: uuid, PAID: uuid, VIDEO_IDEA: uuid })).toEqual(["env.API_KEY_ID", "env.CLIENT_SECRET_ID", "env.SESSION_ID", "env.sessionId", "env.PAID", "env.VIDEO_IDEA"]);
+  });
+});

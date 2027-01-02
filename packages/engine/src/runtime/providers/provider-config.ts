@@ -27,6 +27,7 @@ export function normalizeModelForProvider(provider: string, model: string): stri
   if (provider === "together") return togetherModelId(model);
   if (provider === "gmi") return gmiModelId(model);
   if (provider === "aiapi-network") return aiapiNetworkModelId(model);
+  if (provider === "voight") return voightModelId(model);
   if (provider === "openrouter") return openrouterModelId(model);
   return model;
 }
@@ -133,6 +134,29 @@ export function aiapiNetworkModelId(model: string): string { return model.replac
 export function aiapiNetworkBaseUrl(env: Readonly<NodeJS.ProcessEnv>): string {
   const raw = env.AIAPI_NETWORK_BASE_URL?.trim();
   if (!raw) return AIAPI_NETWORK_DEFAULT_BASE_URL;
+  try {
+    const url = new URL(raw);
+    if (url.pathname.replace(/\/+$/, "") === "" && !url.search && !url.hash) {
+      url.pathname = "/v1";
+      return url.href;
+    }
+  } catch { /* leave malformed values for the endpoint validators to report */ }
+  return raw.replace(/\/+$/, "");
+}
+
+// ── Voight (OpenAI-compatible Chat Completions, Bearer key) ─────────────────
+//
+// Voight serves `POST /v1/chat/completions` with the standard OpenAI body, tool
+// calls and usage block. Its model ids are `<maker>/<model>` (`qwen/qwen4-35b-a3b`,
+// `z-ai/glm-5.4`) and read like other families here, so it is never selected by
+// model family: use the explicit `voight/<id>` routing prefix (stripped before
+// the request) or pin the provider.
+export const VOIGHT_DEFAULT_BASE_URL = "https://gateway.voight.xyz/v1";
+export const VOIGHT_DEFAULT_MODEL = "qwen/qwen4-35b-a3b";
+export function voightModelId(model: string): string { return model.replace(/^voight\//i, ""); }
+export function voightBaseUrl(env: Readonly<NodeJS.ProcessEnv>): string {
+  const raw = env.VOIGHT_BASE_URL?.trim();
+  if (!raw) return VOIGHT_DEFAULT_BASE_URL;
   try {
     const url = new URL(raw);
     if (url.pathname.replace(/\/+$/, "") === "" && !url.search && !url.hash) {
