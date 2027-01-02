@@ -12,6 +12,7 @@ export { analyzeMaven, parseXml, type Unresolved } from "./maven.js";
 export { bumpJavaDependency, parseDependencyFinding, type BuildTool, type BumpEdit, type BumpRequest, type BumpResult } from "./java-bump.js";
 export { assessResolvedVersion, parseResolutionOutput, planResolutionCheck, resolutionCheckCommand, writeRefreshedLockfiles, type ResolutionCheckPlan, type ResolutionOutput, type ResolvedVersionVerdict } from "./java-bump-check.js";
 export { parseCatalog, parseGradleBuild, parseVersionCatalog } from "./gradle.js";
+export { parsePackageResolved, parsePodfileLock } from "./swift.js";
 export { buildToolEnv, mergeComponents, parseDependencyReport, parseGradleTree, parseMavenTree, ResolveFailedError, resolveJvmDependencies, MAVEN_TREE_GOAL, RESOLVE_TIMEOUT_MS, type ResolveOptions, type ResolveResult } from "./resolve.js";
 export { attachJavaUsage, attachNpmUsage, attachPypiUsage, attachUsage, canIgnoreNotImported, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type ScanSize, type UsageLocation, type UsageScan } from "./advisory-usage.js";
 export { npmPackageOf, parseModules, scanNpmUsage, type NpmImport, type NpmUsageOptions, type NpmUsageReport } from "./npm-usage.js";

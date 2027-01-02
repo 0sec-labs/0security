@@ -207,7 +207,7 @@ export function runJavaReachability(file: string, folder: string, options: { for
 export function registerSbomCommand(program: Command, deps: SbomDeps = defaults): void {
   const sbom = program.command("sbom").description("Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration");
   sbom.command("generate")
-    .description("Write an SBOM (CycloneDX 1.6 or SPDX 2.3) from the lockfiles in a folder (npm, pnpm, yarn, Cargo, Go, Python, Ruby, PHP, .NET, Maven, Gradle, Dart, Elixir)")
+    .description("Write an SBOM (CycloneDX 1.6 or SPDX 2.3) from the lockfiles in a folder (npm, pnpm, yarn, Cargo, Go, Python, Ruby, PHP, .NET, Maven, Gradle, Dart, Elixir, Swift, CocoaPods)")
     .argument("[folder]", "Folder to read lockfiles from (default: .)")
     .option("-o, --output <file>", "Write the SBOM to a file instead of stdout")
     .option("--name <name>", "Name of the application the SBOM describes (default: the folder's name)")

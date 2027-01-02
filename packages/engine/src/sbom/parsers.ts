@@ -3,6 +3,7 @@
  * nothing is executed, installed or fetched, and a file that does not parse gives no packages rather than a guess.
  */
 import { parseAllDocuments, parse as parseYaml } from "yaml";
+import { parsePackageResolved, parsePodfileLock } from "./swift.js";
 
 /**
  * `text` cut at the first `marker`. Lockfiles come from the repository being scanned, and a regex such as `/\(.*$/` or
@@ -20,7 +21,7 @@ const stripComment = (line: string): string => {
 const stripContinuation = (line: string): string => (line.endsWith("\\") ? line.slice(0, -1).trimEnd() : line);
 
 export interface Component {
-  ecosystem: "npm" | "cargo" | "golang" | "pypi" | "gem" | "composer" | "nuget" | "maven" | "pub" | "hex";
+  ecosystem: "npm" | "cargo" | "golang" | "pypi" | "gem" | "composer" | "nuget" | "maven" | "pub" | "hex" | "swift" | "cocoapods";
   name: string;
   version: string;
   /** Marked as a development-only dependency by the lockfile, so not part of what ships. */
@@ -1161,4 +1162,6 @@ export const LOCKFILES: ReadonlyArray<{ file: string; label: string; parse: (sou
   { file: "gradle.lockfile", label: "Gradle", parse: parseGradleLock },
   { file: "pubspec.lock", label: "Dart/Flutter", parse: parsePubspecLock },
   { file: "mix.lock", label: "Mix", parse: parseMixLock },
+  { file: "Package.resolved", label: "Swift", parse: parsePackageResolved },
+  { file: "Podfile.lock", label: "CocoaPods", parse: parsePodfileLock },
 ];

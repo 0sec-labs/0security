@@ -57,6 +57,7 @@ export function buildPolicy(options: LicensesOptions): LicensePolicy {
 const ECOSYSTEM_OF_PURL: Record<string, string[]> = {
   npm: ["npm", "pnpm", "yarn", "Bun", "Deno"], cargo: ["Cargo"], golang: ["Go"], pypi: ["Poetry", "Pipenv", "pip (pinned)"], gem: ["Bundler"],
   composer: ["Composer"], nuget: ["NuGet"], maven: ["Gradle"], pub: ["Dart/Flutter"], hex: ["Mix"],
+  swift: ["Swift"], cocoapods: ["CocoaPods"],
 };
 
 interface Source { bom: unknown; /** The file a violation points at, per component. */ locate: (component: ComponentVerdict) => string; label: string; lockfiles?: number }
