@@ -101,6 +101,7 @@ describe("PROVIDERS", () => {
     expect(PROVIDERS.map((provider) => provider.id).sort()).toEqual(
       [
         "aiapi-network",
+        "voight",
         "anthropic",
         "azure",
         "bedrock",
@@ -144,6 +145,16 @@ describe("AI API (aiapi.network) provider", () => {
     expect(isProviderConfigured("aiapi-network", { AIAPI_NETWORK_API_KEY: "synthetic-key" })).toBe(true);
     expect(isProviderConfigured("aiapi-network", { OPENAI_API_KEY: "synthetic-other-key" })).toBe(false);
     expect(isProviderConfigured("openai", { AIAPI_NETWORK_API_KEY: "synthetic-key" })).toBe(false);
+  });
+});
+
+describe("Voight provider", () => {
+  it("is an API-key provider read only from VOIGHT_API_KEY", () => {
+    expect(PROVIDERS.find((provider) => provider.id === "voight"))
+      .toMatchObject({ label: "Voight", methods: ["api-key"], auth: "api-key", envVars: ["VOIGHT_API_KEY"] });
+    expect(isProviderConfigured("voight", { VOIGHT_API_KEY: "synthetic-key" })).toBe(true);
+    expect(isProviderConfigured("voight", { OPENAI_API_KEY: "synthetic-other-key" })).toBe(false);
+    expect(isProviderConfigured("openai", { VOIGHT_API_KEY: "synthetic-key" })).toBe(false);
   });
 });
 
