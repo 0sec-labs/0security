@@ -25,7 +25,7 @@
     "xml-crypto": "6.4.0"
   },
   "dependencies": {
-    "@node-saml/node-saml": "5.2.0",
+    "@node-saml/node-saml": "5.3.0",
     "@xmldom/xmldom": "0.8.15",
     "pg": "8.23.1"
   }
