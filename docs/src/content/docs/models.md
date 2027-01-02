@@ -36,6 +36,7 @@ Without a model, `0security scan` exits 2. Leads remain unverified. `--prepass o
 | Together AI | `TOGETHER_API_KEY` ([details](#together-ai)) |
 | GMI Cloud | `GMI_API_KEY` ([details](#gmi-cloud)) |
 | AI API (aiapi.network) | `AIAPI_NETWORK_API_KEY` ([details](#ai-api-aiapinetwork)) |
+| Voight | `VOIGHT_API_KEY` ([details](#voight)) |
 | Amazon Bedrock | AWS credential chain, with `ZERO_SELECTED_PROVIDER=bedrock` ([details](#amazon-bedrock)) |
 
 `0security config doctor` reports `configured`, `bad` or `missing`. Test configured keys separately.
@@ -228,6 +229,12 @@ Create a key at [aiapi.network/keys](https://aiapi.network/keys), set `AIAPI_NET
 
 Costs are estimated with 0's built-in rates for the model name, where it has one, not with AI API's own prices.
 
+### Voight
+
+Create a key at [dashboard.voight.xyz/keys](https://dashboard.voight.xyz/keys), set `VOIGHT_API_KEY` and select `--model voight/<maker>/<model>` or `ZERO_SELECTED_PROVIDER=voight` with `ZERO_MODEL=qwen/qwen4-35b-a3b`. The default model is `qwen/qwen4-35b-a3b`. Override the endpoint with `VOIGHT_BASE_URL`; a bare origin gets `/v1` added.
+
+Costs are estimated with 0's built-in rates for the model name, where it has one, not with Voight's own [prices](https://voight.xyz/models).
+
 ### Qwen, OpenRouter, xAI and Kimi
 
 - Qwen: set `QWEN_BASE_URL` for your product and region. Key types are not interchangeable.
@@ -253,6 +260,7 @@ Missing credentials trigger [ambient priority](#ambient-priority).
 | `together/` | Together |
 | `gmi/` | GMI (prefix removed) |
 | `aiapi-network/` | AI API (aiapi.network) (prefix removed) |
+| `voight/` | Voight (prefix removed) |
 | `openrouter/` | OpenRouter |
 | `glm-`, `z-ai/` | Z.ai |
 | `qwen` | Qwen |
@@ -265,7 +273,7 @@ Missing credentials trigger [ambient priority](#ambient-priority).
 
 ### Ambient priority
 
-ChatGPT Codex, DeepSeek, OpenRouter, Azure OpenAI, OpenAI, Z.ai, Kimi, Qwen, xAI, OpenCode Zen, Anthropic, Together, GMI, AI API (aiapi.network).
+ChatGPT Codex, DeepSeek, OpenRouter, Azure OpenAI, OpenAI, Z.ai, Kimi, Qwen, xAI, OpenCode Zen, Anthropic, Together, GMI, AI API (aiapi.network), Voight.
 
 Unpinned `--api-key` selects OpenRouter (`sk-or-`), Anthropic (`sk-ant-`) or OpenAI-compatible (other). Prefer environment variables to avoid shell history.
 

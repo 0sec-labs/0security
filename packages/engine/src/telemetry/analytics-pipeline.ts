@@ -428,7 +428,7 @@ export const SCAN_FAILURE_CAUSES = [
 export const SCAN_TARGET_KINDS = ["folder", "git", "url", "other"] as const;
 /** The model providers `scan_finished` may name. Anything else is "other". */
 export const SCAN_PROVIDERS = [
-  "anthropic", "openai", "bedrock", "azure", "openrouter", "deepseek", "xai", "together", "gmi", "aiapi-network",
+  "anthropic", "openai", "bedrock", "azure", "openrouter", "deepseek", "xai", "together", "gmi", "aiapi-network", "voight",
   "opencode", "kimi", "qwen", "z-ai", "chatgpt-codex", "chatgpt-plan", "other",
 ] as const;
 /** Largest finding count and duration a `scan_finished` event reports; larger values are capped. */

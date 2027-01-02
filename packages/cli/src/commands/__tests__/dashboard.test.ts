@@ -27,8 +27,8 @@
  * so we exercise the browser-open + log-banner code path too.
  *
  * Test areas covered:
- *   • CLI argument validation — port must be 1..65535 (rejects 0,
- *     negative, >65535, non-integer); default applied when omitted.
+ *   • CLI argument validation — decimal port 0..65535 (0 selects a free
+ *     port); default applied when omitted.
  *   • Dashboard asset directory resolution — found vs not-found cases.
  *   • Browser auto-open is suppressed by --no-open; happens otherwise.
  *   • Control-token gate — POST /api/control/* with wrong / missing
@@ -728,8 +728,8 @@ afterEach(() => {
 // ── Tests: argument validation ──────────────────────────────────────────────
 
 describe("dashboard — argument validation", () => {
-  it("rejects non-integer port", async () => {
-    const err = await runCli(["web", "--port", "abc"]);
+  it.each(["abc", "", " ", "8080abc", "12.5", "1e3", "0x50", "-1", "+80", "65536"])("rejects invalid port %j", async port => {
+    const err = await runCli(["web", "--no-open", "--port", port]);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/invalid port/i);
     // No server should have been created on the rejection path.
@@ -745,11 +745,10 @@ describe("dashboard — argument validation", () => {
     );
   });
 
-  it("rejects port > 65535", async () => {
-    const err = await runCli(["web", "--port", "70000"]);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(/invalid port/i);
-    expect(httpState.listenCalls).toHaveLength(0);
+  it("accepts the highest valid port", async () => {
+    const err = await runCli(["web", "--no-open", "--port", "65535"]);
+    expect(err).toBeUndefined();
+    expect(httpState.listenCalls).toEqual([{ port: 65535, host: "127.0.0.1" }]);
   });
 
   it("accepts default port 48123 and host 127.0.0.1 when no flags given", async () => {

@@ -60,19 +60,21 @@ function jsonKey(finding: Record<string, unknown>): string {
   return `title:${sha(category, finding.title)}`;
 }
 
-/** A stable key for one SARIF result: the tool's own partial fingerprint with the rule, else rule plus place, else rule plus message. */
+/**
+ * A stable key for one SARIF result: the rule and the tool's own fingerprints, plus the place, else the message. Fingerprints alone do
+ * not tell results apart: Semgrep without a login writes "requires login" on every one, and Gitleaks writes the commit and its author.
+ */
 function sarifKey(result: Record<string, unknown>): string {
   const rule = text(result.ruleId) ?? "";
-  const fingerprints = [result.partialFingerprints, result.fingerprints].find(isRecord);
-  const own = fingerprints ? Object.keys(fingerprints).sort().map(name => text(fingerprints[name])).find(Boolean) : undefined;
-  if (own) return `fp:${sha(rule, own)}`;
+  const fingerprints = [result.partialFingerprints, result.fingerprints].find(isRecord) ?? {};
+  const own = JSON.stringify(Object.keys(fingerprints).sort().map(name => [name, text(fingerprints[name])]));
   const first = Array.isArray(result.locations) && isRecord(result.locations[0]) ? result.locations[0] : undefined;
   const physical = first && isRecord(first.physicalLocation) ? first.physicalLocation : undefined;
   const uri = physical && isRecord(physical.artifactLocation) ? text(physical.artifactLocation.uri) : undefined;
-  const line = physical && isRecord(physical.region) ? physical.region.startLine : undefined;
-  if (uri) return `loc:${sha(rule, uri, line)}`;
+  const region = physical && isRecord(physical.region) ? physical.region : undefined;
+  if (uri) return `loc:${sha(rule, own, uri, region?.startLine, region?.startColumn)}`;
   const message = isRecord(result.message) ? text(result.message.text) : undefined;
-  return `msg:${sha(rule, message)}`;
+  return `msg:${sha(rule, own, message)}`;
 }
 
 function collapse(items: Item[]): { items: Item[]; duplicates: number } {

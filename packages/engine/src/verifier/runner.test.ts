@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gateDone, verificationLine } from "./gate.js";
+import { claimsFixed, gateDone, verificationLine } from "./gate.js";
 import type { ContainerRunner, StepOutcome, StepRequest } from "./port.js";
 import { plantCanary, runVerifier } from "./runner.js";
 import { parseVerifySpec, type VerifySpec } from "./spec.js";
@@ -152,6 +152,24 @@ describe("gateDone", () => {
   });
   it("does not block a plain report that claims nothing", () => {
     expect(gateDone({ declared: true, claim: "I could not fix this; needs a human.", result: { ...pass, status: "fail", reason: "step-failed:x" } }).allowed).toBe(true);
+  });
+  it("blocks a fixed claim that sits next to a negated phrase about something else", () => {
+    const fail = { ...pass, status: "fail" as const, reason: "step-failed:x" };
+    for (const claim of [
+      "All workflow actions are pinned and fixed. The unrelated lint warning is not fixed.",
+      "Fixed the path traversal in download.ts. I did not add a test, so coverage is not verified.",
+      "Fixed the SQL injection. There was no remediated config file to update.",
+      "The lint is not fixed, but the bug is fixed.",
+    ]) {
+      const d = gateDone({ declared: true, claim, result: fail });
+      expect(d.allowed, claim).toBe(false);
+      expect(d.message, claim).toContain("The claim above is not backed by a passing check.");
+    }
+  });
+  it("reads a reply that only says what is not fixed as no claim", () => {
+    for (const claim of ["This is not fixed yet.", "I couldn't get it resolved. The check is not verified either."]) {
+      expect(claimsFixed(claim), claim).toBe(false);
+    }
   });
 });
 
