@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ConsoleSessionSnapshot, DesktopConsoleEvent } from "@0/engine/shared";
 import { reduceConversation } from "./transcript";
 import { applyEvents, changesMessages, openSnapshotTime, OPEN_FRESH_MS } from "./workspace-events";
@@ -78,4 +78,28 @@ describe("opening a cached snapshot", () => {
     expect(changesMessages([ev(1, { type: "assistant-delta", text: "x" }), ev(2, { type: "user", text: "y" })])).toBe(true);
     expect(changesMessages([ev(1, { type: "turn-complete" })])).toBe(true);
   });
+});
+
+it("does not recheck every saved turn for each unmatched journal prompt", () => {
+  const ids = Array.from({ length: 64 }, (_, i) => i);
+  const messages = ids.map(i => ({ role: "user", content: [{ type: "text", text: "saved " + i }] }));
+  const events = ids.map(i => ev(i + 1, { type: "user", text: "new " + i }));
+  // Count the leading-turn checks without relying on machine-dependent timing.
+  const prefix = vi.spyOn(String.prototype, "startsWith");
+  const result = (() => {
+    try {
+      const turns = reduceConversation(snapshot(messages, events));
+      return { turns, checks: prefix.mock.calls.filter(([value]) => value === "leading-").length };
+    } finally {
+      prefix.mockRestore();
+    }
+  })();
+  expect(result.turns).toHaveLength(128);
+  expect(result.checks).toBeLessThanOrEqual(8 * ids.length);
+});
+
+it("does not reuse newer prompt positions after matching an older turn", () => {
+  const messages = ["go", "stay", "go"].map(text => ({ role: "user", content: [{ type: "text", text }] }));
+  const events = ["go", "stay"].map((text, i) => ev(10 + i, { type: "user", text }));
+  expect(reduceConversation(snapshot(messages, events)).map(turn => turn.id)).toEqual(["turn-10", "turn-11", "message-2"]);
 });

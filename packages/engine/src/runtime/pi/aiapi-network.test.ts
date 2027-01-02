@@ -16,7 +16,7 @@ function make(config: Config) { return new PiAiRuntime({ type: "api", timeout: 1
 
 beforeEach(() => {
   for (const key of Object.keys(process.env)) {
-    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_|AIAPI_NETWORK_)/.test(key)) vi.stubEnv(key, undefined);
+    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_|AIAPI_NETWORK_|VOIGHT_)/.test(key)) vi.stubEnv(key, undefined);
   }
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });

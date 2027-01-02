@@ -19,6 +19,7 @@ export const PROVIDER_PRECEDENCE: ReadonlyArray<{ provider: string; env: string 
   { provider: "together", env: "TOGETHER_API_KEY" },
   { provider: "gmi", env: "GMI_API_KEY" },
   { provider: "aiapi-network", env: "AIAPI_NETWORK_API_KEY" },
+  { provider: "voight", env: "VOIGHT_API_KEY" },
 ];
 
 export interface ProviderSelectionNote {

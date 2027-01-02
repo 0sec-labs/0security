@@ -458,6 +458,23 @@ describe("launcher analysis", () => {
     expect(launcherIssues("curl https://x.example | sudo bash")[0]).toMatchObject({ severity: "high" });
     expect(launcherIssues("npx -y x@1.2.3 && uvx y")).toHaveLength(1);
   });
+  it("does not ask to pin a package run from a local folder", () => {
+    // From real .cursor/mcp.json files: pipx run --spec . and a Claude Code plugin's own folder.
+    const local = [".", "..", "./server", "..\\server", "/opt/server", "~/server", "C:\\mcp\\server", "file:///opt/server",
+      "${CLAUDE_PLUGIN_ROOT}/servidor", "${CLAUDE_PROJECT_DIR:-.}/server", "${workspaceFolder}/server", "${workspaceFolder}", "$HOME/server"];
+    for (const path of local) {
+      expect(launcherIssues(`pipx run --spec ${path} server`), path).toEqual([]);
+      expect(launcherIssues(`uvx --from ${path} server`), path).toEqual([]);
+      expect(launcherIssues(`npx -y ${path}`), path).toEqual([]);
+    }
+    // A variable that is not a documented folder can hold anything, and a name that only starts with a dot is a package.
+    // A default is used when the variable is unset, so a default that is a package or a URL is still reported.
+    for (const spec of ["${SERVER_SOURCE}/server", "$HOMEDIR/server", ".server", "...", "${HOME}server", "${CLAUDE_PROJECT_DIR:-https://example.com/x}/y", "${CLAUDE_PROJECT_DIR:-some-package}"]) {
+      expect(launcherIssues(`pipx run --spec ${spec} server`).map(issue => issue.spec), spec).toEqual([spec]);
+      expect(launcherIssues(`uvx --from ${spec} server`).map(issue => issue.spec), spec).toEqual([spec]);
+      expect(launcherIssues(`npx -y ${spec}`).map(issue => issue.spec), spec).toEqual([spec]);
+    }
+  });
   it("skips the value of every uvx and pipx run option that takes one, to reach the package", () => {
     // From nteract's .zed/settings.json: the value of --prerelease was taken for the package.
     expect(launcherIssues("uvx --prerelease allow nteract --nightly").map(issue => issue.spec)).toEqual(["nteract"]);
