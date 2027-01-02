@@ -12,19 +12,6 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
-### Added
-
-- Add Voight as an API-key provider with OpenAI-compatible model discovery. Set `VOIGHT_API_KEY`, then use a `voight/<maker>/<model>` id or `ZERO_SELECTED_PROVIDER=voight`; it is never picked by model name.
-
-### Fixed
-
-- `findings push` no longer drops different findings of a SARIF file as duplicates when they share a fingerprint. Semgrep without a login writes the same fingerprint on every result and Gitleaks writes the commit and its author, so only one finding of each rule (for Gitleaks, of each rule and author) was sent. Results now also have to be at the same place to count as one. The server still stores findings of one rule with the same code in one file as one, which includes secrets that Gitleaks redacted.
-- Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
-- The verifier gate no longer lets a "fixed" claim through because another part of the reply is negated. One negated phrase anywhere ("the lint warning is not fixed", "there was no remediated config") made the whole reply count as no claim, so a reply that also said "Fixed the SQL injection" stood with a failing check, and `0security workflow` exited 0. Each negated phrase is now left out on its own before the claim is read.
-- SARIF and markdown reports treat an accepted risk past its `--expires` date as open again, as the counts, `findings list` and the DefectDojo export already do. Before, SARIF still carried it as suppressed, so GitHub code scanning kept it dismissed, and markdown still printed "Accepted risk ... accepted until" for it while counting it as a finding. Markdown now prints "Acceptance expired" with the date.
-- `redteam targets import` and the console's request import read short curl options that share one dash, as curl does. `curl -sX POST <url>` failed with "the command names more than one URL", because `POST` was taken for the URL. The value of an ignored short option (`-c jar.txt`) is no longer taken for the URL either, and a command that starts with `curl.exe` is accepted.
-- `sbom licenses` reads the deprecated license ids that end in `+`, such as `GPL-3.0+`, as `-or-later`, also when a package states one as its only license. Before, denying `GPL-3.0-or-later` let such a package through, and allowing it reported the package.
-
 ## [0.50.0] - 2026-12-31
 
 ### Highlights
@@ -37,6 +24,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- Add Voight as an API-key provider with OpenAI-compatible model discovery. Set `VOIGHT_API_KEY`, then use a `voight/<maker>/<model>` id or `ZERO_SELECTED_PROVIDER=voight`; it is never picked by model name.
 - Add AI API (aiapi.network) as an API-key provider with OpenAI-compatible model discovery. Set `AIAPI_NETWORK_API_KEY`, then use an `aiapi-network/<model>` id or `ZERO_SELECTED_PROVIDER=aiapi-network`; it is never picked by model name.
 - Agent config: Zed project settings are read. `context_servers` in `.zed/settings.json` get the same checks as other MCP servers (unpinned launchers, secrets, plain-http remotes, servers the project starts), and a new rule, `agent-config/language-server-command`, lists each language server program the file sets with `lsp.<server>.binary.path` and its arguments. Disabled context servers are checked for committed credentials. Before Zed 0.218.2-pre both ran a repository's command without a prompt (GHSA-cv6g-cmxc-vw8j, GHSA-29cp-2hmh-hcxj); since then Zed keeps them from running until the project is trusted. A `.rules` file, which Zed reads as project instructions, gets the instruction-file checks. Agent tool permissions are user settings in Zed, which a project file cannot set, so they are not checked there.
 - CI runs `pnpm test:airgap-offline` on a GitHub-hosted linux-x64 runner when the air-gap bundle scripts, the npm package build, the Foxguard pin or the install-origin code change, and on tags (#477). The job builds the bundle, installs it with `--network none` and checks that there is no egress. It is advisory until it has passed a few runs. With `ZERO_TEST_REQUIRE_DOCKER=1`, the script now fails instead of skipping when Docker is missing.
@@ -218,6 +206,12 @@ on the GitHub Release tag.
 - The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page (#1366).
 
 ### Fixed
+- `findings push` no longer drops different findings of a SARIF file as duplicates when they share a fingerprint. Semgrep without a login writes the same fingerprint on every result and Gitleaks writes the commit and its author, so only one finding of each rule (for Gitleaks, of each rule and author) was sent. Results now also have to be at the same place to count as one. The server still stores findings of one rule with the same code in one file as one, which includes secrets that Gitleaks redacted.
+- Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
+- The verifier gate no longer lets a "fixed" claim through because another part of the reply is negated. One negated phrase anywhere ("the lint warning is not fixed", "there was no remediated config") made the whole reply count as no claim, so a reply that also said "Fixed the SQL injection" stood with a failing check, and `0security workflow` exited 0. Each negated phrase is now left out on its own before the claim is read.
+- SARIF and markdown reports treat an accepted risk past its `--expires` date as open again, as the counts, `findings list` and the DefectDojo export already do. Before, SARIF still carried it as suppressed, so GitHub code scanning kept it dismissed, and markdown still printed "Accepted risk ... accepted until" for it while counting it as a finding. Markdown now prints "Acceptance expired" with the date.
+- `redteam targets import` and the console's request import read short curl options that share one dash, as curl does. `curl -sX POST <url>` failed with "the command names more than one URL", because `POST` was taken for the URL. The value of an ignored short option (`-c jar.txt`) is no longer taken for the URL either, and a command that starts with `curl.exe` is accepted.
+- `sbom licenses` reads the deprecated license ids that end in `+`, such as `GPL-3.0+`, as `-or-later`, also when a package states one as its only license. Before, denying `GPL-3.0-or-later` let such a package through, and allowing it reported the package.
 - `sbom agent-config` (`agent-config/mcp-unpinned-launcher`) no longer asks to pin a Python package that `uvx --from` or `pipx run --spec` installs from a local folder written as `.`, `..`, a Windows path such as `C:\mcp\server`, or a folder variable the tools document: `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PROJECT_DIR}` (also with a local default, `${CLAUDE_PROJECT_DIR:-.}`), `${workspaceFolder}`, `$HOME` or `$PWD`. `npx` accepts the same local paths. A path that starts with any other variable, or whose default is a package or URL, is still reported.
 - `findings import` uses the rules in `tool.extensions`, where the CodeQL action puts them (`--sarif-group-rules-by-pack`). Before, those CodeQL findings lost their security severity and CWE, so a critical one was imported as medium.
 - `sbom agent-config` (`agent-config/mcp-remote-insecure`) no longer reports an MCP server at `http://0.0.0.0` or `http://[::]` as a plain-http connection to another host. Local servers print these addresses (the short form `http://0:7071` is the same address), and a connection to them does not reach another host, like `localhost`. They are also no longer checked against `--allow-host`, as `localhost` is not. `0security modelscan` already treats them as local. Plain http to any other host is still reported.
