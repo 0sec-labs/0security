@@ -146,9 +146,10 @@ export function registerDashboardCommand(program: Command): void {
       if (!page.startsWith("/") || page.startsWith("//") || /[\s\\]/.test(page)) throw new Error("--open-path must be a path on the console, starting with /.");
       const serverMode = opts.serverMode === true || process.env.ZERO_SERVER_MODE === "1";
       const host = opts.host?.trim() || "127.0.0.1";
-      const port = parseInt(opts.port ?? "48123", 10);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        throw new Error(`Invalid port: ${opts.port ?? "48123"}`);
+      const portText = opts.port ?? "48123";
+      const port = Number(portText);
+      if (!/^\d+$/.test(portText) || port > 65535) {
+        throw new Error(`Invalid port: ${portText}`);
       }
       if (!serverMode && !isLoopbackDashboardHost(host)) {
         throw new Error(

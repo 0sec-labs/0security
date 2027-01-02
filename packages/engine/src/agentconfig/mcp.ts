@@ -39,6 +39,9 @@ export function extractMcpServers(parsed: unknown): McpServer[] {
 }
 
 const CREDENTIAL_ENV_NAME = /key|token|secret|auth|password|passphrase|credential|signature/i;
+// An identifier such as GRAPHLIT_ORGANIZATION_ID or voiceId: it can look random, but it is not a secret. modelscan leaves
+// fields that end in _id out of its high-entropy check the same way. A session ID can sign someone in, so it is not one.
+const IDENTIFIER_ENV_NAME = (key: string): boolean => (/(?:^|[_-])IDS?$/i.test(key) || /[a-z]Ids?$/.test(key)) && !/session/i.test(key);
 const PATH_ENV_NAME = /(?:_(?:file|path|dir)|^GOOGLE_APPLICATION_CREDENTIALS)$/i;
 // This machine: localhost, the 127.0.0.0/8 loopback block, ::1, and the unspecified address (0.0.0.0, [::]) that local servers print. None of them reaches another host.
 const LOOPBACK = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0|\[::\])$/i;
@@ -96,7 +99,9 @@ export function scanMcp(file: string, text: string, servers: McpServer[], option
       for (const [key, raw] of Object.entries(table)) {
         const allowEnvPlaceholders = section === "env" && (PATH_ENV_NAME.test(key) || !CREDENTIAL_ENV_NAME.test(key));
         const secret = looksLikeSecret(raw, { allowEnvPlaceholders });
-        if (secret) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(key)), `${section}.${key} = ${secret.redacted}`, `${label} has a ${secret.kind} in ${section}.${key}: ${secret.redacted}.`, { severity: secret.kind === "high-entropy value" ? "medium" : "high" }));
+        // Only a random look is set aside for an identifier: a value shaped like a provider's key is still reported.
+        const identifier = section === "env" && !CREDENTIAL_ENV_NAME.test(key) && IDENTIFIER_ENV_NAME(key);
+        if (secret && !(identifier && secret.kind === "high-entropy value")) found.push(finding("agent-config/mcp-secret", file, where(JSON.stringify(key)), `${section}.${key} = ${secret.redacted}`, `${label} has a ${secret.kind} in ${section}.${key}: ${secret.redacted}.`, { severity: secret.kind === "high-entropy value" ? "medium" : "high" }));
       }
     }
     if (server.url) {

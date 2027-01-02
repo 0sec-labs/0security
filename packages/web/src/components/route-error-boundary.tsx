@@ -20,10 +20,11 @@ export class RouteErrorBoundary extends Component<{ resetKey: string; silent?: b
     if (!CHUNK_FAILURE.test(error.message)) { reportCrash(error); this.syncRetryTimer(); return; }
     // First failure: one quick automatic retry. Second: the tab is on a stale build, so reload the page once.
     this.chunkFailures += 1;
-    if (this.chunkFailures === 1) window.setTimeout(this.reset, 400); else reloadIfServerIsUp();
+    if (this.chunkFailures === 1) this.quickRetry = window.setTimeout(this.reset, 400); else reloadIfServerIsUp();
     this.syncRetryTimer();
   }
   private chunkFailures = 0;
+  private quickRetry: number | undefined;
   private retryTimer: number | undefined;
   componentDidUpdate(previous: { resetKey: string }) {
     if (this.state.error && previous.resetKey !== this.props.resetKey) { this.chunkFailures = 0; this.reset(); }
@@ -35,14 +36,26 @@ export class RouteErrorBoundary extends Component<{ resetKey: string; silent?: b
    * Only when the server answers: while it restarts (an update) a reload would land on the browser's error page and use up the guard.
    */
   private onPreloadError = () => { reloadIfServerIsUp(); };
-  componentWillUnmount() { window.removeEventListener("online", this.reset); window.removeEventListener("vite:preloadError", this.onPreloadError); window.clearInterval(this.retryTimer); }
+  componentWillUnmount() {
+    window.removeEventListener("online", this.reset);
+    window.removeEventListener("vite:preloadError", this.onPreloadError);
+    window.clearInterval(this.retryTimer);
+    this.cancelQuickRetry();
+  }
+  private cancelQuickRetry() {
+    window.clearTimeout(this.quickRetry);
+    this.quickRetry = undefined;
+  }
   /** A failed chunk import also happens while the server is down (the browser can still be "online"), so keep retrying until it loads. */
   private syncRetryTimer() {
     const retrying = Boolean(this.state.error && CHUNK_FAILURE.test(this.state.error.message));
     if (retrying && this.retryTimer === undefined) this.retryTimer = window.setInterval(this.reset, 5000);
     else if (!retrying && this.retryTimer !== undefined) { window.clearInterval(this.retryTimer); this.retryTimer = undefined; }
   }
-  reset = () => { if (this.state.error) { retryFailedRoutes(); this.setState({ error: null }); } };
+  reset = () => {
+    this.cancelQuickRetry();
+    if (this.state.error) { retryFailedRoutes(); this.setState({ error: null }); }
+  };
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
