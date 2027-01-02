@@ -86,10 +86,13 @@ function compileGlob(glob: string, anchored: boolean): GlobPattern {
   };
 }
 
-/** `line` without trailing whitespace, keeping one space or tab that a backslash escapes. Linear, unlike a regex with `\s+$`. */
+/**
+ * `line` without trailing whitespace, keeping one space or tab that a backslash escapes, and a carriage return: the macOS
+ * templates end `Icon\r` in one, and without it the rule would ignore every `Icon` folder. Linear, unlike a regex with `\s+$`.
+ */
 function trimTrailing(line: string): string {
   let end = line.length;
-  while (end > 0 && /\s/.test(line[end - 1]!)) end--;
+  while (end > 0 && /[^\S\r]/.test(line[end - 1]!)) end--;
   if (end < line.length && end > 0 && line[end - 1] === "\\") end++;
   return line.slice(0, end);
 }
@@ -97,8 +100,8 @@ function trimTrailing(line: string): string {
 /** The rules in one .gitignore file, with `base` the folder that holds it. */
 export function parseGitignore(text: string, base = ""): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    let line = trimTrailing(raw);
+  for (const raw of text.split("\n")) {
+    let line = trimTrailing(raw.replace(/\r$/, ""));
     if (!line || line.startsWith("#") || line.length > MAX_PATTERN) continue;
     let negate = false;
     if (line.startsWith("!")) { negate = true; line = line.slice(1); }

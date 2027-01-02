@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `0security scan` no longer leaves out folders named `Icon` in a repository whose `.gitignore` has the macOS rules. Those rules name the Finder icon file, `Icon` followed by a carriage return; the carriage return was dropped, so `src/components/Icon/` was skipped without a word although Git tracks it.
+
 ## [0.50.0] - 2026-12-31
 
 ### Highlights

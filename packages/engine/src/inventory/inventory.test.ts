@@ -285,6 +285,18 @@ describe("gitignore", () => {
     expect(isIgnored(parseGitignore("a\\  \n"), "a\\ ", false)).toBe(true);
     expect(isIgnored(parseGitignore("a\\  \n"), "a\\", false)).toBe(false);
   });
+  it("takes only the last carriage return as part of the line end, as git does", () => {
+    // The macOS templates write the Finder icon file, `Icon\r`, as `Icon\r\r\n`.
+    const icon = parseGitignore("Icon\r\r\n*.log\r\nlast\r");
+    expect(isIgnored(icon, "Icon\r", false)).toBe(true);
+    expect(isIgnored(icon, "src/components/Icon", true)).toBe(false);
+    expect(isIgnored(icon, "a.log", false)).toBe(true);
+    expect(isIgnored(icon, "last", false)).toBe(true);
+  });
+  it("lists the source files of an Icon folder next to the macOS rules", () => {
+    const root = tree({ ".gitignore": ".DS_Store\nIcon\r\r\n._*\n", "src/components/Icon/index.js": "app.get('/icon', h);\n", "src/a.js": "app.get('/a', h);\n" });
+    expect(buildInventory(root).units.flatMap(unit => unit.files ?? [unit.path]).sort()).toEqual(["src/a.js", "src/components/Icon/index.js"]);
+  });
   it("matches a hostile pattern in linear time instead of backtracking", () => {
     // A backtracking regex for `*a*a*a*a*a*a*a*a*a*a*a*ab` takes far longer than this test runs on a long name of `a`s.
     const rules = parseGitignore(`${"*a".repeat(12)}b\n${"**a".repeat(12)}b\n${"**/a".repeat(12)}b\nx${" ".repeat(64 * 1024)}!\n`);
