@@ -11,10 +11,10 @@ tableOfContents:
 - **Verify a fix** with your own [tests](/finding-fixes/#fix-a-finding). Rerun them in [CI](/redteam-ci/).
 
 :::tip[Get started]
-[Compare saved replies](/ai-testing/#run-a-test-offline) without an API key or [scan a folder](/scan-code/#scan-a-folder) with a configured model.
+[Compare saved replies](/ai-evals/#run-a-test-offline) without an API key or [scan a folder](/scan-code/#scan-a-folder) with a configured model.
 :::
 
-## AI Testing
+## AI Evals
 
 The [offline example](/prompt-evals/#try-the-offline-example) compares two prompts on two cases. Only the second prompt gets both right.
 
@@ -56,7 +56,7 @@ Open **Supply chain** for lockfiles or `sbom.cdx.json`. **Cryptography** reads `
 ## Run and extend 0security
 
 - **Configure** [models](/models/) and [approvals](/configuration/). Review [data flow](/data-flow/) before connecting services.
-- **Deploy** on [another computer](/computers/) or [your own servers](/self-hosting/).
+- **Deploy** on [another environment](/environments/) or [your own servers](/self-hosting/).
 - **Extend** the [CLI](/commands/) with [skills](/skills/) and [extensions](/extensions/). For binary research, install [0verse](https://github.com/0sec-labs/0security/tree/main/packages/0verse) separately.
 
 ## Enterprise features

@@ -11,7 +11,22 @@ It needs Node.js 24 or newer and runs on Linux, macOS and Windows. The package i
 published as `0security.tgz` on [GitHub Releases](https://github.com/0sec-labs/0security/releases) and listed
 in that release's signed `checksums.txt`. There is no install script.
 
-It also brings `foxguard`, the static analysis engine that `0security scan` runs first, through an optional
+### Local model setup
+
+Run `0security config doctor --local --setup` to prepare LiteLLM, the default for local model verification.
+Setup uses `uv` on PATH and creates a dedicated Python 3.12 environment under
+`~/.local/share/0security/local-runtime`. It may download Python and packages.
+Set `ZERO_OFFLINE=1` to require cached dependencies. npm installation runs no setup scripts.
+
+Run `0security config doctor --local --guide` to choose an installed Ollama model.
+Verify a model with `0security config doctor --local --endpoint http://127.0.0.1:11434/v1 --verify MODEL_ID`.
+A short-lived LiteLLM process sends one synthetic prompt. Add `--direct` for a direct HTTP check.
+A loopback server can forward requests to another host. Confirm its routing before verification.
+For hardware inventory without any network access, use `0security config doctor --offline`.
+
+### Optional native tools
+
+Installation also brings `foxguard`, the static analysis engine that `0security scan` runs first, through an optional
 dependency for your machine (`@0security/foxguard-<platform>`: Linux x64 or arm64, macOS arm64, Windows x64).
 foxguard is developed in [its own repository](https://github.com/0sec-labs/foxguard); these packages carry the
 pinned release, byte for byte. Elsewhere, or with `--omit=optional`, 0security runs without it; set

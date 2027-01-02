@@ -53,7 +53,9 @@ function stripWorkerTranscripts(state: DehydratedState): DehydratedState {
 export function serializeCache(state: DehydratedState, options: { buster: string; now?: number; maxBytes?: number; maxSnapshots?: number }): string | null {
   const maxBytes = options.maxBytes ?? MAX_PERSISTED_BYTES;
   const encode = (value: DehydratedState) => JSON.stringify({ schema: PERSIST_SCHEMA, buster: options.buster, timestamp: options.now ?? Date.now(), state: value } satisfies PersistedCache);
-  const fits = (text: string) => text.length <= maxBytes;
+  // Each UTF-16 code unit costs 1–3 UTF-8 bytes. Only encode near the limit.
+  const fits = (text: string) => text.length <= maxBytes &&
+    (text.length * 3 <= maxBytes || new TextEncoder().encode(text).byteLength <= maxBytes);
   let current = limitSnapshots({ mutations: [], queries: state.queries }, options.maxSnapshots);
   let text = encode(current);
   if (fits(text)) return text;

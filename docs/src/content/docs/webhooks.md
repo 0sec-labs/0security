@@ -1,6 +1,6 @@
 ---
 title: Outbound webhooks
-description: Send signed finding and red-team run events to your own SIEM, ticket tool or script.
+description: Send signed finding and run events to your own SIEM, ticket tool or script.
 ---
 
 Subscribe to signed JSON notifications. Webhooks default to off.
@@ -12,8 +12,8 @@ Subscribe to signed JSON notifications. Webhooks default to off.
 | `finding.created` | First API ingestion (up to 200 events per upload) |
 | `finding.status_changed` | Transition between open, fixed and suppressed |
 | `finding.severity_changed` | Upload changes severity |
-| `finding.comment_added` | Red-team review comment |
-| `redteam.run_finished` | [Run results](#red-team-runs) saved |
+| `finding.comment_added` | Run review comment |
+| `redteam.run_finished` | [Run results](#runs) saved |
 | `redteam.regression` | New failures since the previous saved run |
 
 ## Add an endpoint in the console
@@ -36,7 +36,7 @@ Save the response `secret` immediately. It appears once.
 | `POST /api/console/outbound-webhooks/<id>/test` | Send `webhook.test` |
 | `GET /api/console/outbound-webhooks/deliveries?webhook=<id>` | Inspect recent attempts |
 
-## Red-team runs
+## Runs
 
 For `redteam run --config`, reference environment variables in `redteam.yaml`.
 

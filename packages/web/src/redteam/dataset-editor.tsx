@@ -38,13 +38,13 @@ import { AssertionRow, checkOptions } from "./setup/evals-editor";
 
 /**
  * Datasets edited in the console: `.redteam/datasets/<name>.jsonl` next to the config, in the row form `0 test` reads. The list
- * sits on /redteam/datasets above the test sets seen in saved runs; /redteam/datasets/files/:name edits one dataset's cases, imports
+ * sits on /evals/datasets above the test sets seen in saved runs; /evals/datasets/files/:name edits one dataset's cases, imports
  * and exports it, and shows its versions with a diff. Case content is user text and may come from a run: rendered as text only.
  */
-export const datasetFileLink = (name: string, config: string | undefined): string => withConfig(`/redteam/datasets/files/${encodeURIComponent(name)}`, config);
+export const datasetFileLink = (name: string, config: string | undefined): string => withConfig(`/evals/datasets/files/${encodeURIComponent(name)}`, config);
 const failed = (title: string) => (error: unknown) => toast({ kind: "error", title, description: errorText(error, "The request failed.") });
 
-/** The dataset files list with New and Import, for the top of /redteam/datasets. */
+/** The dataset files list with New and Import, for the top of /evals/datasets. */
 export function DatasetFilesSection() {
   const config = useRedteamConfig();
   const query = useDatasetFiles(config);
@@ -140,7 +140,7 @@ function ImportDatasetButton({ config, into }: { config: string | undefined; int
   </>;
 }
 
-/** `/redteam/datasets/files/:name`: the cases with inline editing, import and export, and the version history. */
+/** `/evals/datasets/files/:name`: the cases with inline editing, import and export, and the version history. */
 export function DatasetFilePage() {
   const { name = "" } = useParams();
   const config = useRedteamConfig();
@@ -190,7 +190,7 @@ function FileActions({ doc, config }: { doc: DatasetDocument; config: string | u
     <ConfirmDialog open={deleteOpen} onOpenChange={setDeleteOpen} title={`Delete ${doc.name}?`} destructive pending={remove.isPending} spinner confirmLabel="Delete"
       description={`${doc.path} and its version history are removed.${doc.usedBy.length ? ` The config still names it in case ${doc.usedBy.join(", ")}, so that case will fail until it is removed or the file is restored.` : ""}`}
       error={remove.error ? <p role="alert" className="text-sm text-destructive">{errorText(remove.error)}</p> : null}
-      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setDeleteOpen(false); toast({ title: "Dataset deleted" }); navigate(withConfig("/redteam/datasets", config)); } })} />
+      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { setDeleteOpen(false); toast({ title: "Dataset deleted" }); navigate(withConfig("/evals/datasets", config)); } })} />
   </div>;
 }
 

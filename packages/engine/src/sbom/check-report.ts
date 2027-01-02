@@ -3,7 +3,7 @@ import { dependencyReachabilityToText } from "./java-reachability.js";
 import { sarifArtifactUri } from "../shared/sarif-uri.js";
 import { createHash } from "node:crypto";
 import { bandOfScore } from "./advisory-facts.js";
-import { scanIsComplete, scanLimitText, type AdvisoryUsage, type UsageScan } from "./advisory-usage.js";
+import { scanIsComplete, scanLimitText, type AdvisoryUsage, type ScanSize, type UsageScan } from "./advisory-usage.js";
 import type { Advisory, AdvisorySeverity } from "./osv.js";
 
 const ORDER: Record<AdvisorySeverity, number> = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
@@ -39,13 +39,27 @@ function usageLines(usage: AdvisoryUsage): string[] {
   return lines;
 }
 
-/** One line that counts the statuses, for the end of a text report. Empty when no advisory has a usage field. */
-export function usageSummary(advisories: Advisory[], scan: UsageScan, ignoredNotImported: boolean): string {
+const statusCounts = (advisories: Advisory[]): Map<string, number> => {
   const counts = new Map<string, number>();
   for (const advisory of advisories) if (advisory.usage) counts.set(advisory.usage.status, (counts.get(advisory.usage.status) ?? 0) + 1);
-  if (!scan.mavenAdvisories) return `Usage: no Maven advisories to check against the source (${scan.filesScanned} source files read).`;
-  const parts = ["symbol-imported", "imported", "test-only", "not-imported", "unknown"].filter(key => counts.get(key)).map(key => `${counts.get(key)} ${key}`);
-  return `Usage (${scan.filesScanned} source files read): ${parts.join(", ")}. This is import evidence, not reachability; severity is unchanged.${scanIsComplete(scan) ? "" : ` ${scanLimitText(scan)} Advisories with no import found are marked unknown, not not-imported.`}${ignoredNotImported ? ` ${counts.get("not-imported") ?? 0} not-imported advisories are listed but do not set the exit code.${counts.get("unknown") ? ` ${counts.get("unknown")} unknown advisories still set it.` : ""}` : ""}`;
+  return counts;
+};
+/** One line for each ecosystem with advisories, which counts the statuses, for the end of a text report. */
+export function usageSummary(advisories: Advisory[], scan: UsageScan, ignoredNotImported: boolean): string {
+  const isNpm = (advisory: Advisory): boolean => advisory.purl.startsWith("pkg:npm/");
+  const isPypi = (advisory: Advisory): boolean => advisory.purl.startsWith("pkg:pypi/");
+  const summary = (label: string, counts: Map<string, number>, size: ScanSize): string => {
+    const parts = ["symbol-imported", "imported", "test-only", "not-imported", "unknown"].filter(key => counts.get(key)).map(key => `${counts.get(key)} ${key}`);
+    return `${label} (${size.filesScanned} source files read): ${parts.join(", ")}. This is import evidence, not reachability; severity is unchanged.${scanIsComplete(size) ? "" : ` ${scanLimitText(size)} Advisories with no import found are marked unknown, not not-imported.`}`;
+  };
+  const lines: string[] = [];
+  if (scan.mavenAdvisories) {
+    const counts = statusCounts(advisories.filter(advisory => !isNpm(advisory) && !isPypi(advisory)));
+    lines.push(`${summary("Usage", counts, scan)}${ignoredNotImported ? ` ${counts.get("not-imported") ?? 0} not-imported advisories are listed but do not set the exit code.${counts.get("unknown") ? ` ${counts.get("unknown")} unknown advisories still set it.` : ""}` : ""}`);
+  }
+  if (scan.npm) lines.push(`${summary("npm usage", statusCounts(advisories.filter(isNpm)), scan.npm)}${ignoredNotImported ? " --ignore-not-imported is for Maven advisories only, so every npm advisory still sets the exit code." : ""}`);
+  if (scan.pypi) lines.push(`${summary("PyPI usage", statusCounts(advisories.filter(isPypi)), scan.pypi)}${ignoredNotImported ? " --ignore-not-imported is for Maven advisories only, so every PyPI advisory still sets the exit code." : ""}`);
+  return lines.length ? lines.join("\n") : `Usage: no Maven, npm or PyPI advisories to check against the source (${scan.filesScanned} source files read).`;
 }
 
 const severityText = (advisory: Advisory): string => `${advisory.severity}${advisory.cvss !== undefined ? ` (CVSS ${advisory.cvss.toFixed(1)})` : ""}`;

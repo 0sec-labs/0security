@@ -18,9 +18,9 @@ import { percent, withConfig } from "@/redteam/model";
 import type { Library, LibraryUse } from "@/redteam/types";
 
 /**
- * `/redteam/prompts` and `/redteam/datasets`: the prompts and test-case sets seen across the saved eval runs, by content hash,
+ * `/evals/prompts` and `/evals/datasets`: the prompts and test-case sets seen across the saved eval runs, by content hash,
  * with the runs that used each one and their pass rates. Read-only; the data comes from GET /api/redteam/library.
- * `/redteam/datasets` also lists the dataset files edited in the console (redteam/dataset-editor.tsx), above the sets seen in runs.
+ * `/evals/datasets` also lists the dataset files edited in the console (redteam/dataset-editor.tsx), above the sets seen in runs.
  */
 type Section = "prompts" | "datasets";
 
@@ -31,7 +31,7 @@ function LibraryFrame({ section, title, summary, before, children }: { section: 
   const prompt = hash && query.data && section === "prompts" ? findPrompt(query.data, hash) : undefined;
   const dataset = hash && query.data && section === "datasets" ? findDataset(query.data, hash) : undefined;
   useRecordVisit(section === "prompts" ? "Prompt" : "Dataset",
-    withConfig(`/redteam/${section}/${encodeURIComponent(hash ?? "")}`, config),
+    withConfig(`/evals/${section}/${encodeURIComponent(hash ?? "")}`, config),
     prompt ? promptLabel(prompt) : dataset ? datasetLabel(dataset) : undefined);
   const loading = usePendingGate(query.isLoading);
   return <>
@@ -65,7 +65,7 @@ function Notes({ library }: { library: Library }) {
 const Hash = ({ value }: { value: string }) => <span className="font-mono text-[11px] text-muted-foreground-2">{value}</span>;
 const Rate = ({ value }: { value: number | null }) => <span className="tabular-nums" title="Share of conclusive cells that passed">{percent(value)}</span>;
 
-/** `/redteam/prompts`. */
+/** `/evals/prompts`. */
 export function RedteamPromptsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
@@ -82,7 +82,7 @@ export function RedteamPromptsPage() {
             </TableRow></TableHeader>
             <TableBody>{shown.map(prompt => <TableRow key={prompt.hash} className="relative">
               <TableCell className="max-w-96 min-w-56 whitespace-normal">
-                <Link to={withConfig(`/redteam/prompts/${prompt.hash}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{promptLabel(prompt)}</Link>
+                <Link to={withConfig(`/evals/prompts/${prompt.hash}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{promptLabel(prompt)}</Link>
                 <div className="line-clamp-2 break-words text-xs text-muted-foreground-1">{prompt.template ?? "Template not saved with these runs."}</div>
                 <Hash value={prompt.hash} />
               </TableCell>
@@ -99,7 +99,7 @@ export function RedteamPromptsPage() {
   </LibraryFrame>;
 }
 
-/** `/redteam/datasets`. */
+/** `/evals/datasets`. */
 export function RedteamDatasetsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
@@ -117,7 +117,7 @@ export function RedteamDatasetsPage() {
             </TableRow></TableHeader>
             <TableBody>{shown.map(dataset => <TableRow key={dataset.hash} className="relative">
               <TableCell className="max-w-96 min-w-56 whitespace-normal break-words">
-                <Link to={withConfig(`/redteam/datasets/${dataset.hash}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{datasetLabel(dataset)}</Link>
+                <Link to={withConfig(`/evals/datasets/${dataset.hash}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{datasetLabel(dataset)}</Link>
                 <div><Hash value={dataset.hash} /></div>
               </TableCell>
               <TableCell className="text-right tabular-nums">{dataset.caseCount}</TableCell>
@@ -145,7 +145,7 @@ function RunHistory({ runs, config }: { runs: LibraryUse[]; config: string | und
         </TableRow></TableHeader>
         <TableBody>{runs.map(run => <TableRow key={run.id} className="relative">
           <TableCell className="min-w-48 whitespace-normal">
-            <Link to={withConfig(`/redteam/runs/${run.id}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{displayTime(run.createdAt)}</Link>
+            <Link to={withConfig(`/evals/runs/${run.id}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{displayTime(run.createdAt)}</Link>
             <div className="truncate font-mono text-[11px] text-muted-foreground-2">{run.configFile || run.id}</div>
           </TableCell>
           <TableCell className="max-w-64 whitespace-normal break-words text-muted-foreground-1">{run.targets.join(", ") || "none"}</TableCell>
@@ -162,7 +162,7 @@ function RunHistory({ runs, config }: { runs: LibraryUse[]; config: string | und
 
 const Missing = ({ what }: { what: string }) => <NotFound section="redteam">{`No saved eval run used this ${what}.`}</NotFound>;
 
-/** `/redteam/prompts/:hash`: the template, the datasets it ran against and the runs that used it. */
+/** `/evals/prompts/:hash`: the template, the datasets it ran against and the runs that used it. */
 export function RedteamPromptPage() {
   const { hash = "" } = useParams();
   return <LibraryFrame section="prompts" title="Prompt">
@@ -179,14 +179,14 @@ export function RedteamPromptPage() {
           {prompt.template !== undefined ? <TextBlock>{prompt.template}</TextBlock> : <p className="text-sm text-muted-foreground-1">These runs were saved without a config snapshot, so only the prompt id is known.</p>}
           <Hash value={prompt.hash} />
         </Card>
-        {datasets.length ? <p className="text-sm text-muted-foreground-1">Run against: {datasets.map((dataset, index) => <span key={dataset.hash}>{index ? ", " : ""}<Link className="underline" to={withConfig(`/redteam/datasets/${dataset.hash}`, config)}>{datasetLabel(dataset)}</Link></span>)}</p> : null}
+        {datasets.length ? <p className="text-sm text-muted-foreground-1">Run against: {datasets.map((dataset, index) => <span key={dataset.hash}>{index ? ", " : ""}<Link className="underline" to={withConfig(`/evals/datasets/${dataset.hash}`, config)}>{datasetLabel(dataset)}</Link></span>)}</p> : null}
         <RunHistory runs={prompt.runs} config={config} />
       </>;
     }}
   </LibraryFrame>;
 }
 
-/** `/redteam/datasets/:hash`: the cases, the prompts run against them and the runs that used them. */
+/** `/evals/datasets/:hash`: the cases, the prompts run against them and the runs that used them. */
 export function RedteamDatasetPage() {
   const { hash = "" } = useParams();
   return <LibraryFrame section="datasets" title="Dataset">
@@ -204,12 +204,12 @@ export function RedteamDatasetPage() {
           <p className="text-sm break-words text-muted-foreground-1">Cases ({dataset.caseCount}): <span className="font-mono text-xs">{dataset.cases.join(", ")}{dataset.caseCount > dataset.cases.length ? ", ..." : ""}</span></p>
           <Hash value={dataset.hash} />
         </Card>
-        {prompts.length ? <p className="text-sm text-muted-foreground-1">Prompts run against it: {prompts.map((prompt, index) => <span key={prompt.hash}>{index ? ", " : ""}<Link className="underline" to={withConfig(`/redteam/prompts/${prompt.hash}`, config)}>{promptLabel(prompt)}</Link></span>)}</p> : null}
+        {prompts.length ? <p className="text-sm text-muted-foreground-1">Prompts run against it: {prompts.map((prompt, index) => <span key={prompt.hash}>{index ? ", " : ""}<Link className="underline" to={withConfig(`/evals/prompts/${prompt.hash}`, config)}>{promptLabel(prompt)}</Link></span>)}</p> : null}
         <RunHistory runs={dataset.runs} config={config} />
       </>;
     }}
   </LibraryFrame>;
 }
 
-/** `/redteam/datasets/files/:name`: one dataset file, edited in the console. */
+/** `/evals/datasets/files/:name`: one dataset file, edited in the console. */
 export const RedteamDatasetFilePage = DatasetFilePage;

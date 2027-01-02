@@ -318,11 +318,16 @@ def _size_arg_idents(code: str) -> list[str]:
     return out
 
 
+# One step of a C argument scan: a whole string/char literal, else one character.
+# Brackets and commas inside a literal are text, not call syntax.
+_C_TOKEN = re.compile(r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|.''', re.DOTALL)
+
+
 def _arg_count(args: str) -> int:
     depth, n = 0, 1
     if args.strip() == "":
         return 0
-    for ch in args:
+    for ch in _C_TOKEN.findall(args):
         if ch in "([":
             depth += 1
         elif ch in ")]":
@@ -435,7 +440,7 @@ _FMT_CALLS: tuple[tuple[str, int], ...] = (
 def _arg_at(args: str, idx: int) -> str | None:
     """Split a (shallow) C arg list and return arg ``idx`` trimmed, or None."""
     depth, cur, parts = 0, "", []
-    for ch in args:
+    for ch in _C_TOKEN.findall(args):
         if ch == "," and depth == 0:
             parts.append(cur)
             cur = ""
@@ -511,13 +516,13 @@ def fmtstring_lens(decompiled_c: dict[str, str]) -> list[Finding]:
 def _balanced_args(code: str, open_paren: int) -> str | None:
     """Return the substring between a call's matching parentheses (shallow)."""
     depth = 0
-    for i in range(open_paren, len(code)):
-        if code[i] == "(":
+    for tok in _C_TOKEN.finditer(code, open_paren):
+        if tok[0] == "(":
             depth += 1
-        elif code[i] == ")":
+        elif tok[0] == ")":
             depth -= 1
             if depth == 0:
-                return code[open_paren + 1:i]
+                return code[open_paren + 1:tok.start()]
     return None
 
 
@@ -836,8 +841,25 @@ _TOCTOU_USES: dict[str, tuple[int, ...]] = {
 # on the opened object. It does NOT redo a permission check — fstat says nothing
 # about what the real uid may do — so access(2) leads are kept.
 _TOCTOU_FD_RECHECK = re.compile(
-    r"(?<![\w.>])(?:fstat|fstat64|__fxstat|__fxstat64|_fstat|_fstat64|_fstati64)\s*\("
+    r"(?<![\w.>])(?:fstat|fstat64|__fxstat|__fxstat64|_fstat|_fstat64|_fstati64)\s*\(([^)]*)\)"
 )
+_TOCTOU_FD_USES: frozenset[str] = frozenset({
+    "open", "open64", "openat", "openat64",
+    "__open_2", "__open64_2", "__openat_2", "__openat64_2",
+    "creat", "creat64", "_open", "_wopen",
+})
+_TOCTOU_ASSIGN = re.compile(r"(?<![\w])([A-Za-z_]\w*)\s*=\s*(?:\([^()]*\)\s*)?$")
+
+
+def _toctou_rechecked(code: str, use: str, start: int, end: int) -> bool:
+    if use not in _TOCTOU_FD_USES:
+        return False
+    assigned = _TOCTOU_ASSIGN.search(code, max(0, start - 64), start)
+    fd_var = assigned.group(1) if assigned is not None else None
+    if fd_var is None:
+        return _TOCTOU_FD_RECHECK.search(code, end) is not None
+    fd_pat = re.compile(rf"\b{re.escape(fd_var)}\b")
+    return any(fd_pat.search(m.group(1)) for m in _TOCTOU_FD_RECHECK.finditer(code, end))
 
 
 def _path_operand(arg: str | None) -> str:
@@ -903,7 +925,7 @@ def toctou_lens(decompiled_c: dict[str, str]) -> list[Finding]:
             for start, end, ops in _path_calls(code, use, idxs):
                 if best is not None and start >= best[0]:
                     continue
-                rechecked = _TOCTOU_FD_RECHECK.search(code, end) is not None
+                rechecked = _toctou_rechecked(code, use, start, end)
                 for check_end, check, check_ops in checks:
                     if check_end > start or not check_ops & ops:
                         continue

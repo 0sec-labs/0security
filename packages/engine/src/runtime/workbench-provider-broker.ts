@@ -23,7 +23,7 @@ export function parseWorkbenchRequestId(value: unknown): string | undefined {
  */
 export const WORKBENCH_BROKER_PROVIDERS = [
   "chatgpt-codex", "openai", "anthropic", "azure", "deepseek", "openrouter",
-  "z-ai", "kimi", "qwen", "xai", "together", "gmi", "opencode",
+  "z-ai", "kimi", "qwen", "xai", "together", "gmi", "aiapi-network", "voight", "opencode",
 ] as const;
 export type WorkbenchBrokerProvider = (typeof WORKBENCH_BROKER_PROVIDERS)[number];
 

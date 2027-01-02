@@ -32,6 +32,8 @@ export function isOpenAICompat(source: WireSource): boolean {
     source.provider === "xai" ||
     source.provider === "together" ||
     source.provider === "gmi" ||
+    source.provider === "aiapi-network" ||
+    source.provider === "voight" ||
     (source.provider === "opencode" &&
       (source.wireApi === "chat_completions" || source.wireApi === "responses")) ||
     // chatgpt-codex always speaks Responses API; treat it as

@@ -36,6 +36,7 @@ function SidebarLayout({
   sidebar,
   mobileSidebar,
   openControl,
+  compactRail,
   children,
   className,
 }: {
@@ -49,6 +50,7 @@ function SidebarLayout({
   mobileSidebar?: React.ReactNode
   /** Single floating control (the open button) shown at the panel's top-left while the sidebar is closed. */
   openControl?: React.ReactNode
+  compactRail?: React.ReactNode
   children: React.ReactNode
   className?: string
 }) {
@@ -137,10 +139,12 @@ function SidebarLayout({
         data-slot="sidebar-gap"
         className={cn(
           "relative shrink-0 transition-[width] duration-[var(--duration-base,200ms)] ease-[var(--ease-out-quint,cubic-bezier(.23,1,.32,1))] group-data-[dragging]/sidebar:duration-0 motion-reduce:transition-none max-lg:hidden",
-          open ? "w-(--sidebar-width)" : "w-0",
-          "[html[data-sidebar=closed]_&]:w-0"
+          open ? "w-(--sidebar-width)" : compactRail ? "w-12" : "w-0",
+          compactRail ? "[html[data-sidebar=closed]_&]:w-12" : "[html[data-sidebar=closed]_&]:w-0"
         )}
-      />
+      >
+        {!open && compactRail}
+      </div>
       <div
         data-slot="sidebar-container"
         inert={!open}
@@ -179,13 +183,12 @@ function SidebarLayout({
         data-sidebar-closed={!open || undefined}
         className={cn(
           "relative isolate flex min-w-0 flex-1 flex-col overflow-clip bg-panel transition-[margin-left] duration-[var(--duration-base,200ms)] ease-[var(--ease-out-quint,cubic-bezier(.23,1,.32,1))] group-data-[dragging]/sidebar:duration-0 motion-reduce:transition-none lg:my-2 lg:mr-2 lg:rounded-[var(--radius-panel)] lg:border-[0.5px] lg:border-[var(--card-hairline)] lg:shadow-[var(--shadow-card)]",
-          // Closed: the strip is gone and the panel keeps an 8px chrome gutter. The dock tab strip gets a left inset
-          // wide enough for the floating open button (8px gutter + 28px button + 4px gap).
+          // Only the floating open button needs extra room in the dock tab strip.
           "[&_.dv-tabs-and-actions-container]:transition-[padding] [&_.dv-tabs-and-actions-container]:duration-[var(--duration-base,200ms)]",
-          open ? "lg:ml-0" : "lg:ml-2 lg:[&_.dv-tabs-and-actions-container]:pl-[44px]!"
+          open || compactRail ? "lg:ml-0" : "lg:ml-2 lg:[&_.dv-tabs-and-actions-container]:pl-[44px]!"
         )}
       >
-        {!open && openControl && (
+        {!open && !compactRail && openControl && (
           <div data-slot="sidebar-open-control" className="absolute top-1.5 left-2 z-[var(--z-top-bar,10)] max-lg:hidden">{openControl}</div>
         )}
         {children}
@@ -208,7 +211,7 @@ function SidebarLayout({
 
 /** The 28px-high navigation row shared by every sidebar destination and history entry. */
 const sidebarItemClasses =
-  "group/nav relative flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-muted-foreground-1 outline-none select-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset disabled:pointer-events-none disabled:opacity-40 aria-[current=page]:bg-secondary aria-[current=page]:text-foreground data-[active]:bg-secondary data-[active]:text-foreground [&_svg]:size-(--icon-sm) [&_svg]:shrink-0"
+  "group/nav relative flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-muted-foreground-1 outline-none select-none transition-[color,background-color] duration-150 ease-[cubic-bezier(.4,0,.2,1)] hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset disabled:pointer-events-none disabled:opacity-40 aria-[current=page]:bg-secondary aria-[current=page]:text-foreground data-[active]:bg-secondary data-[active]:text-foreground before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-primary before:opacity-0 before:transition-opacity before:duration-150 before:content-[''] aria-[current=page]:before:opacity-100 data-[active]:before:opacity-100 [&_svg]:size-(--icon-sm) [&_svg]:shrink-0 [&_svg]:transition-colors [&_svg]:duration-150"
 
 function SidebarHeader({ className, ...props }: React.ComponentProps<"header">) {
   return <header data-slot="sidebar-header" className={cn("flex h-11 shrink-0 items-center gap-1 pr-2 pl-4", className)} {...props} />

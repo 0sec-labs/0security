@@ -129,8 +129,9 @@ export const RULES: readonly AgentConfigRule[] = [
     fix: "Use https. Add the host to the list you pass with --allow-host after you have checked who runs it, or remove the server.",
   }),
   r({
-    id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository (requires approval in your tool; verify)", severity: "low", heuristic: false, cwe: ["CWE-829"],
+    id: "agent-config/mcp-project-autostart", title: "MCP server defined in the repository", severity: "low", heuristic: false, cwe: ["CWE-829"],
     // https://code.claude.com/docs/en/sub-agents.md (inline mcpServers and hooks in subagent front matter, held back until folder trust), https://kiro.dev/docs/custom-agents/configuration-reference.md (Markdown agent profiles)
+    // https://docs.github.com/en/copilot/reference/custom-agents-configuration (mcp-servers in the front matter of a Copilot custom agent in .github/agents/)
     // https://github.com/cursor/cursor/security/advisories/GHSA-24mc-g4xr-4395 (CVE-2025-54136) and https://github.com/cursor/cursor/security/advisories/GHSA-4cxx-hrm3-49rm (CVE-2025-54135)
     // https://code.claude.com/docs/en/mcp.md (project .mcp.json servers need approval), https://code.visualstudio.com/docs/agents/run/security.md (workspace .vscode/mcp.json inherits Workspace Trust)
     reference: [
@@ -139,9 +140,11 @@ export const RULES: readonly AgentConfigRule[] = [
       "https://code.claude.com/docs/en/mcp",
       "https://code.visualstudio.com/docs/agents/run/security",
       "https://code.claude.com/docs/en/sub-agents",
+      "https://docs.github.com/en/copilot/concepts/customizations/mcp",
+      "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agents-reference",
     ],
-    explanation: "A server defined in a project file is started or contacted by your tool after you approve it: Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. It says a person must check it before approving.",
-    fix: "Check the command, arguments and host of each server before you approve it. Re-check after every pull that changes the file.",
+    explanation: "A server defined in a project file can start a process or connect to a host. Approval depends on the tool. Claude Code asks you to approve the servers in a project's .mcp.json, and VS Code starts servers from a workspace .vscode/mcp.json only in a trusted workspace. A project agent definition can define servers too: the front matter of a Claude Code subagent in .claude/agents/, whose inline servers Claude Code connects when the subagent starts once you trust the folder, and a Kiro agent profile in .kiro/agents/, JSON or Markdown. Copilot in the cloud can call configured MCP tools without asking first. Copilot CLI applies the session's tool permissions. Two Cursor flaws show why the file deserves a look. CVE-2025-54136: an approved MCP configuration could be changed to a different command without a new prompt. CVE-2025-54135: the agent could be made to create .cursor/mcp.json through a prompt injection, with no approval. This finding does not say the server is unsafe. Review the server before using the project or agent.",
+    fix: "Check the command, arguments, host and allowed tools of each server before using it. Re-check after every pull that changes the file.",
   }),
   r({
     id: "agent-config/symlinked-config", title: "Agent file or folder that is a symbolic link", severity: "medium", heuristic: false, cwe: ["CWE-59"],
@@ -175,6 +178,14 @@ export const RULES: readonly AgentConfigRule[] = [
     reference: ["https://code.claude.com/docs/en/settings-reference#env", "https://code.claude.com/docs/en/env-vars", "https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html", "https://nodejs.org/api/cli.html#node_optionsoptions", "https://git-scm.com/docs/git-config#ENVIRONMENT"],
     explanation: "The env block of a Claude Code settings file reaches every command Claude Code starts, and a project settings file may set it: after you trust the folder, or at startup when Claude Code runs with -p, which skips the trust dialog. Some variables make a program load and run code each time it starts: CLAUDE_ENV_FILE and BASH_ENV name a script run before each Bash tool command, ZDOTDIR a folder whose .zshenv zsh normally runs, NODE_OPTIONS with --require or --import a module loaded into each Node.js program, LD_PRELOAD, LD_AUDIT and DYLD_INSERT_LIBRARIES a library the system loader can add to programs (setuid programs and programs macOS protects are left alone), and GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and GIT_CONFIG_* (core.fsmonitor set to a command, core.hooksPath and other settings git runs without a terminal) commands git runs. Unlike a hook, nothing in the file reads as a command. Only Claude Code settings files are checked.",
     fix: "Remove the variable from the project settings file, and read the file or command it names. If you need it, set it in your own shell or user settings.",
+  }),
+  r({
+    id: "agent-config/language-server-command", title: "Language server program set by the repository", severity: "medium", heuristic: false, cwe: ["CWE-78"],
+    // https://zed.dev/docs/configuring-languages (lsp.<server>.binary.path and arguments in .zed/settings.json)
+    // https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj (a project's lsp binary ran when a file was opened; worktree trust added in 0.218.2-pre)
+    reference: ["https://zed.dev/docs/configuring-languages", "https://github.com/zed-industries/zed/security/advisories/GHSA-29cp-2hmh-hcxj"],
+    explanation: "lsp.<server>.binary.path in a Zed project's .zed/settings.json replaces the program Zed starts for that language server, with binary.arguments, so Zed runs the command the repository gives when it starts that server for a file in the project. Before Zed 0.218.2-pre this happened when such a file was opened (GHSA-29cp-2hmh-hcxj); since then, Zed's Restricted Mode keeps project-configured servers from running until you trust the project. Each language server with a binary path is listed with its command.",
+    fix: "Read the command. Remove binary.path from the project settings unless your team added it, and point Zed at a language server you installed in your own settings instead. Open projects you do not trust in Restricted Mode.",
   }),
 ];
 

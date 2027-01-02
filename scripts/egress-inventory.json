@@ -2,6 +2,45 @@
   "description": "Every place in packages/ that can make an outbound network call. scripts/check-egress-inventory.mjs fails when a source file matches an outbound pattern and is not listed under `files` here. docs/src/content/docs/data-flow.md is the human-readable view; the same test keeps its destinations in sync.",
   "entries": [
     {
+      "id": "local-doctor",
+      "class": "local",
+      "destinations": [
+        "loopback model server"
+      ],
+      "files": [
+        "packages/cli/src/local-doctor.ts"
+      ],
+      "when": "config doctor --local lists models. --guide also reads local metadata. --verify checks a selected model.",
+      "sent": "Model list requests or one synthetic chat prompt with the selected ID. The server can forward requests.",
+      "disable": "Use config doctor --offline for inventory only."
+    },
+    {
+      "id": "managed-litellm",
+      "class": "operator",
+      "destinations": [
+        "Python and package registries via uv"
+      ],
+      "files": [
+        "packages/cli/src/managed-litellm.ts"
+      ],
+      "when": "config doctor --local --setup installs a private Python environment. Verification uses the selected loopback server.",
+      "sent": "Python and package version requests during setup. Verification uses the local-doctor payload.",
+      "disable": "ZERO_OFFLINE=1 restricts setup to cache. Skip --verify to avoid inference."
+    },
+    {
+      "id": "local-model-download",
+      "class": "operator",
+      "destinations": [
+        "Ollama model registry via the local daemon"
+      ],
+      "files": [
+        "packages/cli/src/local-model-setup.ts"
+      ],
+      "when": "config doctor --local --pull NAME:TAG --confirm-download",
+      "sent": "The model name and tag.",
+      "disable": "Omit --confirm-download or set ZERO_OFFLINE=1."
+    },
+    {
       "id": "usage-analytics-posthog",
       "class": "automatic",
       "destinations": [
@@ -75,15 +114,17 @@
       "destinations": [
         "mcp.parallel.ai",
         "html.duckduckgo.com",
-        "api.keenable.ai"
+        "api.keenable.ai",
+        "www.searchapi.io"
       ],
       "files": [
         "packages/engine/src/agent/tools/web-search-exec.ts",
         "packages/engine/src/agent/tools/web-search-parallel.ts",
-        "packages/engine/src/agent/tools/web-search-keenable.ts"
+        "packages/engine/src/agent/tools/web-search-keenable.ts",
+        "packages/engine/src/agent/tools/web-search-searchapi.ts"
       ],
-      "when": "The agent calls web_search (on by default). api.keenable.ai is contacted only when ZERO_WEB_SEARCH_PROVIDER=keenable, instead of mcp.parallel.ai.",
-      "sent": "The model-written search query. With ZERO_WEB_SEARCH_PROVIDER=keenable, also the model-written objective if the model wrote one (at most 1,000 characters). With KEENABLE_API_KEY set, that key goes to api.keenable.ai.",
+      "when": "The agent calls web_search (on by default). api.keenable.ai is contacted only when ZERO_WEB_SEARCH_PROVIDER=keenable, and www.searchapi.io only when ZERO_WEB_SEARCH_PROVIDER=searchapi, instead of mcp.parallel.ai.",
+      "sent": "The model-written search query. With ZERO_WEB_SEARCH_PROVIDER=keenable, also the model-written objective if the model wrote one (at most 1,000 characters). With KEENABLE_API_KEY set, that key goes to api.keenable.ai. With ZERO_WEB_SEARCH_PROVIDER=searchapi, SEARCHAPI_API_KEY goes to www.searchapi.io.",
       "disable": "ZERO_FEATURE_WEB_SEARCH=0 turns the tool off."
     },
     {
@@ -1479,6 +1520,7 @@
     "aistudio.google.com",
     "api-docs.deepseek.com",
     "api-security.owasp.org",
+    "api.aiapi.network",
     "api.anthropic.com",
     "api.bitbucket.org",
     "api.cerebras.ai",
@@ -1547,6 +1589,7 @@
     "en.wikipedia.org",
     "eu.i.posthog.com",
     "eur-lex.europa.eu",
+    "gateway.voight.xyz",
     "gdpr-info.eu",
     "genai.owasp.org",
     "generativelanguage.googleapis.com",
@@ -1616,6 +1659,7 @@
     "www.npmjs.com",
     "www.oasis.security",
     "www.pillar.security",
-    "www.wiz.io"
+    "www.wiz.io",
+    "zed.dev"
   ]
 }

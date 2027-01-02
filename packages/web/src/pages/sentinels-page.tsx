@@ -43,7 +43,7 @@ export function SentinelsPage() {
   if (legacyOwner && sentinels.some(item => item.id === legacyOwner)) return <Navigate to={sentinelHref(legacyOwner)} replace />;
   if (loading || isLoading) return <><LoadingState label="Loading" /></>;
   if (error) return <><ErrorState error={error} onRetry={() => void refetch()} /></>;
-  if (!supported) return <><EmptyState title={v("{Sentinels} are not available")} body={v("This computer is older than {Sentinels}. Update it to use them.")} /></>;
+  if (!supported) return <><EmptyState title={v("{Sentinels} are not available")} body={v("This environment is older than {Sentinels}. Update it to use them.")} /></>;
   const profiles = orderSentinels(sentinels);
   const nameOf = new Map(sentinels.map(item => [item.id, item.name]));
   const hrefFor = (id: string) => `/sentinels?workflow=${encodeURIComponent(id)}`;
@@ -73,7 +73,7 @@ export function SentinelsPage() {
         </ul>
       ) : <EmptyState title="No automations yet" body={readOnly ? undefined : profiles.length
         ? "Create an automation to review pull requests or run scheduled checks."
-        : "Choose a folder, computer and model in a profile first."} />}
+        : "Choose a folder, environment and model in a profile first."} />}
     {profiles.length > 0 && <section className="space-y-2" aria-label="Profile settings">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium">Profile settings</h2>

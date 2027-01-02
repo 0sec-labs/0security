@@ -9,11 +9,17 @@ const MAX_CANDIDATES = 50;
 export interface XmlElement { name: string; children: XmlElement[] }
 type Read = { root: XmlElement; end: number } | { problem: string };
 
-const NAME = "[A-Za-z_][\\w.:-]*";
-export const XML_NAME = new RegExp(`^${NAME}$`);
-const OPEN = new RegExp(`<(${NAME})((?:\\s+${NAME}\\s*=\\s*(?:"[^"<]*"|'[^'<]*'))*)\\s*(/?)>`, "y");
-const CLOSE = new RegExp(`</(${NAME})\\s*>`, "y");
-const BARE_AMP = /&(?![A-Za-z]+;|#\d+;|#x[\da-fA-F]+;)/;
+/** NameStartChar and NameChar of XML 1.0, except that a name cannot start with a colon. */
+const NAME_START = "A-Z_a-z\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2FF}\\u{370}-\\u{37D}\\u{37F}-\\u{1FFF}\\u{200C}\\u{200D}\\u{2070}-\\u{218F}\\u{2C00}-\\u{2FEF}\\u{3001}-\\u{D7FF}\\u{F900}-\\u{FDCF}\\u{FDF0}-\\u{FFFD}\\u{10000}-\\u{EFFFF}";
+const NAME = `[${NAME_START}][${NAME_START}\\d.:\\u{B7}\\u{300}-\\u{36F}\\u{203F}\\u{2040}\\-]*`;
+const ATTRIBUTE = `(${NAME})\\s*=\\s*(?:"[^"<]*"|'[^'<]*')`;
+export const XML_NAME = new RegExp(`^${NAME}$`, "u");
+const OPEN = new RegExp(`<(${NAME})((?:\\s+${ATTRIBUTE.replace("(", "(?:")})*)\\s*(/?)>`, "uy");
+const CLOSE = new RegExp(`</(${NAME})\\s*>`, "uy");
+const ATTRIBUTES = new RegExp(ATTRIBUTE, "gu");
+/** Without a DTD only these five entities exist. */
+const BAD_AMP = /&(?!(?:amp|lt|gt|quot|apos);|#\d+;|#x[\da-fA-F]+;)/;
+const AMP_PROBLEM = "a bare & or an undefined entity is not allowed";
 
 /** Reads one element that starts at `at` (a `<name` tag) up to and including its closing tag. */
 function readElement(src: string, at: number): Read {
@@ -38,6 +44,11 @@ function readElement(src: string, at: number): Read {
       OPEN.lastIndex = i;
       const m = OPEN.exec(src);
       if (!m) return { problem: "a tag is malformed (attribute values must be quoted)" };
+      if (m[2]) {
+        if (BAD_AMP.test(m[2])) return { problem: AMP_PROBLEM };
+        const names = [...m[2].matchAll(ATTRIBUTES)].map(attribute => attribute[1]);
+        if (new Set(names).size < names.length) return { problem: `<${m[1]!.slice(0, 40)}> has the same attribute twice` };
+      }
       const node: XmlElement = { name: m[1]!, children: [] };
       stack[stack.length - 1]?.children.push(node);
       i = OPEN.lastIndex;
@@ -47,7 +58,7 @@ function readElement(src: string, at: number): Read {
     }
     const next = src.indexOf("<", i);
     const chunk = next < 0 ? src.slice(i) : src.slice(i, next);
-    if (BARE_AMP.test(chunk)) return { problem: "a bare & is not allowed in text" };
+    if (BAD_AMP.test(chunk)) return { problem: AMP_PROBLEM };
     i += chunk.length;
   }
   return { problem: `<${(stack[stack.length - 1]?.name ?? "").slice(0, 40)}> is never closed` };
@@ -92,7 +103,7 @@ export function xmlProblem(text: string): string | undefined {
 /** XML elements embedded anywhere in free text: each `<name` that opens a well-formed element, outermost first. At most 50 attempts. */
 export function embeddedXml(text: string): XmlElement[] {
   const src = text.slice(0, XML_SCAN_CAP), found: XmlElement[] = [];
-  const start = /<[A-Za-z_]/g;
+  const start = new RegExp(`<[${NAME_START}]`, "gu");
   let attempts = 0;
   for (let m = start.exec(src); m && attempts < MAX_CANDIDATES; m = start.exec(src)) {
     attempts++;

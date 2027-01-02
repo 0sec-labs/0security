@@ -21,6 +21,19 @@ describe("parseLicenseExpression", () => {
   });
 });
 
+describe("a license stated as an id", () => {
+  it.each(["GPL-1.0", "GPL-2.0", "GPL-3.0", "LGPL-2.0", "LGPL-2.1", "LGPL-3.0"])("%s+ is the -or-later license", base => {
+    expect(verdictOf(id(`${base}+`), policy({ deny: [`${base}-or-later`] }))).toBe("denied");
+    expect(verdictOf(id(`${base}+`), policy({ deny: [`${base}+`] }))).toBe("denied");
+    expect(verdictOf(id(`${base}+`), policy({ allow: [`${base}-or-later`] }))).toBe("allowed");
+    expect(verdictOf(id(`${base}+`), policy({ allow: [`${base}-only`] }))).toBe("not-allowed");
+    expect(judgeComponent(component(id(`${base}+`)), policy({ deny: [`${base}-or-later`] })).causes).toEqual([`${base}+`]);
+  });
+  it("still reads an id outside the SPDX list, or an expression in the id field, as unknown", () => {
+    for (const text of ["Not-A-License", "Not-A-License+", "MIT OR ISC"]) expect(verdictOf(id(text), policy({ allow: ["MIT"] })), text).toBe("unknown");
+  });
+});
+
 describe("expression evaluation against an allow list", () => {
   const cases: Array<[string, string[], Verdict]> = [
     ["MIT", ["MIT"], "allowed"],

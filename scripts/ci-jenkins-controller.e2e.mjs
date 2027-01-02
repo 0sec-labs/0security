@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { digestPins, pathAtVersion } from "./bump-docs-pins.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const currentTag = `v${JSON.parse(readFileSync(join(repo, "packages/cli/package.json"), "utf8")).version}`;
 const assets = join(repo, "scripts/ci-jenkins-controller");
 // The last release whose installer downloads a single binary; newer installers fall back to it when a release has no
 // npm package, so the stand-in binary works for every pinned version.
@@ -60,6 +61,8 @@ const read = (path) => readFileSync(join(repo, path), "utf8");
 function atTag(tag, path) {
   const show = () => execFileSync("git", ["show", `${tag}:${path}`], { cwd: repo, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
   try { return show(); } catch { /* fetch the tag below */ }
+  // The release-prep PR bumps the pins before the tag exists; check its staged bytes against the working tree.
+  if (tag === currentTag) return readFileSync(join(repo, path));
   execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`], { cwd: repo, stdio: ["ignore", "ignore", "inherit"], timeout: 60000, env: gitEnv });
   return show();
 }

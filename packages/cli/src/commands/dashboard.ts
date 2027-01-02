@@ -101,7 +101,7 @@ type DashboardOptions = {
   // Commander 12 maps `--no-open` to `opts.open = false` (not `opts.noOpen = true`).
   // See: https://github.com/tj/commander.js/blob/master/Readme.md#other-option-types-negatable-boolean-and-booleanvalue
   open?: boolean;
-  /** Internal (`redteam serve`, `redteam setup`): the console page to open or print instead of /redteam. */
+  /** Internal (`redteam serve`, `redteam setup`): the console page to open or print instead of /evals. */
   openPath?: string;
 };
 
@@ -139,16 +139,17 @@ export function registerDashboardCommand(program: Command): void {
     .option("--ready-json", "Emit the bound console URL as machine-readable JSON")
     .option("--no-open", "Do not auto-open a browser")
     .option("--headless", "Serve the API only: no browser, and no web app files needed (use with `0security threads`)")
-    .addOption(new Option("--open-path <path>", "Console page to open or print instead of /redteam (used by `redteam serve` and `redteam setup`)").hideHelp())
+    .addOption(new Option("--open-path <path>", "Console page to open or print instead of /evals (used by `redteam serve` and `redteam setup`)").hideHelp())
     .action(async (opts: DashboardOptions) => {
       if (opts.headless) opts.open = false;
-      const page = opts.openPath ?? "/redteam";
+      const page = opts.openPath ?? "/evals";
       if (!page.startsWith("/") || page.startsWith("//") || /[\s\\]/.test(page)) throw new Error("--open-path must be a path on the console, starting with /.");
       const serverMode = opts.serverMode === true || process.env.ZERO_SERVER_MODE === "1";
       const host = opts.host?.trim() || "127.0.0.1";
-      const port = parseInt(opts.port ?? "48123", 10);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        throw new Error(`Invalid port: ${opts.port ?? "48123"}`);
+      const portText = opts.port ?? "48123";
+      const port = Number(portText);
+      if (!/^\d+$/.test(portText) || port > 65535) {
+        throw new Error(`Invalid port: ${portText}`);
       }
       if (!serverMode && !isLoopbackDashboardHost(host)) {
         throw new Error(
@@ -718,7 +719,7 @@ export function registerDashboardCommand(program: Command): void {
                 }).strict().parse(await readJson(req));
                 try { validateWorkerOptions(body); } catch (cause) {
                   const message = cause instanceof Error ? cause.message : "";
-                  throw new WebRequestError(message.startsWith("--ssh") ? "Enter a host name or user@host." : message.startsWith("--lima") ? "Enter a valid instance name." : message.startsWith("--target-git") ? "Enter an https:// repository URL without spaces or quotes." : "Check the computer details and try again.", 400);
+                  throw new WebRequestError(message.startsWith("--ssh") ? "Enter a host name or user@host." : message.startsWith("--lima") ? "Enter a valid instance name." : message.startsWith("--target-git") ? "Enter an https:// repository URL without spaces or quotes." : "Check the environment details and try again.", 400);
                 }
                 const compiledBinary = import.meta.url.startsWith("file:///$bunfs/") || import.meta.url.startsWith("/$bunfs/");
                 const args = [...(compiledBinary ? [] : [resolveCliEntrypoint()]), "worker", "deploy", ...(body.ssh ? ["--ssh", body.ssh] : ["--lima", body.lima ?? "zero-worker"]), ...(body.targetGit ? ["--target-git", body.targetGit] : []), ...(body.enginePort ? ["--engine-port", String(body.enginePort)] : []), ...(body.forwardProviderKey ? ["--forward-provider-key"] : []), ...(body.trustNewHost ? ["--trust-new-host"] : []), ...(opts.enginesConfig ? ["--engines-config", opts.enginesConfig] : [])];
@@ -729,7 +730,7 @@ export function registerDashboardCommand(program: Command): void {
                       // The CLI explains what went wrong in its last stderr line; progress lines come before it.
                       const reason = (stderr.trim().split("\n").at(-1)?.replace(/^error:\s*/, "").trim() ?? "").replace(/, or add it again with --trust-new-host to trust it on first connection\./, ", or tick “This is the first time I connect to it” under Another computer or options and try again.");
                       const explained = reason.length > 0 && reason.length <= 600 && !/^\s*at /.test(reason);
-                      reject(new WebRequestError(explained ? reason : "Could not set up the computer. Check that you can sign in to it with SSH, then try again.", /source checkout has not been bundled|does not include the files/.test(reason) ? 422 : 502)); return;
+                      reject(new WebRequestError(explained ? reason : "Could not set up the environment. Check that you can sign in to it with SSH, then try again.", /source checkout has not been bundled|does not include the files/.test(reason) ? 422 : 502)); return;
                     }
                     try { resolveDeploy(JSON.parse(stdout)); } catch { reject(new WebRequestError("Worker deployment returned an invalid result.", 502)); }
                   });

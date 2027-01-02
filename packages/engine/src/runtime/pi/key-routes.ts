@@ -60,6 +60,20 @@ export function sessionHeaders(route: Pick<PiRoute, "rawBaseUrl">, conversationI
   return Object.keys(go).length ? go : { "x-opencode-session": null };
 }
 
+/**
+ * The OpenAI SDK under pi-ai adds OPENAI_ORG_ID, OPENAI_PROJECT_ID and OPENAI_CUSTOM_HEADERS from the process
+ * environment to every client. They belong to an OpenAI account, so AI API and Voight requests drop them (a null header is
+ * removed) and state their own key again in case the custom headers carry another Authorization.
+ */
+export function withoutOpenAiAccountHeaders(route: Pick<PiRoute, "zeroProvider" | "apiKey">, custom = process.env.OPENAI_CUSTOM_HEADERS): Record<string, string | null> {
+  if (route.zeroProvider !== "aiapi-network" && route.zeroProvider !== "voight") return {};
+  const names = (custom ?? "").split("\n").filter(line => line.includes(":")).map(line => line.slice(0, line.indexOf(":")).trim().toLowerCase()).filter(Boolean);
+  return Object.fromEntries([
+    ...["openai-organization", "openai-project", ...names].map(name => [name, null] as const),
+    ["authorization", `Bearer ${route.apiKey}`],
+  ]);
+}
+
 export function planKeyRoute(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan | undefined {
   if (!["kimi", "z-ai", "qwen", "opencode"].includes(route.zeroProvider)) return undefined;
   return planJsonWire(route, ctx);

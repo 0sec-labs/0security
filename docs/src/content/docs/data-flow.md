@@ -17,6 +17,16 @@ Disables telemetry, diagnostics, feedback, updates, model and price lookups, and
 
 User-initiated requests still work. Firewall isolated networks. Inspect `~/.0/analytics-sent.log` and run `node scripts/airgap/verify-no-egress.mjs` ([Air-gapped installation](/self-hosting/#air-gapped-installation)).
 
+## Local model setup
+
+Use `0security config doctor --offline` for inventory without network calls. The CLI also sets `DO_NOT_TRACK=1` when `ZERO_OFFLINE=1`. A loopback server can forward requests to a remote provider.
+
+| Entry | Destination | Sent |
+| --- | --- | --- |
+| `local-doctor` | Loopback model server | `--local` requests model lists. `--guide` reads local metadata. `--verify` sends a model ID and one synthetic prompt. |
+| `managed-litellm` | Python and package registries via uv | `--local --setup` requests Python and package versions. Set `ZERO_OFFLINE=1` to use cached files only. |
+| `local-model-download` | Ollama registry via the local daemon | `--pull` sends the model name and tag only with `--confirm-download`. Set `ZERO_OFFLINE=1` to block downloads. |
+
 ## Telemetry
 
 `DO_NOT_TRACK=1` stops both.
@@ -33,7 +43,7 @@ User-initiated requests still work. Firewall isolated networks. Inspect `~/.0/an
 | `update-check` | `api.github.com`, `github.com`, `raw.githubusercontent.com` | Start-up, `0security doctor upgrade`. Latest release tag. Off: `updatePolicy off`. |
 | `model-catalog-sync` | `models.dev` | Console model picker. Public list. |
 | `pricing-discovery` | `openrouter.ai` | A model has no built-in price. Public list. |
-| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`) | `web_search` sends queries. Keenable adds objective (≤1,000 characters) and configured key. Disable with `ZERO_FEATURE_WEB_SEARCH=0`. |
+| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`), `www.searchapi.io` (only with `ZERO_WEB_SEARCH_PROVIDER=searchapi`) | `web_search` sends queries. Keenable adds objective (≤1,000 characters) and configured key; SearchApi adds its key. Disable with `ZERO_FEATURE_WEB_SEARCH=0`. |
 | `osv-advisory-lookup` | `api.osv.dev` | `sbom check`, evidence bundles with advisories. Package URLs. |
 | `foxguard-sca-osv` | `api.osv.dev` | Foxguard `--sca` or `scan.sca` in a `.foxguard.yml` read via `--repo-ignores`; 0 never passes `--sca`. Lockfile packages. |
 | `sbom-outdated-lookup` | `api.deps.dev` | `sbom check --outdated`. Package names (at most 200). |
@@ -48,7 +58,7 @@ User-initiated requests still work. Firewall isolated networks. Inspect `~/.0/an
 | `skills-catalog` | `api.github.com` | Console skills directory. Read-only, via your `gh` login. |
 | `github-repository-list` | `api.github.com` | Console repository picker. Read-only, via `gh`. |
 | `github-gh-commands` | GitHub, through `gh` | `findings upload`, host integrations. The request you asked for. |
-| `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote computer | `computers add`. |
+| `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote environment | `computers add`. |
 | `hosted-sandbox` | `api.e2b.app`, `sandbox.e2b.app`, Vercel Sandbox or `boxd.sh` | Operator-only `computers sandbox setup` enables `computers sandbox run --allow-hosted-sandbox <provider>`. Sends listed files, command and vendor key. Excludes environment and model credentials. |
 
 ## Hosted generation (on by default)
@@ -105,7 +115,7 @@ Audit, red-team, eval and policy requests reject redirects and require HTTPS out
 | `siem-push` | `ZERO_SIEM_CONFIG` collectors and Sentinel auth at login.microsoftonline.com | Licensed server push sends redacted audit events and chain hashes. [Durable push](/server-mode/#durable-push-to-several-siems) |
 | `audit-anchor-tsa` | The https RFC 3161 authority in `--tsa-url` or `ZERO_AUDIT_TSA_URL`; no default | `config audit-anchor`, when licensed (`audit-anchor`). A SHA-256 digest of the chain head and a nonce. |
 | `redteam-decoy-alert` | The https `--alert-url` | `redteam honeypot --decoy`, per decoy call. Decoy tool, privilege class, the agent's arguments (300 characters each). See [redteam](/commands/#redteam). |
-| `sentinel-redteam-alert` | Profile alert URL | Failed watch conditions send rates, failure categories, conditions and run link. No inputs or replies. [Red-team monitoring](/sentinels/#red-team-monitoring) |
+| `sentinel-redteam-alert` | Profile alert URL | Failed watch conditions send rates, failure categories, conditions and run link. No inputs or replies. [Run monitoring](/sentinels/#run-monitoring) |
 | `redteam-report-otlp` | `redteam report --format otlp --otlp-endpoint` | Traces include inputs, replies, turns, tools, arguments and verdicts. Canary and honeypot secrets masked. [redteam report](/commands/#redteam-report) |
 | `redteam-report-splunk-hec` | `redteam report --splunk-hec-url-env` | `--splunk-token-env` authenticates summaries and findings with clipped inputs, replies or tool calls. Canary and honeypot secrets masked. [SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk) |
 | `redteam-history-publish` | `--console-url` | `redteam history publish` sends masked runs with `ZERO_CONSOLE_TOKEN` or `--token-env`. Disable via `ZERO_REDTEAM_SHARING=off`. [Share a run](/redteam-ui/#share-a-run) |

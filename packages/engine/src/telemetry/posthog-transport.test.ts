@@ -8,6 +8,7 @@ import {
   analyticsPipeline,
   ANALYTICS_SENT_LOG_FILENAME,
   ANALYTICS_LAST_VERSION_FILENAME,
+  CI_PROVIDERS,
   FINDING_CLASSES,
   POSTHOG_LIFECYCLE_PROPERTY_KEYS,
   POSTHOG_PROPERTY_KEYS,
@@ -68,6 +69,9 @@ beforeEach(() => {
   for (const name of ["ZERO_ANALYTICS_LEVEL", "DO_NOT_TRACK", "ZERO_ANALYTICS_POSTHOG_HOST"]) {
     vi.stubEnv(name, undefined);
   }
+  for (const name of ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "TF_BUILD", "CIRCLECI", "BITBUCKET_BUILD_NUMBER"]) {
+    vi.stubEnv(name, undefined);
+  }
   vi.stubEnv("ZERO_ANALYTICS_POSTHOG_KEY", FAKE_KEY);
   vi.stubEnv("ZERO_ANALYTICS_POSTHOG_HOST", FAKE_HOST);
   analyticsPipeline.configure({ homeDir: home, fetchImpl: fakeFetch(), surface: "web", releaseChannel: "beta", knownToolNames: ["http_request", "shell"] });
@@ -118,7 +122,9 @@ describe("anonymous usage to PostHog", () => {
     const [event] = allEvents();
     expect(Object.keys(event).sort()).toEqual(["distinct_id", "event", "properties", "timestamp"]);
     expect(event.event).toBe("usage");
-    expect(Object.keys(event.properties).sort()).toEqual([...POSTHOG_PROPERTY_KEYS].sort());
+    expect(Object.keys(event.properties).sort()).toEqual(POSTHOG_PROPERTY_KEYS.filter((key) => key !== "ci_provider").sort());
+    expect(event.properties.ci).toBe(false);
+    expect(event.properties.ci_provider).toBeUndefined();
     expect(event.properties).toMatchObject({
       tool_counts: { http_request: 1, mcp: 1, other: 1 },
       error_counts: { timeout: 1 },
@@ -367,6 +373,8 @@ describe("lifecycle events (PostHog only)", () => {
     try {
       const cases: Array<[string | undefined, string | undefined, string]> = [
         [undefined, "npm", "npm"],
+        [undefined, "npx", "npx"],
+        [undefined, "action", "action"],
         [undefined, "script", "script"],
         ["bundle", "npm", "bundle"],
         ["docker", "npm", "docker"],
@@ -389,6 +397,33 @@ describe("lifecycle events (PostHog only)", () => {
       }
     } finally {
       if (saved === undefined) delete process.env["ZERO_INSTALL_METHOD"]; else process.env["ZERO_INSTALL_METHOD"] = saved;
+    }
+  });
+
+  it("labels every event with ci_provider from the CI system's fixed markers", async () => {
+    const cases: Array<[Record<string, string>, string]> = [
+      [{ GITHUB_ACTIONS: "true" }, "github"],
+      [{ GITLAB_CI: "true" }, "gitlab"],
+      [{ JENKINS_URL: "https://ci.example/job/1/" }, "jenkins"],
+      [{ TF_BUILD: "True" }, "azure"],
+      [{ CIRCLECI: "true" }, "circleci"],
+      [{ BITBUCKET_BUILD_NUMBER: "42" }, "bitbucket"],
+      [{}, "other"],
+    ];
+    expect(CI_PROVIDERS).toEqual(["github", "gitlab", "jenkins", "azure", "circleci", "bitbucket", "other"]);
+    for (const [markers, expected] of cases) {
+      for (const name of ["GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "TF_BUILD", "CIRCLECI", "BITBUCKET_BUILD_NUMBER"]) vi.stubEnv(name, undefined);
+      vi.stubEnv("CI", "1");
+      for (const [name, value] of Object.entries(markers)) vi.stubEnv(name, value);
+      posts.length = 0;
+      analyticsPipeline.__resetForTests();
+      analyticsPipeline.configure({ homeDir: home, fetchImpl: fakeFetch(), knownCommandNames: ["scan"] });
+      analyticsPipeline.setLevel("usage");
+      analyticsPipeline.recordStartup({ command: "scan" });
+      await analyticsPipeline.flushNow();
+      const events = allEvents();
+      expect(events.length).toBeGreaterThan(0);
+      for (const event of events) expect(event.properties).toMatchObject({ ci: true, ci_provider: expected });
     }
   });
 
@@ -522,9 +557,9 @@ describe("scan_finished (PostHog only)", () => {
     expect(events).toHaveLength(1);
     const [event] = events;
     expect(Object.keys(event.properties).every((k) => SCAN_KEYS.includes(k))).toBe(true);
-    expect(Object.keys(event.properties).sort()).toEqual([...SCAN_KEYS].sort());
+    expect(Object.keys(event.properties).sort()).toEqual(SCAN_KEYS.filter((key) => key !== "ci_provider").sort());
     expect(event.properties).toMatchObject({ outcome: "failed", failure_cause: "provider_rate_limit", finding_count: 7, duration_ms: 123456, target_kind: "git", provider: "anthropic", surface: "web", channel: "beta" });
-    expect(SCAN_KEYS).toEqual(expect.arrayContaining(["outcome", "failure_cause", "finding_count", "duration_ms", "target_kind", "provider"]));
+    expect(SCAN_KEYS).toEqual(expect.arrayContaining(["outcome", "failure_cause", "finding_count", "duration_ms", "target_kind", "provider", "ci_provider"]));
   });
 
   it("collapses anything outside the fixed lists and caps the numbers", async () => {

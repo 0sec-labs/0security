@@ -77,7 +77,7 @@ export function useFindingMutations() {
       toast({ id: "finding-triage", kind: "success", title: variables.triageStatus === "accepted" ? "Risk accepted" : "Finding dismissed", action: { label: "Undo", onClick: undo } });
     },
     onError: (error, _variables, context) => {
-      toast({ id: "finding-triage-failed", kind: "error", title: "Review not saved", description: errorText(error, "Couldn't reach this computer. Try again when it is back.") });
+      toast({ id: "finding-triage-failed", kind: "error", title: "Review not saved", description: errorText(error, "Couldn't reach this environment. Try again when it is back.") });
       if (context?.previousDashboard) queryClient.setQueryData(dashboardKey, context.previousDashboard);
     },
     onSettled: (_data, _error, variables) => {
@@ -101,7 +101,7 @@ export function useFindingMutations() {
       return { previousDashboard, previousFamily, familyKey };
     },
     onError: (error, _variables, context) => {
-      toast({ id: "finding-status-failed", kind: "error", title: "Status not changed", description: errorText(error, "Couldn't reach this computer. Try again when it is back.") });
+      toast({ id: "finding-status-failed", kind: "error", title: "Status not changed", description: errorText(error, "Couldn't reach this environment. Try again when it is back.") });
       if (context?.previousDashboard) queryClient.setQueryData(dashboardKey, context.previousDashboard);
       if (context?.previousFamily) queryClient.setQueryData(context.familyKey, context.previousFamily);
     },

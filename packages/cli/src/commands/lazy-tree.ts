@@ -18,15 +18,15 @@ type Build = (scratch: Command) => Promise<void>;
 
 const SECTIONS: Readonly<Record<string, Build>> = {
   async test(root) {
-    (await import("./ai-testing.js")).registerTestCommand(root);
+    (await import("./ai-evals.js")).registerTestCommand(root);
   },
 
   async improve(root) {
-    (await import("./ai-testing.js")).registerImproveCommand(root);
+    (await import("./ai-evals.js")).registerImproveCommand(root);
   },
 
   async compare(root) {
-    (await import("./ai-testing.js")).registerCompareCommand(root);
+    (await import("./ai-evals.js")).registerCompareCommand(root);
   },
 
   async scan(root) {

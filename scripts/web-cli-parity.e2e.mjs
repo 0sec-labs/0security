@@ -23,12 +23,12 @@ const { chromium } = createRequire(join(root, 'packages/engine/package.json'))('
 // not need an id. Keep in sync when routes are added.
 const WORKSPACES = {
   'Code Security': ['/', '/chats', '/findings', '/supply-chain', '/cryptography', '/reports', '/runs', '/sentinels'],
-  'AI Testing': ['/redteam', '/redteam/datasets', '/redteam/reports', '/redteam/prompts', '/redteam/traces', '/prompts', '/optimization'],
+  'AI Evals': ['/evals', '/evals/datasets', '/evals/reports', '/evals/prompts', '/evals/traces', '/prompts', '/optimization'],
   'AI Security': ['/redteam/security', '/redteam/models', '/redteam/setup'],
 };
 const ROUTES = [...Object.values(WORKSPACES).flat(), '/skills', '/computers', '/extensions', '/team', '/api-access', '/models', '/settings', '/doctor'];
 // Old paths keep working: each must land on its new home (LEGACY_REDIRECTS in lib/workspace-navigation.ts).
-const REDIRECTS = { '/console': '/chats', '/workers': '/computers', '/engines': '/computers', '/engagements': '/findings', '/scope': '/findings', '/runs/legacy-scan': '/findings', '/scans': '/findings', '/agents': '/sentinels', '/automations': '/sentinels', '/learning': '/findings', '/plugins/skills': '/skills', '/plugins': '/extensions', '/threads': '/findings', '/connections': '/models' };
+const REDIRECTS = { '/console': '/chats', '/workers': '/computers', '/engines': '/computers', '/engagements': '/findings', '/scope': '/findings', '/runs/legacy-scan': '/findings', '/scans': '/findings', '/agents': '/sentinels', '/automations': '/sentinels', '/learning': '/findings', '/plugins/skills': '/skills', '/plugins': '/extensions', '/threads': '/findings', '/connections': '/models', '/redteam': '/evals', '/redteam/datasets': '/evals/datasets', '/redteam/prompts': '/evals/prompts', '/redteam/traces': '/evals/traces', '/redteam/reports': '/evals/reports' };
 // Provider credentials must never leak into an e2e run.
 const SCRUB = /(_API_KEY|_TOKEN|_SECRET|_ACCESS_KEY|^OPENAI|^ANTHROPIC|^AZURE_|^GOOGLE_|^GEMINI|^DEEPSEEK|^OPENROUTER|^QWEN)/;
 

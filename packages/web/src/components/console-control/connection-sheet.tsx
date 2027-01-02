@@ -18,16 +18,18 @@ const officialAuthHosts: Record<string, readonly string[]> = {
   "chatgpt-plan": ["auth.openai.com"], "chatgpt-codex": ["auth.openai.com"], codex: ["auth.openai.com"],
   xai: ["auth.x.ai"], kimi: ["auth.kimi.com"], openrouter: ["openrouter.ai"],
 };
-const supportsEndpoint: Record<string, true> = { deepseek: true, anthropic: true, azure: true, openai: true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true, together: true, gmi: true, bedrock: true };
+const supportsEndpoint: Record<string, true> = { deepseek: true, anthropic: true, azure: true, openai: true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true, together: true, gmi: true, "aiapi-network": true, voight: true, bedrock: true };
 const providerHost: Record<string, string> = {
   "chatgpt-codex": "chatgpt.com", "chatgpt-plan": "chatgpt.com", anthropic: "api.anthropic.com", openai: "api.openai.com",
   openrouter: "openrouter.ai", xai: "api.x.ai", deepseek: "api.deepseek.com", kimi: "api.kimi.ai", "z-ai": "api.z.ai",
-  together: "api.together.xyz", gmi: "api.gmi-serving.com", opencode: "opencode.ai"
+  together: "api.together.xyz", gmi: "api.gmi-serving.com", "aiapi-network": "api.aiapi.network", voight: "gateway.voight.xyz", opencode: "opencode.ai"
 };
 const keyLinks: Record<string, { href: string; label: string }> = {
   anthropic: { href: "https://platform.claude.com/settings/keys", label: "Create or manage an Anthropic API key" },
   together: { href: "https://api.together.ai/settings/api-keys", label: "Create or manage a Together AI API key" },
   gmi: { href: "https://docs.gmicloud.ai/cluster-engine/user-management/api-keys", label: "Create or manage a GMI Cloud API key" },
+  "aiapi-network": { href: "https://aiapi.network/keys", label: "Create or manage an AI API (aiapi.network) key" },
+  voight: { href: "https://dashboard.voight.xyz/keys", label: "Create or manage a Voight API key" },
 };
 
 const OFFLINE_MESSAGE = "You're offline. Reconnect and try again.";
@@ -180,7 +182,7 @@ export function ConnectionSheet({ open, onOpenChange, providers, initialProvider
           {picked.methods.includes("oauth") && <section className="flex flex-col gap-4 rounded-(--radius-card) border-[0.5px] border-(--card-hairline) bg-card p-4">
             <h3 className="flex items-center gap-2 text-sm font-medium"><ShieldCheck aria-hidden="true" className="size-4" />{picked.id === "chatgpt-codex" ? "Sign in with ChatGPT" : "Sign in"}</h3>
             <p role="status" className="text-sm text-muted-foreground-1">{picked.auth.message ? `${picked.auth.message[0]!.toUpperCase()}${picked.auth.message.slice(1)}` : picked.auth.message}</p>
-            {picked.id === "chatgpt-plan" && <p className="text-sm text-muted-foreground-2">You choose whether to allow your ChatGPT plan. This connection uses its own registration and never imports Codex credentials. The sign-in page must open on this computer.</p>}
+            {picked.id === "chatgpt-plan" && <p className="text-sm text-muted-foreground-2">You choose whether to allow your ChatGPT plan. This connection uses its own registration and never imports Codex credentials. The sign-in page must open on this environment.</p>}
             {picked.id === "chatgpt-codex" && !picked.auth.available && <p className="text-sm text-muted-foreground-2">Codex must be installed on {hostName} to sign in from here. You can also run <code>codex login --device-auth</code> in that host's terminal, then check again.</p>}
             {picked.auth.userCode && <div><p className="text-xs text-muted-foreground-2">Your code</p><code className="mt-1 inline-block rounded-md border-[0.5px] border-border-2 px-3 py-2 text-lg tracking-widest">{picked.auth.userCode}</code></div>}
             {authUrl && <Button variant="outline" className="self-start" render={<a href={authUrl} target="_blank" rel="noopener noreferrer" />}>Open sign-in page<ExternalLink /></Button>}

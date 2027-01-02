@@ -326,8 +326,10 @@ test("--release refuses a tarball or a foxguard asset that does not match checks
 const hostPlatform = PLATFORMS.find((p) => p.os === process.platform && p.cpu === process.arch);
 const launcherTest = isWindows || !hostPlatform ? { skip: "no stub foxguard for this platform" } : {};
 
-function launcherTree({ withPlatformPackage = true } = {}) {
-  const tree = mkdtempSync(join(tmpdir(), "npm-launcher-"));
+function launcherTree({ withPlatformPackage = true, underNpx = false } = {}) {
+  const base = mkdtempSync(join(tmpdir(), "npm-launcher-"));
+  const tree = underNpx ? join(base, "_npx", "cache-entry") : base;
+  mkdirSync(tree, { recursive: true });
   const pkg = join(tree, "node_modules", "0security");
   mkdirSync(join(pkg, "bin"), { recursive: true });
   mkdirSync(join(pkg, "dist"), { recursive: true });
@@ -353,11 +355,16 @@ test("launcher: runs the bundle in the same process, with the arguments and the 
   for (const code of [0, 1, 2, 42]) assert.equal(runLauncher(tree, ["--exit", String(code)]).status, code);
 });
 
-test("launcher: marks the install as npm, except for the install script's and the offline bundle's wrappers", launcherTest, () => {
+test("launcher: marks npx and npm installs and keeps the script, bundle and Action markers", launcherTest, () => {
   const tree = launcherTree();
   assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "docker" } }).stdout.trim(), "npm");
   assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "script" } }).stdout.trim(), "script");
   assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "bundle" } }).stdout.trim(), "bundle");
+  assert.equal(runLauncher(tree, ["--env"], { env: { ...process.env, ZERO_INSTALL_METHOD: "action" } }).stdout.trim(), "action");
+  const inherited = { ...process.env };
+  delete inherited.ZERO_INSTALL_METHOD;
+  assert.equal(runLauncher(tree, ["--env"], { env: inherited }).stdout.trim(), "npm");
+  assert.equal(runLauncher(launcherTree({ underNpx: true }), ["--env"], { env: inherited }).stdout.trim(), "npx");
 });
 
 test("launcher: tells 0 where the packaged foxguard is and makes it executable, unless the user set ZERO_FOXGUARD_PATH", launcherTest, () => {

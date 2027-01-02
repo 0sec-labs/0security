@@ -19,7 +19,7 @@ tableOfContents:
 | Automate | [automation](#automation) · [sentinels](#sentinels) · [api](#api) | [Automations](/sentinels/) |
 | Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
 | Use hosted attack generation | [login](#login) · [whoami](#whoami) · [logout](#logout) | [Data flow](/data-flow/#hosted-generation-on-by-default) |
-| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
+| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Environments](/environments/), [Central policy](/central-policy/) |
 
 ## The twenty-three commands
 
@@ -139,6 +139,8 @@ Check this machine and the engine, including which OS sandbox backends are avail
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--fix` | — | Repair the local database |
+| `--local` | — | Check local models and hardware (see --local --help) |
+| `--offline` | — | Inventory local runtimes without network access |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
@@ -146,7 +148,7 @@ Check this machine and the engine, including which OS sandbox backends are avail
 
 ### test
 
-Run [AI tests](/ai-testing/) from `evaluation.yaml`. Grade recorded replies offline or send each case to configured targets. Use `--results baseline.json` to save a comparison point.
+Run [AI evals](/ai-evals/) from `evaluation.yaml`. Grade recorded replies offline or send each case to configured targets. Use `--results baseline.json` to save a comparison point.
 
 ```text
 0security test [options]
@@ -295,7 +297,7 @@ Read a local run export and convert it to an evaluation report. See [supported i
 
 ### improve
 
-Generate and evaluate alternatives for one baseline using [Auto-improve](/ai-testing/). Additional rounds send earlier drafts and aggregate development feedback to your generation model. The recommendation is saved alongside results. The suite exit status includes the baseline.
+Generate and evaluate alternatives for one baseline using [Auto-improve](/ai-evals/). Additional rounds send earlier drafts and aggregate development feedback to your generation model. The recommendation is saved alongside results. The suite exit status includes the baseline.
 
 ```text
 0security improve [options]
@@ -985,7 +987,7 @@ Open the local console for conversations and findings.
 | `--ready-json` | — | Emit the bound console URL as machine-readable JSON |
 | `--no-open` | — | Do not auto-open a browser |
 | `--headless` | — | Serve the API only: no browser, and no web app files needed (use with `0security threads`) |
-| `--open-path <path>` | — | Console page to open or print instead of /redteam (used by `redteam serve` and `redteam setup`) |
+| `--open-path <path>` | — | Console page to open or print instead of /evals (used by `redteam serve` and `redteam setup`) |
 | `--engines-config <path>` | — | Trusted engine connection registry JSON (default ~/.0/engines.json) |
 
 ### api
@@ -1088,7 +1090,9 @@ Check local runtime prerequisites and suggest the next command
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--discard-reports` | — | Delete crash reports waiting for review on this computer |
+| `--local` | — | Check local models and hardware (see --local --help) |
+| `--offline` | — | Inventory local runtimes without network access |
+| `--discard-reports` | — | Delete crash reports waiting for review on this environment |
 | `--json` | — | Print JSON |
 
 Subcommands: [upgrade](#doctor-upgrade) · [workbench](#doctor-workbench).
@@ -2545,8 +2549,8 @@ Publishes one saved run to `--console-url` and prints its [share link](/redteam-
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
-| `--console-url <url>` **required** | — | Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this computer) |
-| `--token-env <name>` | — | Environment variable holding the console token (default ZERO_CONSOLE_TOKEN); a console on this computer is found without it |
+| `--console-url <url>` **required** | — | Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console on this environment) |
+| `--token-env <name>` | — | Environment variable holding the console token (default ZERO_CONSOLE_TOKEN); a console on this environment is found without it |
 | `--kind <kind>` | — | attack or eval: `latest` then means the newest run of that kind |
 
 #### redteam history export
@@ -3586,7 +3590,7 @@ Write a CycloneDX 1.6 SBOM from the lockfiles in a folder (npm, pnpm, yarn, Carg
 
 The default `builtin` generator reads lockfiles recursively as text. It skips `node_modules`, `Pods`, build output, and hidden folders. It installs and runs nothing.
 
-Supported files include `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock`, `mix.lock`, `Package.resolved`, and `Podfile.lock`.
+Supported files include `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `deno.lock`, `Cargo.lock`, `go.mod`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, pinned `requirements.txt`, `Gemfile.lock`, `composer.lock`, `packages.lock.json`, `gradle.lockfile`, `pubspec.lock`, `mix.lock`, `Package.resolved`, and `Podfile.lock`.
 
 Components are sorted and deduplicated by package URL. `excluded` means every listing marks the component development-only. With no supported lockfile or unresolved items, the command exits `2`.
 
@@ -3673,7 +3677,7 @@ Tests cover Maven 3.9 and Gradle 9 multi-module builds, local BOMs, and an authe
 
 Beyond name and version, the SBOM carries the following, only where the lockfile states it. Nothing is looked up or guessed.
 
-- **Hashes** Hex `hashes` come from npm and Yarn Classic `integrity`, pnpm `resolution.integrity`, Cargo `checksum`, Composer `dist.shasum`, and Bundler 2.5+ `CHECKSUMS`. Conflicting hashes, multiple Poetry files, and multi-platform gems omit hashes. Yarn Berry hashes cache archives. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, and Mix omit hashes.
+- **Hashes** Hex `hashes` come from npm, Yarn Classic and Deno `integrity`, pnpm `resolution.integrity`, Cargo `checksum`, Composer `dist.shasum`, and Bundler 2.5+ `CHECKSUMS`. Conflicting hashes, multiple Poetry files, and multi-platform gems omit hashes. Yarn Berry hashes cache archives. Go, Pipfile, `requirements.txt`, NuGet, Gradle, Dart, and Mix omit hashes.
 - **Graph** `dependencies` covers npm v2/v3, pnpm, Yarn Classic and Berry, Cargo, Poetry, Gemfile.lock, and Composer (excluding platform requirements). Empty `dependsOn` means no dependencies. Missing entries mean unknown. The application has no edges, so direct and transitive dependencies aren't distinguished.
 - **Licenses** npm lockfiles v2/v3 and Composer supply SPDX `id`, `expression`, or verbatim `name`. Other lockfiles omit licenses. No registry lookup runs.
 
@@ -3738,7 +3742,7 @@ Look every component of an SBOM up in the public OSV database and list the advis
 
 Advisories appear by component, highest severity first. Each includes aliases, severity, fix version, and summary. Exit `1` indicates advisories. Exit `0` means none.
 
-Add `--usage <folder>` to label each Maven advisory as imported, symbol-imported, test-only, not-imported or unknown, from the import lines of your source. The label is evidence, not reachability, and never changes a severity. `--ignore-not-imported` keeps not-imported advisories out of the exit code. See [Is the vulnerable library used?](/dependency-audit/#is-the-vulnerable-library-used).
+Add `--usage <folder>` to label each Maven and npm advisory as imported, symbol-imported, test-only, not-imported or unknown, from the import lines of your source. The label is evidence, not reachability, and never changes a severity. `--ignore-not-imported` keeps not-imported Maven advisories out of the exit code. See [Is the vulnerable library used?](/dependency-audit/#is-the-vulnerable-library-used).
 
 ```bash
 0security sbom generate . -o sbom.cdx.json
@@ -3802,8 +3806,8 @@ The network use is the lookup at `https://api.osv.dev`: package URLs go out and 
 | `--new-days <days>` | — | With --registry: a package first published fewer days ago than this is new (default 30) |
 | `--private <name>` | — | With --registry: a package name, or @scope/*, to treat as private and skip; repeat the option or separate names with commas |
 | `--fail-on <severity>` | — | With --registry: exit 1 when a registry finding is at or above this severity: critical, high, medium, low or info |
-| `--usage <folder>` | — | Add import evidence to each Maven advisory: read the Java, Kotlin, Scala and Groovy source in this folder as text (nothing is sent anywhere) |
-| `--ignore-not-imported` | — | With --usage: advisories with no import found are still listed but do not set the exit code (default off) |
+| `--usage <folder>` | — | Add import evidence to each Maven and npm advisory: read the Java, Kotlin, Scala, Groovy, JavaScript and TypeScript source in this folder as text (nothing is sent anywhere) |
+| `--ignore-not-imported` | — | With --usage: Maven advisories with no import found are still listed but do not set the exit code (default off) |
 
 #### sbom licenses
 
@@ -4077,6 +4081,7 @@ The scanner reads text offline. It runs no code and calls no model.
 - **Instructions and skills** include `CLAUDE.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md` and `SKILL.md`.
 - **GitHub Copilot** includes `.github/` instructions, prompts, agents, `.github/hooks/*.json` and the `hooks` block in `.github/copilot/settings*.json`.
 - **VS Code** includes `.vscode/mcp.json`, `.vscode/settings.json` and `.vscode/tasks.json`.
+- **Zed** includes `.zed/settings.json` (its `context_servers` and language server programs) and a `.rules` file.
 - **Other settings** include `.mcp.json`, `opencode.json`, `.cursor/`, `.claude/`, `.gemini/`, `.codex/`, `.windsurf/`, `.windsurfrules`, `.devin/rules/`, `.continue/`, `.clinerules`, `.roo/`, `.roomodes`, `.roorules`, `.roorules-{mode}`, `.kiro/` and `.amazonq/`.
 
 Markdown agent definitions use the same `mcpServers` and `hooks` checks in YAML front matter as JSON files. This includes Claude Code subagents in `.claude/agents/` and Kiro profiles in `.kiro/agents/`.
@@ -5608,7 +5613,7 @@ Symlinks are removed as links and never followed. The browser's reset-database a
 
 ### computers
 
-Add and manage remote computers. A computer is a remote 0 engine that runs threads and automations on its host. Select it in the browser's computer menu to work there.
+Add and manage remote environments. An environment is a remote 0 engine that runs threads and automations on its host. Select it in the browser environment menu to work there.
 
 ```text
 0security computers
@@ -5619,8 +5624,8 @@ Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#compute
 
 #### computers list
 
-List the registered remote computers with their host and whether 0 deployed them
-(managed computers can be reconnected and stopped from here).
+List the registered remote environments with their host and whether 0 deployed them
+(managed environments can be reconnected and stopped from here).
 
 ```text
 0security computers list [options]
@@ -5654,7 +5659,7 @@ Use `--target-git` with an `https://` URL to clone your repository into the remo
 
 `--forward-provider-key` sends your `OPENAI_API_KEY` to the remote engine. Use it only for a host you own.
 
-Check the returned backend ID and connection details, then select that computer in the browser before starting remote work.
+Check the returned backend ID and connection details, then select that environment in the browser before starting remote work.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -5663,15 +5668,15 @@ Check the returned backend ID and connection details, then select that computer 
 | `--target-git <url>` | — | HTTPS URL of a Git repository the remote server clones into the engine folder instead of the bundled demo target |
 | `--ssh-config <path>` | — | OpenSSH config file for the SSH target (e.g. a Lima instance's ssh.config) |
 | `--engine-port <port>` | — | Engine port on the remote server (default: stable port derived from host) |
-| `--trust-new-host` | `false` | Trust and remember the computer's SSH host key if it is not known yet |
-| `--forward-provider-key` | `false` | Forward this computer's OPENAI_API_KEY to the remote engine (user-owned hosts only) |
+| `--trust-new-host` | `false` | Trust and remember the environment's SSH host key if it is not known yet |
+| `--forward-provider-key` | `false` | Forward this environment’s OPENAI_API_KEY to the remote engine (user-owned hosts only) |
 | `--engines-config <path>` | — | Engine registry path |
 
 Aliases: `deploy`.
 
 #### computers repair
 
-Reconnect from saved deployment details. Repair starts the retained engine if needed and restores its SSH tunnel. It preserves remote files and refuses to replace unrelated processes or use occupied ports. Add the computer again if deployment files are missing.
+Reconnect from saved deployment details. Repair starts the retained engine if needed and restores its SSH tunnel. It preserves remote files and refuses to replace unrelated processes or use occupied ports. Add the environment again if deployment files are missing.
 
 ```text
 0security computers repair <id>
@@ -5688,7 +5693,7 @@ Aliases: `reconnect`.
 
 #### computers stop
 
-Stop a computer deployed by 0 and close its tunnel. The command verifies deployment details, remote working directory, process ID and command before signaling. The workspace and registration remain available.
+Stop an environment deployed by 0 and close its tunnel. The command verifies deployment details, remote working directory, process ID and command before signaling. The workspace and registration remain available.
 
 ```text
 0security computers stop <id>
@@ -5700,8 +5705,8 @@ Stop a computer deployed by 0 and close its tunnel. The command verifies deploym
 
 #### computers remove
 
-Remove a remote computer from this machine: closes the tunnel and forgets its
-saved connection. Files on the remote computer stay in place.
+Remove a remote environment from this machine: closes the tunnel and forgets its
+saved connection. Files on the remote environment stay in place.
 
 ```text
 0security computers remove [options] <id>
@@ -5739,7 +5744,7 @@ Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-
 
 Choose E2B, Vercel Sandbox or boxd for this machine. Only operators can set this private home-directory preference. Repositories cannot override it.
 
-Uploads require `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+Uploads require `--allow-hosted-sandbox`. See [Hosted sandboxes](/environments/#hosted-sandboxes-opt-in).
 
 ```text
 0security computers sandbox setup [options]
@@ -6762,7 +6767,7 @@ Re-run the last turn of a thread.
 
 #### threads set
 
-Change a thread's model, reasoning effort, mode or folder. A computer is chosen when the thread starts.
+Change a thread's model, reasoning effort, mode or folder. An environment is chosen when the thread starts.
 
 ```text
 0security threads set [options] <id>
@@ -7833,7 +7838,7 @@ Logs stay local unless you attach an archive from `0security logs export`.
 0security config team
 ```
 
-Provision opt-in accounts for a team engine you control. Local use without accounts stays the default. Creating a config does not activate it on a running host. See [Team workspaces](/computers/) for roles and deployment boundaries.
+Provision opt-in accounts for a team engine you control. Local use without accounts stays the default. Creating a config does not activate it on a running host. See [Team workspaces](/environments/) for roles and deployment boundaries.
 
 Subcommands: [init](#config-team-init) · [add-user](#config-team-add-user) · [list](#config-team-list) · [set-team](#config-team-set-team) · [remove-team](#config-team-remove-team) · [service-account](#config-team-service-account).
 

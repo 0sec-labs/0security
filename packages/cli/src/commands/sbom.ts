@@ -164,9 +164,12 @@ export function runAgentConfig(path: string, options: AgentConfigOptions, deps: 
   const body = format === "json" ? `${JSON.stringify({ root: path, filesScanned: report.filesScanned, findings: report.findings, skipped: report.skipped, truncated: report.truncated }, null, 2)}\n`
     : format === "sarif" ? `${JSON.stringify(agentConfigToSarif(report.findings, { toolVersion: VERSION, uri: toCwd }), null, 2)}\n` : agentConfigToText(report);
   if (options.output) { deps.write(resolve(options.output), body); deps.err(`Wrote ${options.output}`); } else deps.out(body);
-  const names: Record<string, string> = { "too-large": "larger than 1 MB", symlink: "a symbolic link, which is never followed", hardlinked: "a hard link, which is not read", budget: "the scan reached its read limit", "not-a-regular-file": "not a regular file", unreadable: "could not be read", "not-valid-json": "not valid JSON" };
-  for (const item of report.skipped.slice(0, 20)) deps.err(`not scanned: ${item.file.replace(/[^\x20-\x7e]/g, "?")} (${names[item.reason]})`);
-  if (report.skipped.length > 20) deps.err(`and ${report.skipped.length - 20} more files not scanned.`);
+  const names: Record<string, string> = { "too-large": "larger than 1 MB", symlink: "a symbolic link, which is never followed", hardlinked: "a hard link, which is not read", budget: "the scan reached its read limit", "not-a-regular-file": "not a regular file", unreadable: "could not be read", "not-valid-json": "not valid JSON", "yaml-traversal-limit": "the YAML settings reached their traversal limit" };
+  for (const item of report.skipped.slice(0, 20)) {
+    const status = item.reason === "yaml-traversal-limit" ? "partly scanned" : "not scanned";
+    deps.err(`${status}: ${item.file.replace(/[^\x20-\x7e]/g, "?")} (${names[item.reason]})`);
+  }
+  if (report.skipped.length > 20) deps.err(`and ${report.skipped.length - 20} more files with incomplete scans.`);
   if (report.truncated) deps.err("The folder was too large to walk completely; some files were not looked at.");
   if (format !== "text" || options.output) deps.err(`${report.findings.length} finding${report.findings.length === 1 ? "" : "s"} in ${report.filesScanned.length} agent configuration file${report.filesScanned.length === 1 ? "" : "s"}.`);
   const limit = options.failOn === undefined ? -1 : AGENT_CONFIG_SEVERITIES.indexOf(options.failOn as typeof AGENT_CONFIG_SEVERITIES[number]);
@@ -246,8 +249,8 @@ export function registerSbomCommand(program: Command, deps: SbomDeps = defaults)
     .option("--new-days <days>", "With --registry: a package first published fewer days ago than this is new (default 30)")
     .option("--private <name>", "With --registry: a package name, or @scope/*, to treat as private and skip; repeat the option or separate names with commas", (value: string, previous: string[] = []) => [...previous, ...value.split(",").map(item => item.trim()).filter(Boolean)])
     .option("--fail-on <severity>", "With --registry: exit 1 when a registry finding is at or above this severity: critical, high, medium, low or info")
-    .option("--usage <folder>", "Add import evidence to each Maven advisory: read the Java, Kotlin, Scala and Groovy source in this folder as text (nothing is sent anywhere)")
-    .option("--ignore-not-imported", "With --usage: advisories with no import found are still listed but do not set the exit code (default off)")
+    .option("--usage <folder>", "Add import evidence to each Maven and npm advisory: read the Java, Kotlin, Scala, Groovy, JavaScript and TypeScript source in this folder as text (nothing is sent anywhere)")
+    .option("--ignore-not-imported", "With --usage: Maven advisories with no import found are still listed but do not set the exit code (default off)")
     .addHelpText("after", "\nEach advisory shows its severity (unknown when the record has none) and the lowest version that fixes it. OSV malicious-package records (ids starting MAL-) are shown as critical.\nThe network use is the lookup at https://api.osv.dev (package URLs go out; nothing else does). --outdated also sends package names to https://api.deps.dev. --registry sends package names to https://registry.npmjs.org, https://api.npmjs.org and https://pypi.org. Private scopes, workspace members and local or private-registry packages are skipped.\nExit codes: 0 no advisories, 1 advisories found (including any malicious package) or a registry finding at or above --fail-on, 2 usage error. Newer versions never change the exit code.\n--usage adds a usage field to each Maven advisory: imported, symbol-imported, test-only, not-imported or unknown (the scan hit a limit or skipped files). It is evidence from import lines and never lowers a severity or claims that code is unreachable. With --ignore-not-imported only, advisories with no import found stop setting the exit code (malicious packages and unknown advisories never stop).")
     .action(async (file: string, options: CheckOptions) => {
       try { const code = await runCheck(file, options, deps); if (code) process.exitCode = code; }

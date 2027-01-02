@@ -228,6 +228,14 @@ const PROVIDER_SECRET_FIXTURES: Record<WorkbenchBrokerProvider, ProviderSecretFi
     model: "deepseek-ai/DeepSeek-V4-Flash", baseUrl: "https://api.gmi-serving.com/v1", wireApi: "chat_completions", body: CHAT_BODY,
     expectedUrl: "https://api.gmi-serving.com/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
   },
+  "aiapi-network": {
+    model: "deepseek-v4.1-flash", baseUrl: "https://api.aiapi.network/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://api.aiapi.network/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  voight: {
+    model: "qwen/qwen4-35b-a3b", baseUrl: "https://gateway.voight.xyz/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://gateway.voight.xyz/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
   opencode: {
     model: "big-pickle", baseUrl: "https://opencode.ai/zen/v1", wireApi: "chat_completions", body: CHAT_BODY,
     expectedUrl: "https://opencode.ai/zen/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
@@ -271,7 +279,7 @@ describe("brokered credentials stay outside the sandboxed process", () => {
       ZERO_WORKBENCH_PROVIDER: provider, ZERO_WORKBENCH_PROVIDER_MODEL: entry.model,
       OPENAI_API_KEY: secret, ANTHROPIC_API_KEY: secret, AZURE_OPENAI_API_KEY: secret, OPENROUTER_API_KEY: secret,
       DEEPSEEK_API_KEY: secret, Z_AI_API_KEY: secret, KIMI_API_KEY: secret, QWEN_API_KEY: secret, XAI_API_KEY: secret,
-      TOGETHER_API_KEY: secret, GMI_API_KEY: secret, OPENCODE_API_KEY: secret, ZERO_CHATGPT_ACCESS_TOKEN: secret,
+      TOGETHER_API_KEY: secret, GMI_API_KEY: secret, AIAPI_NETWORK_API_KEY: secret, VOIGHT_API_KEY: secret, OPENCODE_API_KEY: secret, ZERO_CHATGPT_ACCESS_TOKEN: secret,
     };
     const detected = detectProvider(secret, entry.model, env);
     expect(detected.apiKey).toBe(WORKBENCH_CREDENTIAL_PLACEHOLDER);

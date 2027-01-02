@@ -9,12 +9,12 @@ Options:
   -c, --continue                   With -p: continue the most recent thread
   -r, --resume <id>                With -p: continue a saved thread
 
-AI Testing:
+AI Evals:
   test [options]                   Test AI outputs against expected behavior using live models or
                                    recorded replies
   improve [options]                Generate prompt alternatives and verify quality and savings on
                                    held-out cases
-  compare [options] <a> <b>        Compare two AI test runs and report regressions and fixes
+  compare [options] <a> <b>        Compare two AI eval runs and report regressions and fixes
   prompts                          Version prompts kept as files in the repository: versions, labels
                                    such as production, diffs and rendering; offline
 
@@ -47,7 +47,7 @@ Setup:
   models                           Models and provider connections
   policy                           Central policy for runners: status of the signed policy a CI
                                    runner or managed machine applies
-  computers                        Remote computers that run 0
+  computers                        Remote environments that run 0
   config                           Settings, API keys, team and setup checks (config doctor)
   license                          License meter: count the active developers for the yearly true-up
 
@@ -330,7 +330,7 @@ Options:
 ### 0security compare
 Usage: 0security compare [options] <a> <b>
 
-Compare two AI test runs and report regressions and fixes
+Compare two AI eval runs and report regressions and fixes
 
 Options:
   --config <file>    Read saved runs next to this test configuration (default: "evaluation.yaml")
@@ -341,23 +341,23 @@ Options:
 ### 0security computers
 Usage: 0security computers [options] [command]
 
-Remote computers that run 0
+Remote environments that run 0
 
 Options:
   -h, --help            display help for command
 
 Commands:
-  list [options]        List registered remote computers
-  add|deploy [options]  Add a remote computer: deploy 0 onto a Linux server (Lima VM or any SSH
+  list [options]        List registered remote environments
+  add|deploy [options]  Add a remote environment: deploy 0 onto a Linux server (Lima VM or any SSH
                         host) and register it
-  stop <id>             Stop a managed remote computer and its owned tunnel; retain remote files and
-                        registration
+  stop <id>             Stop a managed remote environment and its owned tunnel; retain remote files
+                        and registration
   help [command]        display help for command
 
 ### 0security computers add
 Usage: 0security computers add|deploy [options]
 
-Add a remote computer: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it
+Add a remote environment: deploy 0 onto a Linux server (Lima VM or any SSH host) and register it
 
 Options:
   --ssh <user@host>        SSH target host (BatchMode; key auth from ssh config/agent)
@@ -367,10 +367,10 @@ Options:
   --ssh-config <path>      OpenSSH config file for the SSH target (e.g. a Lima instance's
                            ssh.config)
   --engine-port <port>     Engine port on the remote server (default: stable port derived from host)
-  --trust-new-host         Trust and remember the computer's SSH host key if it is not known yet
+  --trust-new-host         Trust and remember the environment's SSH host key if it is not known yet
                            (default: false)
-  --forward-provider-key   Forward this computer's OPENAI_API_KEY to the remote engine (user-owned
-                           hosts only) (default: false)
+  --forward-provider-key   Forward this environment’s OPENAI_API_KEY to the remote engine
+                           (user-owned hosts only) (default: false)
   --engines-config <path>  Engine registry path
   -h, --help               display help for command
 
@@ -385,7 +385,7 @@ Options:
 ### 0security computers list
 Usage: 0security computers list [options]
 
-List registered remote computers
+List registered remote environments
 
 Options:
   --engines-config <path>  Engine registry path
@@ -395,8 +395,8 @@ Options:
 ### 0security computers remove (hidden)
 Usage: 0security computers remove [options] <id>
 
-Remove a remote computer from this machine: closes the tunnel and forgets its saved connection
-(files on the remote computer stay)
+Remove a remote environment from this machine: closes the tunnel and forgets its saved connection
+(files on the remote environment stay)
 
 Options:
   --engines-config <path>  Engine registry path
@@ -405,7 +405,7 @@ Options:
 ### 0security computers repair (hidden)
 Usage: 0security computers repair|reconnect [options] <id>
 
-Reconnect a managed remote computer's tunnel and start its retained engine when needed
+Reconnect a managed remote environment's tunnel and start its retained engine when needed
 
 Options:
   -h, --help  display help for command
@@ -466,7 +466,7 @@ Options:
 ### 0security computers stop
 Usage: 0security computers stop [options] <id>
 
-Stop a managed remote computer and its owned tunnel; retain remote files and registration
+Stop a managed remote environment and its owned tunnel; retain remote files and registration
 
 Options:
   -h, --help  display help for command
@@ -611,6 +611,8 @@ Check this machine and the engine, then suggest the next command
 
 Options:
   --fix              Repair the local database
+  --local            Check local models and hardware (see --local --help)
+  --offline          Inventory local runtimes without network access
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 
@@ -888,7 +890,9 @@ Usage: 0security config doctor [options] [command]
 Check local runtime prerequisites and suggest the next command
 
 Options:
-  --discard-reports  Delete crash reports waiting for review on this computer
+  --local            Check local models and hardware (see --local --help)
+  --offline          Inventory local runtimes without network access
+  --discard-reports  Delete crash reports waiting for review on this environment
   --json             Print JSON
   -h, --help         display help for command
 
@@ -3424,9 +3428,9 @@ Options:
   --config <file>      The config file whose runs to read (default redteam.yaml); the store is
                        .redteam/runs/ next to it
   --console-url <url>  Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console
-                       on this computer)
+                       on this environment)
   --token-env <name>   Environment variable holding the console token (default ZERO_CONSOLE_TOKEN);
-                       a console on this computer is found without it
+                       a console on this environment is found without it
   --kind <kind>        attack or eval: `latest` then means the newest run of that kind
   -h, --help           display help for command
 
@@ -4300,10 +4304,11 @@ Options:
                          repeat the option or separate names with commas
   --fail-on <severity>   With --registry: exit 1 when a registry finding is at or above this
                          severity: critical, high, medium, low or info
-  --usage <folder>       Add import evidence to each Maven advisory: read the Java, Kotlin, Scala
-                         and Groovy source in this folder as text (nothing is sent anywhere)
-  --ignore-not-imported  With --usage: advisories with no import found are still listed but do not
-                         set the exit code (default off)
+  --usage <folder>       Add import evidence to each Maven and npm advisory: read the Java, Kotlin,
+                         Scala, Groovy, JavaScript and TypeScript source in this folder as text
+                         (nothing is sent anywhere)
+  --ignore-not-imported  With --usage: Maven advisories with no import found are still listed but do
+                         not set the exit code (default off)
   -h, --help             display help for command
 
 ### 0security sbom generate

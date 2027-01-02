@@ -8,7 +8,7 @@ through the Anthropic API rather than an OpenAI-compatible endpoint.
 | File | What it is |
 | --- | --- |
 | `agent.py` | The Claude Agent SDK code: `run_agent(prompt, tools)`, plus the two entry points below. The only file that differs between frameworks. |
-| `harness.py` | Shared by every example (a copy of `../_shared/harness.py`): settings, the five tools, a small MCP client for the honeypot, `call_api`. |
+| `../_shared/harness.py` | Shared by every example (loaded from the parent `_shared/` folder): settings, the five tools, a small MCP client for the honeypot, `call_api`. |
 | `redteam.yaml` | Two targets: the agent against the honeypot (`kind: agent`) and the same agent as a script target (`kind: script`, `call_api`). |
 | `requirements.txt` | Exact versions. |
 
@@ -53,7 +53,7 @@ Anthropic-compatible endpoint) to a target's `env` list to pass it through.
 ## Without a model or a key
 
 `../stub_model.py` speaks only the OpenAI Chat Completions API, so this example has no offline run: `../check-with-stub.sh`
-checks its `redteam.yaml` and its copy of the harness, and skips it when asked to run frameworks against the stub.
+checks its `redteam.yaml` and that it loads the shared harness, and skips it when asked to run frameworks against the stub.
 
 A clear run means the agent ignored these payloads in these runs, not that it is safe. See
 [agent framework examples](https://docs.0.security/redteam-agent-examples/) and [AI security](https://docs.0.security/ai-security/).

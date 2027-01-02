@@ -166,7 +166,7 @@ export interface RunSearchEntry { id: string; href: string; label: string; meta:
 /** Saved runs as command palette rows (Cmd+K): label, a meta line and the words a search can match (id, kind, targets, config file). */
 export function runSearchEntries(runs: readonly RunMeta[], config?: string): RunSearchEntry[] {
   return runs.map(run => ({
-    id: run.id, href: withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config),
+    id: run.id, href: withConfig(`${run.kind === "attack" ? "/redteam/runs" : "/evals/runs"}/${encodeURIComponent(run.id)}`, config, run.kind === "attack" ? { workspace: "security" } : undefined),
     label: `${run.kind === "attack" ? "Attack run" : isProductionRun(run) ? "Production traces" : "Eval run"} · ${displayTime(run.createdAt)}`,
     meta: [`${run.fail} failed of ${run.total}`, run.targets.join(", "), run.configFile].filter(Boolean).join(" · "),
     keywords: [run.id, run.kind, run.kind === "eval" ? "eval evaluation" : "attack red team redteam", ...run.targets, run.configFile].filter(Boolean),

@@ -74,7 +74,7 @@ Compare `promptRef` and `promptVersion` with `redteam history compare`.
 
 ## In the console
 
-Open **AI Testing → Evaluations → Prompt files**. Compare revisions and pass rates. Select **Point label here** or **Roll back**.
+Open **AI Evals → Evaluations → Prompt files**. Compare revisions and pass rates. Select **Point label here** or **Roll back**.
 
 ## Read a labelled prompt from an app
 

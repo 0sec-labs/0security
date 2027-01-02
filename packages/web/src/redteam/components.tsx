@@ -87,7 +87,7 @@ export function TrendChart({ runs, config }: { runs: readonly RunMeta[]; config?
           const color = SERIES_CLASS[item.kind];
           return <g key={item.kind}>
             {item.points.length > 1 && <polyline points={item.points.map(point => `${x(point.time).toFixed(1)},${y(point.rate).toFixed(1)}`).join(" ")} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={color.line} />}
-            {item.points.map(point => <circle key={point.id} cx={x(point.time)} cy={y(point.rate)} r={item.points.length > 60 ? 2.5 : 4} strokeWidth={1.5} className={cn("cursor-pointer stroke-card", color.dot)} onClick={() => navigate(withConfig(`/redteam/runs/${point.id}`, config))}>
+            {item.points.map(point => <circle key={point.id} cx={x(point.time)} cy={y(point.rate)} r={item.points.length > 60 ? 2.5 : 4} strokeWidth={1.5} className={cn("cursor-pointer stroke-card", color.dot)} onClick={() => navigate(withConfig(`${item.kind === "attack" ? "/redteam/runs" : "/evals/runs"}/${point.id}`, config, item.kind === "attack" ? { workspace: "security" } : undefined))}>
               <title>{`${SERIES_LABEL[item.kind]} ${percent(point.rate)} (${point.fail} failed, ${point.pass} passed), ${displayTime(point.createdAt)}`}</title>
             </circle>)}
           </g>;

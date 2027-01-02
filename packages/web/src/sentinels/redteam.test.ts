@@ -38,7 +38,8 @@ describe("red team watch form", () => {
   it("summarises outcomes and links to the run report with its config", () => {
     expect(outcomeSummary({ at: "", trigger: "schedule", status: "regressed", passRate: 82, regressions: 3, byCategory: [{ category: "Injection", count: 2 }, { category: "PII", count: 1 }], reasons: ["3 new failures"], alert: "sent" })).toBe("pass 82% · 3 new · Injection 2, PII 1 · alert sent");
     expect(outcomeSummary({ at: "", trigger: "manual", status: "skipped", reasons: ["2 jobs are already running."] })).toBe("2 jobs are already running.");
-    expect(outcomeHref({ at: "", trigger: "manual", status: "passed", runId: "20261209T020000Z-aaaaaaaa", reasons: [] }, "evals/a.yaml")).toBe("/redteam/runs/20261209T020000Z-aaaaaaaa?config=evals%2Fa.yaml");
+    expect(outcomeHref({ at: "", trigger: "manual", status: "passed", runId: "20261209T020000Z-aaaaaaaa", reasons: [] }, "evals/a.yaml", "evals")).toBe("/evals/runs/20261209T020000Z-aaaaaaaa?config=evals%2Fa.yaml");
+    expect(outcomeHref({ at: "", trigger: "manual", status: "passed", runId: "20261209T020000Z-aaaaaaaa", reasons: [] }, "a.yaml", "run")).toBe("/redteam/runs/20261209T020000Z-aaaaaaaa?workspace=security&config=a.yaml");
     expect(outcomeHref({ at: "", trigger: "manual", status: "error", reasons: [] }, "a.yaml")).toBeUndefined();
   });
 });

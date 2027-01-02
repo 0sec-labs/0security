@@ -100,4 +100,4 @@ node scripts/verify-evidence.mjs spec/evidence-v1/bundles/valid --pub spec/evide
 
 ## Signing
 
-[Signing](/ci/#sign-an-evidence-folder) requires enterprise `evidence-signing`. Verification is free. See [Red-team CI gate](/redteam-ci/).
+[Signing](/ci/#sign-an-evidence-folder) requires enterprise `evidence-signing`. Verification is free. See [CI gates](/redteam-ci/).

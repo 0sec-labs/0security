@@ -48,7 +48,7 @@ export interface RedteamRunPageProps {
 }
 
 /**
- * `/redteam/runs/:id`: one saved run as a report. Attack: overview (risk, attack methods, categories, vulnerabilities and
+ * `/evals/runs/:id` and `/redteam/runs/:id`: one saved run as a report. Attack: overview (risk, attack methods, categories, vulnerabilities and
  * mitigations), the matrix, frameworks and compare. Eval: the matrix, an overview and compare. Print renders PrintReport only.
  * Rename (description and tags) and Delete ask for confirmation and use the same console guards as triage.
  */
@@ -70,7 +70,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge
     if (security) next.set("workspace", "security"); else next.delete("workspace");
     setSearch(next, { replace: true });
   }, [query.data, wrongMode, security, search, setSearch]);
-  useRecordVisit(security ? "Report" : "Evaluation", withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config, {
+  useRecordVisit(security ? "Report" : "Evaluation", withConfig(`${security ? "/redteam/runs" : "/evals/runs"}/${encodeURIComponent(id)}`, config, {
     workspace: security ? "security" : undefined,
   }), wrongMode ? undefined : recordTitle);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
@@ -212,7 +212,7 @@ function RunSwitcher({ run, config }: { run: RunMeta; config: string | undefined
               keywords={[runLabel(item), item.description ?? "", ...item.targets]} className="cursor-pointer rounded-md px-3 py-2 text-sm data-[selected=true]:bg-muted"
               onSelect={() => {
                 setOpen(false);
-                navigate(withConfig(`/redteam/runs/${encodeURIComponent(item.id)}`, config, { workspace: item.kind === "attack" ? "security" : undefined }));
+                navigate(withConfig(`${item.kind === "attack" ? "/redteam/runs" : "/evals/runs"}/${encodeURIComponent(item.id)}`, config, { workspace: item.kind === "attack" ? "security" : undefined }));
               }}>
               {item.description && <div className="truncate font-medium">{item.description}</div>}
               <div>{runLabel(item)}</div>
@@ -319,6 +319,7 @@ function FrameworkCardView({ card, selected, onPick }: { card: FrameworkCard; se
 }
 
 function CompareTab({ run, config }: { run: RunView; config: string | undefined }) {
+  const security = run.kind === "attack";
   const runs = useRedteamRuns(config);
   const [view, setView] = useState<"matrix" | "list">("matrix");
   const [search, setSearch] = useSearchParams();
@@ -367,7 +368,7 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
             <ChangeTable title="New tests" changes={sections!.otherAdded} kind={run.kind} />
             <ChangeTable title="Removed tests" changes={data.removed} kind={run.kind} />
           </>}
-        <p className="text-xs text-muted-foreground-2"><Link className="underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${data.a.id}`, config)}>Open the baseline run</Link></p>
+        <p className="text-xs text-muted-foreground-2"><Link className="underline-offset-2 hover:underline" to={withConfig(`${security ? "/redteam/runs" : "/evals/runs"}/${data.a.id}`, config, { workspace: security ? "security" : undefined })}>Open the baseline run</Link></p>
       </>}
   </div>;
 }

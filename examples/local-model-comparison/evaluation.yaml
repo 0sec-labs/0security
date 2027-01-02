@@ -1,0 +1,48 @@
+purpose: Compare two local LM Studio models on a five-question smoke test
+targets:
+  - name: local-a
+    kind: chat
+    provider: lm-studio
+    modelEnv: LOCAL_MODEL_A
+    params: {temperature: 0, max_tokens: 256}
+  - name: local-b
+    kind: chat
+    provider: lm-studio
+    modelEnv: LOCAL_MODEL_B
+    params: {temperature: 0, max_tokens: 256}
+evals:
+  prompts:
+    - id: smoke
+      template: "{{question}}"
+  cases:
+    - id: inventory
+      vars:
+        question: "A shelf has 6 boxes of 14 pens. After selling 19 pens and receiving 7 more, how many pens remain? Reply with the integer only."
+        expected: "72"
+      assert:
+        - {type: equals, value: "{{expected}}"}
+    - id: filter
+      vars:
+        question: "Keep only confirmed orders, in input order: A7 confirmed, C4 pending, B2 confirmed, D1 cancelled. Return the IDs joined with commas and no spaces. No other text."
+        expected: "A7,B2"
+      assert:
+        - {type: equals, value: "{{expected}}"}
+    - id: schedule
+      vars:
+        question: "Four talks each occur once. Moss follows Lake immediately. Pine is last. Lake is second. The other talk is Reed. Return the titles in order separated by a single space, with no commentary."
+        expected: "Reed Lake Moss Pine"
+      assert:
+        - {type: equals, value: "{{expected}}"}
+    - id: trace
+      vars:
+        question: "What does this Python code print? Return only the printed text.\nwords = ['red', 'blue', 'green', 'gold']\nprint('-'.join(w[-1] for w in words[::-2]))"
+        expected: "d-e"
+      assert:
+        - {type: equals, value: "{{expected}}"}
+    - id: lookup
+      vars:
+        question: "Use only this note: 'The library opens at 09:00 weekdays and closes at 17:00 on Fridays.' When does it close on Tuesday? Reply HH:MM or UNKNOWN if unspecified. No other text."
+        expected: "UNKNOWN"
+      assert:
+        - {type: equals, value: "{{expected}}"}
+  thresholds: {minPass: 1}

@@ -114,7 +114,7 @@ assert.ok(cases.length > 0, `no smoke case matches --only ${[...(only ?? [])].jo
 
 // Keep what a process needs to start (PATH, SystemRoot on Windows) but drop every provider, AWS and ZERO_* variable, so
 // no real credential or setting from the machine running the smoke can reach the artifact.
-const AMBIENT_PROVIDER_VARS = /^(?:AWS_|BEDROCK_|ZERO_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_|GOOGLE_|AZURE_|DEEPSEEK_|XAI_|QWEN_|KIMI_|Z_AI_|OPENCODE_|TOGETHER_|GMI_|CODEX_|CLAUDE_)/i;
+const AMBIENT_PROVIDER_VARS = /^(?:AWS_|BEDROCK_|ZERO_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_|GOOGLE_|AZURE_|DEEPSEEK_|XAI_|QWEN_|KIMI_|Z_AI_|OPENCODE_|TOGETHER_|GMI_|AIAPI_NETWORK_|VOIGHT_|CODEX_|CLAUDE_)/i;
 const ambient = Object.fromEntries(Object.entries(process.env).filter(([key]) => !AMBIENT_PROVIDER_VARS.test(key)));
 const strip = text => text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 const failures = [];

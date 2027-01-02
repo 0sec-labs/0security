@@ -39,7 +39,7 @@ export function adoptCommands(program: Command, only?: string): void {
 }
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ["AI Testing", ["test", "improve", "compare", "prompts"]],
+  ["AI Evals", ["test", "improve", "compare", "prompts"]],
   ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "verify", "threads", "sentinels"]],
   ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
   ["Account", ["login", "whoami", "logout"]],
@@ -218,7 +218,7 @@ const NEW_FORM_STUBS: Readonly<Record<string, readonly NewFormStub[]>> = {
     { name: "set", args: "[model]", description: "Show or choose the default model", usage: "0security models set <model> --provider <id>", options: [["--provider <provider>", "Provider of the model"]] },
     { name: "connect", args: "[provider]", description: "Add, list, test or remove a provider connection", options: [["--key-env <VAR>", "Add: read the API key from this environment variable"], ["--stdin", "Add: read the API key from stdin"], ["--list", "List connections (the default with no provider)"], ["--test", "Test a connection"], ["--remove", "Remove a connection (with --yes)"]] },
   ],
-  config: [{ name: "doctor", args: "[checks...]", description: "Check this machine and the engine, then suggest the next command", options: [["--fix", "Repair the local database"], ["--json", "Print JSON"]] }],
+  config: [{ name: "doctor", args: "[checks...]", description: "Check this machine and the engine, then suggest the next command", options: [["--fix", "Repair the local database"], ["--local", "Check local models and hardware (see --local --help)"], ["--offline", "Inventory local runtimes without network access"], ["--json", "Print JSON"]] }],
 };
 
 /** Flags the new grammar adds to commands that already existed; shown at the end of their help. */
@@ -232,7 +232,7 @@ const NEW_FORM_HELP: Readonly<Record<string, string>> = {
   "skills add": "<src> may be a catalog id, a repository, a folder of skills or a bundle. An extension is <repo>@<full sha>: you see one prompt first. Also: --mcp <url> adds an MCP server as a local extension, --preview checks a folder, --remove <name> removes a skill.",
   "models list": "Also: --usage shows tokens and cost, --recommended the suggested models.",
   "computers list": "--hosts lists SSH hosts you could add.",
-  "computers add": "--repair <id> reconnects a computer.",
+  "computers add": "--repair <id> reconnects an environment.",
   "config get": "No key: show the configuration. --all lists every setting, --export [file] writes it. Namespaces: audit, team, github, api.keys.",
   "config set": "--from-file <file> imports, --reset [keys...] resets. Namespaces: api.key <name> [--revoke <id>], team <init|add-user>, db <repair|reset>, github <connect|repos>.",
   "findings list": "Also: --format sarif|json|md exports, --import <report> imports a report.",

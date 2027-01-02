@@ -33,11 +33,12 @@ export function isVerified(result: VerifierResult | undefined): boolean {
 }
 
 const CLAIM = /\b(fixed|resolved|remediated|hardened|verified|merge[- ]ready|all (checks|tests) pass(ed)?|clean)\b/i;
-const NEGATED = /\b(not|never|no|n't|unable to|could not|couldn't|cannot|can't)\b[^.\n]{0,24}\b(fixed|resolved|remediated|hardened|verified)\b/i;
+const NEGATED = /\b(not|never|no|n't|unable to|could not|couldn't|cannot|can't)\b[^.\n]{0,24}?\b(fixed|resolved|remediated|hardened|verified)\b/gi;
 
 /** True when the reply claims the work is fixed or verified. */
 export function claimsFixed(text: string): boolean {
-  return CLAIM.test(text) && !NEGATED.test(text);
+  // drop each negated phrase on its own, so "x is not fixed" does not cancel "y is fixed" next to it.
+  return CLAIM.test(text.replace(NEGATED, " "));
 }
 
 export interface GateInput {

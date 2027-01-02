@@ -1,4 +1,4 @@
-export { LOCKFILES, parseBunLock, parseCargoLock, parseComposerLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseUvLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock, sriToHashes, type Component, type Hash } from "./parsers.js";
+export { LOCKFILES, parseBunLock, parseCargoLock, parseComposerLock, parseDenoLock, parseGemfileLock, parseGoMod, parseGradleLock, parseMixLock, parseNugetLock, parsePubspecLock, parseUvLock, parseNpmLock, parsePipfileLock, parsePnpmLock, parsePoetryLock, parseRequirements, parseYarnLock, sriToHashes, type Component, type Hash } from "./parsers.js";
 export { classifyLicense, generateSbom, packageUrl, UNRESOLVED_PROPERTY, RESOLVED_PROPERTY, LOCAL_PROPERTY, type Bom, type LibraryComponent, type LicenseChoice, type SbomResult } from "./cyclonedx.js";
 export { checkBomAgainstOsv, type Advisory, type AdvisorySeverity, type OsvOptions } from "./osv.js";
 export { compareVersions, cvss3BaseScore } from "./advisory-facts.js";
@@ -14,7 +14,9 @@ export { assessResolvedVersion, parseResolutionOutput, planResolutionCheck, reso
 export { parseCatalog, parseGradleBuild, parseVersionCatalog } from "./gradle.js";
 export { parsePackageResolved, parsePodfileLock } from "./swift.js";
 export { buildToolEnv, mergeComponents, parseDependencyReport, parseGradleTree, parseMavenTree, ResolveFailedError, resolveJvmDependencies, MAVEN_TREE_GOAL, RESOLVE_TIMEOUT_MS, type ResolveOptions, type ResolveResult } from "./resolve.js";
-export { attachJavaUsage, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type UsageLocation, type UsageScan } from "./advisory-usage.js";
+export { attachJavaUsage, attachNpmUsage, attachPypiUsage, attachUsage, canIgnoreNotImported, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type ScanSize, type UsageLocation, type UsageScan } from "./advisory-usage.js";
+export { npmPackageOf, parseModules, scanNpmUsage, type NpmImport, type NpmUsageOptions, type NpmUsageReport } from "./npm-usage.js";
+export { parsePythonImports, pypiImportRoots, scanPypiUsage, type PypiImport, type PypiUsageOptions, type PypiUsageReport } from "./pypi-usage.js";
 export { javaUsageToText, parseImports, scanJavaUsage, type JavaSymbolHit, type JavaUsageOptions, type JavaImport, type JavaUsage, type JavaUsageReport, type JavaUsageVerdict } from "./java-usage.js";
 export { checkSlopsquat, editDistance, lookalikeOf, slopsquatFails, slopsquatSarifParts, slopsquatToText, SLOPSQUAT_CAP, SLOPSQUAT_NEW_DAYS, type SlopFinding, type SlopOptions, type SlopResult } from "./slopsquat.js";
 

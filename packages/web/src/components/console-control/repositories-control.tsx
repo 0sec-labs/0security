@@ -35,7 +35,7 @@ export function RepositoriesSettings({ embedded = false }: { embedded?: boolean 
   const shown = matches.slice(0, MAX_VISIBLE);
   return <div className="flex flex-col gap-10">
     <QueryState pending={repositories.isPending} error={repositories.error} retry={repositories.refetch} label="Loading repositories…" />
-    {state === "unavailable" && <SettingsSection id="settings-repositories-unavailable" title="GitHub CLI not found" description="Listing repositories needs the GitHub CLI (gh) on this computer.">
+    {state === "unavailable" && <SettingsSection id="settings-repositories-unavailable" title="GitHub CLI not found" description="Listing repositories needs the GitHub CLI (gh) on this environment.">
       <p role="status" className="p-4 text-sm text-muted-foreground-2">Install gh, then refresh this page.</p>
     </SettingsSection>}
     {state === "disconnected" && !embedded && <>

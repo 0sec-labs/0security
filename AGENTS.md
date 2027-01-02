@@ -19,3 +19,9 @@
 - Build: `pnpm build`
 - Test: `pnpm test`
 - Static guards: `pnpm check:architecture`, `pnpm check:enterprise-boundary`, `pnpm check:egress-inventory`, `pnpm lint`
+
+## Worktree lifecycle
+
+- Inspect refs with `git show`, `git diff`, or `git log`; a read-only review does not need a checkout.
+- Use the existing checkout by default; don't request automatic worktree isolation for agents or retries. On the local workspace, use `bash ../with-review-worktree . REV -- COMMAND` for foreground reviews that genuinely need files. It permits one such review at a time.
+- The task owner stops its previews and retires the checkout at handoff, including after failed checks. Keep the branch or pin otherwise unreferenced detached commits. Save wanted changes and files before retirement rather than parking the checkout. Do not touch another session's active checkout.

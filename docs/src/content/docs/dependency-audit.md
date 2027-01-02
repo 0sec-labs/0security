@@ -35,7 +35,7 @@ For Maven or Gradle, start with an existing dependency report.
 0security sbom check sbom.cdx.json
 ```
 
-Check OSV severity and earliest fix. Advisories exit 1, usage errors 2. Export with `--format sarif -o deps.sarif` for [findings import](/finding-reports/#import-findings-from-another-scanner).
+Check OSV severity and earliest fix. Git dependencies from Dart or Elixir lockfiles appear in the SBOM at their locked revision. The advisory check reports how many of these it skipped because a Git revision does not identify a registry release. Advisories exit 1, usage errors 2. Export with `--format sarif -o deps.sarif` for [findings import](/finding-reports/#import-findings-from-another-scanner).
 
 :::caution[Malicious packages]
 The check marks `MAL-` records as critical. Remove the package and treat any machine or pipeline that installed it as compromised.
@@ -74,7 +74,11 @@ Use [license policies](/commands/#sbom-licenses) with a folder or SBOM. Missing 
 0security sbom check sbom.cdx.json --usage .
 ```
 
-Check Maven imports in Java, Kotlin, Scala or Groovy. Results can miss wildcard imports and reflection. Review coverage warnings. `--ignore-not-imported` never excludes malicious packages or unknown usage from exit codes.
+Check Maven imports in Java, Kotlin, Scala or Groovy, and npm imports in JavaScript or TypeScript, including Vue, Svelte, Astro and MDX files. Results can miss wildcard imports, reflection and computed `require()` calls. Review coverage warnings.
+
+npm aliases follow the importing workspace’s `package.json` and its referenced catalog. An unresolved catalog lookup makes missing import evidence inconclusive. Most npm packages in a lockfile are used through another package, so `not-imported` is common there and doesn't mean a package is unused.
+
+`--ignore-not-imported` applies to Maven advisories only. It never excludes malicious packages or unknown usage from exit codes.
 
 Inspect [imports](/commands/#sbom-java-usage) and [dependency paths](/commands/#sbom-reachability) offline. Neither proves vulnerable code is reachable.
 

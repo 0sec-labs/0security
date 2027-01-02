@@ -25,7 +25,7 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
   const set = <K extends keyof TriggerDraft>(key: K, value: TriggerDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
   const current = automations.some(item => item.id === draft.automationId) ? draft.automationId : automations[0]?.id ?? "";
   const [creating, setCreating] = useState(false);
-  // "Red team" is a scheduled `redteam run|evals` with regression alerts, kept apart from the thread's triggers.
+  // A run watch is a scheduled `redteam run|evals|traces` with regression alerts, kept apart from the thread's triggers.
   const [redteam, setRedteam] = useState(false);
   const [watchDraft, setWatchDraft] = useState<WatchDraft>(blankWatchDraft);
   const watches = useRedteamWatchMutations(sentinel.id);
@@ -33,7 +33,7 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
     const parsed = watchRequestFromDraft(watchDraft);
     if (!parsed.ok) { setError(parsed.error); return; }
     setError("");
-    try { await watches.create.mutateAsync(parsed.request); onOpenChange(false); setWatchDraft(blankWatchDraft()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add the red team watch."); }
+    try { await watches.create.mutateAsync(parsed.request); onOpenChange(false); setWatchDraft(blankWatchDraft());     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add the run watch."); }
   };
   const submit = async () => {
     if (redteam) { await submitRedteam(); return; }
@@ -57,7 +57,7 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add the trigger."); }
     finally { setCreating(false); }
   };
-  const kinds = [{ value: "schedule", label: "Schedule" }, { value: "github-pr", label: "GitHub pull request" }, { value: "redteam", label: "Red team" }];
+  const kinds = [{ value: "schedule", label: "Schedule" }, { value: "github-pr", label: "GitHub pull request" }, { value: "redteam", label: "Run watch" }];
   return <Dialog open={open} onOpenChange={next => { onOpenChange(next); if (!next) setError(""); }}>
     <DialogContent className="sm:max-w-md">
       <DialogHeader><DialogTitle>Add trigger</DialogTitle></DialogHeader>

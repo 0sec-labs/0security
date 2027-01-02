@@ -28,7 +28,7 @@ const summarySchema = z.discriminatedUnion("kind", [
     rows: z.tuple([z.object({ label: z.literal("Cases"), counts })]),
   }),
   z.object({
-    ...totals, kind: z.literal("LLM red team"),
+    ...totals, kind: z.literal("Assessment report"),
     rows: z.array(z.object({ label: z.enum(["Critical", "High", "Medium", "Low", "Info", "Unspecified"]), counts })).max(6),
   }),
 ]).refine(({ completed, planned, rows }) => completed <= planned &&
@@ -46,7 +46,12 @@ function decode(raw: string | null): Entry[] {
   if (!Array.isArray(data)) return [];
   const ids = new Set<string>();
   return data.flatMap(item => {
-    const result = entrySchema.safeParse(item);
+    // Saved entries from before the rename stored attack reports as "LLM red team".
+    const normalized = item && typeof item === "object" && !Array.isArray(item) &&
+      (item as { summary?: { kind?: unknown } }).summary?.kind === "LLM red team"
+      ? { ...item, summary: { ...(item as { summary: Record<string, unknown> }).summary, kind: "Assessment report" } }
+      : item;
+    const result = entrySchema.safeParse(normalized);
     if (!result.success || ids.has(result.data.id)) return [];
     ids.add(result.data.id);
     return [result.data];

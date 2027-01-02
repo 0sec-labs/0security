@@ -17,7 +17,7 @@ import { SessionScores } from "@/redteam/session-scores";
 import type { RunMeta } from "@/redteam/types";
 
 /**
- * `/redteam/traces`: the runs of `redteam traces score`/`watch`, which grade the application's live traffic from its own
+ * `/evals/traces`: the runs of `redteam traces score`/`watch`, which grade the application's live traffic from its own
  * OpenTelemetry traces. The trend of their failure rate, the runs, and the failing traces of one run with each trace's timeline.
  * Read-only; everything comes from the saved runs (GET /api/redteam/runs) through the local server.
  */
@@ -73,7 +73,7 @@ function RunTable({ runs, selected, onSelect, config }: { runs: readonly RunMeta
         <TableCell className="text-right tabular-nums">{run.total}</TableCell>
         <TableCell className="text-right tabular-nums">{run.fail}{run.inconclusive ? <span className="text-muted-foreground-2"> (+{run.inconclusive} inconclusive)</span> : null}</TableCell>
         <TableCell className="text-right tabular-nums">{percent(passRate(run))}</TableCell>
-        <TableCell className="text-right"><Link className="text-xs underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${run.id}`, config)}>Full report</Link></TableCell>
+        <TableCell className="text-right"><Link className="text-xs underline-offset-2 hover:underline" to={withConfig(`/evals/runs/${run.id}`, config)}>Full report</Link></TableCell>
       </TableRow>)}</TableBody>
     </Table>
   </Card>;

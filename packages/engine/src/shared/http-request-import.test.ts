@@ -134,6 +134,30 @@ describe("parsers", () => {
     expect(importHttpRequest("curl -X POST https://a.test/x -u bob:pw --json '{\"q\":\"§a§\"}'").env.find(item => item.feeds === "Authorization")).toMatchObject({ secret: true });
   });
 
+  it("reads short curl options that share one dash", () => {
+    const url = "https://a.test/x";
+    for (const command of [`curl -sX PUT ${url} -d a=1`, `curl -sSXPUT ${url} -da=1`, `curl -sX PUT -sd a=1 ${url}`]) {
+      expect(parseCurlCommand(command), command).toEqual({ method: "PUT", url, headers: [], body: "a=1", notes: [] });
+    }
+    expect(parseCurlCommand(`curl -sH 'X-Tenant: acme' ${url}`)).toMatchObject({ method: "GET", url, headers: [["X-Tenant", "acme"]] });
+    expect(parseCurlCommand(`curl -sGd q=1 ${url}`)).toMatchObject({ method: "GET", url: `${url}?q=1` });
+    expect(message(() => parseCurlCommand(`curl -sF file=@a.txt ${url}`))).toMatch(/multipart/);
+  });
+
+  it("takes the value of an ignored short curl option, attached or not", () => {
+    const url = "https://a.test/x";
+    for (const command of [`curl -m5 ${url}`, `curl -sm 5 ${url}`, `curl -so out.json ${url}`]) expect(parseCurlCommand(command), command).toMatchObject({ url, notes: [] });
+    for (const command of [`curl -c jar.txt ${url}`, `curl -scjar.txt ${url}`]) expect(parseCurlCommand(command), command).toMatchObject({ url, notes: ["ignored the curl option -c"] });
+    expect(parseCurlCommand(`curl -fsSN ${url}`)).toMatchObject({ url, notes: ["ignored the curl option -fN"] });
+  });
+
+  it("reads a command that starts with curl.exe, as it is typed in PowerShell", () => {
+    const out = importHttpRequest("curl.exe -X POST https://a.test/x --json '{\"q\":\"§a§\"}'");
+    expect(out.target).toMatchObject({ method: "POST", bodyTemplate: "{\"q\":\"{{prompt}}\"}" });
+    expect(parseCurlCommand("/usr/bin/curl https://a.test/x").url).toBe("https://a.test/x");
+    expect(message(() => parseCurlCommand("mycurl.exe https://a.test/x"))).toMatch(/must start with curl/);
+  });
+
   it("reads a raw request with an absolute URL and folded headers", () => {
     expect(parseRawHttpRequest("POST https://a.test/x HTTP/1.1\nX-Long: one\n two\n\n{}")).toMatchObject({ url: "https://a.test/x", headers: [["X-Long", "one two"]], body: "{}" });
   });

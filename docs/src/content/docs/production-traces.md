@@ -32,7 +32,7 @@ Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces`. Send O
 
 Change the timeout with `tracing.score.receive.seconds`. Press Ctrl-C to score collected traces early.
 
-Then open **AI Testing → Evaluations → Production traces** in the console (`0security redteam serve`).
+Then open **AI Evals → Evaluations → Production traces** in the console (`0security redteam serve`).
 
 ## Configuration
 
@@ -175,8 +175,8 @@ Results stay local. Saved runs (`.redteam/runs/`, `source=production-traces`) re
 
 ## In the console
 
-Open **AI Testing → Evaluations → Production traces**. Select a run for replies, failures and span timing. Expand **Sessions** for turn verdicts.
+Open **AI Evals → Evaluations → Production traces**. Select a run for replies, failures and span timing. Expand **Sessions** for turn verdicts.
 
 ## Alerts with automations
 
-In [Automations](/sentinels/), select **Add red team → Kind → Production traces (tracing.pull)**. Set **Max pass drop (points)** against the previous trace run for that config.
+In [Automations](/sentinels/), select **Add run watch → Kind → Production traces (tracing.pull)**. Set **Max pass drop (points)** against the previous trace run for that config.

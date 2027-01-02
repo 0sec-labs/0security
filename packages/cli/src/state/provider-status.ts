@@ -205,6 +205,20 @@ const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
     hint: "set GMI_API_KEY from docs.gmicloud.ai; select a model with a gmi/ prefix or pin ZERO_SELECTED_PROVIDER=gmi (endpoint override: GMI_BASE_URL)",
   },
   {
+    id: "aiapi-network",
+    label: "AI API (aiapi.network)",
+    methods: ["api-key"],
+    envVars: ["AIAPI_NETWORK_API_KEY"],
+    hint: "set AIAPI_NETWORK_API_KEY from aiapi.network/keys; select a model with an aiapi-network/ prefix or pin ZERO_SELECTED_PROVIDER=aiapi-network (endpoint override: AIAPI_NETWORK_BASE_URL)",
+  },
+  {
+    id: "voight",
+    label: "Voight",
+    methods: ["api-key"],
+    envVars: ["VOIGHT_API_KEY"],
+    hint: "set VOIGHT_API_KEY from dashboard.voight.xyz/keys; select a model with a voight/ prefix or pin ZERO_SELECTED_PROVIDER=voight (endpoint override: VOIGHT_BASE_URL)",
+  },
+  {
     id: "opencode",
     label: "OpenCode Zen",
     methods: ["api-key"],

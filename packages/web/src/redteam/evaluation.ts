@@ -1,7 +1,7 @@
 import { emptyEvals, emptyForm } from "./setup/model";
 import type { SetupFormState } from "./setup/types";
 
-export const newEvaluation = "/redteam/setup?output=evaluation.yaml&mode=eval";
+export const newEvaluation = "/evals/setup?output=evaluation.yaml&mode=eval";
 
 export function verdict(expected: string, answer: string) {
   return !expected.trim() || !answer.trim() ? null : expected.trim() === answer.trim();

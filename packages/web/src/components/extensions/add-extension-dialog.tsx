@@ -5,7 +5,7 @@ import { FormDialog } from "@/ui/components/confirm-dialog";
 export type SourceKind = "github" | "folder";
 const COPY: Record<SourceKind, { title: string; description: string; label: string; placeholder: string }> = {
   github: { title: "Add from GitHub", description: "Paste owner/repo or a git URL. Add @ and a full commit to pin it. You review what it can do before anything is installed.", label: "Repository", placeholder: "owner/repo@commit or https://…" },
-  folder: { title: "Add from a folder", description: "A folder on this computer that holds an extension. You review what it can do before anything is installed.", label: "Folder", placeholder: "~/extensions/my-extension" },
+  folder: { title: "Add from a folder", description: "A folder on this environment that holds an extension. You review what it can do before anything is installed.", label: "Folder", placeholder: "~/extensions/my-extension" },
 };
 
 /** Step one of adding: where it lives. Nothing is fetched until Review is pressed, and nothing is installed by this dialog. */

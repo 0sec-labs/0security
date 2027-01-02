@@ -53,7 +53,7 @@ Start the Caddy proxy profile to enable automatic HTTPS.
 docker compose --profile proxy up -d
 ```
 
-Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.49.0`.
+Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.50.0`.
 
 Use `ZERO_ACCESS_TOKEN` or [team accounts](#teams). Find generated tokens in first-start `docker compose logs zero` or `/data/.0/access-token` (0600).
 
@@ -92,7 +92,7 @@ Restore the archive into the stopped container’s volume, then restart.
 
 ### Upgrade
 
-Back up, set `ZERO_IMAGE_TAG=v0.49.0` in `.env` (or keep `latest`), then:
+Back up, set `ZERO_IMAGE_TAG=v0.50.0` in `.env` (or keep `latest`), then:
 
 ```bash
 docker compose pull && docker compose up -d
@@ -100,9 +100,9 @@ docker compose pull && docker compose up -d
 
 Migrations run at startup. Rollback requires the backup and previous tag.
 
-### Remote computers over SSH
+### Remote environments over SSH
 
-`0security computers add --ssh user@host` (or Settings) connects a [remote computer](/computers/) from the container. Host key checking stays on.
+`0security computers add --ssh user@host` (or Settings) connects a [remote environment](/environments/) from the container. Host key checking stays on.
 
 ```bash
 ssh-keygen -t ed25519 -f zero_ed25519 -N ""                 # add the .pub to the remote authorized_keys
@@ -111,10 +111,10 @@ sudo chown 1000:1000 zero_ed25519 && chmod 600 zero_ed25519 # OpenSSH rejects lo
 docker run -d ... \
   -v "$PWD/zero_ed25519:/home/ubuntu/.ssh/id_ed25519:ro" \
   -v "$PWD/known_hosts:/home/ubuntu/.ssh/known_hosts:ro" \
-  ghcr.io/0sec-labs/0security:v0.49.0
+  ghcr.io/0sec-labs/0security:v0.50.0
 ```
 
-Use Linux with Node.js, Bash, SSH and provider access. Reconnect under **Computers** after restarts.
+Use Linux with Node.js, Bash, SSH and provider access. Reconnect under **Environments** after restarts.
 
 ### Pull request reviews
 
@@ -255,7 +255,7 @@ An external head hash also detects truncation.
 ### Not supported
 
 - Shared SQLite volumes or multiple replicas outside the PostgreSQL [preview](/high-availability/).
-- Per-customer isolation: everyone who signs in shares one computer and its data.
+- Per-customer isolation: everyone who signs in shares one environment and its data.
 - Webhooks other than the GitHub pull request webhook and per-trigger webhooks.
 - Internet access without a TLS-terminating proxy.
 
@@ -640,4 +640,4 @@ Browser sessions use the same routes without `/v1` (`/api/findings/<finding id>`
 
 Manual and scheduled deletions log `findings.delete`. Triage history preserves actors and reasons only.
 
-Missing results don’t mark findings fixed. Computers keep separate results.
+Missing results don’t mark findings fixed. Environments keep separate results.

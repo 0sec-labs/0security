@@ -33,6 +33,7 @@ it("matches a red team run by configuration, ids and severities", async () => {
   }));
   const report = { schema: "0-redteam-results/1", configHash: "private-config", results };
   const a = await read(report);
+  expect(a.kind).toBe("Assessment report");
   expect(JSON.stringify(a)).not.toContain("private");
   expect(comparable(a, await read({ ...report, results: [...results].reverse() }))).toBe(true);
   for (const patch of [{ id: "other" }, { severity: "medium" }])

@@ -74,7 +74,7 @@ Rows override case variables. [Row checks](/dataset-checks/) run alongside case 
 
 ## Edit in the console
 
-1. Open **Datasets** (`/redteam/datasets`). Choose a project file or import CSV, TSV, JSON, JSONL or YAML.
+1. Open **Datasets** (`/evals/datasets`). Choose a project file or import CSV, TSV, JSON, JSONL or YAML.
 2. In **Cases**, add the inputs, expected reply and checks. You can also select **Add to dataset** on a failed result.
 3. Save the dataset. Reference its JSONL file in your config.
 

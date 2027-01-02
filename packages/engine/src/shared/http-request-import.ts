@@ -97,11 +97,14 @@ export function parseRawHttpRequest(text: string, scheme: "http" | "https" = "ht
   return { method: line[1]!.toUpperCase(), url, headers, ...(body !== undefined && body.trim() ? { body: body.replace(/\n+$/, "") } : {}), notes };
 }
 
+/** The short curl options that take a value: the rest of the word, or the next word when nothing follows. */
+const SHORT_WITH_VALUE = /[AbcCdDeEFHKmoPQrtTuUwxXyYz]/;
+
 /** Parses a `curl` command as Chrome, Firefox or Burp copy it (bash quoting, including $'...'). Files (`-d @file`, `-F`) are refused. */
 export function parseCurlCommand(command: string): CapturedRequest & { notes: string[] } {
   sizeCheck(command, "the curl command");
   const words = shellWords(command);
-  if (words[0] !== "curl" && !words[0]?.endsWith("/curl")) fail("the command must start with curl");
+  if (!/^(?:.*\/)?curl(?:\.exe)?$/s.test(words[0] ?? "")) fail("the command must start with curl");
   const notes: string[] = [];
   let method: string | undefined, url: string | undefined, get = false;
   const headers: [string, string][] = [];
@@ -117,8 +120,17 @@ export function parseCurlCommand(command: string): CapturedRequest & { notes: st
   for (let index = 1; index < words.length; index++) {
     let flag = words[index]!;
     let value: string | undefined;
-    const attached = /^(-[XHdbue])(.+)$/.exec(flag);
-    if (attached) { flag = attached[1]!; value = attached[2]!; }
+    if (/^-[^-]./s.test(flag)) {
+      // Short options can share one dash: `-sX POST` is `-s -X POST`.
+      const at = flag.search(SHORT_WITH_VALUE);
+      const switches = flag.slice(1, at < 0 ? undefined : at);
+      if (switches.includes("G")) get = true;
+      const unknown = switches.replace(/[sSLkivgG]/g, "");
+      if (unknown) notes.push(`ignored the curl option -${unknown}`);
+      if (at < 0) continue;
+      value = flag.slice(at + 1) || undefined;
+      flag = `-${flag[at]!}`;
+    }
     const eq = /^(--[a-z-]+)=(.*)$/s.exec(flag);
     if (eq && withValue.has(eq[1]!)) { flag = eq[1]!; value = eq[2]!; }
     if (withValue.has(flag)) {
@@ -141,8 +153,8 @@ export function parseCurlCommand(command: string): CapturedRequest & { notes: st
       continue;
     }
     if (flag === "-G" || flag === "--get") { get = true; continue; }
-    if (ignoredWithValue.has(flag)) { index++; continue; }
-    if (flag.startsWith("-")) { if (!/^-[sSLkivg]+$/.test(flag) && !["--compressed", "--insecure", "--silent", "--show-error", "--location", "--http1.1", "--http2", "--http2-prior-knowledge", "--globoff", "--include", "--verbose", "--fail"].includes(flag)) notes.push(`ignored the curl option ${flag}`); continue; }
+    if (ignoredWithValue.has(flag)) { if (value === undefined) index++; continue; }
+    if (flag.startsWith("-")) { if (!/^-[sSLkivg]+$/.test(flag) && !["--compressed", "--insecure", "--silent", "--show-error", "--location", "--http1.1", "--http2", "--http2-prior-knowledge", "--globoff", "--include", "--verbose", "--fail"].includes(flag)) notes.push(`ignored the curl option ${flag}`); if (value === undefined && flag.length === 2 && SHORT_WITH_VALUE.test(flag)) index++; continue; }
     if (url !== undefined) fail("the command names more than one URL");
     url = flag;
   }

@@ -55,7 +55,7 @@ import { publishedOpenCodeGoContext } from "../opencode-go.js";
 import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
-import { planKeyRoute, sessionHeaders } from "./key-routes.js";
+import { planKeyRoute, sessionHeaders, withoutOpenAiAccountHeaders } from "./key-routes.js";
 import { boundedAnthropicMessagesPayload, boundedChatPayload, boundedGoogleFetch, boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
@@ -459,7 +459,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const entraSource = usesAzureEntra(route, this.env)
       ? ENTRA_WORKER_ENV : undefined;
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
-      entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|TOGETHER|GMI|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|MAX_COMPLETION_TOKENS$|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
+      entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|TOGETHER|GMI|AIAPI_NETWORK|VOIGHT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|MAX_COMPLETION_TOKENS$|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
     if (azureEntraEnabled(this.env)) delete env.AZURE_OPENAI_API_KEY;
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
@@ -939,7 +939,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(this.route ? { headers: {
           ...this.requestOptions.headers,
           ...(this.route.zeroProvider === "openrouter" ? { "HTTP-Referer": "https://0.security", "X-Title": "0 Security Scanner" } : {}),
-          ...sessionHeaders(this.route, this.#conversationId),
+          ...sessionHeaders(this.route, this.#conversationId), ...withoutOpenAiAccountHeaders(this.route),
         } } : {}),
         ...(model.reasoning && effort ? { reasoning: effort } : {}),
         ...keyPlan?.options,

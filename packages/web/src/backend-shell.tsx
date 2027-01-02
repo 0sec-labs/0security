@@ -109,11 +109,11 @@ function ConnectedBackendShell() {
       const registry = BackendListSchema.parse(await takeEarly("/api/backends", controller.signal));
       if (!live) return;
       setBackends(registry.backends);
-      if (!registry.backends.some(backend => backend.id === route.backendId)) throw new Error("This computer connection is not registered on the trusted host.");
+      if (!registry.backends.some(backend => backend.id === route.backendId)) throw new Error("This environment connection is not registered on the trusted host.");
       const result = await handshakeRequest as { backend?: unknown; handshake?: unknown; error?: string };
       const backend = BackendDescriptorSchema.parse(result.backend);
-      if (backend.id !== route.backendId) throw new Error("Connection service returned another computer identity.");
-      if (!result.handshake || backend.status !== "connected") throw new Error(result.error || backend.error || `Computer is ${backend.status}.`);
+      if (backend.id !== route.backendId) throw new Error("Connection service returned another environment identity.");
+      if (!result.handshake || backend.status !== "connected") throw new Error(result.error || backend.error || `Environment is ${backend.status}.`);
       const handshake = parseBackendHandshake(result.handshake);
       if (live) { identity.current = epochOf(handshake); capabilities.current = capabilityKey(handshake.capabilities); setConnectionStatus("connected"); setBackends(current => current.map(item => item.id === backend.id ? backend : item)); setSelected({ ...backend, protocolVersion: handshake.protocolVersion, capabilities: handshake.capabilities, platform: handshake.platform }); }
     })().catch(cause => { if (live) { setConnectionStatus("disconnected"); setError(errorText(cause)); } });
@@ -130,7 +130,7 @@ function ConnectedBackendShell() {
         const result = await controlJson(`/api/backends/${encodeURIComponent(selected.id)}/handshake`, controller.signal) as { backend?: unknown; handshake?: unknown; error?: string };
         if (controller.signal.aborted) return;
         const descriptor = BackendDescriptorSchema.parse(result.backend);
-        if (descriptor.id !== selected.id || descriptor.status !== "connected" || !result.handshake) throw new Error(result.error || descriptor.error || "Computer connection is disconnected.");
+        if (descriptor.id !== selected.id || descriptor.status !== "connected" || !result.handshake) throw new Error(result.error || descriptor.error || "Environment connection is disconnected.");
         const handshake = parseBackendHandshake(result.handshake);
         const nextIdentity = epochOf(handshake);
         const nextCapabilities = capabilityKey(handshake.capabilities);
@@ -171,7 +171,7 @@ function ConnectedBackendShell() {
   const select = (backendId: string) => {
     if (backendId === route.backendId) return;
     // Resource navigation never carries another engine's session/run IDs.
-    window.history.pushState(null, "", `/b/${encodeURIComponent(backendId)}/redteam`);
+    window.history.pushState(null, "", `/b/${encodeURIComponent(backendId)}/evals`);
     setSelected(null); setError("");setConnectionStatus("connecting");
     setRoute({ backendId, basename: `/b/${backendId}` });
   };

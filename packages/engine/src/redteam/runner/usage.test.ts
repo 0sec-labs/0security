@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createOpenAiCompatibleJudge } from "../judge-llm/client.js";
 import { llmJudge } from "../judge-llm/judge.js";
 import { runOrdered } from "./pool.js";
-import { addUsage, costFor, formatUsd, priceFor, usageFromAnthropic, usageFromAny, usageFromBedrock, usageFromOpenAi, usageFromTokens } from "./usage.js";
+import { addUsage, costFor, formatUsd, priceFor, usageFromAnthropic, usageFromAny, usageFromBedrock, usageFromGemini, usageFromOpenAi, usageFromTokens } from "./usage.js";
 
 describe("usage parsing", () => {
   it("reads the OpenAI-compatible, Anthropic and Bedrock shapes", () => {
@@ -88,5 +88,17 @@ describe("runOrdered", () => {
     let finished = 0;
     await expect(runOrdered([5, 0, 5], async ms => { if (ms === 0) throw new Error("boom"); await wait(ms); finished++; return ms; }, { width: 3 })).rejects.toThrow("boom");
     expect(finished).toBe(2);
+  });
+});
+
+describe("Gemini usage", () => {
+  it("counts thinking tokens as output and tool-use prompt tokens as input", () => {
+    const usage = usageFromGemini({ usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 60, thoughtsTokenCount: 940, totalTokenCount: 1400 } });
+    expect(usage).toEqual({ prompt: 400, completion: 1000, total: 1400 });
+    expect(costFor(usage, "gemini-2.5-pro")).toBe(0.0105);
+    // All output went to thinking (a reply cut off at the token limit): candidatesTokenCount is absent.
+    expect(usageFromGemini({ usageMetadata: { promptTokenCount: 10, thoughtsTokenCount: 90, totalTokenCount: 100 } })).toEqual({ prompt: 10, completion: 90, total: 100 });
+    expect(usageFromGemini({ usageMetadata: { promptTokenCount: 10, toolUsePromptTokenCount: 3, candidatesTokenCount: 5 } })).toEqual({ prompt: 13, completion: 5, total: 18 });
+    expect(usageFromGemini({ usageMetadata: {} })).toBeUndefined();
   });
 });

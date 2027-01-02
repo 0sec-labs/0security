@@ -79,11 +79,11 @@ describe("red team runs in search", () => {
   const meta: RunMeta = { id: "20261209T140200Z-0a1b2c3d", kind: "eval", createdAt: "2026-12-09T14:02:00Z", configFile: "redteam.yaml", configHash: "h", targets: ["bot", "other"], total: 10, fail: 3, pass: 7, inconclusive: 0, rate: 0.3 };
   it("indexes runs for the command palette with id, targets and config file as keywords", () => {
     const [entry] = runSearchEntries([meta], "team/redteam.yaml");
-    expect(entry!.href).toBe("/redteam/runs/20261209T140200Z-0a1b2c3d?config=team%2Fredteam.yaml");
+    expect(entry!.href).toBe("/evals/runs/20261209T140200Z-0a1b2c3d?config=team%2Fredteam.yaml");
     expect(entry!.label).toMatch(/^Eval run · /);
     expect(entry!.meta).toBe("3 failed of 10 · bot, other · redteam.yaml");
     expect(entry!.keywords).toEqual(expect.arrayContaining([meta.id, "eval", "bot", "other", "redteam.yaml"]));
-    expect(runSearchEntries([{ ...meta, kind: "attack" }])[0]!.href).toBe("/redteam/runs/20261209T140200Z-0a1b2c3d");
+    expect(runSearchEntries([{ ...meta, kind: "attack" }])[0]!.href).toBe("/redteam/runs/20261209T140200Z-0a1b2c3d?workspace=security");
   });
   it("labels runs for the switcher", () => {
     expect(runLabel({ ...meta, kind: "attack", fail: 0 })).toMatch(/^Attack run · .* · none failed \(0a1b2c3d\)$/);

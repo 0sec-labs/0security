@@ -24,6 +24,15 @@ test("a match through alsoAt counts as agreement but not as a main-range match",
   assert.match(render(r), /agree counting alsoAt: 1/);
 });
 
+test("--family requires a shared category as well as a range match", () => {
+  const a = { items: [item("a1", "x.py", 10, 12, { category: "xss" }), item("a2", "x.py", 40, 42, { category: ["ssrf", "authz"] })] };
+  const b = { items: [item("b1", "x.py", 11, 13, { category: "authz" }), item("b2", "x.py", 41, 43, { category: ["authz", "sqli"] })] };
+  const loose = compareLabels(a, b);
+  const strict = compareLabels(a, b, { family: true });
+  assert.equal(loose.agreeAny, 2);
+  assert.equal(strict.agreeAny, 1);
+  assert.deepEqual(strict.pairs.map((p) => [p.a, p.b]), [["a2", "b2"]]);
+});
 test("compareLabels tolerates missing items and a far range", () => {
   const r = compareLabels({}, { items: [item("b1", "x.py", 1, 2)] });
   assert.equal(r.itemsA, 0);

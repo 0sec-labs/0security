@@ -34,7 +34,7 @@ function PendingReports() {
   if (reports.length === 0 && !note) return null;
   return <section className="space-y-3 border-b border-border pb-4" aria-label="Crash reports waiting for review">
     <h3 className="text-sm font-medium">Crash reports waiting for review</h3>
-    <p className="text-sm text-muted-foreground">0security stored these on this computer after an error. Nothing is sent unless you preview the report and confirm.</p>
+    <p className="text-sm text-muted-foreground">0security stored these on this environment after an error. Nothing is sent unless you preview the report and confirm.</p>
     {reports.map(report => <div key={report.id} className="space-y-3 rounded-md border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm">{report.surface === "web" ? "Web app" : "Terminal"} error: {report.category} <span className="text-muted-foreground">({new Date(report.createdAt).toLocaleString()})</span></span>

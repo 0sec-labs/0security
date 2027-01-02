@@ -17,7 +17,7 @@ import { AUDIT_EMPTY, auditActionLabel, auditDetailSummary, auditSubject, auditE
 
 const headClass = "h-8 px-0 pr-4 text-xs font-normal text-muted-foreground-1 select-none";
 
-/** Append-only record of privileged actions on this computer. Read-only: nothing here can edit or clear it. */
+/** Append-only record of privileged actions on this environment. Read-only: nothing here can edit or clear it. */
 export function AuditLogSettings() {
   const { webFetchJson, client } = useBackendApi();
   const known = useSentinels({ poll: false });

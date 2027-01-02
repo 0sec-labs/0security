@@ -39,11 +39,11 @@ export function WorkspaceModeProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     if (pathname === "/") return;
     setPreferred(mode);
-    if (!/^\/(chats|redteam|optimization|prompts|findings|supply-chain|cryptography|reports|runs|sentinels|metrics)(\/|$)/.test(pathname)) return;
+    if (!/^\/(chats|evals|redteam|optimization|prompts|findings|supply-chain|cryptography|reports|runs|sentinels|metrics)(\/|$)/.test(pathname)) return;
     // Old AI chat links still open, but switching back should return to the last evaluation view.
     if (mode === "ai" && pathname.startsWith("/chats")) return;
     if (pathname === "/chats") last.current[mode] = newChatPath(mode);
-    else if (pathname === "/redteam/reports" && new URLSearchParams(search).has("preview")) last.current.ai = pathname;
+    else if (pathname === "/evals/reports" && new URLSearchParams(search).has("preview")) last.current.ai = pathname;
     else last.current[mode] = pathname + search + hash;
   }, [mode, pathname, search, hash, setPreferred]);
   const switchTo = useCallback((next: WorkspaceMode) => {

@@ -170,7 +170,7 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
         {main.map(renderRow)}
         <ThreadShelfList label={v("Older {missions}")} rows={settled} render={renderRow} />
         <ThreadShelfList label="Automation conversations" rows={automations} render={renderRow} />
-        {!recent.length && !items.length && failedHosts.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{published.length > 0 && published.every(slice => slice.offline) ? "Can\u2019t reach this computer. Your conversations are safe and will show again once it reconnects." : "No recent activity"}</p>}
+        {!recent.length && !items.length && failedHosts.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{published.length > 0 && published.every(slice => slice.offline) ? "Can\u2019t reach this environment. Your conversations are safe and will show again once it reconnects." : "No recent activity"}</p>}
         {failedHosts.map(slice => <Button key={slice.host.id} size="xs" variant="ghost" className="justify-start text-muted-foreground" onClick={slice.actions.retry}>{multiHost ? `Retry loading ${VOCAB.mission.plural} from ${slice.host.name}` : v("Retry loading {missions}")}</Button>)}
       </div>}
     </div>
@@ -202,10 +202,10 @@ const HostChatSource = memo(function HostChatSource({ host, publish, navigationV
   const account = chatHostScopeKey(host.id, team.user?.workspaceId, team.user?.userId);
   const handshake = useQuery({ queryKey: queryKeys.hostSidebarConnection(account), enabled: host.id !== "local" && (!team.enabled || team.user?.role === "owner"), queryFn: async ({ signal }) => {
     const response = await localControlFetch(`/api/backends/${encodeURIComponent(host.id)}/handshake`, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
-    if (!response.ok) throw new Error("Computer is disconnected.");
+    if (!response.ok) throw new Error("Environment is disconnected.");
     const value = await response.json();
     const backend = BackendDescriptorSchema.parse(value.backend);
-    if (backend.id !== host.id || backend.status !== "connected") throw new Error("Computer is disconnected.");
+    if (backend.id !== host.id || backend.status !== "connected") throw new Error("Environment is disconnected.");
     const identity = parseBackendHandshake(value.handshake);
     return { backend, epoch: JSON.stringify([identity.engineId, identity.serverInstanceId]) };
   }, retry: false, refetchInterval: 60_000, refetchOnWindowFocus: false });

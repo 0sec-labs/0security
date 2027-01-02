@@ -50,7 +50,7 @@ Global state lives in `~/.0`. Projects use `<project>/.0/tui-settings.json`.
 | `tui-settings.json` | Global settings. |
 | `credentials.json` | Stored API keys, mode `0600`. |
 | `console-sessions/` | One transcript JSON per thread. |
-| `engines.json`, `workbench.json` | [Computers](/computers/) and workbench settings. |
+| `engines.json`, `workbench.json` | [Environments](/environments/) and workbench settings. |
 | `metrics.ndjson` | [Findings metrics](/commands/#findings-metrics). |
 | `diagnostics/pending/` | Crash reports awaiting review (`ask` mode), at most 10. |
 | `analytics-id`, `analytics-sent.log` | Install ID and usage payloads. |
@@ -99,7 +99,9 @@ Use `allowDevSourceUpdates` only in trusted checkouts. `./scripts/0dev.sh web` r
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` summarizes messages above `ZERO_COMPACTION_THRESHOLD` (77k tokens). |
-| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable`. Only Keenable receives optional `objective` (≤1,000 characters). `KEENABLE_API_KEY` raises rate limits. |
+| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default), `keenable` or `searchapi`. Only Keenable receives optional `objective` (≤1,000 characters). `KEENABLE_API_KEY` raises rate limits. `searchapi` (Google results) needs `SEARCHAPI_API_KEY`. |
+
+Web search omits Google redirect links from SearchApi results. If SearchApi returns results and none have a usable source URL, web search falls back to DuckDuckGo.
 
 ### Agent loop
 
@@ -232,7 +234,7 @@ Review pinned commits and [MCP tools](/extensions/#servers-bundled-in-an-extensi
 
 #### Residual risk
 
-- Unsandboxed tools inherit your access. Use a Computer or SmolVM for isolation.
+- Unsandboxed tools inherit your access. Use an Environment or SmolVM for isolation.
 - “Verified” means curated and pinned. Extensions are unsigned and may be unsafe.
 
 - An MCP server's tool names, descriptions and results can contain prompt injection.

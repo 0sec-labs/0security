@@ -29,22 +29,22 @@ describe("resolveCrumbs", () => {
     ["/skills", "?skill=review", "Code review", [{ label: "Skills", to: "/skills" }, { label: "Installed", to: "/skills" }, { label: "Code review" }]],
     ["/skills/catalog/o~r~x", "", "Semgrep Scan", [{ label: "Skills", to: "/skills" }, { label: "Browse", to: "/skills?tab=browse" }, { label: "Semgrep Scan" }]],
     ["/extensions", "", undefined, [{ label: "Extensions" }]],
-    ["/computers", "", undefined, [{ label: "Computers" }]],
-    ["/redteam", "", undefined, [{ label: "Evaluations" }]],
+    ["/computers", "", undefined, [{ label: "Environments" }]],
+    ["/evals", "", undefined, [{ label: "Evaluations" }]],
     ["/cryptography", "", undefined, [{ label: "Cryptography" }]],
     ["/supply-chain", "", undefined, [{ label: "Supply chain" }]],
     ["/redteam/setup", "", undefined, [{ label: "Red teaming" }]],
-    ["/redteam/setup", "?mode=eval&output=test.yaml", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }]],
-    ["/redteam/datasets", "", undefined, [{ label: "Datasets" }]],
-    ["/redteam/datasets/abc", "", "Tickets", [{ label: "Datasets", to: "/redteam/datasets" }, { label: "Tickets" }]],
-    ["/redteam/prompts", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt library" }]],
+    ["/evals/setup", "?mode=eval&output=test.yaml", undefined, [{ label: "Evaluations", to: "/evals" }, { label: "Setup" }]],
+    ["/evals/datasets", "", undefined, [{ label: "Datasets" }]],
+    ["/evals/datasets/abc", "", "Tickets", [{ label: "Datasets", to: "/evals/datasets" }, { label: "Tickets" }]],
+    ["/evals/prompts", "", undefined, [{ label: "Evaluations", to: "/evals" }, { label: "Prompt library" }]],
     ["/redteam/models", "", undefined, [{ label: "Model scans" }]],
     ["/redteam/proofs", "", undefined, [{ label: "Proofs" }]],
     ["/redteam/proofs/pf-0123456789abcdef", "", "Proof S01", [{ label: "Proofs", to: "/redteam/proofs" }, { label: "Proof S01" }]],
     ["/redteam/models/20261210T100000Z-0000abcd", "", "Dec 10, 10:00 AM", [{ label: "Model scans", to: "/redteam/models" }, { label: "Dec 10, 10:00 AM" }]],
-    ["/redteam/runs/20261201T100000Z-0000abcd", "", "Dec 1, 10:00 AM", [{ label: "Evaluations", to: "/redteam" }, { label: "Dec 1, 10:00 AM" }]],
-    ["/prompts", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files" }]],
-    ["/prompts/support-reply", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files", to: "/prompts" }, { label: "support-reply" }]],
+    ["/evals/runs/20261201T100000Z-0000abcd", "", "Dec 1, 10:00 AM", [{ label: "Evaluations", to: "/evals" }, { label: "Dec 1, 10:00 AM" }]],
+    ["/prompts", "", undefined, [{ label: "Evaluations", to: "/evals" }, { label: "Prompt files" }]],
+    ["/prompts/support-reply", "", undefined, [{ label: "Evaluations", to: "/evals" }, { label: "Prompt files", to: "/prompts" }, { label: "support-reply" }]],
     ["/settings", "", undefined, [{ label: "Settings", to: "/settings" }, { label: "General" }]],
     ["/settings", "?section=appearance", undefined, [{ label: "Settings", to: "/settings" }, { label: "Appearance" }]],
     ["/settings", "?section=transcript", undefined, [{ label: "Settings", to: "/settings" }, { label: "Conversations" }]],
@@ -57,7 +57,7 @@ describe("resolveCrumbs", () => {
     expect(resolveCrumbs(path, search, label)).toEqual(expected);
   });
   it("ignores blank labels", () => {
-    expect(resolveCrumbs("/computers", "", "  ")).toEqual([{ label: "Computers" }]);
+    expect(resolveCrumbs("/computers", "", "  ")).toEqual([{ label: "Environments" }]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { afterEach, expect, it, vi } from "vitest";
-import { registerCompareCommand, registerImproveCommand, registerTestCommand } from "../ai-testing.js";
+import { registerCompareCommand, registerImproveCommand, registerTestCommand } from "../ai-evals.js";
 import * as evals from "../redteam-evals.js";
 import * as history from "../redteam-history.js";
 import { defaultRunDeps } from "../redteam-run.js";
@@ -43,7 +43,7 @@ it("forwards improvement goals, input files and reporting options", async () => 
   expect(run.mock.calls[0]![0]).toMatchObject({ config: "custom.yaml", autoImprove: 3, rounds: 2, prompt: ["p.txt"], minPass: 0.95, minSavings: 25, format: "json", results: "run.json", history: false });
 });
 
-it("compares only AI test runs when resolving previous and latest", async () => {
+it("compares only AI eval runs when resolving previous and latest", async () => {
   const compare = vi.spyOn(history, "runHistoryCompare").mockReturnValue(1);
   const root = new Command();
   registerCompareCommand(root);

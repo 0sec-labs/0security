@@ -300,18 +300,18 @@ export async function recoverPiSourceScan(input: {
   const reviewed = new Set<string>();
   let rounds = 0;
   let last: PiSourceScanResult | undefined;
-  let error: string | undefined;
+  let firstError: Pick<PiSourceScanResult, "error" | "failure"> | undefined;
   let dropped = 0;
   for (const group of groups) {
     const remaining = budget - spent;
-    if (remaining <= 0 || signal?.aborted || Date.now() >= deadline) { error ??= first.error; break; }
+    if (remaining <= 0 || signal?.aborted || Date.now() >= deadline) { if (first.error) firstError ??= first; break; }
     let dispatched = false;
     const next = await run(new Set(group), remaining, ceiling => {
       if (dispatched || signal?.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
       dispatched = true;
       return true;
     }).catch(() => undefined);
-    if (!dispatched) { error ??= first.error; break; }
+    if (!dispatched) { if (first.error) firstError ??= first; break; }
     rounds++;
     if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
       return { rounds, result: { findings: [...first.findings, ...findings], reviewed: [...reviewed], costUnknown: true, timedOut: next?.timedOut,
@@ -325,7 +325,7 @@ export async function recoverPiSourceScan(input: {
     for (const path of next.reviewed) reviewed.add(path);
     dropped += next.droppedFindings ?? 0;
     last = next;
-    if (next.error && !next.coverageIncomplete) error ??= next.error;
+    if (next.error && !next.coverageIncomplete) firstError ??= next;
     if (next.budgetExhausted || next.timedOut) break;
   }
   if (!last) return;
@@ -334,9 +334,9 @@ export async function recoverPiSourceScan(input: {
   return { rounds, result: {
     ...last, reply: undefined, costUsd: spent, tokens, inputTokens, outputTokens,
     findings: checkFindingLocations([...first.findings, ...findings], files), reviewed: [...reviewed],
-    error: error ?? (complete ? undefined : INCOMPLETE_COVERAGE),
-    coverageIncomplete: !error && !complete ? true : undefined,
-    outputCapped: undefined, failure: last.failure,
+    error: firstError?.error ?? (complete ? undefined : INCOMPLETE_COVERAGE),
+    coverageIncomplete: !firstError && !complete ? true : undefined,
+    outputCapped: undefined, failure: firstError ? firstError.failure : last.failure,
     ...(dropped ? { droppedFindings: dropped } : {}),
   } };
 }

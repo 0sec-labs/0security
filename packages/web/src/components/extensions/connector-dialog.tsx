@@ -22,7 +22,7 @@ export function ConnectorDialog({ row, pending, error, act, onClose }: { row: Co
     <DialogContent showCloseButton={false} className="sm:max-w-md rounded-md">
       <DialogHeader><DialogTitle>Connect {row.connector.title}</DialogTitle>{row.connector.description && <DialogDescription>{row.connector.description}</DialogDescription>}</DialogHeader>
       {action.kind === "token" && <form id="connector-token-form" onSubmit={event => { event.preventDefault(); const value = token.trim(); setToken(""); if (validConnectorToken(value)) run({ name, action: "connect", token: value }); }}>
-        <TextField label={`${row.connector.title} token`} type="password" autoComplete="off" spellCheck={false} value={token} required maxLength={16384} disabled={pending} onChange={event => setToken(event.target.value)} hint="Checked, then stored on this computer." />
+        <TextField label={`${row.connector.title} token`} type="password" autoComplete="off" spellCheck={false} value={token} required maxLength={16384} disabled={pending} onChange={event => setToken(event.target.value)} hint="Checked, then stored on this environment." />
       </form>}
       {device && <p role="status" className="text-sm">{device}</p>}
       {touched && <Feedback error={error} />}

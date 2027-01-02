@@ -1,5 +1,5 @@
 ---
-title: AI Testing
+title: AI Evals
 description: Compare prompts and models on your own test cases. See which changes improve results and which introduce regressions.
 ---
 
@@ -51,7 +51,7 @@ node "$cli" test \
 <summary>Agent prompt for the offline example</summary>
 
 ```text wrap
-Run both offline tests from https://0.security/docs/ai-testing/#run-a-test-offline.
+Run both offline tests from https://0.security/docs/ai-evals/#run-a-test-offline.
 Stop if the source build is missing. No installs, credentials or model calls.
 Use separate --results paths outside the checkout. Leave it unchanged.
 Report pass counts, exit codes and the failed case.

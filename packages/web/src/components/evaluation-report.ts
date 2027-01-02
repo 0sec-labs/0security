@@ -2,7 +2,7 @@ export const REPORT_LIMIT_MIB = 10;
 
 type Counts = { passed: number; failed: number; inconclusive: number };
 export type EvaluationSummary = {
-  kind: "Evaluation" | "LLM red team" | "Prompt evaluation";
+  kind: "Evaluation" | "Assessment report" | "Prompt evaluation";
   matchKey?: string;
   verdict?: boolean;
   comparison?: { regressions: number; improvements: number };
@@ -47,7 +47,7 @@ async function summarize(value: unknown): Promise<EvaluationSummary | null> {
       else return null;
     }
     const matchKey = cases.length === value.results.length ? await fingerprint(value.configHash, cases) : undefined;
-    return { kind: "LLM red team", matchKey, completed: value.results.length, planned: value.results.length,
+    return { kind: "Assessment report", matchKey, completed: value.results.length, planned: value.results.length,
       rows: groups.filter(row => Object.values(row.counts).some(n => n > 0)) };
   }
 
@@ -103,7 +103,7 @@ export async function readEvaluationReport(file: Pick<File, "size" | "text">): P
   if (file.size > REPORT_LIMIT_MIB * 1024 * 1024) return `Choose a report up to ${REPORT_LIMIT_MIB} MiB.`;
   try {
     const summary = await summarize(JSON.parse(await file.text()));
-    return summary ?? "Choose a valid evaluation, eval results or LLM red team JSON report from the CLI.";
+    return summary ?? "Choose a valid evaluation, eval results or assessment report JSON from the CLI.";
   } catch {
     return "Couldn’t read this file as JSON. Check the file and try again.";
   }

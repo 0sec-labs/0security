@@ -103,7 +103,7 @@ export function AddToDatasetButton({ runId, row }: { runId: string; row: Row }) 
         add.mutate({ name: target, runId, key: row.key, create: creating, ...(expected.trim() ? { expected } : {}) }, {
           onSuccess: answer => {
             setOpen(false);
-            toast({ kind: "success", title: `Added to ${answer.name}`, description: answer.notes.join(" ") || `${answer.cases} ${answer.cases === 1 ? "case" : "cases"} in ${answer.path}`, action: { label: "Open", onClick: () => navigate(withConfig(`/redteam/datasets/files/${encodeURIComponent(answer.name)}`, config)) } });
+            toast({ kind: "success", title: `Added to ${answer.name}`, description: answer.notes.join(" ") || `${answer.cases} ${answer.cases === 1 ? "case" : "cases"} in ${answer.path}`, action: { label: "Open", onClick: () => navigate(withConfig(`/evals/datasets/files/${encodeURIComponent(answer.name)}`, config)) } });
           },
         });
       }}>

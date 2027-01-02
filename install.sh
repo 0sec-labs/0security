@@ -281,7 +281,10 @@ stage=""
 [ -z "$old_pkg" ] || rm -rf "$old_pkg"
 
 # `0security` is a small sh wrapper that runs the package on Node.js. It marks the install as the install script's
-# (so updates run this script again, into this folder) and points 0security at the foxguard installed next to it.
+# (so updates run this script again, into this folder), or as the GitHub Action's when that asks, and points 0security
+# at the foxguard installed next to it.
+wrapper_method="${ZERO_INSTALL_METHOD:-script}"
+case "$wrapper_method" in action|script) ;; *) wrapper_method=script ;; esac
 quoted_install_dir="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
 node_path="$(command -v node)"
 quoted_node="$(printf '%s' "$node_path" | sed "s/'/'\\\\''/g")"
@@ -289,7 +292,7 @@ wrapper="${INSTALL_DIR}/.0security.wrapper.$$"
 cat > "$wrapper" <<WRAPPER
 #!/bin/sh
 # 0security, installed by the 0security install script. To update it, run that script again (or: 0security config doctor upgrade).
-ZERO_INSTALL_METHOD=script
+ZERO_INSTALL_METHOD=${wrapper_method}
 ZERO_INSTALL_DIR='${quoted_install_dir}'
 export ZERO_INSTALL_METHOD ZERO_INSTALL_DIR
 if [ -z "\${ZERO_FOXGUARD_PATH:-}" ] && [ -x "\$ZERO_INSTALL_DIR/foxguard" ]; then

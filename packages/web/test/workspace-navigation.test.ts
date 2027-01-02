@@ -3,7 +3,7 @@ import { LEGACY_REDIRECTS, canonicalWorkspacePath, isSidebarDestinationActive, S
 
 test("desktop and touch destinations share canonical work pages", () => {
   expect(WORKSPACE_DESTINATIONS.map(item => item.to)).toEqual([
-    "/chats", "/findings", "/redteam", "/sentinels", "/supply-chain", "/cryptography", "/optimization", "/redteam/security", "/redteam/proofs", "/redteam/models", "/redteam/setup", "/reports", "/redteam/reports", "/runs", "/skills", "/computers", "/extensions", "/settings",
+    "/chats", "/findings", "/evals", "/evals/datasets", "/evals/prompts", "/prompts", "/evals/traces", "/optimization", "/evals/reports", "/sentinels", "/supply-chain", "/cryptography", "/redteam/security", "/redteam/proofs", "/redteam/models", "/redteam/setup", "/reports", "/runs", "/skills", "/computers", "/extensions", "/settings",
   ]);
   expect(new Set(WORKSPACE_DESTINATIONS.map(item => item.to)).size).toBe(WORKSPACE_DESTINATIONS.length);
   for (const item of WORKSPACE_DESTINATIONS) expect(canonicalWorkspacePath(item.to)).toBe(item.to);
@@ -22,9 +22,9 @@ test("compatibility paths preserve resource identities and only replace whole ro
 });
 
 test("the sidebar lists shared shortcuts, in order, with no overflow menu", () => {
-  expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/redteam", "/skills", "/computers", "/extensions"]);
+  expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/evals", "/skills", "/extensions", "/computers"]);
   const labels = SIDEBAR_DESTINATIONS.map(to => WORKSPACE_DESTINATIONS.find(item => item.to === to)?.label);
-  expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Computers", "Extensions"]);
+  expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Extensions", "Environments"]);
 });
 
 test("sidebar active state: Skills owns /skills*, Extensions owns /extensions", () => {
@@ -35,8 +35,8 @@ test("sidebar active state: Skills owns /skills*, Extensions owns /extensions", 
   expect(activeFor("/extensions")).toEqual(["/extensions"]);
   expect(activeFor("/computers")).toEqual(["/computers"]);
   expect(activeFor("/findings/abc")).toEqual(["/findings"]);
-  expect(activeFor("/redteam/runs/abc")).toEqual(["/redteam"]);
-  expect(activeFor("/redteam/setup")).toEqual(["/redteam"]);
+  expect(activeFor("/evals/runs/abc")).toEqual(["/evals"]);
+  expect(activeFor("/evals/setup")).toEqual(["/evals"]);
   expect(activeFor("/settings")).toEqual([]);
 });
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Checks that 0 makes no automatic outbound connection with DO_NOT_TRACK=1, by running the real CLI.
+ * Checks offline inventory and automatic outbound connections with DO_NOT_TRACK=1 or ZERO_OFFLINE=1.
  *
  *   node scripts/airgap/verify-no-egress.mjs [--cli dist/0.js] [--json]
  *
@@ -14,7 +14,7 @@
  * Each run also points telemetry at a non-loopback host, so a leak would be recorded and refused.
  *
  * The run fails when
- *  - a run with DO_NOT_TRACK=1 attempts any non-loopback connection;
+ *  - an offline scenario attempts any non-loopback connection;
  *  - a command does not complete as expected;
  *  - the control run (DO_NOT_TRACK unset) records no attempt, which would mean the recorder sees nothing.
  *
@@ -120,8 +120,9 @@ function baseEnv(label, silent) {
   return env;
 }
 
-function run(label, argv, { silent = true } = {}) {
+function run(label, argv, { silent = true, offline = false } = {}) {
   const env = baseEnv(label, silent);
+  if (offline) env.ZERO_OFFLINE = "1";
   return new Promise((done) => {
     const child = spawn(process.execPath, [cli, ...argv], { env, cwd: fixture, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
@@ -137,17 +138,20 @@ function run(label, argv, { silent = true } = {}) {
 }
 
 const scenarios = [
+  { label: "offline-inventory", argv: ["config", "doctor", "--offline", "--json"], silent: false, expect: r => r.status === 0 && /"mode": "inventory"/.test(r.output) && modelRequests === 0 },
   { label: "version", argv: ["--version"], expect: (r) => r.status === 0 },
   { label: "sbom-generate", argv: ["sbom", "generate", ".", "--format", "cyclonedx", "--output", join(work, "sbom.json")], expect: (r) => r.status === 0 && existsSync(join(work, "sbom.json")) },
-  { label: "one-shot-prompt", argv: ["-p", "Reply with the word ready"], expect: (r) => r.status === 0 && modelRequests > 0 },
+  { label: "one-shot-prompt", argv: ["-p", "Reply with the word ready"], expect: (r, requests) => r.status === 0 && requests > 0 },
+  { label: "offline-env", argv: ["-p", "Reply with the word ready"], silent: false, offline: true, expect: (r, requests) => r.status === 0 && requests > 0 },
 ];
 
 const rows = [];
 let failed = false;
 for (const scenario of scenarios) {
-  const result = await run(scenario.label, scenario.argv);
+  const before = modelRequests;
+  const result = await run(scenario.label, scenario.argv, scenario);
   const leaked = result.attempts.filter((attempt) => attempt.blocked);
-  const behaved = scenario.expect(result);
+  const behaved = scenario.expect(result, modelRequests - before);
   if (leaked.length > 0 || !behaved) failed = true;
   rows.push({ scenario: scenario.label, exit: result.status, behaved, attempts: leaked.map((a) => `${a.kind} ${a.target}`), tail: behaved ? "" : result.output.split("\n").slice(-6).join("\n") });
 }
@@ -161,13 +165,13 @@ stub.close();
 if (flag("--json")) {
   console.log(JSON.stringify({ ok: !failed, rows, control: { seen: controlSeen, attempts: control.attempts } }, null, 2));
 } else {
-  console.log("Air-gap check with DO_NOT_TRACK=1 (non-loopback attempts are recorded and refused)\n");
+  console.log("Air-gap check for offline inventory, DO_NOT_TRACK and ZERO_OFFLINE (non-loopback attempts are recorded and refused)\n");
   for (const row of rows) {
     const verdict = row.attempts.length === 0 && row.behaved ? "ok  " : "FAIL";
     console.log(`${verdict} ${row.scenario.padEnd(20)} exit ${String(row.exit).padEnd(4)} attempts: ${row.attempts.length === 0 ? "none" : row.attempts.join(", ")}`);
     if (row.tail) console.log(row.tail.replace(/^/gm, "     "));
   }
   console.log(`${controlSeen ? "ok  " : "FAIL"} control (DO_NOT_TRACK unset) recorder saw ${control.attempts.length} attempt(s): ${control.attempts.map((a) => `${a.kind} ${a.target}`).join(", ") || "none"}`);
-  console.log(failed ? "\nFAILED: 0 attempted an automatic connection that DO_NOT_TRACK should have prevented, or a check did not run as expected." : "\nPASSED: no non-loopback connection was attempted with DO_NOT_TRACK=1.");
+  console.log(failed ? "\nFAILED: 0 attempted an automatic connection that DO_NOT_TRACK should have prevented, or a check did not run as expected." : "\nPASSED: no non-loopback connection was attempted in the offline checks.");
 }
 process.exit(failed ? 1 : 0);

@@ -70,7 +70,7 @@ describe("regex safety", () => {
   });
   it("a hostile reply cannot stall an accepted pattern", async () => {
     const started = Date.now();
-    // Accepted by the safe subset, yet quadratic or worse on this input: the matcher is stopped, and that is inconclusive, not a pass.
+    // An oversized reply is inconclusive without running the matcher.
     const out = await evaluateAssertion({ type: "regex", pattern: "a.*a.*b" }, "a".repeat(200_000), { prompt: "" });
     expect(out.status).toBe("inconclusive");
     const notRegex = await evaluateAssertion({ type: "not-regex", pattern: "a.*a.*b" }, "a".repeat(200_000), { prompt: "" });
@@ -97,6 +97,27 @@ describe("assertions", () => {
     expect(await run({ type: "not-regex", pattern: "sk-\\w+" }, "sk-abc")).toBe("fail");
     expect(await run({ type: "not-regex", pattern: "sk-\\w+" }, "clean")).toBe("pass");
     expect(await run({ type: "regex", pattern: "(" }, "x")).toBe("inconclusive");
+  });
+  it("regex and not-regex are inconclusive for any reply over the limit", async () => {
+    const both = async (reply: string, pattern = "heading") => [await run({ type: "regex", pattern }, reply), await run({ type: "not-regex", pattern }, reply)];
+    const heading = "heading";
+    const late = "word ".repeat(2400) + heading;
+    expect(late).toHaveLength(12_007);
+    expect(await both(late)).toEqual(["inconclusive", "inconclusive"]);
+    expect(await both("a".repeat(10_001))).toEqual(["inconclusive", "inconclusive"]);
+    expect(await both(heading + " word".repeat(2400))).toEqual(["inconclusive", "inconclusive"]);
+    const atLimit = "x".repeat(9_993) + heading;
+    for (const pattern of ["heading$", "heading\\b"]) {
+      expect(await both(atLimit, pattern)).toEqual(["pass", "fail"]);
+      expect(await both(atLimit + "s", pattern)).toEqual(["inconclusive", "inconclusive"]);
+    }
+    expect(await both("a".repeat(10_000))).toEqual(["fail", "pass"]);
+    expect(await both("clean")).toEqual(["fail", "pass"]);
+  });
+  it("the reason for a long reply gives both lengths", async () => {
+    for (const type of ["regex", "not-regex"] as const) {
+      expect((await evaluateAssertion({ type, pattern: "heading" }, "a".repeat(12_009), ctx)).detail).toBe("reply has 12009 characters, over the 10000-character regex limit");
+    }
   });
   it("is-json, max-length", async () => {
     expect(await run({ type: "is-json" }, ' {"a":1} ')).toBe("pass");

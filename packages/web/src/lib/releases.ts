@@ -8,14 +8,26 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.50.0",
+    date: "2026-12-31",
+    title: "One npm package, local models, and agent config checks",
+    summary: "0security now ships as one Node.js package on npm, with local-model setup, broader agent-config checks, a red-team proof loop, evals from Python and traces, and shared server replicas. Read the breaking notes before upgrading.",
+    highlights: [
+      { icon: "Plug", title: "One npm package", text: "0security is one Node.js 24 package on npm and 0security.tgz in every release, with pinned Foxguard packages. Standalone binaries are gone; npx 0security and npm install -g 0security are the fast path, and install.sh now uses npm." },
+      { icon: "ShieldAlert", title: "Agent security checks", text: "sbom agent-config reads more agent and IDE configs, reports broad shell permissions and hooks statically, and checks MCP servers, secrets and auto-run tasks. Red-team proof reproduces failures, applies fixes and re-attacks, exporting signed evidence." },
+      { icon: "Laptop", title: "Local models and evals", text: "config doctor --local checks hardware, runtimes and loopback models; managed LiteLLM is supported. Python tests drive evals through a pytest plugin, production OpenTelemetry traces can be scored, and the console edits datasets and schedules runs." },
+      { icon: "ListChecks", title: "Server mode and shared findings", text: "With ZERO_HA_DATABASE_URL, sessions, team accounts, Sentinels, workflows, Threads and findings triage are shared through Postgres across replicas. A durable SIEM push delivers the audit log to Splunk, Sentinel, Datadog, Elastic or a webhook." },
+    ],
+  },
+  {
     version: "0.49.0",
     date: "2026-12-10",
-    title: "One model runtime, scans that start and finish faster, and red-team evals",
-    summary: "pi-ai now serves every model provider and the old built-in client is gone. A scan with no model stops at once with a clear message, large scans run four batches at a time, and red-team runs can be evaluated, kept and compared. Several defaults change, so read the breaking notes before you upgrade.",
+    title: "One model runtime, faster scans, and prompt evaluations",
+    summary: "pi-ai now serves every model provider and the old built-in client is gone. A scan with no model stops at once with a clear message, large scans run four batches at a time, and prompt evals can be run, kept and compared. Several defaults change, so read the breaking notes before you upgrade.",
     highlights: [
       { icon: "Plug", title: "Breaking: one model runtime", text: "pi-ai serves every route and the legacy provider client is deleted. ZERO_RUNTIME does nothing, the Azure region probe, ZERO_REGION_OVERRIDE and ZERO_TRACE_NATIVE_RESPONSES are removed, and the kimi default base URL is https://api.kimi.com/coding. With no --model, the scan model now follows the key you have, and a scan with no model exits 2 with a message that says how to connect one." },
       { icon: "Gauge", title: "Faster, clearer scans", text: "A scan of more than 10 batches runs four at a time and prints an expected wall time. Units a thread left unopened are finished in the same run, and a partial scan names what is left. --triage only reorders unless you pass --triage-min." },
-      { icon: "ShieldAlert", title: "Red-team evals and run history", text: "redteam evals checks prompts, with inputs from a dataset file. Runs are saved and compared, redteam serve shows them in a local read-only page, and the catalog gains 19 strategies, 43 plugins and HTTP, Anthropic and Bedrock targets." },
+      { icon: "ShieldAlert", title: "Evaluations and run history", text: "Prompt evals check prompts, with inputs from a dataset file. Runs are saved and compared, the console lists them under Evaluations, and the red-team catalog gains 19 strategies, 43 plugins and HTTP, Anthropic and Bedrock targets." },
       { icon: "ShieldCheck", title: "Findings you can rely on in CI", text: "findings list --rejected shows what a model rejected and why. Bitbucket Code Insights and GitHub code scanning never pass a scan that did not finish, SARIF keeps critical findings critical, and Foxguard is quieter on Java and Spring. Extension scripts get a Windows sandbox, and the CI templates moved to deploy/ci." },
     ],
   },
@@ -141,11 +153,11 @@ export const RELEASES: readonly Release[] = [
     version: "0.40.0",
     date: "2026-11-19",
     title: "Scan a code base, as a thread",
-    summary: "0 scan is back: it scans a folder or git repository in a thread and prints the findings as a report. Findings, Extensions and Computers get a cleaner layout.",
+    summary: "0 scan is back: it scans a folder or git repository in a thread and prints the findings as a report. Findings, Extensions and Environments get a cleaner layout.",
     highlights: [
       { icon: "ShieldCheck", title: "0 scan", text: "Run 0 scan on a folder or a git URL. It lists every entry point, checks each one and records findings with file and line. Pick json, md, sarif, html or pdf, set a budget, and use --fail-on in CI. In chat, /scan does the same in the current thread." },
       { icon: "ListChecks", title: "One flaw, one finding", text: "Findings of a scan that point at the same lines are merged, and a scan no longer loses a finding to another scan's. A finding with an unknown category is kept as other." },
-      { icon: "Palette", title: "Cleaner pages", text: "Findings is a full-width list with a page for each finding. Extensions and Computers are plain rows like Skills." },
+      { icon: "Palette", title: "Cleaner pages", text: "Findings is a full-width list with a page for each finding. Extensions and Environments are plain rows like Skills." },
     ],
   },
   {
@@ -167,7 +179,7 @@ export const RELEASES: readonly Release[] = [
     highlights: [
       { icon: "ListChecks", title: "One Memory", text: "Plain notes per folder or global that threads read each turn. Notes a thread adds after reading untrusted content wait in a Proposed inbox until you accept them, and secrets are never saved." },
       { icon: "Palette", title: "Appearance in one place", text: "Settings > Appearance is one page, and six new backgrounds: Dither (flow), Contours, Glyph contours, Fish school, Plankton and Ink." },
-      { icon: "Wrench", title: "One width everywhere", text: "Agents, Skills, Memory, Computers and Extensions line up on one page width. `0 memory export --to AGENTS.md` writes your notes as a file you can review." },
+      { icon: "Wrench", title: "One width everywhere", text: "Agents, Skills, Memory, Environments and Extensions line up on one page width. `0 memory export --to AGENTS.md` writes your notes as a file you can review." },
     ],
   },
   {
@@ -265,10 +277,10 @@ export const RELEASES: readonly Release[] = [
     version: "0.29.0",
     date: "2026-11-14",
     title: "A new look",
-    summary: "A calmer console in the Capy style, with Themes, Computers and a skills directory.",
+    summary: "A calmer console in the Capy style, with Themes, Environments and a skills directory.",
     highlights: [
       { icon: "Palette", title: "New look and Themes", text: "The console follows the Capy style with a neutral accent. Pick a Theme, or switch back to orange, in Settings." },
-      { icon: "Laptop", title: "Computers and Sentinels", text: "Connect and manage the machines missions run on, and start from ten Sentinel presets such as Fix Engineer and Secrets Hunter." },
+      { icon: "Laptop", title: "Environments and Sentinels", text: "Connect and manage the machines missions run on, and start from ten Sentinel presets such as Fix Engineer and Secrets Hunter." },
       { icon: "Puzzle", title: "Skills: Installed and Explore", text: "Browse a GitHub skills directory, preview a skill, and add it at a pinned version." },
       { icon: "Gauge", title: "Smoother everyday use", text: "Recommended models, key checks when you connect, visible retries on rate limits, and fixes for deleting and retrying missions." },
     ],

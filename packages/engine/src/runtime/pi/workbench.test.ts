@@ -75,7 +75,7 @@ const saved = { ...process.env };
 beforeEach(() => {
   guest.admitted = true; upstream = []; proxyCalls = []; brokerRequestIds = [];
   process.env["ZERO_LLM_MAX_RETRIES"] = "0"; process.env["ZERO_LLM_429_MAX_RETRIES"] = "0";
-  for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE|TOGETHER|GMI)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|REQUIRE|CHATGPT|CODEX|MAX_COMPLETION|WORKBENCH)/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE|TOGETHER|GMI|AIAPI_NETWORK|VOIGHT)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|REQUIRE|CHATGPT|CODEX|MAX_COMPLETION|WORKBENCH)/.test(k)) delete process.env[k];
 });
 afterEach(async () => {
   vi.unstubAllGlobals(); vi.unstubAllEnvs();

@@ -16,7 +16,7 @@ export function connectorHeadline(row: Pick<ConnectorRowDto, "connector" | "stat
     case "connected": return `Connected as ${who}${status.detail ? ` ${status.detail}` : ""}`;
     case "needs-attention": return status.detail || "Needs attention";
     case "signing-in": return "Signing in";
-    case "unavailable": return status.detail || "Not available on this computer";
+    case "unavailable": return status.detail || "Not available on this environment";
     default: return "Not connected";
   }
 }

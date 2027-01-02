@@ -19,6 +19,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.producthunt.com/products/0security?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-0security" target="_blank" rel="noopener noreferrer"><img alt="0security - Open source AI agents that find and fix security holes | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1392298&amp;theme=light&amp;t=1798739674510"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/0sec-labs/0security/releases/latest"><img src="https://img.shields.io/github/v/release/0sec-labs/0security" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <a href="https://github.com/0sec-labs/0security/stargazers"><img src="https://img.shields.io/github/stars/0sec-labs/0security?style=flat" alt="GitHub stars"></a>
@@ -46,16 +50,26 @@ Run `0security` and use the switcher at the top left. Each workspace opens its o
 | Workspace | What you can test |
 | --- | --- |
 | **Code Security** | [Review code changes](https://0.security/docs/findings/) from developers and coding agents. Inspect evidence, propose fixes on a branch and run your project’s tests. |
-| **AI Testing** | [Compare prompts and models](https://0.security/docs/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://0.security/docs/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
+| **AI Evals** | [Compare prompts and models](https://0.security/docs/prompt-evals/) on the same cases. See which answers got worse, track cost and latency when available, and [generate prompt variants](https://0.security/docs/prompt-evals/#suggesting-prompt-variants-with-your-own-model) with your model. |
 | **AI Security** | [Red team a model, app or agent](https://0.security/docs/ai-security/#red-team-from-a-config-file). [Inspect model files](https://0.security/docs/ai-security/#check-model-files) before loading them and [review agent permissions](https://0.security/docs/ai-security/#check-agent-configuration). |
 
 ## Quick start
 
+0security is one npm package for Node.js 24 or newer. Try it without installing, or install it:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+npx 0security --help          # run it once, nothing to install
+npm install -g 0security      # or install the `0security` command (alias `0`)
 ```
 
-The installer needs Node.js 24 or newer. It installs the `0security` npm package (verified against the release checksums) with its short alias `0`, plus the foxguard scanner. [Windows, npm, Docker and source installs](https://0.security/docs/)
+npm is the only package registry 0security publishes to. The `0security` package is not on npm yet: it is published from the first release with npm publishing turned on. Until then, use the install script, which installs the same package from the GitHub release (verified against the release checksums) with the foxguard scanner, or Docker:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+docker run --rm ghcr.io/0sec-labs/0security:latest --help
+```
+
+[Windows, Docker and source installs](https://0.security/docs/)
 
 [Auto-improve a prompt](#auto-improve-a-prompt) · [Test AI behavior without an API key](#test-ai-behavior) · [Compare prompts in the console](#compare-prompts-in-the-console)
 
@@ -84,7 +98,7 @@ Only scan code you own or are authorized to test.
 
 ### Test and improve an AI application
 
-With the [current source build](https://0.security/docs/ai-testing/) and an `evaluation.yaml` in your project, run the following commands.
+With the [current source build](https://0.security/docs/ai-evals/) and an `evaluation.yaml` in your project, run the following commands.
 
 ```bash
 0 test                           # Measure the current prompt
@@ -130,7 +144,7 @@ For a live app, [configure a target](https://0.security/docs/prompt-evals/) and 
 
 ### Compare prompts in the console
 
-Run `0security` and select **AI Testing → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
+Run `0security` and select **AI Evals → Evaluations → View example**. Edit a response or select **Changed verdicts only** to see which cases improved or regressed. The example runs without an API key.
 
 <p align="center">
   <picture>

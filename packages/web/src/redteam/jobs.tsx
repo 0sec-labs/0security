@@ -51,7 +51,7 @@ export function RerunButton({ config, kind }: { config: string | undefined; kind
   const { run, pending } = useStartJob();
   const chosen: JobKind | undefined = kind === "eval" ? "evals" : kind === "attack" ? "run" : kind ?? jobs.data?.config.kind;
   const blocked = chosen === "traces" && jobs.data ? rerunBlocked(chosen, jobs.data.config) : undefined;
-  const page = chosen === "evals" ? "/redteam" : chosen === "traces" ? "/redteam/traces" : "/redteam/security";
+  const page = chosen === "evals" ? "/evals" : chosen === "traces" ? "/evals/traces" : "/redteam/security";
   return <WithReason reason={blocked}><Button variant="secondary" size="sm" disabled={!chosen || pending || jobs.data?.config.exists === false || Boolean(blocked)} onClick={() => {
     if (!chosen) return;
     void run(config, chosen).then(job => { if (job) navigate(withConfig(page, config)); });

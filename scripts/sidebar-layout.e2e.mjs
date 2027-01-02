@@ -110,31 +110,31 @@ try {
     });
     const certificate = page.getByRole('cell', { name: 'Example certificate' });
     await certificate.waitFor();
-    await switchWorkspace('Code Security', 'AI Testing');
-    await switchWorkspace('AI Testing', 'Code Security');
+    await switchWorkspace('Code Security', 'AI Evals');
+    await switchWorkspace('AI Evals', 'Code Security');
     await certificate.waitFor();
     await page.getByRole('button', { name: 'Close file' }).click();
     assert.equal(await certificate.count(), 0);
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/reports');
-    await switchWorkspace('Code Security', 'AI Testing');
-    await switchWorkspace('AI Testing', 'AI Security');
+    await switchWorkspace('Code Security', 'AI Evals');
+    await switchWorkspace('AI Evals', 'AI Security');
     await page.waitForURL(url => url.pathname === '/redteam/security');
     for (const name of ['Assessments', 'Red teaming', 'Model scans']) assert.ok(await link(name).isVisible(), name);
     assert.equal(await link('Evaluations').count(), 0);
     await link('Model scans').click();
     await page.waitForURL(url => url.pathname === '/redteam/models');
-    await switchWorkspace('AI Security', 'AI Testing');
+    await switchWorkspace('AI Security', 'AI Evals');
     await link('Prompt optimization').click();
     await page.getByRole('heading', { name: 'Prompt optimization', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Auto-improve' }).click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await switchWorkspace('AI Testing', 'AI Security');
+    await switchWorkspace('AI Evals', 'AI Security');
     await page.waitForURL(url => url.pathname === '/redteam/models');
-    await switchWorkspace('AI Security', 'AI Testing');
+    await switchWorkspace('AI Security', 'AI Evals');
     await page.waitForURL(url => url.pathname === '/optimization');
     await link('Evaluations').click();
-    for (const name of ['Evaluations', 'Prompt optimization', 'Datasets', 'Reports']) {
+    for (const name of ['Evaluations', 'Datasets', 'Prompt library', 'Prompt files', 'Production traces', 'Prompt optimization', 'Reports']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
@@ -142,18 +142,10 @@ try {
     assert.equal(await nav.getByRole('button', { name: 'Search conversations' }).count(), 0);
     await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to Code Security');
-    const tools = nav.getByRole('group', { name: 'Evaluation tools' });
-    const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
-    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
-    assert.equal(await tools.getByRole('link').count(), 3);
-    await toggleTools.click();
-    assert.equal(await tools.count(), 0);
-    await link('Evaluations').click();
-    assert.ok(await tools.getByRole('link', { name: 'Production traces' }).isVisible());
-    for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
+    for (const name of ['Prompt files', 'Prompt library', 'Datasets', 'Production traces']) {
       await link(name).click();
       await page.getByRole('heading', { name, exact: true }).waitFor({ timeout: 8000 });
-      assert.equal(await link(name).getAttribute('aria-current'), 'page');
+      assert.equal(await link(name).getAttribute('data-active'), 'true');
       assert.equal(await link('Evaluations').getAttribute('data-active'), null);
     }
     await link('Evaluations').click();
@@ -185,31 +177,28 @@ try {
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'candidate is visible without horizontal scrolling');
     await page.setViewportSize({ width: 1280, height: 720 });
     await link('Reports').click();
-    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await page.waitForURL(url => url.pathname === '/evals/reports');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.getByRole('button', { name: 'New conversation' }).count(), 0);
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await nav.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
     await page.keyboard.press('Escape');
-    await checkBrand('AI Testing');
-    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
-    await toggleTools.click();
+    await checkBrand('AI Evals');
     await link('Prompt library').click();
-    await page.waitForURL(url => url.pathname === '/redteam/prompts');
+    await page.waitForURL(url => url.pathname === '/evals/prompts');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
     await link('Reports').click();
-    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await page.waitForURL(url => url.pathname === '/evals/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    await switcher('AI Testing').locator('[data-brand-mark]').click();
+    await switcher('AI Evals').locator('[data-brand-mark]').click();
     await page.getByRole('menuitem', { name: /Code Security/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
     await page.setViewportSize({ width: 1280, height: 720 });
     await historyRows.first().waitFor();
-    await switchWorkspace('Code Security', 'AI Testing');
-    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await switchWorkspace('Code Security', 'AI Evals');
+    await page.waitForURL(url => url.pathname === '/evals/reports');
     await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
     await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
     const back = page.getByRole('button', { name: 'All reports' });
@@ -244,13 +233,15 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByText('Saved in this browser').waitFor();
     assert.equal(await page.getByText('Agent v2').count(), 0);
-    await switchWorkspace('AI Testing', 'Code Security');
+    await switchWorkspace('AI Evals', 'Code Security');
     await historyRows.first().waitFor();
-    const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
-    assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
-      ['Skills', 'Computers', 'Extensions']);
-    for (const link of await destinations.all()) {
-      assert.ok(await link.locator('svg').isVisible(), 'each footer destination has an icon');
+    const shortcuts = nav.getByRole('group', { name: 'Workspace shortcuts' });
+    assert.equal(await shortcuts.getByRole('button').count(), 0, 'workspace tools are direct links');
+    const links = shortcuts.getByRole('link');
+    assert.deepEqual(await links.evaluateAll(items => items.map(item => item.getAttribute('aria-label'))),
+      ['Skills', 'Extensions', 'Environments']);
+    for (const link of await links.all()) {
+      assert.ok(await link.locator('svg').isVisible(), 'each workspace destination has an icon');
     }
     const rows = await historyRows.evaluateAll(links => links.map(row => {
       const r = row.getBoundingClientRect(), line2 = row.querySelector('[data-slot="thread-line2"]')?.getBoundingClientRect();
@@ -296,7 +287,7 @@ try {
       runs, skipped: [], truncated: false, dir: '.', configPath: '', configExists: false,
     } }));
     await page.setViewportSize({ width: 2294, height: 1261 });
-    await page.goto(new URL('/redteam', origin).href);
+    await page.goto(new URL('/evals', origin).href);
     const run = page.getByRole('link', { name: /Routing check/ });
     await run.waitFor();
     assert.ok((await run.boundingBox()).width < 900, 'runs stay readable on wide displays');

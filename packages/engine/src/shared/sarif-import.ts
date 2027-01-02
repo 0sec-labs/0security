@@ -58,19 +58,27 @@ const positive = (value: unknown): number | undefined => typeof value === "numbe
 /** Forward slashes, and a Windows drive as `C:/` (`/c:/` and `c:\` too), so a path and a root compare as text. */
 const slashPath = (value: string): string => value.replace(/\\/g, "/").replace(/^\/?([a-z]):\//i, (_, drive: string) => `${drive.toUpperCase()}:/`);
 
+const stripFileScheme = (value: string): string =>
+  value.replace(/^file:\/\/(?:localhost(?=\/)|([^/]+)(?=\/)|(?=\/))/i, (_, host?: string) => (host ? `//${host}` : ""));
+
 /** A SARIF artifact URI as a path inside the repository, or undefined when it points anywhere else. */
 export function repoRelativePath(uri: unknown, roots: readonly string[] = []): string | undefined {
   let value = clean(uri, 2048);
   if (!value) return undefined;
-  value = value.replace(/^file:\/\/(?:localhost)?/i, "");
+  value = stripFileScheme(value);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) return undefined;
   try { value = decodeURIComponent(value); } catch { return undefined; }
   value = slashPath(value).replace(/^\.\//, "");
   // An absolute path is kept only when it is inside a root the caller named (the folder that was scanned).
   for (const root of roots) {
     const base = slashPath(root).replace(/\/+$/, "");
-    if (base && value.startsWith(`${base}/`)) { value = value.slice(base.length + 1); break; }
+    if (!base) continue;
+    const windows = /^[A-Z]:(?:\/|$)|^\/\//i.test(base);
+    if (windows ? value.toLowerCase().startsWith(`${base.toLowerCase()}/`) : value.startsWith(`${base}/`)) {
+      value = value.slice(base.length + 1);
+      break;
+    }
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;
   if (value.startsWith("/") || /^[a-z]:\//i.test(value)) return undefined;
   const parts = value.split("/").filter(part => part && part !== ".");
   if (!parts.length || parts.includes("..")) return undefined;
@@ -117,8 +125,8 @@ function severityOf(level: unknown, rule: Json | undefined, result: Json): Sever
 
 /** The folder a SARIF base id points at, when it is an absolute file URI. */
 function repoUriBase(uri: unknown): string {
-  const value = clean(uri, 2048).replace(/^file:\/\/(?:localhost)?/i, "");
-  try { const decoded = decodeURIComponent(value); return decoded.startsWith("/") || /^[a-z]:[\\/]/i.test(decoded) ? decoded : ""; } catch { return ""; }
+  const value = stripFileScheme(clean(uri, 2048));
+  try { const decoded = decodeURIComponent(value); return decoded.startsWith("/") || decoded.startsWith("\\\\") || /^[a-z]:[\\/]/i.test(decoded) ? decoded : ""; } catch { return ""; }
 }
 
 const SENSITIVE_PARAM = /token|key|secret|pass|pwd|auth|signature|sig$|session|sid$|cookie|credential|bearer|jwt|otp/i;
@@ -191,6 +199,27 @@ const stripBom = (text: string): string => (text.startsWith("\uFEFF") ? text.sli
 const isActiveSuppression = (entry: unknown): boolean =>
   isObject(entry) && (entry.status === undefined || (typeof entry.status === "string" && clean(entry.status, 20) !== "rejected"));
 
+interface RuleSource { name: string; guid: string; rules: Json[]; byId: Map<string, Json> }
+/** The rules one tool component (the driver or an extension) declares. */
+function ruleSource(component: unknown): RuleSource {
+  const source = isObject(component) ? component : {};
+  const rules = list(source.rules).filter(isObject);
+  return { name: clean(source.name, 200), guid: clean(source.guid, 80).toLowerCase(), rules, byId: new Map(rules.map(rule => [clean(rule.id, 200), rule] as const)) };
+}
+
+/**
+ * The component a result's rule index points into: the driver unless `rule.toolComponent` names another one by index, guid or name.
+ * Undefined when it names one the log does not have, so an index never resolves to an unrelated rule.
+ */
+function ruleComponent(reference: unknown, driver: RuleSource, extensions: readonly RuleSource[], byGuid: ReadonlyMap<string, RuleSource>, byName: ReadonlyMap<string, RuleSource>): RuleSource | undefined {
+  if (!isObject(reference)) return driver;
+  // -1 is the SARIF default for an index that is not given.
+  if (reference.index !== undefined && reference.index !== -1) return typeof reference.index === "number" ? extensions[reference.index] : undefined;
+  const guid = clean(reference.guid, 80).toLowerCase(), name = clean(reference.name, 200);
+  if (guid) return byGuid.get(guid);
+  return name ? byName.get(name) : driver;
+}
+
 /** Parse a SARIF log. Throws a short message when the document is not SARIF 2.1.0 or is too large. */
 export function parseSarif(text: string, options: { tool?: string; roots?: readonly string[] } = {}): SarifImport {
   let log: unknown;
@@ -212,8 +241,13 @@ export function parseSarif(text: string, options: { tool?: string; roots?: reado
     repository ??= provenance ? clean(provenance.repositoryUri, 300) || undefined : undefined;
     const bases = isObject(run.originalUriBaseIds) ? Object.values(run.originalUriBaseIds).filter(isObject).map(entry => repoUriBase(entry.uri)).filter(Boolean) : [];
     const roots = [...(options.roots ?? []), ...bases];
-    const rules = list(driver.rules).filter(isObject);
-    const byId = new Map(rules.map(rule => [clean(rule.id, 200), rule] as const));
+    // Rules sit in the driver or in an extension (the CodeQL action groups them by query pack, which leaves the driver without any).
+    const driverRules = ruleSource(driver);
+    const extensions = list(isObject(run.tool) ? run.tool.extensions : undefined).map(ruleSource);
+    const extensionById = new Map(extensions.flatMap(source => [...source.byId]));
+    // Looked up once per result, so by map; the driver comes last and wins a shared name.
+    const byGuid = new Map([...extensions, driverRules].map(source => [source.guid, source] as const));
+    const byName = new Map([...extensions, driverRules].map(source => [source.name, source] as const));
     for (const raw of list(run.results)) {
       if (!isObject(raw)) continue;
       if (findings.length >= MAX_SARIF_RESULTS) throw new Error(`The log has more than ${MAX_SARIF_RESULTS} results; split it and import the parts.`);
@@ -222,10 +256,12 @@ export function parseSarif(text: string, options: { tool?: string; roots?: reado
       const kind = clean(raw.kind, 20);
       if (kind === "pass" || kind === "notApplicable" || (kind && kind !== "fail" && (raw.level === undefined || raw.level === "none"))) continue;
       const rawIndex = isObject(raw.rule) && raw.rule.index !== undefined ? raw.rule.index : raw.ruleIndex;
+      const component = ruleComponent(isObject(raw.rule) ? raw.rule.toolComponent : undefined, driverRules, extensions, byGuid, byName);
+      const rules = component?.rules ?? [];
       const index = typeof rawIndex === "number" && Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < rules.length ? rawIndex : -1;
       const indexedRule = index >= 0 ? rules[index] : undefined;
       const ruleId = clean(raw.ruleId, 200) || clean(isObject(raw.rule) ? raw.rule.id : "", 200) || clean(indexedRule?.id, 200) || "unknown-rule";
-      const rule = byId.get(ruleId) ?? indexedRule;
+      const rule = component?.byId.get(ruleId) ?? driverRules.byId.get(ruleId) ?? extensionById.get(ruleId) ?? indexedRule;
       const message = scrubText(raw.message, 4000);
       // The title is this result's own: a scanner fills the rule text once per rule (foxguard from the rule's first hit), so
       // every result of a rule would otherwise share one title. A title the writer stored on the result (0's own SARIF) comes

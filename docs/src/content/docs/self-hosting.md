@@ -70,7 +70,7 @@ Append to `/opt/zero/.env` (`COMPOSE_FILE` puts the database on `/data`):
 ZERO_DOMAIN=zero.internal.yourcompany.com
 ZERO_PUBLIC_URL=https://zero.internal.yourcompany.com
 ZERO_ALLOWED_HOSTS=zero.internal.yourcompany.com
-ZERO_IMAGE_TAG=v0.49.0
+ZERO_IMAGE_TAG=v0.50.0
 COMPOSE_FILE=docker-compose.yml:docker-compose.data-disk.yml
 ZERO_DATA_DIR=/data
 ```
@@ -274,7 +274,7 @@ gh attestation verify foxguard-linux-x64 --repo 0sec-labs/foxguard
 Images are signed by digest, with a signed SBOM attestation:
 
 ```bash
-IMAGE=ghcr.io/0sec-labs/0security:v0.49.0
+IMAGE=ghcr.io/0sec-labs/0security:v0.50.0
 ID='^https://github\.com/0sec-labs/0security/\.github/workflows/docker-publish\.yml@refs/heads/main$'
 ISSUER=https://token.actions.githubusercontent.com
 cosign verify "$IMAGE" --certificate-identity-regexp "$ID" --certificate-oidc-issuer "$ISSUER"
@@ -312,7 +312,7 @@ sh 0-bundle/install-bundle.sh
 
 For clusters, publish internally and set [Helm chart](#run-on-kubernetes-with-helm) values `image.repository` and `image.tag`.
 
-Point every computer or pod at an in-network OpenAI-compatible gateway ([Custom and local providers](/models/#custom-and-local-providers)):
+Point every environment or pod at an in-network OpenAI-compatible gateway ([Custom and local providers](/models/#custom-and-local-providers)):
 
 ```bash
 export DO_NOT_TRACK=1
@@ -335,7 +335,7 @@ Strongest check, in the image with no network:
 ```bash
 docker run --rm --network none --tmpfs /tmp:size=300m --entrypoint node \
   -v "$PWD/scripts/airgap:/airgap:ro" \
-  ghcr.io/0sec-labs/0security:v0.49.0 /airgap/verify-no-egress.mjs --cli /app/dist/0.js
+  ghcr.io/0sec-labs/0security:v0.50.0 /airgap/verify-no-egress.mjs --cli /app/dist/0.js
 ```
 
 To update, [back up](#scheduled-backups-and-restore) and reinstall a fresh bundle. Restore the previous bundle and data to roll back.

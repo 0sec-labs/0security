@@ -227,6 +227,15 @@ test("the wrapper marks the install as the install script's, names its folder an
     assert.match(wrapper, /\[ -x "\$node_bin" \] \|\| node_bin=node/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+test("the wrapper keeps the Action's install label when the installer is run for the GitHub Action", () => {
+  const { root, home, env } = fixture();
+  try {
+    const installed = spawnSync("bash", ["install.sh"], { env: { ...env, ZERO_INSTALL_METHOD: "action" }, encoding: "utf8" });
+    assert.equal(installed.status, 0, installed.stderr);
+    const wrapper = readFileSync(join(home, ".0", "bin", "0security"), "utf8");
+    assert.match(wrapper, /^ZERO_INSTALL_METHOD=action$/m);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test("upgrading over an older standalone install replaces the binary with the wrapper and keeps one package", () => {
   const { root, home, env } = fixture();
   try {

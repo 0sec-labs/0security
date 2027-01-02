@@ -191,7 +191,7 @@ function azureDeploymentPriceKey(model: string): string | null {
 const MODEL_VENDOR_PREFIXES = [
   "openai/", "azure/", "anthropic/", "google/", "deepseek/", "meta/", "mistral/",
   "z-ai/", "zai/", "kimi/", "moonshot/", "qwen/", "openrouter/", "opencode/",
-  "xai/", "x-ai/", "together/", "gmi/", "bedrock/",
+  "xai/", "x-ai/", "together/", "gmi/", "aiapi-network/", "voight/", "bedrock/",
 ];
 
 /**
@@ -306,6 +306,8 @@ export function modelProvider(model?: string): string {
   const lowered = model.toLowerCase();
   if (lowered.startsWith("together/")) return "together";
   if (lowered.startsWith("gmi/")) return "gmi";
+  if (lowered.startsWith("aiapi-network/")) return "aiapi-network";
+  if (lowered.startsWith("voight/")) return "voight";
   if (lowered.startsWith("bedrock/")) return "bedrock";
   if (lowered.startsWith("openai/")) return "openai";
   if (lowered.startsWith("azure/")) return "azure";

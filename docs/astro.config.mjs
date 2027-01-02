@@ -11,21 +11,23 @@ export default defineConfig({
   // Every URL of a retired page points at the page that now holds its content.
   redirects: Object.fromEntries(Object.entries({
     "/agent-loop": "/threads/",
+    "/ai-testing": "/ai-evals/",
     "/app": "/threads/",
-    "/architecture": "/computers/",
+    "/architecture": "/environments/",
     "/automations": "/sentinels/#automations",
     "/benchmark": "/findings/",
     "/budgets": "/configuration/#cost-estimates",
     "/ci/github-action": "/",
     "/cli-changes-0-35": "/changelog/",
     "/concepts": "/#the-words-0-uses",
+    "/computers": "/environments/",
     "/connect-a-service": "/extensions/#connect-a-service",
     "/dependencies": "/",
     "/docker": "/server-mode/",
-    "/engines": "/computers/",
+    "/engines": "/environments/",
     "/faq": "/",
     "/findings-api": "/findings/",
-    "/kernel-vm": "/computers/",
+    "/kernel-vm": "/environments/",
     "/mcp": "/extensions/#mcp-servers",
     "/open-source-and-enterprise": "/server-mode/#teams-and-enterprise",
     "/reports": "/finding-reports/#export-and-share",
@@ -61,7 +63,7 @@ export default defineConfig({
     "/code-and-binary-analysis": "/",
     "/recipes": "/",
     "/integrations": "/extensions/#mcp-servers",
-    "/engine-connections": "/computers/",
+    "/engine-connections": "/environments/",
     "/team-workspaces": "/server-mode/#teams",
     "/budget-management": "/configuration/#cost-estimates",
     "/improvement-plane": "/",
@@ -108,10 +110,10 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "0security docs",
-      favicon: "/favicon.svg",
+      favicon: "/favicon.svg?v=aperture29",
       head: [
-        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
-        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
+        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico?v=aperture29", sizes: "32x32" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png?v=aperture29" } },
         { tag: "link", attrs: { rel: "preconnect", href: "https://0.security", crossorigin: "anonymous" } },
       ],
       description:
@@ -202,10 +204,10 @@ export default defineConfig({
             { label: "Quickstart", slug: "index" },
             { label: "What 0security can do", slug: "features" },
             {
-              label: "AI Testing",
+              label: "AI Evals",
               collapsed: true,
               items: [
-                { label: "Start testing", slug: "ai-testing" },
+                { label: "Start evals", slug: "ai-evals" },
                 { label: "Evaluations", slug: "prompt-evals" },
                 { label: "Datasets", slug: "datasets" },
                 { label: "Assertions", slug: "eval-assertions" },
@@ -322,7 +324,7 @@ export default defineConfig({
           label: "Set up",
           items: [
             { label: "Models", slug: "models" },
-            { label: "Computers", slug: "computers" },
+            { label: "Environments", slug: "environments" },
             { label: "Server mode and Docker", slug: "server-mode" },
             {
               label: "Deployment and teams",

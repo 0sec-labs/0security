@@ -14,17 +14,17 @@ export function Row({ label, children }: { label: string; children: ReactNode })
   return <div className="flex min-h-12 items-center justify-between gap-4 border-b-[0.5px] border-border-1 py-1"><span className="text-sm font-medium">{label}</span><div className="flex min-w-0 justify-end">{children}</div></div>;
 }
 
-const computerName = (id: string, name?: string) => id === THIS_COMPUTER ? "This computer" : name || id;
+const computerName = (id: string, name?: string) => id === THIS_COMPUTER ? "This environment" : name || id;
 
-/** The Computer row: which computer runs it. `value` is a backend id; "local" is this computer. */
+/** The Computer row: which computer runs it. `value` is a backend id; "local" is this environment. */
 export function ComputerRow({ value, onChange, disabled }: { value: string; onChange: (id: string) => void; disabled?: boolean }) {
   const backends = useBackendSelection()?.backends ?? [];
-  const computers = backends.length > 0 ? backends : [{ id: THIS_COMPUTER, name: "This computer", status: "connected" }];
+  const computers = backends.length > 0 ? backends : [{ id: THIS_COMPUTER, name: "This environment", status: "connected" }];
   const current = computers.find(item => item.id === value);
   const Icon = value === THIS_COMPUTER ? Monitor : Server;
-  return <Row label="Computer">
+  return <Row label="Environment">
     <DropdownMenu>
-      <DropdownMenu.Trigger aria-label="Computer" disabled={disabled} render={<Button type="button" variant="ghost" size="sm" className="min-w-0 max-w-56 gap-1.5 font-normal" />}>
+      <DropdownMenu.Trigger aria-label="Environment" disabled={disabled} render={<Button type="button" variant="ghost" size="sm" className="min-w-0 max-w-56 gap-1.5 font-normal" />}>
         <Icon aria-hidden="true" className="size-3.5 shrink-0 text-icon-muted" /><span className="min-w-0 truncate">{computerName(value, current?.name)}</span><ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" className="w-64">

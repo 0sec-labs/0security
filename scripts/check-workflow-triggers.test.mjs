@@ -93,19 +93,10 @@ test("the e2e test license key cannot reach a shipped binary through the workflo
   assert.ok(checkWorkflows({ ...good, "release.yml": always }).some((e) => /skipped for real releases/.test(e)));
 });
 
-test("PyPI publishing stays in one trusted-publishing job for real stable releases", () => {
-  const rel = real["release.yml"];
-  const fails = (text, re) => assert.ok(checkWorkflows({ ...real, "release.yml": text }).some((e) => re.test(e)), `expected ${re}`);
-  fails(rel.replace(/^  pypi-publish:/m, "  pypi-upload:"), /pypi-publish` job is missing/);
-  fails(rel.replace("needs: [release, pypi-build]", "needs: [pypi-build]"), /must need `release` and `pypi-build`/);
-  fails(rel.replace("needs.pypi-build.outputs.publish == 'true' && ", ""), /skip when pypi-build says not to publish/);
-  fails(rel.replace("vars.PYPI_PUBLISH_ENABLED == 'true' && needs.pypi-build", "needs.pypi-build"), /behind vars\.PYPI_PUBLISH_ENABLED/);
-  fails(rel.replace(/^( {4}if: \$\{\{ vars\.PYPI_PUBLISH_ENABLED == 'true' && needs\.pypi-build\.outputs\.publish == 'true') && .*$/m, "$1 }}"), /only for a tag push/);
-  fails(rel.replace("      name: pypi\n", "      name: release\n"), /`pypi` environment/);
-  const job = rel.slice(rel.indexOf("\n  pypi-publish:"));
-  fails(rel.replace(job, job.replace("      id-token: write\n", "")), /id-token: write/);
-  fails(rel.replace("          skip-existing: true\n", "          skip-existing: true\n          password: ${{ secrets.PYPI_API_TOKEN }}\n"), /must not use a token/);
-  fails(rel.replace("  pypi-publish:\n", "  pypi-publish:\n    # x\n").replace("          packages-dir: pypi-dist\n", "          packages-dir: pypi-dist\n      - run: uv build\n"), /must not run commands/);
-  fails(rel.replace("  pypi-build:\n", "  pypi-build:\n    steps:\n      - run: uv publish dist/*\n"), /only allowed in the pypi-publish job/);
-  assert.ok(checkWorkflows({ ...real, "x.yml": "on:\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: twine upload dist/*\n" }).some((e) => /x\.yml: PyPI uploads/.test(e)));
+test("no workflow uploads to PyPI; 0security ships on npm only", () => {
+  assert.deepEqual(checkWorkflows(real).filter((e) => /PyPI/.test(e)), []);
+  const fails = (files, re) => assert.ok(checkWorkflows({ ...real, ...files }).some((e) => re.test(e)), `expected ${re}`);
+  fails({ "release.yml": `${real["release.yml"]}\n  pypi:\n    steps:\n      - uses: pypa/gh-action-pypi-publish@0000000000000000000000000000000000000000\n` }, /release\.yml:\d+: no workflow uploads to PyPI/);
+  fails({ "release.yml": `${real["release.yml"]}\n      - run: uv publish dist/*\n` }, /release\.yml:\d+: no workflow uploads to PyPI/);
+  fails({ "x.yml": "on:\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: twine upload dist/*\n" }, /x\.yml:\d+: no workflow uploads to PyPI/);
 });

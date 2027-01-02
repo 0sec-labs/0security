@@ -99,7 +99,7 @@ export function CommandPalette({
   const lazyList = <T,>(name: string, path: string, own: SearchTab) => ({ queryKey: queryKeys.appSearch(...scope, name), queryFn: ({ signal }: { signal: AbortSignal }) => webFetchJson<T>(path, { signal }), enabled: sourceEnabled(own), staleTime: 15_000, retry: false });
   const workflowsQuery = useQuery(lazyList<{ definitions: SecurityWorkflow[] }>("workflows", "/api/console/workflow-definitions", "sentinels"));
   const skillsQuery = useQuery(lazyList<{ skills: Array<{ id: string; name: string; description: string; scope: string }> }>("skills", "/api/skills", "skills"));
-  // Red team and eval runs of the default config (the run page's own switcher covers other configs).
+  // Eval and attack runs of the default config (the run page's own switcher covers other configs).
   const runsQuery = useQuery(lazyList<RunsResponse>("redteam-runs", "/api/redteam/runs", "runs"));
   const sentinelsQuery = useSentinels({ enabled: sourceEnabled("sentinels"), poll: false });
   const inventoryEnabled = open && (tab !== "all" || Boolean(searchQuery));
@@ -125,7 +125,7 @@ export function CommandPalette({
       const response = await webFetch(`/api/console/search?q=${encodeURIComponent(searchQuery)}&limit=30&offset=${pageParam}`, { signal });
       if (response.status !== 404) {
         if (!response.ok) throw new Error(`Couldn't search ${VOCAB.mission.plural} (${response.status}).`);
-        if (!response.headers.get("content-type")?.includes("json")) throw new Error("This computer returned an unexpected search response.");
+        if (!response.headers.get("content-type")?.includes("json")) throw new Error("This environment returned an unexpected search response.");
         const page = await response.json() as ChatSearchPage;
         signal.throwIfAborted(); client.signal.throwIfAborted();
         return page;
@@ -326,12 +326,12 @@ export function CommandPalette({
       run: () => navigate(`/skills?skill=${encodeURIComponent(skill.id)}`),
     });
     for (const backend of connection?.backends ?? []) base.push({
-      id: `computer-${backend.id}`, group: "Computers", label: backend.id === "local" ? "This computer" : backend.name, meta: backend.status, icon: CapyDevicesIcon,
+      id: `computer-${backend.id}`, group: "Environments", label: backend.id === "local" ? "This environment" : backend.name, meta: backend.status, icon: CapyDevicesIcon,
       keywords: searchKeywords(backend.id, backend.transport, "worker computer engine"),
       run: () => navigate("/computers"),
     });
     for (const worker of dashboard?.workers ?? []) base.push({
-      id: `worker-${worker.id}`, group: "Computers", label: worker.label || worker.id, meta: worker.status, icon: CapySubagentsIcon,
+      id: `worker-${worker.id}`, group: "Environments", label: worker.label || worker.id, meta: worker.status, icon: CapySubagentsIcon,
       keywords: searchKeywords(worker.id, worker.host, worker.currentCaseTarget, worker.currentWorkItemTitle),
       run: () => navigate("/computers"),
     });
@@ -485,7 +485,7 @@ export function CommandPalette({
       }} className="gap-0 overflow-hidden rounded-[var(--radius-panel,12px)] p-0 sm:max-w-[720px] dark:bg-popover max-sm:top-0! max-sm:left-0! max-sm:[translate:0_0]! max-sm:max-h-dvh! max-sm:w-full max-sm:max-w-full max-sm:rounded-t-none" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>{v("Search {missions}, pages and settings")}</DialogTitle>
-          <DialogDescription>{v("Search {missions}, pages, findings, red team runs, automations, skills, computers and settings. Use the arrow keys to select a result.")}</DialogDescription>
+          <DialogDescription>{v("Search {missions}, pages, findings, eval runs, automations, skills, environments and settings. Use the arrow keys to select a result.")}</DialogDescription>
         </DialogHeader>
         <CommandPrimitive value={selection} onValueChange={setSelection} onKeyDown={onPaletteKeyDown} shouldFilter={false} loop className="flex min-h-0 min-w-0 w-full flex-col" label="Search">
           <div className="flex h-12 shrink-0 items-center gap-2 pr-3 pl-4">
@@ -507,7 +507,7 @@ export function CommandPalette({
               </CommandPrimitive.Group>;
             })}
             {chatsActive && (query.trim() || tab === "chats") && chatsQuery.hasNextPage && <Button variant="ghost" size="sm" type="button" className="mx-3 mt-2 rounded-[var(--radius-control,8px)] px-3 py-2 text-xs text-muted-foreground hover:bg-foreground/5 disabled:opacity-50" disabled={chatsQuery.isFetching} onClick={() => void chatsQuery.fetchNextPage()}>{v("Show more {missions}")}</Button>}
-            {chatsActive && chatsQuery.data?.pages.some(page => page.previewOnly) && <p className="px-3 py-2 text-xs text-muted-foreground">{v("This computer searches {mission} titles and previews. Update the computer to search full {missions}.")}</p>}
+            {chatsActive && chatsQuery.data?.pages.some(page => page.previewOnly) && <p className="px-3 py-2 text-xs text-muted-foreground">{v("This environment searches {mission} titles and previews. Update the computer to search full {missions}.")}</p>}
             {chatsActive && chatsQuery.data?.pages.some(page => page.truncated) && <p className="px-3 py-2 text-xs text-muted-foreground">{v("Showing matches from recent {mission} history.")}</p>}
             {loading && <p role="status" className="sr-only">Searching…</p>}
             {unavailableSections.length > 0 && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Search unavailable for {unavailableSections.join(", ")}. Other results are still available.</p>}

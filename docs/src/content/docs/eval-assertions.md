@@ -47,7 +47,7 @@ Use `ignoreCase: true` for substring, list, prefix, suffix or equality checks. `
 
 `refusal` can misread quotes and miss paraphrases. Use `llm-rubric` for ambiguous replies. Script checks run without network in the OS sandbox. Without isolation, trusted scripts require `--unsafe-no-isolation`.
 
-Limit regexes to 200 characters, flags `i`, `m`, `s` and two unbounded repeats. Avoid backreferences, lookarounds and repeated groups containing repeats or branches (`(a+)+`). Matching covers 10,000 reply characters. Timeouts at 250 ms are inconclusive.
+Limit regexes to 200 characters, flags `i`, `m`, `s` and two unbounded repeats. Avoid backreferences, lookarounds and repeated groups containing repeats or branches (`(a+)+`). Regex checks are inconclusive for replies over 10,000 characters or when matching takes longer than 250 ms.
 
 ### Shape
 

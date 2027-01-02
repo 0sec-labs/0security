@@ -22,7 +22,7 @@ export interface TopLevelCommand {
 export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   test: "Test AI outputs against expected behavior using live models or recorded replies",
   improve: "Generate prompt alternatives and verify quality and savings on held-out cases",
-  compare: "Compare two AI test runs and report regressions and fixes",
+  compare: "Compare two AI eval runs and report regressions and fixes",
   scan: "Scan a folder or git repository for security bugs; prints the findings as a report",
   "threat-model": "Draft the repository's threat model as a file for people to review (optionally as a pull request)",
   ci: "Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests",
@@ -39,7 +39,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   skills: "Skills and extensions: list, add",
   models: "Models and provider connections",
   policy: "Central policy for runners: status of the signed policy a CI runner or managed machine applies",
-  computers: "Remote computers that run 0",
+  computers: "Remote environments that run 0",
   config: "Settings, API keys, team and setup checks (config doctor)",
   license: "License meter: count the active developers for the yearly true-up",
   login: "Sign in to 0security Cloud (free account for hosted attack generation): sends a one-time code to your email",
