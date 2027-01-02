@@ -43,6 +43,15 @@ test("drops non-allow-listed or errored entries found in storage", () => {
   expect(parseCache(raw, { buster, now: 2 })?.queries).toHaveLength(1);
 });
 
+test("the cache byte limit counts UTF-8 and accepts an exact fit", () => {
+  const state = { mutations: [], queries: [query(["console-sessions"], [{ title: "東京 🚀" }])] };
+  const options = { buster, now: 5000 };
+  const text = serializeCache(state, options)!;
+  const bytes = new TextEncoder().encode(text).byteLength;
+  expect(serializeCache(state, { ...options, maxBytes: bytes })).toBe(text);
+  expect(serializeCache(state, { ...options, maxBytes: bytes - 1 })).toBeNull();
+});
+
 test("over the byte cap it trims worker transcripts (marking the snapshot expired) before dropping snapshots", () => {
   const state: DehydratedState = { mutations: [], queries: [query(["console-snapshot", "s", "a"], snapshot("a", 10, 50), 9), query(["console-snapshot", "s", "b"], snapshot("b", 10, 50), 8)] };
   const trimmed = parseCache(serializeCache(state, { buster, maxBytes: 4000 }), { buster })!;
