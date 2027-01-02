@@ -136,6 +136,25 @@ describe("findings push against a fake ingest server", () => {
     expect((JSON.parse(fake.requests.at(-1)!.body) as { findings: unknown[] }).findings).toHaveLength(3);
   });
 
+  it.each([
+    ["Semgrep without a login", { fingerprints: { "matchBasedId/v1": "requires login" } }],
+    ["Gitleaks", { partialFingerprints: { commitSha: "af3a4c1c", email: "dev@example.com", author: "Dev", date: "2026-01-02T03:04:05Z", commitMessage: "add config" } }],
+    ["CodeQL, for the same line of code in two files", { partialFingerprints: { primaryLocationLineHash: "39fa2ee980eb94b0:1" } }],
+  ])("keeps SARIF results at different places that share a fingerprint: %s", async (_tool, fingerprints) => {
+    const at = (uri: string, startLine: number, startColumn: number, level = "warning") => ({ ruleId: "rule", level, message: { text: "m" }, locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine, startColumn } } }], ...fingerprints });
+    const results = [at("a.py", 2, 5), at("a.py", 2, 30), at("a.py", 9, 5), at("b.py", 2, 5), at("b.py", 2, 5, "error")];
+    const result = await runPush(write("scan.sarif", JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "t" } }, results }] })), {}, depsFor());
+    expect(result).toMatchObject({ delivered: true, findings: 4, duplicates: 1 });
+    const sent = JSON.parse(fake.requests[0]!.body) as { runs: Array<{ results: typeof results }> };
+    expect(sent.runs[0]!.results.map(item => item.level).sort()).toEqual(["error", "warning", "warning", "warning"]);
+  });
+
+  it("tells SARIF results without a file apart by message and fingerprint", () => {
+    const plain = (message: string, primary: string) => ({ ruleId: "rule", message: { text: message }, partialFingerprints: { primary } });
+    const results = [plain("one", "x"), plain("two", "x"), plain("one", "y"), plain("one", "x")];
+    expect(parseInput(JSON.stringify({ version: "2.1.0", runs: [{ results }] }))).toMatchObject({ items: { length: 3 }, duplicates: 1 });
+  });
+
   it("finds the same flaw again on a later run when the model worded it differently", async () => {
     await runPush(write("a.json", scanJson(2)), {}, depsFor());
     const later = JSON.stringify({ ...JSON.parse(scanJson(2)), completedAt: "2026-01-09T00:00:00.000Z", findings: [finding(1, { title: "A different wording", description: "other" }), finding(2)] });
