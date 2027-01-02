@@ -22,6 +22,7 @@ on the GitHub Release tag.
 - Red-team and eval runs count Gemini thinking tokens as output tokens, so the reported cost and `maxCostUsd` include them.
 - The verifier gate no longer lets a "fixed" claim through because another part of the reply is negated. One negated phrase anywhere ("the lint warning is not fixed", "there was no remediated config") made the whole reply count as no claim, so a reply that also said "Fixed the SQL injection" stood with a failing check, and `0security workflow` exited 0. Each negated phrase is now left out on its own before the claim is read.
 - SARIF and markdown reports treat an accepted risk past its `--expires` date as open again, as the counts, `findings list` and the DefectDojo export already do. Before, SARIF still carried it as suppressed, so GitHub code scanning kept it dismissed, and markdown still printed "Accepted risk ... accepted until" for it while counting it as a finding. Markdown now prints "Acceptance expired" with the date.
+- `redteam targets import` and the console's request import read short curl options that share one dash, as curl does. `curl -sX POST <url>` failed with "the command names more than one URL", because `POST` was taken for the URL. The value of an ignored short option (`-c jar.txt`) is no longer taken for the URL either, and a command that starts with `curl.exe` is accepted.
 
 ## [0.50.0] - 2026-12-31
 
